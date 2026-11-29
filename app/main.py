@@ -2278,6 +2278,24 @@ def peer_settings_put(body: dict = Body(default=...), user=Depends(current_user)
     return {**saved, 'changes': [d for _, d in changes]}
 
 
+@app.get('/api/peer/collector-state')
+def peer_collector_state_get(user=Depends(current_user)):
+    """查询本机采集期望态（未上报过的用户返回 expected=None，巡检休眠）。"""
+    with connect() as c:
+        st = peer.load_collector_expected(c, user['id'])
+        return st if st is not None else {'expected': None, 'updated_at': None}
+
+
+@app.put('/api/peer/collector-state')
+def peer_collector_state_put(body: dict = Body(default=...), user=Depends(current_user)):
+    """端侧上报采集期望态（collector_expected 布尔 + 更新时间），供 L2 断联巡检武装。"""
+    if not isinstance(body, dict) or not isinstance(body.get('expected'), bool):
+        raise HTTPException(422, 'expected 必须为布尔值')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        return peer.save_collector_expected(c, user['id'], body['expected'])
+
+
 @app.post('/api/asr')
 async def api_asr(request: Request, user=Depends(current_user)):
     """语音转文字（2.7.0 第③项）。两种入参二选一（Content-Type 区分）：
@@ -3363,7 +3381,7 @@ def test_webpush(user=Depends(current_user)):
 
 CHANNEL_KINDS = {'smtp', 'bark', 'serverchan', 'pushplus', 'wecom', 'webhook', 'telegram', 'dingtalk', 'feishu', 'ntfy'}
 EVENTS = {'chat', 'comment', 'note', 'activity', 'anniversary', 'wish', 'surprise', 'habit',
-          'backup', 'storage', 'system', 'period'}
+          'backup', 'storage', 'system', 'period', 'peer_alert'}
 
 
 class ChannelInput(BaseModel):

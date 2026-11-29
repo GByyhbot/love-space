@@ -603,6 +603,12 @@ def _peer_cleanup_step():
         log.warning('维护：peer 滚动清理已执行')
 
 
+def _check_peer_collector_stale():
+    """L2 定位断联巡检：仅对已上报 collector_expected=True 的用户生效，未上报默认休眠。"""
+    with connect() as c:
+        peer.check_collector_stale(c, now())
+
+
 def _warn_if_backup_stale():
     """2.8.2 P4：距最后一次成功备份（自动或手动）超过 48 小时 → 每天提醒一次。
 
@@ -725,7 +731,8 @@ def maintenance():
     for name, step in (('schedule', schedule),
                        ('cleanup', cleanup),
                        ('peer_cleanup', _peer_cleanup_step),
-                       ('backup', _backup_step)):
+                       ('backup', _backup_step),
+                       ('peer_collector_stale', _check_peer_collector_stale)):
         try:
             step()
         except Exception as exc:

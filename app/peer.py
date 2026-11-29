@@ -1032,3 +1032,194 @@ def cleanup_expired(c, now):
         "DELETE FROM peer_events WHERE source='auto' AND created<?",
         (event_cut,),
     )
+
+
+# ── L2 定位断联检测（服务端巡检 + 武装锁 + 恢复销警）─────────────────
+COLLECTOR_STALE_DAY_SEC = 45 * 60
+COLLECTOR_STALE_NIGHT_SEC = 90 * 60
+COLLECTOR_REMIND_AFTER_SEC = 12 * 3600
+COLLECTOR_RECOVER_FRESH_SEC = 300
+COLLECTOR_DAY_START_HOUR = 7
+COLLECTOR_DAY_END_HOUR = 23
+
+
+def collector_expected_key(user_id):
+    return f'peer_collector_expected:{user_id}'
+
+
+def collector_stale_state_key(user_id):
+    return f'peer_loc_stale_state:{user_id}'
+
+
+def load_collector_expected(c, user_id):
+    """读取用户最后上报的采集期望态；从未上报过返回 None（巡检保持休眠）。"""
+    row = c.execute('SELECT value FROM app_state WHERE key=?',
+                    (collector_expected_key(user_id),)).fetchone()
+    if not row:
+        return None
+    try:
+        val = json.loads(row['value'])
+    except (ValueError, TypeError):
+        return None
+    if not isinstance(val, dict) or not isinstance(val.get('expected'), bool):
+        return None
+    updated_at = val.get('updated_at')
+    return {
+        'expected': val['expected'],
+        'updated_at': float(updated_at) if isinstance(updated_at, (int, float)) else 0.0,
+    }
+
+
+def save_collector_expected(c, user_id, expected, now_ts=None):
+    """保存端侧上报的采集期望态；显式关闭时同步复原断联武装状态。"""
+    ts = float(now_ts if now_ts is not None else time.time())
+    payload = {'expected': bool(expected), 'updated_at': ts}
+    c.execute('INSERT INTO app_state(key,value) VALUES (?,?) '
+              'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+              (collector_expected_key(user_id),
+               json.dumps(payload, ensure_ascii=False, separators=(',', ':'))))
+    if not expected:
+        _save_collector_stale_state(
+            c, user_id,
+            {'armed': True, 'outage_since': None, 'alerted_at': None, 'reminded_at': None},
+        )
+    return payload
+
+
+def load_collector_stale_state(c, user_id):
+    row = c.execute('SELECT value FROM app_state WHERE key=?',
+                    (collector_stale_state_key(user_id),)).fetchone()
+    default = {'armed': True, 'outage_since': None, 'alerted_at': None, 'reminded_at': None}
+    if not row:
+        return default
+    try:
+        val = json.loads(row['value'])
+    except (ValueError, TypeError):
+        return default
+    if not isinstance(val, dict):
+        return default
+    return {
+        'armed': bool(val.get('armed', True)),
+        'outage_since': val.get('outage_since'),
+        'alerted_at': val.get('alerted_at'),
+        'reminded_at': val.get('reminded_at'),
+    }
+
+
+def _save_collector_stale_state(c, user_id, state):
+    c.execute('INSERT INTO app_state(key,value) VALUES (?,?) '
+              'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+              (collector_stale_state_key(user_id),
+               json.dumps(state, ensure_ascii=False, separators=(',', ':'))))
+
+
+def check_collector_stale(c, now_ts=None):
+    """L2 定位断联巡检：四条件全满足才武装，精准通知机主本人并支持 12h 复报与恢复销警。"""
+    ts = float(now_ts if now_ts is not None else time.time())
+    tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    local_hour = dt.datetime.fromtimestamp(ts, tz).hour
+    threshold = (
+        COLLECTOR_STALE_DAY_SEC
+        if COLLECTOR_DAY_START_HOUR <= local_hour < COLLECTOR_DAY_END_HOUR
+        else COLLECTOR_STALE_NIGHT_SEC
+    )
+
+    actions = []
+    for user in c.execute('SELECT id FROM users').fetchall():
+        uid = user['id']
+        policy = load_policy(c, uid)
+        if halt_state(policy, now=ts)['halted']:
+            continue
+        if policy.get('location_level') == 'off':
+            continue
+        exp = load_collector_expected(c, uid)
+        if exp is None or exp['expected'] is not True:
+            continue
+        row = c.execute(
+            'SELECT updated, state_updated FROM peer_location_latest WHERE user=?',
+            (uid,),
+        ).fetchone()
+        if not row or not isinstance(row['updated'], (int, float)) or float(row['updated']) <= 0:
+            continue
+
+        updated = float(row['updated'])
+        state_updated = (
+            float(row['state_updated'])
+            if isinstance(row['state_updated'], (int, float)) and float(row['state_updated']) > 0
+            else 0.0
+        )
+        st = load_collector_stale_state(c, uid)
+
+        if not st['armed']:
+            outage_since = float(st.get('outage_since') or 0.0)
+            if ts - updated < COLLECTOR_RECOVER_FRESH_SEC and updated > outage_since:
+                outage_min = max(1, int(round((updated - outage_since) / 60.0)))
+                title = f'✅ 定位已恢复连接（本次中断约 {outage_min} 分钟）'
+                db.notice(
+                    c, 'peer_alert', title,
+                    actor=None, recipient=uid,
+                    dedupe=f'peer-stale-recover:{uid}:{int(outage_since)}:{int(updated)}',
+                )
+                _save_collector_stale_state(
+                    c, uid,
+                    {'armed': True, 'outage_since': None, 'alerted_at': None, 'reminded_at': None},
+                )
+                actions.append({'user': uid, 'action': 'recovered', 'outage_min': outage_min, 'title': title})
+                continue
+
+        loc_gap = ts - updated
+        if loc_gap < threshold:
+            continue
+
+        state_stale = (state_updated <= 0.0) or (ts - state_updated >= threshold)
+        detail = (
+            '进程/服务疑似已停止，请打开 App 恢复'
+            if state_stale
+            else '后台定位权限或 GPS 信号疑似中断'
+        )
+        last_alive = max(updated, state_updated) if state_stale else updated
+
+        if st['armed']:
+            gap_min = max(1, int(loc_gap // 60))
+            title = f'定位采集已中断约 {gap_min} 分钟：{detail}'
+            db.notice(
+                c, 'peer_alert', title,
+                actor=None, recipient=uid,
+                dedupe=f'peer-stale:{uid}:{int(updated)}:first',
+            )
+            _save_collector_stale_state(
+                c, uid,
+                {'armed': False, 'outage_since': updated, 'alerted_at': ts, 'reminded_at': None},
+            )
+            actions.append({
+                'user': uid,
+                'action': 'alert',
+                'kind': 'process' if state_stale else 'location_only',
+                'gap_min': gap_min,
+                'last_alive': last_alive,
+                'title': title,
+            })
+        elif (
+            st.get('reminded_at') is None
+            and ts - float(st.get('alerted_at') or 0.0) >= COLLECTOR_REMIND_AFTER_SEC
+        ):
+            gap_hours = max(12, int(loc_gap // 3600))
+            title = f'定位采集仍未恢复（已中断约 {gap_hours} 小时）：{detail}'
+            outage_anchor = int(float(st.get('outage_since') or updated))
+            db.notice(
+                c, 'peer_alert', title,
+                actor=None, recipient=uid,
+                dedupe=f'peer-stale:{uid}:{outage_anchor}:12h',
+            )
+            st['reminded_at'] = ts
+            _save_collector_stale_state(c, uid, st)
+            actions.append({
+                'user': uid,
+                'action': 'remind_12h',
+                'kind': 'process' if state_stale else 'location_only',
+                'gap_hours': gap_hours,
+                'last_alive': last_alive,
+                'title': title,
+            })
+
+    return actions
