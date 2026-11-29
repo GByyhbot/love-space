@@ -28,6 +28,7 @@ import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/submit_morph.dart' show SubmitMorphButton;
 import '../timeline/composer_sheet.dart';
+import '../shell/shell_nav_state.dart' show ShellTabRequest, shellTabRequestProvider;
 import 'personal_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/motion.dart';
@@ -98,6 +99,10 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
   @override
   void initState() {
     super.initState();
+    final sub = ref.read(shellTabRequestProvider)?.personalSubTab;
+    if (sub != null && sub >= 0 && sub < personalTabs.length) {
+      _tab = sub;
+    }
     Future.microtask(
         () => ref.read(personalControllerProvider.notifier).bootstrap());
   }
@@ -137,6 +142,17 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<ShellTabRequest?>(shellTabRequestProvider, (prev, next) {
+      final sub = next?.personalSubTab;
+      if (next != null &&
+          next.seq != prev?.seq &&
+          sub != null &&
+          sub >= 0 &&
+          sub < personalTabs.length &&
+          sub != _tab) {
+        setState(() => _tab = sub);
+      }
+    });
     final theme = Theme.of(context);
     final topInset = ShellChromeScope.topInsetOf(context);
     return Scaffold(

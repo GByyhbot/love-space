@@ -237,7 +237,7 @@ void main() {
       expect(noticeRoute('habit'), '/together/habit');
       expect(noticeRoute('activity'), isEmpty); // 记录类 v1 打开 App
       expect(noticeRoute('comment'), isEmpty);
-      expect(noticeRoute('note'), isEmpty);
+      expect(noticeRoute('note'), '/together/note');
       expect(noticeRoute('surprise'), isEmpty);
     });
 

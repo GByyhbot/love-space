@@ -52,7 +52,7 @@ class MediaPlaceholder extends StatelessWidget {
   }
 }
 
-/// 图片媒体（preview 图；点按行为段三再扩展大图浏览）
+/// 图片媒体（preview 图；支持点按进全屏大图查看器）
 class MediaImageView extends ConsumerWidget {
   const MediaImageView({
     super.key,
@@ -61,6 +61,7 @@ class MediaImageView extends ConsumerWidget {
     this.width,
     this.height,
     this.borderRadius,
+    this.onTap,
   });
   final String mid;
   final double size;
@@ -74,6 +75,9 @@ class MediaImageView extends ConsumerWidget {
   /// 不传沿用 AppRadius.sm（聊天侧零变化）。
   final BorderRadius? borderRadius;
 
+  /// 点击图片回调（聊天消息点击进大图查看器）。
+  final VoidCallback? onTap;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final w = width ?? size;
@@ -81,24 +85,32 @@ class MediaImageView extends ConsumerWidget {
     final radius =
         borderRadius ?? BorderRadius.circular(AppRadius.sm);
     final base = ref.watch(chatBaseProvider).value;
+    final Widget imageWidget;
     if (base == null) {
       final placeholder = MediaPlaceholder(size: w, height: h);
-      return borderRadius == null
+      imageWidget = borderRadius == null
           ? placeholder
           : ClipRRect(borderRadius: radius, child: placeholder);
+    } else {
+      final headers = ref.watch(mediaCookieHeadersProvider).value;
+      imageWidget = ClipRRect(
+        borderRadius: radius,
+        child: CachedNetworkImage(
+          imageUrl: mediaUrl(base, mid),
+          httpHeaders: headers,
+          width: w,
+          height: h,
+          fit: BoxFit.cover,
+          placeholder: (_, _) => MediaPlaceholder(size: w, height: h),
+          errorWidget: (_, _, _) => MediaPlaceholder(size: w, height: h),
+        ),
+      );
     }
-    final headers = ref.watch(mediaCookieHeadersProvider).value;
-    return ClipRRect(
-      borderRadius: radius,
-      child: CachedNetworkImage(
-        imageUrl: mediaUrl(base, mid),
-        httpHeaders: headers,
-        width: w,
-        height: h,
-        fit: BoxFit.cover,
-        placeholder: (_, _) => MediaPlaceholder(size: w, height: h),
-        errorWidget: (_, _, _) => MediaPlaceholder(size: w, height: h),
-      ),
+    if (onTap == null) return imageWidget;
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: imageWidget,
     );
   }
 }

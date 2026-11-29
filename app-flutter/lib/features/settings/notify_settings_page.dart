@@ -24,6 +24,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -32,6 +33,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/notify/local_notifications.dart';
 import '../../core/notify/notify_decision.dart' show NotifyItem, kChannelMessages;
+import '../../core/notify/notify_latency_log.dart' show readNotifyLatencyLog;
 import '../../core/notify/notify_task.dart' show startNotifyTask;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -173,6 +175,20 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
     }
   }
 
+  Future<void> _exportLatencyLog() async {
+    final text = await readNotifyLatencyLog();
+    if (!mounted) return;
+    if (text.isEmpty) {
+      _toast('暂无通知延迟记录（请先锁屏接收一条新消息或提醒）');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: text));
+    if (mounted) {
+      _toast('已复制最近通知延迟日志（${text.split('\n').length} 条）',
+          tone: ChatToastTone.success);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -235,6 +251,13 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
               title: '小米手机放行引导',
               subtitle: '自启动 · 电池策略 · 最近任务上锁',
               onTap: () => showXiaomiGuideSheet(context),
+            ),
+            _row(
+              key: const Key('notify-latency-log-row'),
+              icon: Icons.speed_rounded,
+              title: '复制通知延迟日志',
+              subtitle: '最近 30 条投递耗时与亮熄屏状态',
+              onTap: _exportLatencyLog,
             ),
             const SizedBox(height: 12),
             Text(

@@ -56,8 +56,10 @@ import 'core/notify/notify_service.dart'
     show NotifyCoordinator, notifyRouteHandler, notifyNoticeTapHandler;
 // 2.8.1：系统通知/冷启动点击与通知中心共用同一套落点判定
 import 'core/api/api_client.dart' as api;
-import 'core/notify/notify_decision.dart' show NoticeTargetKind, noticeTargetOf;
-import 'features/timeline/record_story_sheet.dart' show showRecordStorySheet;
+import 'core/notify/notify_decision.dart'
+    show NoticeTarget, NoticeTargetKind, noticeTargetOf;
+import 'features/shell/shell_nav_state.dart'
+    show nextShellTabRequest, shellTabRequestProvider;
 import 'core/peer/peer_locator.dart';
 import 'core/peer/peer_state_collector.dart';
 import 'features/chat/voice_playback.dart' show voiceInterruptHook;
@@ -556,51 +558,63 @@ class LoveApp extends ConsumerWidget {
     // 先取记录判 kind，再走与通知中心完全相同的落点判定（两态一致）。
     // 冷启动时首帧可能还没挂载导航器，故取 context 前留一次短暂退避。
     notifyNoticeTapHandler = (recordId, event) async {
+      void goTarget(NoticeTarget target) {
+        if (target.shellTab != null) {
+          ref.read(shellTabRequestProvider.notifier).state =
+              nextShellTabRequest(
+            tab: target.shellTab!,
+            personalSubTab: target.personalSubTab,
+          );
+          router.go('/home');
+          return;
+        }
+        if (target.route.isNotEmpty) {
+          router.push(target.route);
+        } else {
+          router.push('/notices');
+        }
+      }
+
       final first = noticeTargetOf(event, recordId);
       if (first.kind == NoticeTargetKind.route) {
-        if (first.route.isNotEmpty) router.push(first.route);
+        goTarget(first);
         return;
       }
       if (recordId.isEmpty) {
-        // 备份/存储等运维通知没有 rid：进通知中心，别开空白页
         router.push('/notices');
         return;
       }
-      api.Record? record;
+      String? recordKind;
+      var gone = false;
       try {
         final dio = await ref.read(api.dioProvider.future);
         final r = await dio.get('/api/records/$recordId');
         if (r.statusCode == 200 && r.data is Map) {
-          record = api.Record.fromJson((r.data as Map).cast<String, dynamic>());
+          recordKind = ((r.data as Map)['kind'] ?? '').toString();
+        } else if (r.statusCode == 404) {
+          gone = true;
         }
       } catch (_) {
-        record = null;
+        recordKind = null;
       }
       BuildContext? ctx = router.routerDelegate.navigatorKey.currentContext;
       if (ctx == null) {
         await Future<void>.delayed(const Duration(milliseconds: 350));
         ctx = router.routerDelegate.navigatorKey.currentContext;
       }
-      if (record == null) {
-        if (ctx != null && ctx.mounted) {
+      if (recordKind == null) {
+        if (gone && ctx != null && ctx.mounted) {
           ref
               .read(chatToastProvider.notifier)
               .show('这条记录已不存在', tone: ChatToastTone.warning);
+          return;
         }
+        goTarget(const NoticeTarget(
+            kind: NoticeTargetKind.route, route: '/home', shellTab: 1));
         return;
       }
-      final second = noticeTargetOf(event, recordId, record.kind);
-      if (second.kind == NoticeTargetKind.route) {
-        router.push(second.route);
-        return;
-      }
-      final me = ref.read(authProvider.notifier).me;
-      final sheetCtx = ctx;
-      if (sheetCtx != null && me != null && sheetCtx.mounted) {
-        await showRecordStorySheet(sheetCtx, record: record, me: me);
-      } else {
-        router.push('/notices');
-      }
+      final second = noticeTargetOf(event, recordId, recordKind);
+      goTarget(second);
     };
     // 🔴 段 D：ThemeData 真的吃到 space.theme / custom_color。
     // spaceAppearanceProvider / appearancePrefsProvider 任一变化都会让

@@ -15,10 +15,13 @@
 /// [peer-loc] 日志与原生 TAG 同前缀口径，本段保留不删。
 library;
 
+import 'dart:async';
+
 import 'package:flutter/services.dart';
 import 'package:flutter/foundation.dart';
 
 import '../api/api_client.dart';
+import '../notify/notify_latency_log.dart';
 // fix5：诊断落盘独立成模块（同类目内），本文件不直引 path_provider——
 // 既有「peer 链禁持久化插件」护栏口径不变（详见 peer_fatal_log.dart 头注）。
 import 'peer_fatal_log.dart';
@@ -119,9 +122,13 @@ String _stackBrief(StackTrace stack) =>
 Future<void> _recordExpected(bool enable, bool ok) async {
   if (!enable) {
     await writePeerExpectedOn(false);
+    unawaited(syncPeerCollectorExpected(expected: false));
     return;
   }
-  if (ok) await writePeerExpectedOn(true);
+  if (ok) {
+    await writePeerExpectedOn(true);
+    unawaited(syncPeerCollectorExpected(expected: true));
+  }
 }
 
 /// 期望态读回（卡面提示用；**只读**，不参与开关判定、不触发采集）。
@@ -170,6 +177,7 @@ Future<Map<Object?, Object?>> peerVerifyStatus() async {
 /// 补充源整段消失，导出仍须凭 Dart 侧文件成功返回，不许抛、不许空。
 Future<({String path, String content})> exportPeerFatalLog() async {
   final dart = await peerFatalRead();
+  final latencyLog = await readNotifyLatencyLog();
   var nativePath = '';
   var nativeContent = '';
   try {
@@ -182,14 +190,17 @@ Future<({String path, String content})> exportPeerFatalLog() async {
   } catch (e) {
     peerLocLog('exportFatal: native supplement failed ($e)');
   }
-  if (dart.content.isNotEmpty) {
-    final extra = nativeContent.isEmpty
-        ? ''
-        : '\n\n──── 原生补充源（${nativePath.isEmpty ? '无路径' : nativePath}）────\n'
-            '$nativeContent';
-    return (path: dart.path, content: '${dart.content}$extra');
-  }
-  return (path: nativePath, content: nativeContent);
+  final sections = <String>[
+    if (dart.content.isNotEmpty) dart.content,
+    if (nativeContent.isNotEmpty)
+      '──── 原生补充源（${nativePath.isEmpty ? '无路径' : nativePath}）────\n'
+          '$nativeContent',
+    if (latencyLog.isNotEmpty)
+      '──── 通知延迟环形日志（最近 30 条） ────\n$latencyLog',
+  ];
+  final combined = sections.join('\n\n');
+  final path = dart.path.isNotEmpty ? dart.path : nativePath;
+  return (path: path, content: combined);
 }
 
 /// App 启动钩子：以原生 status 回填开关态；冷启动传 [resumeIfExpected]=true 时
@@ -206,7 +217,11 @@ Future<void> peerLocatorAutoStart({bool resumeIfExpected = false}) async {
         final res = await peerVerifyToggle(true);
         peerVerifyOn = res.ok;
         peerLocLog('auto-start resume: ok=${res.ok} reason=${res.reason}');
+      } else {
+        unawaited(syncPeerCollectorExpected(expected: false));
       }
+    } else if (await readPeerExpectedSyncPending()) {
+      unawaited(syncPeerCollectorExpected());
     }
   } catch (e) {
     peerLocLog('auto-start error: $e');

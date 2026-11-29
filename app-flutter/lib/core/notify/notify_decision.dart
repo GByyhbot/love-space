@@ -195,19 +195,26 @@ NotifyDecision decideChatNotifications({
 
 /// ── 通知类事件（notices）───────────────────────────────────────────────
 
-/// 通知中心事件落点映射（乙组第 4 项共用同一函数，保证「系统通知点击」与
-/// 「软件内通知中心点击」落点一致，不会两套口径）：
-/// · 有直达路由的功能提醒类：anniversary→纪念日页 / period→生理期页 /
-///   wish→共同愿望页 / habit→共同打卡页；
-/// · 记录类（activity/comment/note/surprise）：v1 无直达记录路由 → 打开 App
-///   （''；乙组第 4 项在通知中心内做记录弹层后，此处可同步升级）；
-/// · chat 不在此表（聊天走 SSE chat 信号，且通知中心首行过滤 chat）。
-/// 本表同时是「映射表覆盖通知中心现行全部类型」护栏的清单源（乙组测试引用）。
+/// 通知中心与系统通知共用全量落点映射表：只做业务页面转跳，绝不在通知页内展开内容。
 const Map<String, String> kNoticeRoutes = <String, String>{
+  'chat': '/messages',
+  'peer': '/together/peer-report',
+  'peer_alert': '/together/peer-report',
+  'peer_report': '/together/peer-report',
+  'peer_battery_low': '/together/peer-report',
   'anniversary': '/together/anniversary',
   'period': '/period',
+  'note': '/together/note',
   'wish': '/together/wish',
   'habit': '/together/habit',
+  'question': '/together/question',
+  'mood': '/together/mood',
+  'quest': '/together/quest',
+  'ledger': '/together/ledger',
+  'music': '/together/music',
+  'backup': '/backups',
+  'storage': '/backups',
+  'system': '/settings',
 };
 
 /// 事件 → 渠道分组（按事件大类分组即可，提示词原文）：新消息高渠道专指聊天
@@ -287,70 +294,110 @@ String eventTitle(String event) {
 /// 系统通知点击落点（与软件内通知中心共用 kNoticeRoutes；无直达 = 打开 App）
 String noticeRoute(String event) => kNoticeRoutes[event] ?? '';
 
-/// ── 软件内通知中心点击落点（2.4.5 乙组第 4 项）────────────────────────
+/// ── 通知点击统一跳转落点（2.8.8 只转跳、不页内展示） ──────────────────
 ///
-/// 服务端通知生成点盘点（db.notice() 全部调用）：带 record_id 的事件=记录级
-/// 可定位（activity/comment/note/surprise/wish 有 rid；anniversary 有两种——
-/// 记录型 worker.py:239 带 rid、里程碑 worker.py:262 不带）；不带 rid 的=
-/// 功能提醒（period）或运维（system/storage/backup）。
+/// 统一规则：所有通知点击一律跳往对应业务页面，不在通知中心内弹层展开记录正文或评论，
+/// 也不允许借通知旁路揭晓锁定态内容（悄悄留言、未揭晓问答、定时惊喜、个人心愿）。
 enum NoticeTargetKind {
-  /// 打开「历史上的今天」同款纪录底部弹层（showRecordStorySheet，乙组选型：
-  /// 现行可复用组件，直显该条内容，无需时光定位复杂联动）
-  recordStory,
-
-  /// push 到对应功能页（kNoticeRoutes）
+  /// 直接跳转对应业务页（Standalone Push 路由或 Shell Tab）
   route,
 
-  /// 兜底弹层（现行 AlertDialog 展示服务端 title + 已读标记——非死条目：
-  /// 有内容呈现、有点击反馈、标记已读；无 rid 的记录类通知（如 main.py:2913
-  /// 导入聊天记录提醒）也归此类）
-  fallback,
+  /// 通知行带 record_id 且未携带记录 kind 时（activity / comment / surprise）：
+  /// 先查 `GET /api/records/{rid}` **仅用于读取 record.kind** 后再次走 `noticeTargetOf`，
+  /// 绝不在通知页渲染正文内容。
+  lookup,
 }
 
 class NoticeTarget {
-  const NoticeTarget({required this.kind, this.route = ''});
+  const NoticeTarget({
+    required this.kind,
+    this.route = '',
+    this.shellTab,
+    this.personalSubTab,
+  });
+
   final NoticeTargetKind kind;
   final String route;
+  final int? shellTab;
+  final int? personalSubTab;
 }
 
-/// 单条通知的落点判定（逐类映射表，乙组测试逐类钉死；映射规则：
-/// ① 有 recordId → 弹层直显该条（跨事件类型统一，弹层即内容本体）；
-/// ② 无 recordId 但有直达路由（kNoticeRoutes）→ 功能页；
-/// ③ 都没有 → 兜底弹层（title + 事件名 + 时间，标已读））。
-/// 单条通知的落点判定（2.8.1 起按 kind 分流，不再是「有 rid 就弹层」）。
-///
-/// 点击时通知行只有 event + record_id，没有 kind——kind 由调用方先
-/// `GET /api/records/{rid}` 取到记录后传入（[kind] 为空表示尚未取到）：
-/// · event='chat' → 聊天页；
-/// · event='peer'（报备/SOS）→ 报备详情页；
-/// · 有 rid 且 kind='anniversary' → 纪念日列表页（记录本体是个日期，弹层没意义）；
-/// · 有 rid 且 kind='period' → 生理期页（红线：内容不外显）；
-/// · 有 rid 的其它 kind → 记录底部弹层（内容本体）；
-/// · 无 rid 但命中 [kNoticeRoutes] → 对应功能页；
-/// · 都没有（备份/存储等运维通知）→ 兜底弹层（title + 事件名 + 时间）。
+const Map<String, NoticeTarget> _kKindTargets = <String, NoticeTarget>{
+  'anniversary':
+      NoticeTarget(kind: NoticeTargetKind.route, route: '/together/anniversary'),
+  'period': NoticeTarget(kind: NoticeTargetKind.route, route: '/period'),
+  'note': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/note'),
+  'wish': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/wish'),
+  'habit': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/habit'),
+  'question':
+      NoticeTarget(kind: NoticeTargetKind.route, route: '/together/question'),
+  'mood': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/mood'),
+  'quest': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/quest'),
+  'ledger':
+      NoticeTarget(kind: NoticeTargetKind.route, route: '/together/ledger'),
+  'music': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/music'),
+  'personal_wish': NoticeTarget(
+      kind: NoticeTargetKind.route,
+      route: '/home',
+      shellTab: 4,
+      personalSubTab: 4),
+  'surprise': NoticeTarget(
+      kind: NoticeTargetKind.route,
+      route: '/home',
+      shellTab: 4,
+      personalSubTab: 2),
+  'album':
+      NoticeTarget(kind: NoticeTargetKind.route, route: '/home', shellTab: 2),
+  'post':
+      NoticeTarget(kind: NoticeTargetKind.route, route: '/home', shellTab: 1),
+};
+
+/// 单条通知的唯一跳转落点判定（通知中心与系统通知栏共用）。
 NoticeTarget noticeTargetOf(String event, String recordId, [String kind = '']) {
-  if (event == 'chat') {
+  final ev = event.trim();
+  final rid = recordId.trim();
+  final k = kind.trim();
+
+  // chat / peer / note / habit / anniversary / period / wish / backup / storage / system
+  // 等事件本身已唯一决定业务页时，直接跳业务页（不依赖、也不在通知页读取内容）。
+  if (ev == 'chat') {
     return const NoticeTarget(kind: NoticeTargetKind.route, route: '/messages');
   }
-  if (event == 'peer') {
+  if (ev == 'peer' ||
+      ev == 'peer_alert' ||
+      ev == 'peer_report' ||
+      ev == 'peer_battery_low') {
     return const NoticeTarget(
         kind: NoticeTargetKind.route, route: '/together/peer-report');
   }
-  final rid = recordId.trim();
-  if (rid.isNotEmpty) {
-    final k = kind.trim();
-    if (k == 'anniversary') {
-      return const NoticeTarget(
-          kind: NoticeTargetKind.route, route: '/together/anniversary');
-    }
-    if (k == 'period') {
-      return const NoticeTarget(kind: NoticeTargetKind.route, route: '/period');
-    }
-    return const NoticeTarget(kind: NoticeTargetKind.recordStory);
+
+  // 若已知具体 record.kind，优先按真实业务类型路由（如 surprise 公开后会转为 post → 时光页）
+  if (k.isNotEmpty) {
+    final byKind = _kKindTargets[k];
+    if (byKind != null) return byKind;
   }
-  final route = kNoticeRoutes[event];
-  if (route != null && route.isNotEmpty) {
-    return NoticeTarget(kind: NoticeTargetKind.route, route: route);
+
+  final direct = kNoticeRoutes[ev];
+  if (direct != null && direct.isNotEmpty) {
+    return NoticeTarget(kind: NoticeTargetKind.route, route: direct);
   }
-  return const NoticeTarget(kind: NoticeTargetKind.fallback);
+
+  // activity / comment / surprise 带 recordId 但未知 kind 时，仅向后端查 kind 再分流
+  if (rid.isNotEmpty &&
+      k.isEmpty &&
+      (ev == 'activity' || ev == 'comment' || ev == 'surprise')) {
+    return const NoticeTarget(kind: NoticeTargetKind.lookup);
+  }
+
+  if (ev == 'surprise') {
+    return const NoticeTarget(
+        kind: NoticeTargetKind.route,
+        route: '/home',
+        shellTab: 4,
+        personalSubTab: 2);
+  }
+
+  // 无 recordId 的 activity / comment 或未知事件 → 统一落首页时光流（绝不留在页内弹窗）
+  return const NoticeTarget(
+      kind: NoticeTargetKind.route, route: '/home', shellTab: 1);
 }

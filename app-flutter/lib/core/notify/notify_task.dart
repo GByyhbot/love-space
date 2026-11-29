@@ -1,33 +1,13 @@
 /// 2.4.5 甲组 · 前台服务 TaskHandler（服务 isolate）。
-///
-/// 选型 flutter_foreground_task 11.0.3（提示词第 1 项）：
-/// · 维护活跃（2026 年持续发版）、TaskHandler isolate 模型与既有 Riverpod
-///   架构零耦合、autoRunOnBoot 自带 BOOT_COMPLETED receiver（无需自写
-///   Android receiver）、常驻通知通道自带（LOW/无声/ongoing，与消息渠道分离）。
-/// · type=specialUse（manifest 声明，取舍依据见 AndroidManifest.xml 注释）。
-///
-/// 服务生命周期：登录成功后由 notify_service.dart 拉起、退出登录停止；BOOT/
-/// MY_PACKAGE_REPLACED 由系统拉起时 onStart 读不到会话正本 → stopService
-/// （未登录不空跑，提示词第 1 项 1）。
-///
-/// 🔴 双信号机制（第 0 步定案，后端零改动）：SSE 载荷是纯变更信号——
-/// · chat=true → 拉现行补拉路径 GET /api/records?kind=chat&limit=200（与前台
-///   reconcile 同一路径）→ 与 NotifiedStore diff → 判定矩阵弹；
-/// · unread 计数增加 → GET /api/notices → diff → 按第 0 步建议表弹。
-/// 🔴 不动 SSE 既有前台消费逻辑：本文件的 SSE 行解析是独立轻实现（契约对齐
-/// sse_client.dart 头注：retry 行/`: ` 注释帧/data: 行），不改 sse_client.dart。
-///
-/// 线路：走主 isolate 通过插件数据通道写入的当前生效线路（baseProvider 同源）；
-/// 主 isolate 线路变化时发 {type:'route'} 让服务重连到新线路（跟随重连，提示词
-/// 第 1 项 2）。凭据：会话令牌正本经同一通道注入（secure_storage 主本，提示词
-/// 第 0 步 3——用户无需在服务里再登录）。
-///
-/// 退避（提示词第 1 项 2）：首次 3s、逐次 ×2、封顶 30s；另有 10s 周期轻探测
-/// /api/status，探测成功即取消退避立即重连（网络恢复不等退避计时）。
-///
-/// 前后台判定（提示词第 1 项 3）：主 isolate 经插件数据通道上报生命周期；
-/// 状态未知（启动后未收到上报）或上报过期（>90s）时按后台处理——宁可弹、
-/// 靠去重防重复，不许漏弹。
+/// + 2.8.8 通知延迟修复：
+/// · 死链自愈：_probe() 对齐前台 sse_client.dart —— 探针成功且距上次事件 >=25s
+///   时，无论 _sseSub 是否为空，强掐旧流/在途请求并立即重连（自愈上限 <=35s）；
+/// · _connect() 加 _connecting 防重入锁 + Dio CancelToken，杜绝连接泄漏；
+/// · 弹窗解耦：后台 isolate 直接初始化 flutter_local_notifications 并弹窗，
+///   仅确认弹出（或主 isolate 确认送达 ack）后才写入 NotifiedStore；
+/// · 修复未读持平漏判：unread != _lastUnread（或 other/peer=true）触发补拉，
+///   保留 NotifiedStore 去重；
+/// · 端侧 30 条通知延迟环形日志（emit->recv / recv->show / screen_interactive）。
 library;
 
 import 'dart:async';
@@ -36,13 +16,16 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 
 import '../chat/chat_models.dart';
 import '../config.dart';
 import '../../features/notify/notify_models.dart' show NoticeItem;
+import 'local_notifications.dart';
 import 'notified_store.dart';
 import 'notify_decision.dart';
+import 'notify_latency_log.dart';
 
 /// 服务 isolate 配置键（notify_service.dart 侧 FlutterForegroundTask.saveData
 /// 写入，TaskHandler 内 getData 读出）
@@ -51,17 +34,32 @@ const kTaskKeyToken = 'notify_token';
 const kTaskKeyMyId = 'notify_myid';
 const kTaskKeyPartner = 'notify_partner';
 
-/// 退避参数（写进摘要：首次 3s、逐次翻倍、上限封顶 30s；探测周期 10s）
+/// 退避参数：首次 3s、逐次翻倍、上限封顶 30s；探测周期 10s；死链阈值 25s
 const Duration kReconnectBase = Duration(seconds: 3);
 const Duration kReconnectCap = Duration(seconds: 30);
 const Duration kProbeInterval = Duration(seconds: 10);
+const Duration kStaleStreamThreshold = Duration(seconds: 25);
 const Duration kForegroundStale = Duration(seconds: 90);
 
-/// 数据通道协议（主 isolate ↔ 服务 isolate；只能发原始类型/Map/List）
-/// 主 → 服务：{type:'foreground', value:bool} / {type:'route', base:String}
-///           / {type:'session', token:String}（relogin 播种后刷新）
-/// 服务 → 主：{type:'notify', items:[NotifyItem.toJson()]}（主 isolate 呈现）
-///           / {type:'log', text:String}（诊断日志，主 isolate debugPrint）
+class _PendingLatencyMeta {
+  const _PendingLatencyMeta({
+    required this.itemId,
+    required this.serverCreatedMs,
+    required this.sseRecvMs,
+    required this.pullDoneMs,
+    required this.route,
+    required this.screenInteractive,
+    required this.serverEmitMs,
+  });
+
+  final String itemId;
+  final int serverCreatedMs;
+  final int sseRecvMs;
+  final int pullDoneMs;
+  final String route;
+  final String screenInteractive;
+  final int serverEmitMs;
+}
 
 @pragma('vm:entry-point')
 void startNotifyTask() {
@@ -81,15 +79,68 @@ class NotifyTaskHandler extends TaskHandler {
   NotifiedStore? _store;
   Dio? _dio;
   StreamSubscription<List<int>>? _sseSub;
+  CancelToken? _sseCancel;
   Timer? _backoffTimer;
   Timer? _probeTimer;
   int _attempt = 0;
   bool _running = false;
   bool _destroyed = false;
+  bool _connecting = false;
   bool _foreground = false; // 未知/过期按后台（宁可弹）
   DateTime _foregroundAt = DateTime.fromMillisecondsSinceEpoch(0);
   int _lastUnread = -1; // 首轮只建基线（对齐服务端 ready 语义）
   DateTime _lastEventAt = DateTime.now();
+  final Map<String, _PendingLatencyMeta> _pendingFallbackMeta = {};
+
+  // ── 测试注入点（仅单测使用，生产为空）──────────────────────────────
+  @visibleForTesting
+  DateTime Function()? nowOverride;
+  @visibleForTesting
+  Future<int> Function()? statusProbeOverride;
+  @visibleForTesting
+  Future<Stream<List<int>>?> Function(CancelToken cancelToken)?
+      connectStreamOverride;
+  @visibleForTesting
+  Future<bool> Function(NotifyItem item)? showItemOverride;
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>?> Function()? fetchChatOverride;
+  @visibleForTesting
+  Future<List<Map<String, dynamic>>?> Function()? fetchNoticesOverride;
+  @visibleForTesting
+  void Function(Map<String, dynamic> msg)? sendToMainOverride;
+  @visibleForTesting
+  bool get isConnecting => _connecting;
+  @visibleForTesting
+  int get attemptCount => _attempt;
+  @visibleForTesting
+  bool get hasActiveStream => _sseSub != null;
+
+  DateTime _now() => (nowOverride ?? DateTime.now)();
+
+  /// 初始化纯内存/依赖状态（便于单测在不启动平台 FGS 下驱动状态机）
+  @visibleForTesting
+  void configureForTest({
+    required String base,
+    required String token,
+    required String myId,
+    String partnerName = '对方',
+    required NotifiedStore store,
+    DateTime? lastEventAt,
+    int lastUnread = -1,
+    bool foreground = false,
+  }) {
+    _base = base;
+    _token = token;
+    _myId = myId;
+    _partnerName = partnerName;
+    _store = store;
+    _running = true;
+    _destroyed = false;
+    _foreground = foreground;
+    _foregroundAt = _now();
+    _lastUnread = lastUnread;
+    if (lastEventAt != null) _lastEventAt = lastEventAt;
+  }
 
   /// 插件要求实现：eventAction=nothing() 时不会被调度（每事件都由信号驱动）
   @override
@@ -100,13 +151,19 @@ class NotifyTaskHandler extends TaskHandler {
     _running = true;
     _destroyed = false;
     _store = await NotifiedStore.loadDefault();
-    // 配置注入（主 isolate startService 前 saveData；BOOT 拉起时读不到）
-    _base = (await FlutterForegroundTask.getData(key: kTaskKeyBase) ?? '') as String;
-    _token = (await FlutterForegroundTask.getData(key: kTaskKeyToken) ?? '') as String;
-    _myId = (await FlutterForegroundTask.getData(key: kTaskKeyMyId) ?? '') as String;
-    _partnerName = (await FlutterForegroundTask.getData(key: kTaskKeyPartner) ?? '对方') as String;
+    try {
+      await ensureInitialized();
+    } catch (_) {}
+    _base = (await FlutterForegroundTask.getData(key: kTaskKeyBase) ?? '')
+        as String;
+    _token = (await FlutterForegroundTask.getData(key: kTaskKeyToken) ?? '')
+        as String;
+    _myId = (await FlutterForegroundTask.getData(key: kTaskKeyMyId) ?? '')
+        as String;
+    _partnerName =
+        (await FlutterForegroundTask.getData(key: kTaskKeyPartner) ?? '对方')
+            as String;
     if (_base.isEmpty || _token.isEmpty || _myId.isEmpty) {
-      // 未登录不空跑（提示词第 1 项 1）：BOOT/更新重启且无会话 → 自停
       _log('无会话配置，服务自停');
       try {
         await FlutterForegroundTask.stopService();
@@ -124,28 +181,54 @@ class NotifyTaskHandler extends TaskHandler {
     switch (msg['type']) {
       case 'foreground':
         _foreground = msg['value'] == true;
-        _foregroundAt = DateTime.now();
+        _foregroundAt = _now();
       case 'route':
         final newBase = (msg['base'] ?? '').toString();
         if (newBase.isNotEmpty && newBase != _base) {
           _log('线路切换 → $newBase');
           _base = newBase;
-          _dio = null; // 重建 dio（baseUrl 变了）
+          _dio = null;
           _reconnectNow();
         }
       case 'session':
         final newToken = (msg['token'] ?? '').toString();
         if (newToken.isNotEmpty && newToken != _token) {
           _token = newToken;
+          _dio = null;
           _reconnectNow();
         }
       case 'partner':
         final name = (msg['name'] ?? '').toString();
         if (name.isNotEmpty) _partnerName = name;
       case 'statusQuery':
-        // 裁定⑥：主 isolate 查询时回推一次快照（设置页「通知服务状态」行）
         _setStatus(_lastDecision);
+      case 'notify_ack':
+        final keys =
+            ((msg['keys'] ?? const []) as List).map((e) => e.toString());
+        unawaited(_handleNotifyAck(keys, _now().millisecondsSinceEpoch));
     }
+  }
+
+  Future<void> _handleNotifyAck(Iterable<String> keys, int showMs) async {
+    final store = _store;
+    if (store == null) return;
+    for (final k in keys) {
+      store.addAll([k]);
+      final meta = _pendingFallbackMeta.remove(k);
+      if (meta != null) {
+        await appendNotifyLatencyEntry(NotifyLatencyEntry(
+          itemId: meta.itemId,
+          serverCreatedMs: meta.serverCreatedMs,
+          sseRecvMs: meta.sseRecvMs,
+          pullDoneMs: meta.pullDoneMs,
+          showMs: showMs,
+          route: meta.route,
+          screenInteractive: meta.screenInteractive,
+          serverEmitMs: meta.serverEmitMs,
+        ));
+      }
+    }
+    if (store.dirty) await store.save();
   }
 
   // ── 诊断状态（裁定⑥）：紧凑快照，变化时 + statusQuery 时推主 isolate ──
@@ -155,15 +238,24 @@ class NotifyTaskHandler extends TaskHandler {
   void _setStatus(String decision, {String? error}) {
     _lastDecision = decision;
     if (error != null) _lastError = error;
+    _sendToMain({
+      'type': 'status',
+      'running': _running,
+      'connected': _sseSub != null,
+      'lastEventAt': _lastEventAt.millisecondsSinceEpoch,
+      'decision': _lastDecision,
+      'error': _lastError,
+    });
+  }
+
+  void _sendToMain(Map<String, dynamic> msg) {
+    final custom = sendToMainOverride;
+    if (custom != null) {
+      custom(msg);
+      return;
+    }
     try {
-      FlutterForegroundTask.sendDataToMain({
-        'type': 'status',
-        'running': _running,
-        'connected': _sseSub != null,
-        'lastEventAt': _lastEventAt.millisecondsSinceEpoch,
-        'decision': _lastDecision,
-        'error': _lastError,
-      });
+      FlutterForegroundTask.sendDataToMain(msg);
     } catch (_) {}
   }
 
@@ -173,19 +265,14 @@ class NotifyTaskHandler extends TaskHandler {
     final d = Dio(BaseOptions(
       baseUrl: _base,
       connectTimeout: const Duration(seconds: 10),
-      // 流式响应的 chunk 间隔超时＝死链检测：心跳 5s 一次，30s 没数据即断
       receiveTimeout: const Duration(seconds: 30),
       validateStatus: (s) => s != null && s < 500,
-      // 🔴 2.5.9 断点#1 修复：会话 Cookie 注入 BaseOptions——此前只有 SSE
-      // 请求手动带 Cookie，补拉 GET /api/records、GET /api/notices 全部 401
-      // 且被 `statusCode>=400 return` 静默吞掉 → 后台通知永不弹、零报错
-      // （真机「常驻通知在、服务活着、完全不弹」的根因）。
       headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
     ));
     final adapter = IOHttpClientAdapter();
     adapter.createHttpClient = () {
       final h = HttpClient();
-      h.findProxy = (uri) => 'DIRECT'; // 开发机 HTTP_PROXY 坑，同 api_client.dart
+      h.findProxy = (uri) => 'DIRECT';
       return h;
     };
     d.httpClientAdapter = adapter;
@@ -195,56 +282,82 @@ class NotifyTaskHandler extends TaskHandler {
 
   Future<void> _connect() async {
     if (_destroyed || !_running) return;
-    if (_backoffTimer != null) return; // 退避已排程，别双连
+    if (_connecting || _backoffTimer != null) return;
+    _connecting = true;
+    final token = CancelToken();
+    _sseCancel = token;
     try {
-      final rsp = await _dioFor().get<ResponseBody>(
-        '/api/events',
-        options: Options(
-          responseType: ResponseType.stream,
-          // 🔴 2.5.10 真机诊断修复：Options.receiveTimeout=null 在 dio 里是
-          // 「继承 BaseOptions」不是禁用——服务 isolate 继承 30s，当前线路对
-          // SSE 流有缓冲时 30s 无 chunk 即被杀，死循环重连（机主 2.5.9 诊断行
-          // 截图实锤）。显式 Duration.zero 禁用；死链检测交给 10s 周期
-          // _probe（25s 无事件即探 /api/status，成功即重连）。
-          receiveTimeout: Duration.zero,
-          headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
-        ),
-      );
-      if ((rsp.statusCode ?? 0) >= 300) {
-        _setStatus('SSE HTTP ${rsp.statusCode}', error: 'SSE HTTP ${rsp.statusCode}');
-        _log('SSE HTTP ${rsp.statusCode}');
-        _scheduleRetry();
+      Stream<List<int>>? stream;
+      if (connectStreamOverride != null) {
+        stream = await connectStreamOverride!(token);
+      } else {
+        final rsp = await _dioFor().get<ResponseBody>(
+          '/api/events',
+          cancelToken: token,
+          options: Options(
+            responseType: ResponseType.stream,
+            receiveTimeout: Duration.zero,
+            headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
+          ),
+        );
+        if ((rsp.statusCode ?? 0) >= 300) {
+          _setStatus('SSE HTTP ${rsp.statusCode}',
+              error: 'SSE HTTP ${rsp.statusCode}');
+          _log('SSE HTTP ${rsp.statusCode}');
+          _scheduleRetry();
+          return;
+        }
+        stream = rsp.data?.stream;
+      }
+      if (_destroyed || !_running || token.isCancelled || stream == null) {
         return;
       }
       _attempt = 0;
-      _lastEventAt = DateTime.now();
+      _lastEventAt = _now();
       _log('SSE 已连接');
       _setStatus('SSE 已连接');
-      _sseSub = rsp.data!.stream.listen(_onChunk, onDone: () {
-        _log('SSE 流结束');
-        _scheduleRetry();
-      }, onError: (Object e) {
-        _log('SSE 错误 $e');
-        _scheduleRetry();
-      });
-      // 🔴 2.5.9 断点#2 修复：服务端 SSE 首轮连接只建基线不发 data 帧
-      // （main.py:2266-2272）——断线期间的 chat/notices 变化在重连后永不推送。
-      // 连接成功即主动对账一次（seen 集合持久化防重弹），补上裁定⑤缺口。
+      unawaited(_sseSub?.cancel());
+      _sseSub = stream.listen(
+        _onChunk,
+        onDone: () {
+          if (identical(_sseCancel, token) && !token.isCancelled) {
+            _log('SSE 流结束');
+            _scheduleRetry();
+          }
+        },
+        onError: (Object e) {
+          if (identical(_sseCancel, token) && !token.isCancelled) {
+            _log('SSE 错误 $e');
+            _scheduleRetry();
+          }
+        },
+      );
       unawaited(_reconcileAfterConnect());
     } on DioException catch (e) {
-      // 401 = 会话失效：不退避重连（等主 isolate 下发新会话）
+      if (e.type == DioExceptionType.cancel || token.isCancelled) {
+        return;
+      }
       if (e.response?.statusCode == 401) {
-        _setStatus('SSE 401，等待会话刷新', error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
+        _setStatus('SSE 401，等待会话刷新',
+            error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
         _log('SSE 401，等待会话刷新');
         return;
       }
       _setStatus('SSE 连接失败', error: e.toString());
       _scheduleRetry();
     } catch (e) {
+      if (token.isCancelled) return;
       _log('SSE 连接异常 $e');
       _scheduleRetry();
+    } finally {
+      if (identical(_sseCancel, token)) {
+        _connecting = false;
+      }
     }
   }
+
+  @visibleForTesting
+  Future<void> connectForTest() => _connect();
 
   String _carry = '';
 
@@ -253,22 +366,22 @@ class NotifyTaskHandler extends TaskHandler {
       _sseSub?.cancel();
       return;
     }
-    _lastEventAt = DateTime.now();
+    _lastEventAt = _now();
     _carry += utf8.decode(chunk, allowMalformed: true);
     final parts = _carry.split('\n');
     _carry = parts.removeLast();
     for (final raw in parts) {
       final line = raw.trim();
       if (line.isEmpty || line.startsWith(':') || line.startsWith('retry:')) {
-        continue; // ready/heartbeat 注释帧 + retry 行
+        continue; // padding/ready/heartbeat 注释帧 + retry 行
       }
       if (line.startsWith('data:')) {
-        _handleData(line.substring(5).trim());
+        unawaited(_handleData(line.substring(5).trim()));
       }
     }
   }
 
-  /// 收到 data 帧：解析 {refresh, unread, chat, other, rev}
+  /// 收到 data 帧：解析 {refresh, unread, chat, other, rev, ts}
   Future<void> _handleData(String body) async {
     Map<String, dynamic> j;
     try {
@@ -276,42 +389,71 @@ class NotifyTaskHandler extends TaskHandler {
     } catch (_) {
       return;
     }
+    final sseRecvMs = _now().millisecondsSinceEpoch;
+    final serverEmitMs = (j['ts'] as num?)?.toInt() ?? 0;
+
     // 信号①：chat 变化 → 补拉增量 → 判定
     if (j['chat'] == true) {
-      await _handleChatSignal();
+      await _handleChatSignal(
+          sseRecvMs: sseRecvMs, serverEmitMs: serverEmitMs);
     }
-    // 信号②：unread 增加（新 notices）→ 拉通知增量 → 判定
+    // 信号②：unread 变化（含「读1来1」持平兜底：other/peer=true 或 unread != _lastUnread）
     final unread = (j['unread'] as num?)?.toInt();
-    if (unread != null && _lastUnread >= 0 && unread > _lastUnread) {
-      await _handleUnreadSignal();
+    final unreadChanged =
+        unread != null && _lastUnread >= 0 && unread != _lastUnread;
+    final extraChanged = j['other'] == true || j['peer'] == true;
+    if (unreadChanged || extraChanged) {
+      await _handleUnreadSignal(
+          sseRecvMs: sseRecvMs, serverEmitMs: serverEmitMs);
     }
     if (unread != null) _lastUnread = unread;
   }
 
-  /// 重连/启动后主动对账（断点#2）：走与信号相同补拉路径，seen 集合防重。
+  @visibleForTesting
+  Future<void> handleDataForTest(String body) => _handleData(body);
+
+  /// 重连/启动后主动对账：走与信号相同补拉路径，NotifiedStore 去重防重弹。
   Future<void> _reconcileAfterConnect() async {
-    await _handleChatSignal(reason: '重连对账');
-    await _handleUnreadSignal(reason: '重连对账');
+    final tsMs = _now().millisecondsSinceEpoch;
+    await _handleChatSignal(reason: '重连对账', sseRecvMs: tsMs, serverEmitMs: 0);
+    await _handleUnreadSignal(reason: '重连对账', sseRecvMs: tsMs, serverEmitMs: 0);
   }
 
-  Future<void> _handleChatSignal({String reason = 'chat 信号'}) async {
+  Future<void> _handleChatSignal({
+    String reason = 'chat 信号',
+    int sseRecvMs = 0,
+    int serverEmitMs = 0,
+  }) async {
     try {
-      final r = await _dioFor().get('/api/records', queryParameters: {
-        'kind': 'chat',
-        'limit': 200,
-      });
-      if (_destroyed) return;
-      if (r.statusCode != null && r.statusCode! >= 400) {
-        // 🔴 2.5.9：不再静默吞 4xx（断点#1 的 401 曾在这里无痕消失）
-        _setStatus('补拉失败 HTTP ${r.statusCode}', error: '补拉 /api/records HTTP ${r.statusCode}');
-        _log('补拉失败 HTTP ${r.statusCode}');
-        return;
+      List<dynamic>? rawList;
+      if (fetchChatOverride != null) {
+        rawList = await fetchChatOverride!();
+      } else {
+        final r = await _dioFor().get('/api/records', queryParameters: {
+          'kind': 'chat',
+          'limit': 200,
+        });
+        if (_destroyed) return;
+        if (r.statusCode != null && r.statusCode! >= 400) {
+          _setStatus('补拉失败 HTTP ${r.statusCode}',
+              error: '补拉 /api/records HTTP ${r.statusCode}');
+          _log('补拉失败 HTTP ${r.statusCode}');
+          return;
+        }
+        rawList = (r.data ?? const []) as List;
       }
-      _setStatus('$reason：拉到 ${((r.data ?? const []) as List).length} 条');
+      if (_destroyed || rawList == null) return;
+      final pullDoneMs = _now().millisecondsSinceEpoch;
+
       final records = <ChatRecord>[];
-      for (final e in ((r.data ?? const []) as List)) {
+      final createdMsByKey = <String, int>{};
+      for (final e in rawList) {
         if (e is Map) {
-          records.add(ChatRecord.fromJson(e.cast<String, dynamic>()));
+          final rec = ChatRecord.fromJson(e.cast<String, dynamic>());
+          records.add(rec);
+          final cMs = (rec.created * 1000).round();
+          createdMsByKey['chat:${rec.id}'] = cMs;
+          createdMsByKey['chat:merge:${rec.id}'] = cMs;
         }
       }
       final decision = decideChatNotifications(
@@ -321,35 +463,50 @@ class NotifyTaskHandler extends TaskHandler {
         foreground: _isForeground(),
         isNotified: _store!.contains,
       );
-      _store!.addAll(decision.seenDelta);
-      if (decision.items.isNotEmpty || _store!.dirty) {
-        await _store!.save();
-      }
-      if (decision.items.isNotEmpty) {
-        _setStatus('已弹 ${decision.items.length} 条聊天通知');
-        _sendItems(decision.items);
-      } else {
-        _setStatus('$reason：无待弹（${records.length} 条已决定/前台压下）');
-      }
+      await _dispatchDecision(
+        decision: decision,
+        createdMsByKey: createdMsByKey,
+        sseRecvMs: sseRecvMs > 0 ? sseRecvMs : pullDoneMs,
+        pullDoneMs: pullDoneMs,
+        serverEmitMs: serverEmitMs,
+        reasonLabel: '$reason（${records.length} 条）',
+      );
     } catch (e) {
       _setStatus('补拉异常', error: e.toString());
       _log('聊天补拉失败 $e');
     }
   }
 
-  Future<void> _handleUnreadSignal({String reason = 'unread 信号'}) async {
+  Future<void> _handleUnreadSignal({
+    String reason = 'unread 信号',
+    int sseRecvMs = 0,
+    int serverEmitMs = 0,
+  }) async {
     try {
-      final r = await _dioFor().get('/api/notices');
-      if (_destroyed) return;
-      if (r.statusCode != null && r.statusCode! >= 400) {
-        _setStatus('通知拉取失败 HTTP ${r.statusCode}', error: '拉取 /api/notices HTTP ${r.statusCode}');
-        _log('通知拉取失败 HTTP ${r.statusCode}');
-        return;
+      List<dynamic>? rawList;
+      if (fetchNoticesOverride != null) {
+        rawList = await fetchNoticesOverride!();
+      } else {
+        final r = await _dioFor().get('/api/notices');
+        if (_destroyed) return;
+        if (r.statusCode != null && r.statusCode! >= 400) {
+          _setStatus('通知拉取失败 HTTP ${r.statusCode}',
+              error: '拉取 /api/notices HTTP ${r.statusCode}');
+          _log('通知拉取失败 HTTP ${r.statusCode}');
+          return;
+        }
+        rawList = (r.data ?? const []) as List;
       }
+      if (_destroyed || rawList == null) return;
+      final pullDoneMs = _now().millisecondsSinceEpoch;
+
       final notices = <NoticeItem>[];
-      for (final e in ((r.data ?? const []) as List)) {
+      final createdMsByKey = <String, int>{};
+      for (final e in rawList) {
         if (e is Map) {
-          notices.add(NoticeItem.fromJson(e.cast<String, dynamic>()));
+          final n = NoticeItem.fromJson(e.cast<String, dynamic>());
+          notices.add(n);
+          createdMsByKey['notice:${n.id}'] = (n.created * 1000).round();
         }
       }
       final decision = decideNoticeNotifications(
@@ -357,53 +514,128 @@ class NotifyTaskHandler extends TaskHandler {
         foreground: _isForeground(),
         isNotified: _store!.contains,
       );
-      _store!.addAll(decision.seenDelta);
-      if (decision.items.isNotEmpty || _store!.dirty) {
-        await _store!.save();
-      }
-      if (decision.items.isNotEmpty) {
-        _setStatus('已弹 ${decision.items.length} 条事件通知');
-        _sendItems(decision.items);
-      } else {
-        _setStatus('$reason：无待弹（notices 已决定/前台压下）');
-      }
+      await _dispatchDecision(
+        decision: decision,
+        createdMsByKey: createdMsByKey,
+        sseRecvMs: sseRecvMs > 0 ? sseRecvMs : pullDoneMs,
+        pullDoneMs: pullDoneMs,
+        serverEmitMs: serverEmitMs,
+        reasonLabel: reason,
+      );
     } catch (e) {
       _setStatus('通知拉取异常', error: e.toString());
       _log('通知拉取失败 $e');
     }
   }
 
-  /// 前后台判定：上报过期（>kForegroundStale 未刷新）按后台——宁可弹
-  bool _isForeground() {
-    if (!_foreground) return false;
-    return DateTime.now().difference(_foregroundAt) <= kForegroundStale;
+  String _latencyItemId(NotifyItem item) {
+    if (item.recordId.isNotEmpty) return item.recordId;
+    final idx = item.key.lastIndexOf(':');
+    return idx >= 0 ? item.key.substring(idx + 1) : item.key;
   }
 
-  void _sendItems(List<NotifyItem> items) {
-    try {
-      FlutterForegroundTask.sendDataToMain({
-        'type': 'notify',
-        'items': items.map((e) => e.toJson()).toList(),
-      });
-    } catch (_) {
-      // 主 isolate 不在（进程刚被杀 BOOT 拉起的窗口）：通知丢失。
-      // 诚实边界：该窗口内错过通知，用户开 App 后由前台补拉呈现（摘要已注明）。
+  Future<void> _dispatchDecision({
+    required NotifyDecision decision,
+    required Map<String, int> createdMsByKey,
+    required int sseRecvMs,
+    required int pullDoneMs,
+    required int serverEmitMs,
+    required String reasonLabel,
+  }) async {
+    final popupKeys = {for (final i in decision.items) i.key};
+    final nonPopupSeen =
+        decision.seenDelta.where((k) => !popupKeys.contains(k)).toSet();
+    _store!.addAll(nonPopupSeen);
+
+    if (decision.items.isEmpty) {
+      if (_store!.dirty) await _store!.save();
+      _setStatus('$reasonLabel：无待弹');
+      return;
+    }
+
+    final screenInteractive = await queryScreenInteractive();
+    final fallbackItems = <NotifyItem>[];
+    final shownChatIds = <int>[];
+    var directShown = 0;
+
+    for (final item in decision.items) {
+      final showFn = showItemOverride ?? showNotifyItem;
+      final shown = await showFn(item);
+      if (shown) {
+        directShown += 1;
+        _store!.addAll([item.key]);
+        if (item.channelId == kChannelMessages) {
+          shownChatIds.add(item.androidId);
+        }
+        final showMs = _now().millisecondsSinceEpoch;
+        await appendNotifyLatencyEntry(NotifyLatencyEntry(
+          itemId: _latencyItemId(item),
+          serverCreatedMs: createdMsByKey[item.key] ?? 0,
+          sseRecvMs: sseRecvMs,
+          pullDoneMs: pullDoneMs,
+          showMs: showMs,
+          route: item.route.isNotEmpty
+              ? item.route
+              : (item.event.isNotEmpty ? item.event : '-'),
+          screenInteractive: screenInteractive,
+          serverEmitMs: serverEmitMs,
+        ));
+      } else {
+        _pendingFallbackMeta[item.key] = _PendingLatencyMeta(
+          itemId: _latencyItemId(item),
+          serverCreatedMs: createdMsByKey[item.key] ?? 0,
+          sseRecvMs: sseRecvMs,
+          pullDoneMs: pullDoneMs,
+          route: item.route.isNotEmpty
+              ? item.route
+              : (item.event.isNotEmpty ? item.event : '-'),
+          screenInteractive: screenInteractive,
+          serverEmitMs: serverEmitMs,
+        );
+        fallbackItems.add(item);
+      }
+    }
+
+    if (shownChatIds.isNotEmpty) {
+      _sendToMain({'type': 'chat_shown', 'ids': shownChatIds});
+    }
+    if (_store!.dirty) await _store!.save();
+    if (fallbackItems.isNotEmpty) {
+      _sendItems(fallbackItems);
+    }
+    if (directShown > 0) {
+      _setStatus('已直弹 $directShown 条通知');
+    } else {
+      _setStatus('待主界面确认 ${fallbackItems.length} 条通知');
     }
   }
 
-  void _log(String text) {
-    try {
-      FlutterForegroundTask.sendDataToMain({'type': 'log', 'text': text});
-    } catch (_) {}
+  /// 前后台判定：上报过期（>kForegroundStale 未刷新）按后台——宁可弹
+  bool _isForeground() {
+    if (!_foreground) return false;
+    return _now().difference(_foregroundAt) <= kForegroundStale;
   }
 
-  // ── 退避 + 探测 ──────────────────────────────────────────────────────
+  void _sendItems(List<NotifyItem> items) {
+    _sendToMain({
+      'type': 'notify',
+      'items': items.map((e) => e.toJson()).toList(),
+    });
+  }
+
+  void _log(String text) {
+    _sendToMain({'type': 'log', 'text': text});
+  }
+
+  // ── 退避 + 探测（死链自愈上限 <=35s）──────────────────────────────────
   void _scheduleRetry() {
     if (_destroyed || !_running || _backoffTimer != null) return;
+    _sseCancel = null;
     _sseSub = null;
     _attempt += 1;
-    final waitMs = (kReconnectBase.inMilliseconds * (1 << (_attempt - 1).clamp(0, 4)))
-        .clamp(kReconnectBase.inMilliseconds, kReconnectCap.inMilliseconds);
+    final waitMs =
+        (kReconnectBase.inMilliseconds * (1 << (_attempt - 1).clamp(0, 4)))
+            .clamp(kReconnectBase.inMilliseconds, kReconnectCap.inMilliseconds);
     _log('重连 #$_attempt in ${waitMs}ms');
     _backoffTimer = Timer(Duration(milliseconds: waitMs), () {
       _backoffTimer = null;
@@ -411,26 +643,30 @@ class NotifyTaskHandler extends TaskHandler {
     });
   }
 
-  /// 网络恢复立即重连：10s 周期探测 /api/status，成功且未连接 → 取消退避直连
+  /// 网络恢复 / 死链强切：10s 周期探测 /api/status。
+  /// 距上次事件 >=25s 且探针 200 时，**无论 _sseSub 是否为空**，强掐旧流/在途请求并立即重连。
   Future<void> _probe() async {
     if (_destroyed || !_running) return;
-    // 流还活着（30s 内有数据）就不用探
-    if (_sseSub != null &&
-        DateTime.now().difference(_lastEventAt) < const Duration(seconds: 25)) {
+    final stale = _now().difference(_lastEventAt) >= kStaleStreamThreshold;
+    if (_sseSub != null && !stale) {
       return;
     }
     try {
-      final r = await _dioFor()
-          .get('/api/status')
-          .timeout(const Duration(seconds: 5));
-      if (_destroyed) return;
-      if ((r.statusCode ?? 0) == 200) {
-        if (_backoffTimer != null || _sseSub == null) {
-          _backoffTimer?.cancel();
-          _backoffTimer = null;
-          _attempt = 0;
-          _log('探测成功，立即重连');
-          _connect();
+      final int code;
+      if (statusProbeOverride != null) {
+        code = await statusProbeOverride!();
+      } else {
+        final r = await _dioFor()
+            .get('/api/status')
+            .timeout(const Duration(seconds: 5));
+        code = r.statusCode ?? 0;
+      }
+      if (_destroyed || !_running) return;
+      if (code == 200) {
+        if (_backoffTimer != null || _sseSub == null || stale) {
+          _log(stale ? 'SSE 假死 >=25s 且探针通，强掐重连' : '探针成功，立即重连');
+          _forceTearDownConnection();
+          await _connect();
         }
       }
     } catch (_) {
@@ -438,21 +674,31 @@ class NotifyTaskHandler extends TaskHandler {
     }
   }
 
-  void _reconnectNow() {
-    _sseSub?.cancel();
+  @visibleForTesting
+  Future<void> probeForTest() => _probe();
+
+  void _forceTearDownConnection() {
+    final prevCancel = _sseCancel;
+    _sseCancel = null;
+    prevCancel?.cancel('reconnect');
+    unawaited(_sseSub?.cancel());
     _sseSub = null;
     _backoffTimer?.cancel();
     _backoffTimer = null;
     _attempt = 0;
-    if (_running && !_destroyed) _connect();
+    _connecting = false;
+  }
+
+  void _reconnectNow() {
+    _forceTearDownConnection();
+    if (_running && !_destroyed) unawaited(_connect());
   }
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
     _destroyed = true;
     _running = false;
-    _sseSub?.cancel();
-    _backoffTimer?.cancel();
+    _forceTearDownConnection();
     _probeTimer?.cancel();
     _dio?.close(force: true);
     _dio = null;
@@ -462,9 +708,7 @@ class NotifyTaskHandler extends TaskHandler {
   void onNotificationButtonPressed(String id) {}
 
   @override
-  void onNotificationPressed() {
-    // 常驻通知点击 → 打开 App（插件已配 launch intent），无附加动作
-  }
+  void onNotificationPressed() {}
 
   @override
   void onNotificationDismissed() {}

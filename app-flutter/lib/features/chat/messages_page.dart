@@ -31,6 +31,7 @@ import '../../core/chat/chat_wallpaper.dart';
 import '../../core/sse/sse_client.dart';
 import '../auth/auth_state.dart';
 import '../timeline/composer_sheet.dart' show showComposerSheet;
+import '../timeline/image_viewer.dart' show openImageViewer;
 import 'chat_compose.dart';
 import 'chat_toast.dart';
 import 'chat_wallpaper_frame.dart';
@@ -433,8 +434,20 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
               mainAxisSize: MainAxisSize.min,
               children: [
                 Text(partner?.name ?? '等待另一半加入',
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall),
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                          color: immersive ? Colors.white : null,
+                          fontWeight: FontWeight.w600,
+                          shadows: immersive
+                              ? const [
+                                  Shadow(
+                                    blurRadius: 4,
+                                    color: Colors.black54,
+                                  )
+                                ]
+                              : null,
+                        )),
                 // 2.4.10 第 08 项：正在输入胶囊滑入覆盖副标题区（标题行
                 // 完整露出，裁定口径）；三点依次错峰跳动，滑入/带回弹滑出。
                 AnimatedSwitcher(
@@ -447,7 +460,10 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                     child: FadeTransition(opacity: anim, child: child),
                   ),
                   child: _peerTyping
-                      ? const _TypingPill(key: ValueKey('typing-pill'))
+                      ? _TypingPill(
+                          key: const ValueKey('typing-pill'),
+                          immersive: immersive,
+                        )
                       : Text('我们的悄悄话 · 仅彼此可见',
                           key: const ValueKey('typing-idle'),
                           style: Theme.of(context)
@@ -455,7 +471,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                               .bodySmall
                               ?.copyWith(
                                   color: immersive
-                                      ? Colors.white70
+                                      ? Colors.white.withValues(alpha: 0.84)
                                       : Theme.of(context).colorScheme.outline)),
                 ),
               ],
@@ -1023,22 +1039,53 @@ class _BubbleRow extends ConsumerWidget {
             padding: const EdgeInsets.symmetric(vertical: 1),
             child: Text(line, style: bodyStyle),
           ),
-        if (visual.imageMids.length == 1)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: MediaImageView(mid: visual.imageMids.first),
-          )
-        else if (visual.imageMids.length > 1)
-          Padding(
-            padding: const EdgeInsets.only(top: 4),
-            child: Wrap(
+        if (visual.imageMids.isNotEmpty)
+          () {
+            final viewerImages = <ChatMedia>[
+              for (final mid in visual.imageMids)
+                record.media.where((m) => m.id == mid).firstOrNull ??
+                    ChatMedia(
+                      id: mid,
+                      name: '',
+                      mime: 'image/jpeg',
+                      size: 0,
+                      status: 'ready',
+                      preview: '',
+                    ),
+            ];
+            if (visual.imageMids.length == 1) {
+              return Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: MediaImageView(
+                  mid: visual.imageMids.first,
+                  onTap: () => openImageViewer(
+                    context,
+                    viewerImages,
+                    initialIndex: 0,
+                  ),
+                ),
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.only(top: 4),
+              child: Wrap(
                 spacing: 4,
                 runSpacing: 4,
                 children: [
-                  for (final mid in visual.imageMids)
-                    MediaImageView(mid: mid, size: 96)
-                ]),
-          ),
+                  for (var idx = 0; idx < visual.imageMids.length; idx++)
+                    MediaImageView(
+                      mid: visual.imageMids[idx],
+                      size: 96,
+                      onTap: () => openImageViewer(
+                        context,
+                        viewerImages,
+                        initialIndex: idx,
+                      ),
+                    ),
+                ],
+              ),
+            );
+          }(),
         if (visual.videoMids.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -1521,7 +1568,8 @@ class _PulsingAvatarState extends State<_PulsingAvatar>
 /// AnimatedSwitcher 反向 transition 承担）。显隐以服务端信号为准，
 /// 本地不自造假状态。
 class _TypingPill extends StatefulWidget {
-  const _TypingPill({super.key});
+  const _TypingPill({super.key, this.immersive = false});
+  final bool immersive;
 
   @override
   State<_TypingPill> createState() => _TypingPillState();
@@ -1542,18 +1590,29 @@ class _TypingPillState extends State<_TypingPill>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final darkChrome = widget.immersive;
+    final fg = darkChrome ? Colors.white : cs.primary;
+    final bg = darkChrome
+        ? Colors.white.withValues(alpha: 0.22)
+        : cs.primary.withValues(alpha: 0.12);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
       decoration: BoxDecoration(
-        color: cs.primary.withValues(alpha: 0.12),
+        color: bg,
         borderRadius: BorderRadius.circular(99),
+        border: darkChrome
+            ? Border.all(
+                color: Colors.white.withValues(alpha: 0.36),
+                width: 0.8,
+              )
+            : null,
       ),
       child: Row(mainAxisSize: MainAxisSize.min, children: [
         Text('正在输入',
             style: Theme.of(context)
                 .textTheme
                 .labelSmall
-                ?.copyWith(color: cs.primary, fontWeight: FontWeight.w600)),
+                ?.copyWith(color: fg, fontWeight: FontWeight.w600)),
         const SizedBox(width: 4),
         AnimatedBuilder(
           animation: _c,
@@ -1568,8 +1627,7 @@ class _TypingPillState extends State<_TypingPill>
                   child: Container(
                     width: 4,
                     height: 4,
-                    decoration:
-                        BoxDecoration(color: cs.primary, shape: BoxShape.circle),
+                    decoration: BoxDecoration(color: fg, shape: BoxShape.circle),
                   ),
                 ),
               ),

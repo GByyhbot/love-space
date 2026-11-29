@@ -25,17 +25,17 @@ import 'package:love_space/features/settings/settings_home_page.dart';
 // ── 第 4 项：noticeTargetOf 逐类映射表（纯函数）──────────────────────────
 
 void main() {
-  group('第 4 项 · noticeTargetOf 逐类映射表', () {
-    test('记录类带 record_id → recordStory（弹层直显该条）', () {
-      for (final event in ['activity', 'comment', 'note', 'surprise']) {
+  group('第 4 项 · noticeTargetOf 逐类映射表（2.8.8 只转跳、不页内展开）', () {
+    test('带 record_id 的事件各自直跳或 lookup 二次分流', () {
+      for (final event in ['activity', 'comment', 'surprise']) {
         final t = noticeTargetOf(event, 'rec-1');
-        expect(t.kind, NoticeTargetKind.recordStory, reason: event);
+        expect(t.kind, NoticeTargetKind.lookup, reason: event);
       }
-      // anniversary 双形态：记录型（worker.py:239 带 rid）→ 弹层
-      expect(noticeTargetOf('anniversary', 'rec-9').kind,
-          NoticeTargetKind.recordStory);
-      // wish 记录型（worker.py:242 带 rid）→ 弹层
-      expect(noticeTargetOf('wish', 'rec-w').kind, NoticeTargetKind.recordStory);
+      expect(noticeTargetOf('note', 'rec-n').route, '/together/note');
+      expect(noticeTargetOf('habit', 'rec-h').route, '/together/habit');
+      expect(noticeTargetOf('anniversary', 'rec-9').route,
+          '/together/anniversary');
+      expect(noticeTargetOf('wish', 'rec-w').route, '/together/wish');
     });
 
     test('提醒类无 rid → 直达功能页（kNoticeRoutes）', () {
@@ -46,11 +46,11 @@ void main() {
       expect(noticeTargetOf('habit', '').route, '/together/habit');
     });
 
-    test('运维类无 rid → 兜底弹层（非死条目：有内容 + 标已读）', () {
-      for (final event in ['system', 'storage', 'backup']) {
-        final t = noticeTargetOf(event, '');
-        expect(t.kind, NoticeTargetKind.fallback, reason: event);
-      }
+    test('运维类无 rid → 直达系统管理页（非死条目、不再页内弹窗）', () {
+      expect(noticeTargetOf('system', '').kind, NoticeTargetKind.route);
+      expect(noticeTargetOf('system', '').route, '/settings');
+      expect(noticeTargetOf('storage', '').route, '/backups');
+      expect(noticeTargetOf('backup', '').route, '/backups');
     });
 
     test('映射表覆盖通知中心现行全部 12 事件类型（护栏：新类型漏配'
@@ -98,18 +98,17 @@ void main() {
     'likes': <String>[], 'comments': <Map>[], 'media': <Map>[],
   };
 
-  testWidgets('点击 activity（有 rid）→ 拉单条记录弹层直显内容并标已读',
+  testWidgets('点击 activity（有 rid 且 post）→ 只跳转时光页并标已读，不在通知页弹窗',
       (tester) async {
     final env = await _Env.make(notices, record);
     final router = env.router;
     await _pump(tester, env.app('/notices'));
     await tester.tap(find.byKey(const Key('notice-detail-n1')));
     await tester.pumpAndSettle();
-    expect(find.textContaining('这是一条新动态的正文'), findsWidgets,
-        reason: 'recordStory 弹层直显该条内容（历史上的今天同款弹层）');
-    // 弹层是 modal：已读标记在弹层关闭后才发（await 语义）——点遮罩关掉
-    await tester.tapAt(const Offset(50, 400));
-    await tester.pumpAndSettle();
+    expect(find.text('这是一条新动态的正文'), findsNothing,
+        reason: '2.8.8 红线：通知页绝不展开正文内容');
+    expect(find.text('STUB-HOME'), findsOneWidget,
+        reason: 'post 跳转到首页时光 tab');
     expect(env.readCalls, contains('r1'), reason: '查看后按 record_id 单条已读');
     router.dispose();
   });
@@ -126,18 +125,16 @@ void main() {
     router.dispose();
   });
 
-  testWidgets('点击 system（兜底）→ 弹层呈现服务端内容 + 已读（非死条目）',
+  testWidgets('点击 system → 直达 /settings 并标已读（不弹窗）',
       (tester) async {
     final env = await _Env.make(notices, record);
     final router = env.router;
     await _pump(tester, env.app('/notices'));
     await tester.tap(find.byKey(const Key('notice-card-n3')));
     await tester.pumpAndSettle();
-    expect(find.text('这一刻的故事'), findsOneWidget);
-    expect(find.text('空间开启'), findsWidgets, reason: '列表行 + 弹层两处');
-    await tester.tap(find.text('关闭'));
-    await tester.pumpAndSettle();
-    expect(env.readCalls, contains(''), reason: '兜底弹层关闭后标已读');
+    expect(find.text('这一刻的故事'), findsNothing);
+    expect(find.text('连接与提醒'), findsOneWidget);
+    expect(env.readCalls, contains(''), reason: '跳转后标已读');
     router.dispose();
   });
 
@@ -214,7 +211,14 @@ class _Env {
     final router = GoRouter(
       initialLocation: initial,
       routes: <RouteBase>[
-        GoRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
+        GoRoute(
+          path: '/home',
+          builder: (_, _) => const Scaffold(body: Center(child: Text('STUB-HOME'))),
+        ),
+        GoRoute(
+          path: '/notices',
+          builder: (_, _) => const NoticesPage(),
+        ),
         GoRoute(path: '/settings', builder: (_, _) => const SettingsHomePage()),
         GoRoute(
             path: '/settings/notify',

@@ -18,6 +18,7 @@ import '../../core/peer/peer_report_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/page_heading.dart';
+import '../../core/ui/pressable_scale.dart';
 import '../../core/together/together_data.dart';
 import '../period/period_colors.dart' show periodStageColor;
 import '../shell/web_chrome.dart' show webSerifStyle;
@@ -218,75 +219,141 @@ class _PeriodEntryCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    // 2.3.4（推广段一重做）：对齐 Web `tool-card-wide` 120° 渐变底
-    // （linear-gradient(120deg,var(--soft),var(--surface) 64%)，style.css:1085）
-    // ——soft → primaryContainer 映射（浅档口径，与试点 chrome 同机制）。
     final dark = theme.brightness == Brightness.dark;
-    // 2.4.1 第 10 项②：渐变换 --period 玫红系柔光（period_colors light/dark
-    // 值低透明度自左向右渐隐）；樱花 emoji 收进玻璃圆（半透明白底 + 细边）。
     final periodColor = periodStageColor(context);
-    return Container(
-      margin: EdgeInsets.zero,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppRadius.large),
-        border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.09)
-              : periodColor.withValues(alpha: 0.25),
-          width: 0.8,
-        ),
-        boxShadow: appleCardShadows(dark),
-        gradient: LinearGradient(
-          begin: Alignment.centerLeft,
-          end: Alignment.centerRight,
-          colors: <Color>[
-            periodColor.withValues(alpha: dark ? 0.24 : 0.14),
-            dark ? cs.surfaceContainerHigh : cs.surface,
-          ],
-          stops: const [0, 0.72],
-        ),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(AppRadius.large),
-        child: InkWell(
+    final baseBg = dark
+        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
+        : cs.surface.withValues(alpha: 0.94);
+    final rimColor = Color.alphaBlend(
+      dark
+          ? Colors.white.withValues(alpha: 0.12)
+          : periodColor.withValues(alpha: 0.34),
+      cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
+    );
+    return PressableScale(
+      onTap: () => context.push('/period'),
+      child: Container(
+        margin: EdgeInsets.zero,
+        decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppRadius.large),
-          onTap: () => context.push('/period'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-            child: Row(
-              children: [
-                AppleIconBadge(
-                  icon: Icons.spa_rounded,
-                  color: periodColor,
-                  size: 42,
-                ),
-                const SizedBox(width: 14),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '生理期',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        color: cs.onSurface,
-                      ),
+          border: Border.all(color: rimColor, width: 1),
+          boxShadow: appleCardShadows(dark),
+          color: baseBg,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.large),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        periodColor.withValues(alpha: dark ? 0.24 : 0.16),
+                        periodColor.withValues(alpha: dark ? 0.06 : 0.04),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.55, 1.0],
                     ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '记下周期，把照顾提前一点',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.outline,
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
               ),
-              Icon(Icons.chevron_right_rounded, color: cs.outline),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => context.push('/period'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 16),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: periodColor.withValues(
+                                  alpha: dark ? 0.32 : 0.22),
+                              width: 1,
+                            ),
+                          ),
+                          child: AppleIconBadge(
+                            icon: Icons.spa_rounded,
+                            color: periodColor,
+                            size: 44,
+                          ),
+                        ),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Text(
+                                    '生理期',
+                                    style:
+                                        theme.textTheme.titleMedium?.copyWith(
+                                      color: cs.onSurface,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8, vertical: 2),
+                                    decoration: BoxDecoration(
+                                      color: periodColor.withValues(
+                                          alpha: dark ? 0.22 : 0.12),
+                                      borderRadius: BorderRadius.circular(
+                                          AppRadius.pill),
+                                    ),
+                                    child: Text(
+                                      '周期关怀',
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: periodColor,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                '记下周期，把照顾提前一点',
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Container(
+                          width: 28,
+                          height: 28,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: periodColor.withValues(
+                                alpha: dark ? 0.16 : 0.10),
+                          ),
+                          child: Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: periodColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
-      ),
       ),
     );
   }
@@ -305,70 +372,185 @@ class _AnniversaryCard extends StatelessWidget {
     final cs = theme.colorScheme;
     final a = ann;
     final dark = theme.brightness == Brightness.dark;
-    return Container(
-      margin: EdgeInsets.zero,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppRadius.large),
-        border: Border.all(
-          color: dark
-              ? Colors.white.withValues(alpha: 0.08)
-              : cs.outlineVariant.withValues(alpha: 0.45),
-          width: 0.8,
-        ),
-        color: dark ? cs.surfaceContainerHigh : cs.surface,
-        boxShadow: appleCardShadows(dark),
-      ),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(AppRadius.large),
-        child: InkWell(
+    final baseBg = dark
+        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
+        : cs.surface.withValues(alpha: 0.94);
+    final rimColor = Color.alphaBlend(
+      dark
+          ? Colors.white.withValues(alpha: 0.12)
+          : cs.primary.withValues(alpha: 0.24),
+      cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
+    );
+    return PressableScale(
+      onTap: () => context.push('/together/anniversary'),
+      child: Container(
+        margin: EdgeInsets.zero,
+        decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(AppRadius.large),
-          onTap: () => context.push('/together/anniversary'),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-          child: a == null
-              ? Text(
-                  '留一个日子，给仪式感 · 点此去首页添加纪念日。',
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    // 2.3.4（推广段一重做）：大数字 serif 档（Web .stat strong
-                    // serif 24 档，style.css:479 系——webSerifStyle 走试点同族）
-                    Text(
-                      '${a.days}',
-                      style: webSerifStyle(28,
-                              color: cs.primary, fontWeight: FontWeight.w600)
-                          .copyWith(fontFeatures: AppType.tabularFeatures),
-                    ),
-                    const SizedBox(width: Spacing.sm),
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(bottom: Spacing.xs),
-                        child: Text(
-                          '天后 · ${(a.record.body['title'] ?? '纪念日')}\n'
-                          '${a.due} · 点此管理纪念日',
-                          softWrap: true,
-                          style: AppType.caption(theme),
-                        ),
-                      ),
-                    ),
-                    Icon(AppIcons.chevronRight, color: cs.outline),
-                  ],
-                ),
+          border: Border.all(color: rimColor, width: 1),
+          color: baseBg,
+          boxShadow: appleCardShadows(dark),
         ),
-      ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.large),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        cs.primary.withValues(alpha: dark ? 0.14 : 0.09),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.72],
+                    ),
+                  ),
+                ),
+              ),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => context.push('/together/anniversary'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 16),
+                    child: a == null
+                        ? Row(
+                            children: [
+                              const AppleIconBadge(
+                                icon: Icons.favorite_rounded,
+                                tone: AppleIconTone.rose,
+                                size: 44,
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '纪念日',
+                                      style:
+                                          theme.textTheme.titleMedium?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      '留一个日子，给仪式感 · 点此去首页添加纪念日。',
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Icon(AppIcons.chevronRight, color: cs.outline),
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              Container(
+                                constraints: const BoxConstraints(minWidth: 58),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                decoration: BoxDecoration(
+                                  color: cs.primary
+                                      .withValues(alpha: dark ? 0.18 : 0.10),
+                                  borderRadius:
+                                      BorderRadius.circular(AppRadius.small),
+                                  border: Border.all(
+                                    color: cs.primary
+                                        .withValues(alpha: dark ? 0.30 : 0.20),
+                                    width: 0.8,
+                                  ),
+                                ),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      '${a.days}',
+                                      style: webSerifStyle(24,
+                                              color: cs.primary,
+                                              fontWeight: FontWeight.w700,
+                                              height: 1.05)
+                                          .copyWith(
+                                              fontFeatures:
+                                                  AppType.tabularFeatures),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Text(
+                                      '天后',
+                                      style:
+                                          theme.textTheme.labelSmall?.copyWith(
+                                        color: cs.primary,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 14),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${a.record.body['title'] ?? '纪念日'}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.titleMedium?.copyWith(
+                                        fontWeight: FontWeight.w600,
+                                        color: cs.onSurface,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      '${a.due} · 点此管理纪念日',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style:
+                                          theme.textTheme.bodySmall?.copyWith(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Container(
+                                width: 28,
+                                height: 28,
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: cs.primary
+                                      .withValues(alpha: dark ? 0.14 : 0.08),
+                                ),
+                                child: Icon(
+                                  AppIcons.chevronRight,
+                                  size: 18,
+                                  color: cs.primary,
+                                ),
+                              ),
+                            ],
+                          ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
 }
 
 /// 报备信息摘要卡（2.8.0 · 「我们」页入口）。
-///
-/// 形态与 [_PeriodEntryCard] 同族（AppRadius.card + outlineVariant 边框 +
-/// 16/18 padding + 左图标 + 标题/摘要 + chevron），点击 `context.push`
-/// 进 `/together/peer-report`（二级页；返回按钮 + 系统手势都回本页）。
 ///
 /// 🔴 摘要口径（施工令一）：一行「TA · 12 分钟前报备 · 电量 82%」；
 /// 对方无任何报备 → 「TA 还没有报备数据」；拉取失败 → 「状态未知」——
@@ -425,58 +607,192 @@ class _PeerReportCardState extends ConsumerState<_PeerReportCard> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     ref.listen(sseEventsProvider, (prev, next) {
       if (next.value?.peer == true) _load();
     });
 
+    final emerald = AppleIconTone.emerald.resolve(theme.brightness);
     final peerSnap = _data?.status.peer;
     final hasLive = peerSnap != null && _error == null;
     final battery = peerSnap?.battery;
-    return AppleGroupedSection(
-      children: [
-        AppleGroupedRow(
-          icon: Icons.my_location_rounded,
-          tone: AppleIconTone.emerald,
-          title: '报备信息',
-          subtitle: _summary,
-          trailing: hasLive
-              ? Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        shape: BoxShape.circle,
-                        color: AppleIconTone.emerald.resolve(theme.brightness),
-                      ),
+    final baseBg = dark
+        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
+        : cs.surface.withValues(alpha: 0.94);
+    final rimColor = Color.alphaBlend(
+      dark
+          ? Colors.white.withValues(alpha: 0.12)
+          : emerald.withValues(alpha: 0.28),
+      cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
+    );
+    return PressableScale(
+      onTap: () => context.push('/together/peer-report'),
+      child: Container(
+        margin: EdgeInsets.zero,
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(AppRadius.large),
+          border: Border.all(color: rimColor, width: 1),
+          color: baseBg,
+          boxShadow: appleCardShadows(dark),
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(AppRadius.large),
+          child: Stack(
+            children: [
+              Positioned.fill(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: <Color>[
+                        emerald.withValues(alpha: dark ? 0.16 : 0.10),
+                        Colors.transparent,
+                      ],
+                      stops: const [0.0, 0.72],
                     ),
-                    if (battery != null) ...[
-                      const SizedBox(width: 6),
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: cs.surfaceContainerHighest.withValues(alpha: 0.7),
-                          borderRadius: BorderRadius.circular(AppRadius.pill),
-                        ),
-                        child: Text(
-                          '$battery%',
-                          style: tabularStyle(
-                            theme.textTheme.labelSmall?.copyWith(
-                              fontWeight: FontWeight.w600,
-                              color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+              Material(
+                type: MaterialType.transparency,
+                child: InkWell(
+                  onTap: () => context.push('/together/peer-report'),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 16, vertical: 16),
+                    child: Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(2),
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: emerald.withValues(
+                                  alpha: dark ? 0.30 : 0.22),
+                              width: 1,
                             ),
                           ),
+                          child: const AppleIconBadge(
+                            icon: Icons.my_location_rounded,
+                            tone: AppleIconTone.emerald,
+                            size: 44,
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
-                )
-              : null,
-          onTap: () => context.push('/together/peer-report'),
+                        const SizedBox(width: 14),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Flexible(
+                                    child: Text(
+                                      '报备信息',
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                          fontSize: 16,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  if (hasLive) ...[
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: emerald.withValues(
+                                            alpha: dark ? 0.22 : 0.12),
+                                        borderRadius: BorderRadius.circular(
+                                            AppRadius.pill),
+                                      ),
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Container(
+                                            width: 7,
+                                            height: 7,
+                                            decoration: BoxDecoration(
+                                              shape: BoxShape.circle,
+                                              color: emerald,
+                                            ),
+                                          ),
+                                          const SizedBox(width: 4),
+                                          Text(
+                                            '在线',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                              color: emerald,
+                                              fontWeight: FontWeight.w600,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                _summary,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (hasLive && battery != null) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: cs.surfaceContainerHighest
+                                  .withValues(alpha: dark ? 0.65 : 0.85),
+                              borderRadius:
+                                  BorderRadius.circular(AppRadius.pill),
+                              border: Border.all(
+                                color: cs.outlineVariant
+                                    .withValues(alpha: 0.45),
+                                width: 0.8,
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.battery_std_rounded,
+                                  size: 13,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 2),
+                                Text(
+                                  '$battery%',
+                                  style: tabularStyle(
+                                    theme.textTheme.labelSmall?.copyWith(
+                                      fontWeight: FontWeight.w600,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                        const SizedBox(width: 8),
+                        Icon(AppIcons.chevronRight, color: cs.outline),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
-      ],
+      ),
     );
   }
 }

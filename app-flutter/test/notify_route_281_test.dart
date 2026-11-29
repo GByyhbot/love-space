@@ -35,22 +35,44 @@ void main() {
       expect(t.route, '/period');
     });
 
-    test('其余 kind → 记录底部弹层', () {
-      const sheetKinds = [
-        'post', 'album', 'mood', 'note', 'wish',
-        'question', 'habit', 'music', 'ledger', 'quest',
-      ];
-      for (final k in sheetKinds) {
-        expect(noticeTargetOf('activity', 'rid', k).kind,
-            NoticeTargetKind.recordStory, reason: k);
+    test('其余所有 kind → 一律转跳对应业务页（绝不页内弹窗）', () {
+      const expected = <String, (String route, int? tab, int? subTab)>{
+        'post': ('/home', 1, null),
+        'album': ('/home', 2, null),
+        'mood': ('/together/mood', null, null),
+        'note': ('/together/note', null, null),
+        'wish': ('/together/wish', null, null),
+        'question': ('/together/question', null, null),
+        'habit': ('/together/habit', null, null),
+        'music': ('/together/music', null, null),
+        'ledger': ('/together/ledger', null, null),
+        'quest': ('/together/quest', null, null),
+        'surprise': ('/home', 4, 2),
+        'personal_wish': ('/home', 4, 4),
+      };
+      for (final entry in expected.entries) {
+        final t = noticeTargetOf('activity', 'rid', entry.key);
+        expect(t.kind, NoticeTargetKind.route, reason: entry.key);
+        expect(t.route, entry.value.$1, reason: entry.key);
+        expect(t.shellTab, entry.value.$2, reason: entry.key);
+        expect(t.personalSubTab, entry.value.$3, reason: entry.key);
       }
     });
 
-    test('kind 未取到（空串）→ 先按弹层走，取回记录后二次分流', () {
-      expect(noticeTargetOf('activity', 'rid').kind,
-          NoticeTargetKind.recordStory);
-      expect(noticeTargetOf('comment', 'rid', '').kind,
-          NoticeTargetKind.recordStory);
+    test('activity/comment + rid 且 kind 未取到 → 先 lookup 读取 kind 再分流', () {
+      expect(noticeTargetOf('activity', 'rid').kind, NoticeTargetKind.lookup);
+      expect(
+          noticeTargetOf('comment', 'rid', '').kind, NoticeTargetKind.lookup);
+    });
+
+    test('note / habit 即便带 rid 也直接跳业务页（绝不页内展开）', () {
+      final noteT = noticeTargetOf('note', 'rid-note');
+      expect(noteT.kind, NoticeTargetKind.route);
+      expect(noteT.route, '/together/note');
+
+      final habitT = noticeTargetOf('habit', 'rid-habit');
+      expect(habitT.kind, NoticeTargetKind.route);
+      expect(habitT.route, '/together/habit');
     });
 
     test('无 rid 的提醒类 → 既有 kNoticeRoutes 功能页', () {
@@ -60,10 +82,11 @@ void main() {
       expect(noticeTargetOf('habit', '').route, '/together/habit');
     });
 
-    test('无 rid 的运维类 → 兜底弹层（备份/存储不许成死条目）', () {
-      for (final e in ['system', 'storage', 'backup']) {
-        expect(noticeTargetOf(e, '').kind, NoticeTargetKind.fallback, reason: e);
-      }
+    test('无 rid 的运维类 → 直接跳转对应管理页（不再页内弹窗）', () {
+      expect(noticeTargetOf('system', '').kind, NoticeTargetKind.route);
+      expect(noticeTargetOf('system', '').route, '/settings');
+      expect(noticeTargetOf('storage', '').route, '/backups');
+      expect(noticeTargetOf('backup', '').route, '/backups');
     });
 
     test('全事件 × 有无 rid × kind 三态都给合法落点（不许抛）', () {
@@ -99,9 +122,9 @@ void main() {
       final back = NotifyItem.fromJson(item.toJson());
       expect(back.recordId, 'rid-9');
       expect(back.event, 'activity');
-      // 冷启动只用 payload 就能还原到「有 rid → 需取记录」
+      // 冷启动只用 payload 就能还原到「有 rid → 需查 kind 再跳转」
       expect(noticeTargetOf(back.event, back.recordId).kind,
-          NoticeTargetKind.recordStory);
+          NoticeTargetKind.lookup);
     });
   });
 }

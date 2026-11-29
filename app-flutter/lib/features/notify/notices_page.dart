@@ -25,12 +25,13 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/notify/notify_decision.dart'
-    show NoticeTargetKind, noticeTargetOf;
+    show NoticeTarget, NoticeTargetKind, noticeTargetOf;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
-import '../timeline/record_story_sheet.dart' show showRecordStorySheet;
+import '../shell/shell_nav_state.dart'
+    show nextShellTabRequest, shellTabRequestProvider;
 import 'notify_api.dart';
 import 'notify_models.dart';
 import 'notify_widgets.dart';
@@ -216,115 +217,65 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     );
   }
 
-  /// 查看详情（2.4.5 乙组第 4 项改造：点击一条通知 → 跳到它指的内容，
-  /// 落点判定走 noticeTargetOf 逐类映射表；已读逻辑保持现行——查看后按
-  /// record_id 单条已读（notices_page.dart 原语义，app.js:2613 口径））：
-  /// · route：push 功能页（anniversary/period/wish/habit）后标已读；
-  /// · fallback：原弹层（服务端 title + 事件名 + 时间）后标已读；
-  /// · recordStory 由 _openRecordStory 处理（本函数兜不住，见 _noticeRow）。
-  Future<void> _onDetail(NoticeItem n) async {
-    final target = noticeTargetOf(n.event, n.recordId);
-    if (target.kind == NoticeTargetKind.route) {
-      if (!mounted) return;
-      await _runWrite(
-        (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
-        successText: '已标记为已读',
-      );
-      if (mounted) context.push(target.route);
-      return;
-    }
-    // 兜底弹层（fallback 落点）
-    if (!mounted) return;
-    await _showFallbackDialog(n);
-    if (!mounted) return;
-    await _runWrite(
-      (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
-      successText: '已标记为已读',
-    );
-  }
-
-  /// recordStory 落点（2.8.1：取到记录后按 kind 二次分流）。
-  ///
-  /// 通知行只有 event + record_id，没有 kind。所以统一先取记录：
-  /// · 取不到（记录已删 / 404）→ toast「这条记录已不存在」，留在通知中心，
-  ///   标已读、不崩溃、不跳空白页；
-  /// · kind=anniversary → 纪念日列表页；kind=period → 生理期页；
-  /// · 其余 → 「历史上的今天」同款记录底部弹层。
-  Future<void> _openRecordStory(NoticeItem n) async {
-    api.Record? record;
-    // 404 = 记录确实被删了（走 toast）；网络/5xx 不当成"已删"（走既有兜底弹层）
-    var gone = false;
-    try {
-      final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records/${n.recordId}');
-      if (r.statusCode == 200 && r.data is Map) {
-        record = api.Record.fromJson((r.data as Map).cast<String, dynamic>());
-      } else if (r.statusCode == 404) {
-        gone = true;
+  /// 2.8.8 统一通知点击：只转跳对应业务页，绝不在通知页内展开正文/评论或绕过条件锁。
+  Future<void> _onTap(NoticeItem n) async {
+    var target = noticeTargetOf(n.event, n.recordId);
+    if (target.kind == NoticeTargetKind.lookup) {
+      String? recordKind;
+      var gone = false;
+      try {
+        final dio = await ref.read(api.dioProvider.future);
+        final r = await dio.get('/api/records/${n.recordId}');
+        if (r.statusCode == 200 && r.data is Map) {
+          recordKind = ((r.data as Map)['kind'] ?? '').toString();
+        } else if (r.statusCode == 404) {
+          gone = true;
+        }
+      } catch (_) {
+        gone = false;
       }
-    } catch (_) {
-      gone = false;
-    }
-    if (!mounted) return;
-    if (record == null) {
-      if (gone) {
-        _toast('这条记录已不存在', tone: ChatToastTone.warning);
+      if (!mounted) return;
+      if (recordKind == null) {
+        if (gone) {
+          _toast('这条记录已不存在', tone: ChatToastTone.warning);
+          await _runWrite(
+            (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
+            successText: '已标记为已读',
+            silent: true,
+          );
+          if (mounted) {
+            await _refreshBadge();
+            await _load();
+          }
+          return;
+        }
+        target = const NoticeTarget(
+            kind: NoticeTargetKind.route, route: '/home', shellTab: 1);
       } else {
-        await _showFallbackDialog(n);
+        target = noticeTargetOf(n.event, n.recordId, recordKind);
       }
-      if (!mounted) return;
-      await _runWrite(
-        (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
-        successText: '已标记为已读',
-      );
-      return;
-    }
-    final target = noticeTargetOf(n.event, n.recordId, record.kind);
-    if (target.kind == NoticeTargetKind.route) {
-      await _runWrite(
-        (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
-        successText: '已标记为已读',
-      );
-      if (mounted) context.push(target.route);
-      return;
-    }
-    final me = ref.read(authProvider.notifier).me;
-    if (me != null) {
-      await showRecordStorySheet(context, record: record, me: me);
     }
     if (!mounted) return;
     await _runWrite(
       (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
       successText: '已标记为已读',
     );
+    if (!mounted) return;
+    _navigateTarget(target);
   }
 
-  /// 原兜底弹层（fallback 落点；与 recordStory 拉取失败共用）。
-  Future<void> _showFallbackDialog(NoticeItem n) async {
-    await showDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('这一刻的故事'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: <Widget>[
-            Text(n.title),
-            const SizedBox(height: Spacing.gap),
-            Text(
-              '${eventLabel(n.event)} · ${noticeTimeLabel(n.created)}',
-              style: Theme.of(ctx).textTheme.bodySmall,
-            ),
-          ],
-        ),
-        actions: <Widget>[
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
+  void _navigateTarget(NoticeTarget target) {
+    if (target.shellTab != null) {
+      ref.read(shellTabRequestProvider.notifier).state = nextShellTabRequest(
+        tab: target.shellTab!,
+        personalSubTab: target.personalSubTab,
+      );
+      context.go('/home');
+      return;
+    }
+    if (target.route.isNotEmpty) {
+      context.push(target.route);
+    }
   }
 
   @override
@@ -401,20 +352,10 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
   Widget _noticeRow(ThemeData theme, NoticeItem n) {
     final ColorScheme cs = theme.colorScheme;
-    final target = noticeTargetOf(n.event, n.recordId);
     return ListTile(
       key: Key('notice-card-${n.id}'),
-      // 2.4.5 乙组第 4 项：整行可点，不许留「点了没反应」的死条目；
-      // recordStory 落点走弹层拉取（非 _busy 限定），其余同原「查看」入口。
-      onTap: _busy
-          ? null
-          : () {
-              if (target.kind == NoticeTargetKind.recordStory) {
-                _openRecordStory(n);
-              } else {
-                _onDetail(n);
-              }
-            },
+      // 2.8.8：整行可点，统一跳转业务页（绝不在页内展开内容）
+      onTap: _busy ? null : () => _onTap(n),
       leading: Icon(
         n.seen ? Icons.notifications_none_rounded : Icons.notifications_rounded,
         size: 20,
@@ -436,15 +377,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
               : Icon(Icons.brightness_1, size: 8, color: cs.primary))
           : TextButton(
               key: Key('notice-detail-${n.id}'),
-              onPressed: _busy
-                  ? null
-                  : () {
-                      if (target.kind == NoticeTargetKind.recordStory) {
-                        _openRecordStory(n);
-                      } else {
-                        _onDetail(n);
-                      }
-                    },
+              onPressed: _busy ? null : () => _onTap(n),
               child: const Text('查看'),
             ),
     );

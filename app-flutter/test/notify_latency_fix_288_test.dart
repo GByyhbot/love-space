@@ -1,0 +1,235 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:dio/dio.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:love_space/core/notify/notified_store.dart';
+import 'package:love_space/core/notify/notify_latency_log.dart';
+import 'package:love_space/core/notify/notify_task.dart';
+
+void main() {
+  late Directory tempDir;
+
+  setUp(() async {
+    tempDir = await Directory.systemTemp.createTemp('notify_latency_288_');
+    latencyLogFileOverride = () async =>
+        File('${tempDir.path}${Platform.pathSeparator}notify-latency.log');
+    screenInteractiveOverride = () async => 'false';
+  });
+
+  tearDown(() async {
+    latencyLogFileOverride = null;
+    screenInteractiveOverride = null;
+    if (tempDir.existsSync()) {
+      await tempDir.delete(recursive: true);
+    }
+  });
+
+  NotifyTaskHandler buildHandler(
+    NotifiedStore store, {
+    required DateTime Function() nowFn,
+    int lastUnread = 0,
+  }) {
+    final handler = NotifyTaskHandler()..nowOverride = nowFn;
+    handler.configureForTest(
+      base: 'https://example.invalid',
+      token: 'tok-test',
+      myId: 'u1',
+      partnerName: '小张',
+      store: store,
+      lastEventAt: nowFn(),
+      lastUnread: lastUnread,
+      foreground: false,
+    );
+    handler.sendToMainOverride = (_) {};
+    handler.fetchChatOverride = () async => const <Map<String, dynamic>>[];
+    handler.fetchNoticesOverride = () async => const <Map<String, dynamic>>[];
+    return handler;
+  }
+
+  test('死链自愈：24s 不重连；>=25s 即使 _sseSub 非空也强掐重连；并发 _connect 仅发起 1 条',
+      () async {
+    var now = DateTime.utc(2026, 11, 29, 12, 0, 0);
+    final store = NotifiedStore('${tempDir.path}${Platform.pathSeparator}s1.json');
+    final handler = buildHandler(store, nowFn: () => now);
+
+    final firstConnGate = Completer<Stream<List<int>>?>();
+    final stream1Controller = StreamController<List<int>>();
+    final stream2Controller = StreamController<List<int>>();
+    addTearDown(() async {
+      await stream1Controller.close();
+      await stream2Controller.close();
+    });
+
+    final cancelTokens = <CancelToken>[];
+    var connectCalls = 0;
+    handler.connectStreamOverride = (token) async {
+      connectCalls += 1;
+      cancelTokens.add(token);
+      if (connectCalls == 1) {
+        return firstConnGate.future;
+      }
+      return stream2Controller.stream;
+    };
+
+    var probeCalls = 0;
+    handler.statusProbeOverride = () async {
+      probeCalls += 1;
+      return 200;
+    };
+
+    // 并发重入：首个 _connect 尚未返回时，第二次调用直接被 _connecting 挡住
+    final f1 = handler.connectForTest();
+    final f2 = handler.connectForTest();
+    expect(handler.isConnecting, isTrue);
+    expect(connectCalls, 1);
+
+    firstConnGate.complete(stream1Controller.stream);
+    await Future.wait([f1, f2]);
+    expect(handler.isConnecting, isFalse);
+    expect(handler.hasActiveStream, isTrue);
+
+    // 24s 未到 25s 阈值：_probe 直接早退，不触发重连
+    now = now.add(const Duration(seconds: 24));
+    await handler.probeForTest();
+    expect(probeCalls, 0);
+    expect(connectCalls, 1);
+    expect(cancelTokens.first.isCancelled, isFalse);
+
+    // 25s 到达且探针 200：即便 _sseSub 非空也必须 CancelToken 强掐并重建流
+    now = now.add(const Duration(seconds: 1));
+    await handler.probeForTest();
+    expect(probeCalls, 1);
+    expect(cancelTokens.first.isCancelled, isTrue);
+    expect(connectCalls, 2);
+    expect(handler.hasActiveStream, isTrue);
+  });
+
+  test('未读持平（unread==1 且 other=true）仍拉取通知，并由 NotifiedStore 去重不重弹',
+      () async {
+    var now = DateTime.utc(2026, 11, 29, 12, 10, 0);
+    final store = NotifiedStore('${tempDir.path}${Platform.pathSeparator}s2.json');
+    final handler = buildHandler(store, nowFn: () => now, lastUnread: 1);
+
+    final shownIds = <String>[];
+    var fetchCount = 0;
+    var noticeList = <Map<String, dynamic>>[
+      {
+        'id': 'n-old',
+        'event': 'note',
+        'title': '旧留言',
+        'created': 1795950000.0,
+        'seen': false,
+        'record_id': 'r-old',
+      },
+    ];
+    handler.fetchNoticesOverride = () async {
+      fetchCount += 1;
+      return noticeList;
+    };
+    handler.showItemOverride = (item) async {
+      shownIds.add(item.recordId);
+      return true;
+    };
+
+    // 首条 unread=1 + other=true → 弹 n-old，记录 lastUnread=1
+    await handler.handleDataForTest(
+        jsonEncode({'refresh': true, 'unread': 1, 'other': true, 'ts': 1000}));
+    expect(fetchCount, 1);
+    expect(shownIds, ['r-old']);
+
+    // 模拟“读1来1”后 unread 仍为 1 且 other=true
+    noticeList = <Map<String, dynamic>>[
+      ...noticeList,
+      {
+        'id': 'n-new',
+        'event': 'note',
+        'title': '新留言',
+        'created': 1795950020.0,
+        'seen': false,
+        'record_id': 'r-new',
+      },
+    ];
+    await handler.handleDataForTest(
+        jsonEncode({'refresh': true, 'unread': 1, 'other': true, 'ts': 2000}));
+    expect(fetchCount, 2);
+    expect(shownIds, ['r-old', 'r-new']);
+  });
+
+  test('直弹失败不写 NotifiedStore；仅直弹成功或 notify_ack 后写盘并追加 <=30 条延迟日志',
+      () async {
+    var now = DateTime.utc(2026, 11, 29, 12, 20, 0);
+    final store = NotifiedStore('${tempDir.path}${Platform.pathSeparator}s3.json');
+    final handler = buildHandler(store, nowFn: () => now, lastUnread: 0);
+
+    final sentToMain = <Map<String, dynamic>>[];
+    handler.sendToMainOverride = sentToMain.add;
+    handler.fetchChatOverride = () async => [
+          {
+            'id': 'c-1',
+            'author': 'u2',
+            'created': 1795950000.0,
+            'updated': 1795950000.0,
+            'body': {'content': '下班了吗'},
+          },
+        ];
+
+    // 1) 直弹失败 → 回退主 isolate，且此时不得标记 chat:c-1 已通知
+    handler.showItemOverride = (_) async => false;
+    await handler.handleDataForTest(jsonEncode({
+      'refresh': true,
+      'chat': true,
+      'unread': 0,
+      'ts': now.millisecondsSinceEpoch - 50,
+    }));
+    expect(store.contains('chat:c-1'), isFalse);
+    expect(
+      sentToMain.any((m) => m['type'] == 'notify'),
+      isTrue,
+    );
+    expect(await readNotifyLatencyLog(), isEmpty);
+
+    // 2) 主 isolate 回传 notify_ack → 才记入 NotifiedStore 并落延迟日志
+    now = now.add(const Duration(milliseconds: 120));
+    handler.onReceiveData({
+      'type': 'notify_ack',
+      'keys': ['chat:c-1'],
+    });
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    expect(store.contains('chat:c-1'), isTrue);
+    final logAfterAck = await readNotifyLatencyLog();
+    expect(logAfterAck, contains('c-1'));
+    expect(logAfterAck, contains('false'));
+
+    // 3) 直弹成功（35 条依次落盘）→ 直接写入 NotifiedStore 并按 30 条环形裁剪
+    handler.showItemOverride = (_) async => true;
+    for (var i = 1; i <= 35; i++) {
+      now = now.add(const Duration(seconds: 1));
+      final recId = 'c-ring-$i';
+      handler.fetchChatOverride = () async => [
+            {
+              'id': recId,
+              'author': 'u2',
+              'created': 1795950100.0 + i,
+              'updated': 1795950100.0 + i,
+              'body': {'content': 'msg $i'},
+            },
+          ];
+      await handler.handleDataForTest(jsonEncode({
+        'refresh': true,
+        'chat': true,
+        'unread': 0,
+        'ts': now.millisecondsSinceEpoch - 20,
+      }));
+      expect(store.contains('chat:$recId'), isTrue);
+    }
+
+    final finalLog = await readNotifyLatencyLog();
+    final lines =
+        finalLog.split('\n').where((l) => l.trim().isNotEmpty).toList();
+    expect(lines.length, kMaxLatencyLogEntries);
+    expect(lines.first, contains('c-ring-6'));
+    expect(lines.last, contains('c-ring-35'));
+  });
+}

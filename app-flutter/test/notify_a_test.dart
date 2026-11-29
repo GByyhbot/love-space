@@ -180,6 +180,14 @@ class _FakeAdapter implements HttpClientAdapter {
     if (method == 'GET' && path == '/api/records') {
       return _json(<Object>[]);
     }
+    if (method == 'GET' && path == '/api/records/r-activity') {
+      return _json(<String, dynamic>{
+        'id': 'r-activity',
+        'kind': 'post',
+        'author': 'u2',
+        'body': <String, dynamic>{'content': '新动态'},
+      });
+    }
     if (method == 'GET' && path == '/api/dashboard') {
       return _json(<String, dynamic>{
         'total': 0,
@@ -809,16 +817,22 @@ void main() {
       final GoRouter router = GoRouter(
         initialLocation: '/notices',
         routes: <RouteBase>[
+          GoRoute(
+              path: '/home',
+              builder: (_, _) => const Scaffold(body: Text('home-tab'))),
           GoRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
         ],
       );
       await _pump(tester, _app(c, router: router));
 
-      // 「查看」→ 弹层只呈现服务端字段 → POST ?record_id=
+      // 「点击」→ 2.8.8 只标已读并直跳目标业务页，不再弹出 showRecordStorySheet
       await tester.tap(find.byKey(const Key('notice-detail-n2')));
       await tester.pumpAndSettle();
-      expect(find.text('这一刻的故事'), findsOneWidget);
-      await tester.tap(find.text('关闭'));
+      expect(find.text('这一刻的故事'), findsNothing);
+      expect(find.text('home-tab'), findsOneWidget);
+      router.go('/notices');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
       await tester.pumpAndSettle();
       final List<RequestOptions> singleReads = store.requests
           .where((RequestOptions r) =>

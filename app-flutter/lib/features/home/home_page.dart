@@ -539,76 +539,113 @@ class _Hero extends ConsumerWidget {
                   bottom: 14,
                   left: 14,
                   right: 14,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 10),
-                    decoration: BoxDecoration(
-                      color: hasCover
-                          ? Colors.black.withValues(alpha: 0.26)
-                          : (dark
-                              ? cs.surfaceContainerHigh.withValues(alpha: 0.56)
-                              : cs.surface.withValues(alpha: 0.62)),
-                      borderRadius: BorderRadius.circular(
-                        AppRadius.concentric(20, 6),
-                      ),
-                      border: Border.all(
-                        color: hasCover
-                            ? Colors.white.withValues(alpha: 0.20)
-                            : (dark
-                                ? Colors.white.withValues(alpha: 0.08)
-                                : Colors.white.withValues(alpha: 0.72)),
-                        width: 0.8,
-                      ),
+                  child: Material(
+                    color: hasCover
+                        ? Colors.black.withValues(alpha: 0.26)
+                        : (dark
+                            ? cs.surfaceContainerHigh.withValues(alpha: 0.56)
+                            : cs.surface.withValues(alpha: 0.62)),
+                    borderRadius: BorderRadius.circular(
+                      AppRadius.concentric(20, 6),
                     ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                      Text.rich(
-                        TextSpan(
-                          children: <InlineSpan>[
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () {
+                        if (partner.isNotEmpty) {
+                          _editSince(context, ref);
+                        } else {
+                          context.push('/profile');
+                        }
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 10),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(
+                            AppRadius.concentric(20, 6),
+                          ),
+                          border: Border.all(
+                            color: hasCover
+                                ? Colors.white.withValues(alpha: 0.20)
+                                : (dark
+                                    ? Colors.white.withValues(alpha: 0.08)
+                                    : Colors.white.withValues(alpha: 0.72)),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                          Text.rich(
                             TextSpan(
-                              // hero-days strong：serif 42（手机档 :2289）/500
-                              text: days == null ? '—' : '$days',
-                              style: webSerifStyle(42, color: daysColor, height: 1.15)
-                                  .copyWith(fontFeatures: AppType.tabularFeatures),
+                              children: <InlineSpan>[
+                                TextSpan(
+                                  // hero-days strong：serif 42（手机档 :2289）/500
+                                  text: days == null ? '—' : '$days',
+                                  style: webSerifStyle(42, color: daysColor, height: 1.15)
+                                      .copyWith(fontFeatures: AppType.tabularFeatures),
+                                ),
+                                TextSpan(
+                                  // em「天」：fs-body、常规字族（:2272-2274）
+                                  text: ' 天',
+                                  style: TextStyle(fontSize: 14, color: daysColor),
+                                ),
+                              ],
                             ),
-                            TextSpan(
-                              // em「天」：fs-body、常规字族（:2272-2274）
-                              text: ' 天',
-                              style: TextStyle(fontSize: 14, color: daysColor),
+                          ),
+                          const SizedBox(height: 4),
+                          if (me.spaceSince.isEmpty)
+                            Text(
+                              '点这里设置相恋日期 →',
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: cs.primary),
+                            )
+                          else
+                            Text(
+                              '${me.spaceSince} 起 · 今天也要好好相爱',
+                              style: theme.textTheme.bodySmall
+                                  ?.copyWith(color: metaColor),
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ],
                         ),
                       ),
-                      const SizedBox(height: 4),
-                      if (me.spaceSince.isEmpty)
-                        Text(
-                          '点这里设置相恋日期 →',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.primary),
-                        )
-                      else
-                        Text(
-                          '${me.spaceSince} 起 · 今天也要好好相爱',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: metaColor),
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ],
                     ),
                   ),
                 ),
+                // 2.8.8：铅笔回归原设定 —— 点按直达修改主页背景（/settings/cover），
+                // 日期修改走下方日期/天数区域及设置页入口，互不混淆。
                 Positioned(
                   right: Spacing.sm,
                   top: Spacing.sm,
-                  child: Icon(
-                    Icons.edit_rounded,
-                    size: 16,
-                    color: hasCover
-                        ? Colors.white.withValues(alpha: 0.8)
-                        : cs.outline,
+                  child: Semantics(
+                    label: '修改主页背景',
+                    button: true,
+                    child: Material(
+                      color: hasCover
+                          ? Colors.black.withValues(alpha: 0.30)
+                          : (dark
+                              ? cs.surfaceContainerHigh.withValues(alpha: 0.72)
+                              : cs.surface.withValues(alpha: 0.78)),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: InkWell(
+                        key: const Key('home-hero-edit-cover'),
+                        customBorder: const CircleBorder(),
+                        onTap: () => context.push('/settings/cover'),
+                        child: SizedBox(
+                          width: 36,
+                          height: 36,
+                          child: Icon(
+                            Icons.edit_rounded,
+                            size: 16,
+                            color: hasCover ? Colors.white : cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ],

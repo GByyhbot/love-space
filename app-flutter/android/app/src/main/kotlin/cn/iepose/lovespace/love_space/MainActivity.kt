@@ -19,6 +19,7 @@ class MainActivity : AudioServiceActivity() {
         // 主线程预初始化高德 SDK 并首载 libAMapSDK_MAP_v9_8_3.so，确保 JNI_OnLoad
         // 在应用 ClassLoader 上下文完成，避免 GL 线程首载 FindClass 返回 null 触发 SIGABRT。
         AmapPreload.initOnMainThread(this)
+        DeviceStateChannel.registerForFgsOnce(this)
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -26,6 +27,7 @@ class MainActivity : AudioServiceActivity() {
         // 2.8.0 第 0 步 · 路线 B：原生 LocationManager 采集桥
         //（MethodChannel peer_loc/native：toggle/status/exportFatal 一口价）
         PeerLocNative.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        DeviceStateChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         // 高德 3D 地图配置与轨迹大图 PlatformView（仅轨迹页签大图使用）
         AmapConfigChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         flutterEngine.platformViewsController.registry.registerViewFactory(

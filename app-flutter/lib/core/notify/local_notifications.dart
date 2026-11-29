@@ -33,12 +33,24 @@ NotifyItem? pendingLaunchItem;
 /// 已弹出的系统通知应被清除」）
 final Set<int> activeChatNotificationIds = <int>{};
 
-/// 清除全部聊天通知（进聊天页 / 点击聊天通知时调用）
+/// 清除全部聊天通知（进聊天页 / 点击聊天通知时调用；含后台 isolate 直弹的通知）
 Future<void> clearChatNotifications() async {
   for (final id in List<int>.from(activeChatNotificationIds)) {
     await cancelById(id);
   }
   activeChatNotificationIds.clear();
+  try {
+    final android = plugin.resolvePlatformSpecificImplementation<
+        AndroidFlutterLocalNotificationsPlugin>();
+    if (android != null) {
+      final active = await android.getActiveNotifications();
+      for (final n in active) {
+        if (n.channelId == kChannelMessages && n.id != null) {
+          await cancelById(n.id!);
+        }
+      }
+    }
+  } catch (_) {}
 }
 
 bool _initialized = false;
@@ -81,8 +93,8 @@ Future<bool> areNotificationsEnabled() async {
   return await android.areNotificationsEnabled() ?? false;
 }
 
-/// 弹一条通知（渠道按 item.channelId 自动创建；失败静默——通知层绝不崩主链）
-Future<void> showNotifyItem(NotifyItem item) async {
+/// 弹一条通知（渠道按 item.channelId 自动创建；返回是否真正送达系统通知栏）。
+Future<bool> showNotifyItem(NotifyItem item) async {
   try {
     await ensureInitialized();
     final high = item.channelId == kChannelMessages;
@@ -110,8 +122,10 @@ Future<void> showNotifyItem(NotifyItem item) async {
     if (item.channelId == kChannelMessages) {
       activeChatNotificationIds.add(item.androidId);
     }
+    return true;
   } catch (_) {
-    // 通知失败不崩（无权限/渠道异常等），下次事件自然重试
+    // 通知失败不崩（无权限/通道异常等），由调用方决定不标记 NotifiedStore 或降级主 isolate
+    return false;
   }
 }
 

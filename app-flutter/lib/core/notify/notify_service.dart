@@ -27,6 +27,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../api/api_client.dart' as api;
 import '../../features/auth/auth_state.dart' show MeData, authProvider;
 import '../chat/chat_state.dart' show chatPageActiveProvider;
+import '../peer/peer_expected_state.dart' show syncPeerCollectorExpected;
 import 'local_notifications.dart';
 import 'notify_decision.dart' show NotifyItem;
 import 'notify_status.dart' show NotifyDiag, notifyStatusProvider;
@@ -143,8 +144,8 @@ class NotifyCoordinator {
     handleColdLaunch();
     // ⑧ 消费服务判定结果
     FlutterForegroundTask.addTaskDataCallback(onTaskData);
-    // ⑨ 2.5.9 裁定⑥：查询一次服务状态快照（设置页「通知服务状态」行首帧
-    //    即有值）；container 由 main 在创建时注入 notifyStatusContainer
+    // ⑨ 2.8.8 L2：每次进壳同步一次本机采集期望态（含待补报重传），失败静默不阻塞
+    unawaited(syncPeerCollectorExpected());
   }
 
   /// 离开主框架（shell_page dispose：登出/会话失效）。停服务 + 停上报。
@@ -197,9 +198,20 @@ class NotifyCoordinator {
             .whereType<Map>()
             .map((e) => NotifyItem.fromJson(Map<String, dynamic>.from(e)))
             .toList();
-        for (final item in items) {
-          showNotifyItem(item);
-        }
+        unawaited(() async {
+          final acked = <String>[];
+          for (final item in items) {
+            if (await showNotifyItem(item)) {
+              acked.add(item.key);
+            }
+          }
+          if (acked.isNotEmpty) {
+            sendToTask({'type': 'notify_ack', 'keys': acked});
+          }
+        }());
+      case 'chat_shown':
+        final ids = ((msg['ids'] ?? const []) as List).whereType<num>();
+        activeChatNotificationIds.addAll(ids.map((e) => e.toInt()));
       case 'status':
         // 2.5.9 裁定⑥：服务诊断快照 → 设置页「通知服务状态」行
         notifyStatusContainer?.read(notifyStatusProvider.notifier).state =

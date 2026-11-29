@@ -34,6 +34,7 @@ import '../timeline/timeline_page.dart';
 import '../together/together_page.dart';
 import '../update/update_service.dart'
     show autoCheckSilently, purgeApkCache;
+import 'shell_nav_state.dart' show ShellTabRequest, shellTabRequestProvider;
 import 'web_chrome.dart';
 
 class ShellPage extends ConsumerStatefulWidget {
@@ -69,6 +70,10 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   @override
   void initState() {
+    final pendingTab = ref.read(shellTabRequestProvider);
+    if (pendingTab != null && pendingTab.tab >= 0 && pendingTab.tab <= 4) {
+      _tab = pendingTab.tab;
+    }
     // 2.5.9 条目二时机①：回前台必刷回调注入（NotifyCoordinator 生命周期上报处调用）
     onAppResumedReload = () => ref.read(authProvider.notifier).reload();
     super.initState();
@@ -157,6 +162,15 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen<ShellTabRequest?>(shellTabRequestProvider, (prev, next) {
+      if (next != null &&
+          next.seq != prev?.seq &&
+          next.tab >= 0 &&
+          next.tab <= 4 &&
+          next.tab != _tab) {
+        setState(() => _tab = next.tab);
+      }
+    });
     // SSE chat 事件（聊天页未打开时）→ 重拉 me 更新未读角标（Web syncBadge 同口径）；
     // 页面已打开时由聊天页自己对账 + 清未读，不需要动角标
     ref.listen(sseEventsProvider, (prev, next) {
