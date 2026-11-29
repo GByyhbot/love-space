@@ -1,9 +1,11 @@
+import asyncio
 import contextlib
 import datetime as dt
 import json
 import os
 import secrets
 import sqlite3
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -100,6 +102,32 @@ def dumps(value):
     return json.dumps(value, ensure_ascii=False, separators=(',', ':'))
 
 
+_sse_waiters: set[tuple[asyncio.AbstractEventLoop, asyncio.Event]] = set()
+_sse_waiters_lock = threading.Lock()
+
+
+def register_sse_waiter(loop: asyncio.AbstractEventLoop, event: asyncio.Event):
+    with _sse_waiters_lock:
+        _sse_waiters.add((loop, event))
+
+
+def unregister_sse_waiter(loop: asyncio.AbstractEventLoop, event: asyncio.Event):
+    with _sse_waiters_lock:
+        _sse_waiters.discard((loop, event))
+
+
+def wake_sse():
+    """在写事务提交或内存状态变更后即时唤醒当前在线的 SSE 流（线程安全）。"""
+    with _sse_waiters_lock:
+        waiters = list(_sse_waiters)
+    for loop, event in waiters:
+        try:
+            loop.call_soon_threadsafe(event.set)
+        except RuntimeError:
+            with _sse_waiters_lock:
+                _sse_waiters.discard((loop, event))
+
+
 @contextlib.contextmanager
 def connect():
     conn = sqlite3.connect(DATA / 'love.db', timeout=30)
@@ -111,12 +139,17 @@ def connect():
     # timeout=30 在驱动层已经等价于这条，但它是隐式契约——将来有人调小 timeout
     # 参数，写并发就会从"等待"退化成"立刻 SQLITE_BUSY"。显式写死，别让人猜。
     conn.execute('PRAGMA busy_timeout=30000')
+    before_changes = conn.total_changes
     try:
         yield conn
+        committed_changes = conn.total_changes > before_changes
         conn.commit()
     except Exception:
         conn.rollback()
         raise
+    else:
+        if committed_changes:
+            wake_sse()
     finally:
         conn.close()
 

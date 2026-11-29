@@ -1758,6 +1758,7 @@ async def set_typing(request: Request, user=Depends(current_user)):
             _typing.pop(user['id'], None)
         else:
             _typing[user['id']] = time.time() + _TYPING_TTL
+    db.wake_sse()
     return {'ok': True}
 
 
@@ -2857,39 +2858,48 @@ async def events(request: Request, user=Depends(current_user)):
         previous = None
         token = digest_token(request.cookies.get('love_session', ''))
         rounds = 0
-        # 长连接循环：靠 is_disconnected（客户端断开）与 session 失效退出；5s 心跳防止代理空闲超时
-        while True:
-            if await request.is_disconnected():
-                break
-            # 同步 sqlite 查询一律丢进线程池：busy_timeout=30s，一旦遇到写锁，
-            # 在事件循环里直接查库会把整个进程（单 uvicorn worker）卡死。
-            probe = await asyncio.to_thread(_sse_probe, token, user['id'], rounds % 10 == 0)
-            if probe is None:
-                break
-            revision, private_revision, unread, chat_revision, other_revision, \
-                peer_typing, peer_revision = probe
-            signature = (f'{revision}:{private_revision}:{unread}'
-                         f':{chat_revision}:{other_revision}:{peer_typing}'
-                         f':{peer_revision}')
-            if previous is None:
-                # 首轮只建立基线，不推 data：EventSource 断线重连很常见（代理空闲超时、
-                # 切前后台），每建一次连接就推一条，客户端会当成「数据变了」整页重绘，
-                # 图库页那个 iframe 于是被反复销毁重建——用户看到的就是页面自己在刷新。
-                # 真正的首次加载本来就走 refreshData()，不需要这条推送。
-                previous = signature
-                yield ': ready\n\n'
-            elif signature != previous:
-                payload = _sse_payload(revision, private_revision, unread,
-                                       previous, chat_revision,
-                                       other_revision, peer_typing,
-                                       peer_revision)
-                payload['rev'] = signature
-                yield 'data: ' + dumps(payload) + '\n\n'
-                previous = signature
-            else:
-                yield ': heartbeat\n\n'
-            rounds += 1
-            await asyncio.sleep(5)
+        ev = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        db.register_sse_waiter(loop, ev)
+        try:
+            # 长连接循环：靠 is_disconnected（客户端断开）与 session 失效退出；
+            # db.connect 写提交或 set_typing 调用 wake_sse() 即刻唤醒，空闲 5s 心跳防代理超时
+            while True:
+                if await request.is_disconnected():
+                    break
+                ev.clear()
+                # 同步 sqlite 查询一律丢进线程池：busy_timeout=30s，一旦遇到写锁，
+                # 在事件循环里直接查库会把整个进程（单 uvicorn worker）卡死。
+                probe = await asyncio.to_thread(_sse_probe, token, user['id'], rounds % 10 == 0)
+                if probe is None:
+                    break
+                revision, private_revision, unread, chat_revision, other_revision, \
+                    peer_typing, peer_revision = probe
+                signature = (f'{revision}:{private_revision}:{unread}'
+                             f':{chat_revision}:{other_revision}:{peer_typing}'
+                             f':{peer_revision}')
+                if previous is None:
+                    # 首轮只建立基线，不推 data；发 2KB : padding 注释帧顶破代理首包缓冲
+                    previous = signature
+                    yield ': padding ' + (' ' * 2048) + '\n\n'
+                elif signature != previous:
+                    payload = _sse_payload(revision, private_revision, unread,
+                                           previous, chat_revision,
+                                           other_revision, peer_typing,
+                                           peer_revision)
+                    payload['rev'] = signature
+                    payload['ts'] = int(time.time() * 1000)
+                    yield 'data: ' + dumps(payload) + '\n\n'
+                    previous = signature
+                else:
+                    yield ': heartbeat\n\n'
+                rounds += 1
+                try:
+                    await asyncio.wait_for(ev.wait(), timeout=5.0)
+                except asyncio.TimeoutError:
+                    pass
+        finally:
+            db.unregister_sse_waiter(loop, ev)
     return StreamingResponse(stream(), media_type='text/event-stream', headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
 
 

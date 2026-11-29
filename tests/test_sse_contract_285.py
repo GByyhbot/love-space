@@ -98,7 +98,8 @@ def test_stream_frames_shape_and_comment_frames(client_a, client_b):
         assert data_line is not None, '数据变化后应推 data 帧'
 
     payload = json.loads(data_line[5:].strip())
-    assert set(payload) == {'refresh', 'unread', 'chat', 'other', 'typing', 'peer', 'rev'}, payload
+    assert set(payload) == {'refresh', 'unread', 'chat', 'other', 'typing', 'peer', 'rev', 'ts'}, payload
+    assert isinstance(payload['ts'], int) and payload['ts'] > 1700000000000
     segs = payload['rev'].split(':')
     assert len(segs) == 7, f'签名必须 7 段（含 peer_revision）：{payload["rev"]}'
     assert int(segs[1]) >= 0 and isinstance(payload['unread'], int)
