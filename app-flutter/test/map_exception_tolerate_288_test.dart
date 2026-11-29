@@ -16,18 +16,29 @@ void main() {
   final src = _read(
       'android/app/src/main/kotlin/cn/iepose/lovespace/love_space/AmapTrackPlatformView.kt');
 
-  test('三类提示性异常进了白名单，且命中即 return（不 recordError、不 emit）', () {
-    expect(src.contains('FEATURE_TERRAIN_NOT_SUPPORT'), isTrue);
-    expect(src.contains('FEATURE_GLTF_NOT_SUPPORT'), isTrue);
-    expect(src.contains('FEATURE_MVT_NOT_SUPPORT'), isTrue);
+  test('白名单按 SDK 常量（消息原文）匹配，不是常量名', () {
+    // 2.8.8 1B 补修：上一版用常量名比消息 → 永远不命中（真机 GLTF 仍降级）。
+    expect(src.contains('AMapException.FEATURE_TERRAIN_NOT_SUPPORT'), isTrue);
+    expect(src.contains('AMapException.FEATURE_GLTF_NOT_SUPPORT'), isTrue);
+    expect(src.contains('AMapException.FEATURE_MVT_NOT_SUPPORT'), isTrue);
+    // 常量名不再作为字面量参与比较（避免白名单假活）
+    expect(src.contains('"FEATURE_GLTF_NOT_SUPPORT"'), isFalse,
+        reason: '不许再用常量名字面量去比异常消息');
+    expect(src.contains('isToleratedFeatureMessage(msg)'), isTrue,
+        reason: '匹配逻辑必须走可单测的抽头函数');
+  });
 
-    final i = src.indexOf('toleratedFeatures.any');
-    expect(i, greaterThan(0), reason: 'onException 必须按白名单分流');
+  test('命中即 return（不 recordError、不 emit）；真实消息用例在 JVM 单测', () {
+    final i = src.indexOf('isToleratedFeatureMessage(msg)');
     final tail = src.substring(i, i + 700);
-    expect(tail.contains('return'), isTrue, reason: '命中后必须直接 return');
+    expect(tail.contains('return'), isTrue);
     final beforeReturn = tail.substring(0, tail.indexOf('return'));
     expect(beforeReturn.contains('recordError'), isFalse,
         reason: '消化分支不许 recordError（否则自检行假红 + Dart 降级画布）');
+    // 真实消息原文的三条断言在 AmapToleratedFeatureTest.kt（JVM 侧实跑）
+    expect(File(
+            'android/app/src/test/kotlin/cn/iepose/lovespace/love_space/AmapToleratedFeatureTest.kt')
+        .existsSync(), isTrue);
   });
 
   test('其余异常仍走致命路径，并写原生诊断日志（消息 + 堆栈）', () {

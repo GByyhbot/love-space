@@ -46,11 +46,24 @@ object AmapDiagnostics {
      * 提示性异常。本应用只用标准日图 + 折线 + 标记，从不用地形图/GLTF/MVT，
      * 因此就地消化，不让它把整页降级成画布。
      */
-    private val toleratedFeatures = listOf(
-        "FEATURE_TERRAIN_NOT_SUPPORT",
-        "FEATURE_GLTF_NOT_SUPPORT",
-        "FEATURE_MVT_NOT_SUPPORT",
+    /**
+     * 2.8.8 1B 补修（2026-11-30）：白名单必须用**消息原文**匹配。
+     *
+     * 上一版把 SDK 常量名当消息比（`msg.contains("FEATURE_GLTF_NOT_SUPPORT")`），
+     * 而真机抛的是常量**值**（中文「GLTF功能不支持」），白名单自始至终是死的。
+     * 现在直接引用 SDK 常量本身（值由 SDK 定义，杜绝转写漂移）。
+     */
+    private val toleratedFeatures: List<String> = listOf(
+        com.amap.api.maps.AMapException.FEATURE_TERRAIN_NOT_SUPPORT,
+        com.amap.api.maps.AMapException.FEATURE_GLTF_NOT_SUPPORT,
+        com.amap.api.maps.AMapException.FEATURE_MVT_NOT_SUPPORT,
     )
+
+    /** 抽出来便于 JVM 单测直接注入真实消息原文（不再靠源码字面量自欺）。 */
+    fun isToleratedFeatureMessage(message: String?): Boolean {
+        if (message.isNullOrEmpty()) return false
+        return toleratedFeatures.any { it.isNotEmpty() && message.contains(it) }
+    }
 
     @Volatile
     var toleratedCount: Int = 0
@@ -104,7 +117,7 @@ object AmapDiagnostics {
                     // 2.8.8 1B：三类「未开通计费能力」的提示性异常就地消化——
                     // 只记 logcat + 诊断信息级，不 recordError、不 emit 到 Dart，
                     // 真地图继续用（此前一律当致命 → 整页降级画布 + 自检行假红）。
-                    if (toleratedFeatures.any { msg.contains(it) }) {
+                    if (isToleratedFeatureMessage(msg)) {
                         toleratedCount += 1
                         lastTolerated = msg
                         android.util.Log.i(TAG, "tolerated (feature not used): $msg")
