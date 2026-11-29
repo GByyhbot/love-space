@@ -228,13 +228,18 @@ function cyclePhases(d){
  // 21 号变白格」那个洞（旧实现每段都按平均周期涂，段与段之间无人负责）。
  const mark=(s,len,predicted,cyc)=>{
   const cycle=Math.max(1,Math.round(cyc||d.cycle||28));
-  // 周期过短时排卵日会落进经期里，把卵泡期挤成负数区间；夹一下，宁可卵泡期 0 天
-  const ovu=Math.max(s+len,s+cycle-14);
+  const periodEnd=s+len-1;
+  // 🔴 2.8.8 修：排卵日必须落在经期结束之后。
+  // 原实现的 ovu 只夹了「≥ s+len」，但 fertile 窗口是 [ovu-5, ovu+1]：
+  // 周期 18 天时 ovu-5 = s-1，fertile 会把整段真实经期涂成排卵紫（8/19-25 事故）。
+  const ovu=Math.max(periodEnd+1,s+cycle-14);
   const put=(n,phase)=>{if(n>=0)map[dayStr(n)]={phase,predicted};};
+  // 阶段涂色一律跳过真实经期日；period 最后写，经期恒赢
+  const putPhase=(n,phase)=>{if(n<0||n<=periodEnd)return;put(n,phase);};
+  for(let i=ovu-5;i<=ovu+1;i++)putPhase(i,'fertile');
+  for(let i=s+len;i<=ovu-6;i++)putPhase(i,'follicular');
+  for(let i=ovu+2;i<s+cycle;i++)putPhase(i,'luteal');
   for(let i=0;i<len;i++)put(s+i,'period');
-  for(let i=s+len;i<=ovu-6;i++)put(i,'follicular');
-  for(let i=ovu-5;i<=ovu+1;i++)put(i,'fertile');
-  for(let i=ovu+2;i<s+cycle;i++)put(i,'luteal');
   const k=dayStr(ovu);if(map[k])map[k].ovu=true;
  };
  // 先铺预测（远的先写），再用实际记录覆盖 —— 有真实数据时永远以真实为准
@@ -250,6 +255,14 @@ function cyclePhases(d){
    if(i>=0)map[dayStr(i)]={phase:'period',predicted:false,pending:true};
   }
  }
+ /* 2.8.8 兜底盖章：真实经期段（确认天数）恒涂经期，任何预测/阶段涂色都不许覆盖。
+    这一层与 mark() 内部的裁剪是双保险——前者防跨段，后者防内部顺序。 */
+ eps.forEach(e=>{
+  for(let i=0;i<e.length;i++){
+   const n=e.start+i,k=n>=0?dayStr(n):null;
+   if(k)map[k]={phase:'period',predicted:false};
+  }
+ });
  return map;
 }
 function todayPhase(d){const ph=cyclePhases(d)[today()];return ph||null;}

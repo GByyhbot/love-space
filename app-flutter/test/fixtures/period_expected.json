@@ -63,60 +63,6 @@
     "ovu": false
    },
    "phases": {
-    "2026-11-16": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-17": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-18": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-19": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-20": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-21": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-22": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-23": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-24": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
     "2026-11-25": {
      "phase": "fertile",
      "predicted": true,
@@ -155,6 +101,30 @@
     },
     "2026-12-01": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-21": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-22": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-23": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-24": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -231,56 +201,32 @@
      "ovu": false,
      "pending": false
     },
-    "2026-10-19": {
+    "2026-11-16": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-10-20": {
+    "2026-11-17": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-10-21": {
+    "2026-11-18": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-10-22": {
+    "2026-11-19": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-10-23": {
+    "2026-11-20": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-24": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-25": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-26": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-27": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -323,6 +269,30 @@
     },
     "2026-11-03": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-24": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-25": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-26": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-27": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -399,56 +369,32 @@
      "ovu": false,
      "pending": false
     },
-    "2026-09-21": {
+    "2026-10-19": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-22": {
+    "2026-10-20": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-23": {
+    "2026-10-21": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-24": {
+    "2026-10-22": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-25": {
+    "2026-10-23": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-26": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-27": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-28": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-29": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -491,6 +437,30 @@
     },
     "2026-10-06": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-26": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-27": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-28": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-29": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -567,51 +537,33 @@
      "ovu": false,
      "pending": false
     },
-    "2026-06-01": {
+    "2026-09-21": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-06-02": {
+    "2026-09-22": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-06-03": {
+    "2026-09-23": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-06-04": {
+    "2026-09-24": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-06-05": {
+    "2026-09-25": {
      "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-06-06": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-06-07": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-06-08": {
-     "phase": "follicular",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
@@ -653,6 +605,24 @@
     },
     "2026-06-15": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-06-06": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-06-07": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-06-08": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -729,56 +699,32 @@
      "ovu": false,
      "pending": false
     },
-    "2026-06-28": {
+    "2026-06-01": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-06-29": {
+    "2026-06-02": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-06-30": {
+    "2026-06-03": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-01": {
+    "2026-06-04": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-02": {
+    "2026-06-05": {
      "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-07-03": {
-     "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-07-04": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-07-05": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-07-06": {
-     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -821,6 +767,24 @@
     },
     "2026-07-13": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-04": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-05": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-06": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -897,62 +861,38 @@
      "ovu": false,
      "pending": false
     },
-    "2026-07-26": {
+    "2026-06-28": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-27": {
+    "2026-06-29": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-28": {
+    "2026-06-30": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-29": {
+    "2026-07-01": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-30": {
-     "phase": "follicular",
+    "2026-07-02": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-07-31": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-01": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-02": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-03": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-04": {
-     "phase": "follicular",
+    "2026-07-03": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -995,6 +935,42 @@
     },
     "2026-08-11": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-30": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-31": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-01": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-02": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-03": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-04": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -1071,56 +1047,26 @@
      "ovu": false,
      "pending": false
     },
-    "2026-08-24": {
+    "2026-07-26": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-08-25": {
+    "2026-07-27": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-08-26": {
+    "2026-07-28": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-08-27": {
+    "2026-07-29": {
      "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-28": {
-     "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-29": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-30": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-08-31": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-01": {
-     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -1163,6 +1109,30 @@
     },
     "2026-09-08": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-29": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-30": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-31": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-01": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -1235,6 +1205,36 @@
     },
     "2026-09-20": {
      "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-24": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-25": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-26": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-27": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-28": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -2352,78 +2352,6 @@
     "ovu": false
    },
    "phases": {
-    "2027-02-11": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-12": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-13": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-14": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-15": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-16": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-17": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-18": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-19": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-20": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-21": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-02-22": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
     "2027-02-23": {
      "phase": "fertile",
      "predicted": true,
@@ -2462,6 +2390,42 @@
     },
     "2027-03-01": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-17": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-18": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-19": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-20": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-21": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-02-22": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -2538,74 +2502,38 @@
      "ovu": false,
      "pending": false
     },
-    "2027-01-11": {
+    "2027-02-11": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2027-01-12": {
+    "2027-02-12": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2027-01-13": {
+    "2027-02-13": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2027-01-14": {
+    "2027-02-14": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2027-01-15": {
+    "2027-02-15": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2027-01-16": {
+    "2027-02-16": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-17": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-18": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-19": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-20": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-21": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-22": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -2648,6 +2576,42 @@
     },
     "2027-01-29": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-17": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-18": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-19": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-20": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-21": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-22": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -2724,74 +2688,38 @@
      "ovu": false,
      "pending": false
     },
-    "2026-12-11": {
+    "2027-01-11": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-12": {
+    "2027-01-12": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-13": {
+    "2027-01-13": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-14": {
+    "2027-01-14": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-15": {
+    "2027-01-15": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-16": {
+    "2027-01-16": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-17": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-18": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-19": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-20": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-21": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-22": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -2834,6 +2762,42 @@
     },
     "2026-12-29": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-17": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-18": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-19": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-20": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-21": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-22": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -2910,75 +2874,39 @@
      "ovu": false,
      "pending": false
     },
-    "2026-11-10": {
+    "2026-12-11": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-11": {
+    "2026-12-12": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-12": {
+    "2026-12-13": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-13": {
+    "2026-12-14": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-14": {
+    "2026-12-15": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-15": {
+    "2026-12-16": {
      "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-16": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-17": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-18": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-19": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-20": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-21": {
-     "phase": "follicular",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
@@ -3020,6 +2948,42 @@
     },
     "2026-11-28": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-16": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-17": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-18": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-19": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-20": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-21": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -3092,6 +3056,42 @@
     },
     "2026-12-10": {
      "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-10": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-11": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-12": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-13": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-14": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-15": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -3800,72 +3800,6 @@
     "ovu": false
    },
    "phases": {
-    "2026-12-30": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-31": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-01": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-02": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-03": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-04": {
-     "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-05": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-06": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-07": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-08": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2027-01-09": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
     "2027-01-10": {
      "phase": "fertile",
      "predicted": true,
@@ -3904,6 +3838,36 @@
     },
     "2027-01-16": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-05": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-06": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-07": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-08": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2027-01-09": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -3980,68 +3944,38 @@
      "ovu": false,
      "pending": false
     },
-    "2026-11-30": {
+    "2026-12-30": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-01": {
+    "2026-12-31": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-02": {
+    "2027-01-01": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-03": {
+    "2027-01-02": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-04": {
+    "2027-01-03": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-12-05": {
+    "2027-01-04": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-06": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-07": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-08": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-09": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-12-10": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -4084,6 +4018,36 @@
     },
     "2026-12-17": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-06": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-07": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-08": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-09": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-12-10": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -4160,68 +4124,38 @@
      "ovu": false,
      "pending": false
     },
-    "2026-10-31": {
+    "2026-11-30": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-01": {
+    "2026-12-01": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-02": {
+    "2026-12-02": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-03": {
+    "2026-12-03": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-04": {
+    "2026-12-04": {
      "phase": "period",
      "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-11-05": {
+    "2026-12-05": {
      "phase": "period",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-06": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-07": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-08": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-09": {
-     "phase": "follicular",
-     "predicted": true,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-11-10": {
-     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -4264,6 +4198,36 @@
     },
     "2026-11-17": {
      "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-06": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-07": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-08": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-09": {
+     "phase": "follicular",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-11-10": {
+     "phase": "follicular",
      "predicted": true,
      "ovu": false,
      "pending": false
@@ -4340,69 +4304,39 @@
      "ovu": false,
      "pending": false
     },
-    "2026-09-01": {
+    "2026-10-31": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-02": {
+    "2026-11-01": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-03": {
+    "2026-11-02": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-04": {
+    "2026-11-03": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-05": {
+    "2026-11-04": {
      "phase": "period",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
-    "2026-09-06": {
+    "2026-11-05": {
      "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-07": {
-     "phase": "period",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-08": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-09": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-10": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-09-11": {
-     "phase": "follicular",
-     "predicted": false,
+     "predicted": true,
      "ovu": false,
      "pending": false
     },
@@ -4444,6 +4378,30 @@
     },
     "2026-09-18": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-08": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-09": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-10": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-11": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -4520,68 +4478,44 @@
      "ovu": false,
      "pending": false
     },
-    "2026-10-01": {
+    "2026-09-01": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-02": {
+    "2026-09-02": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-03": {
+    "2026-09-03": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-04": {
+    "2026-09-04": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-05": {
+    "2026-09-05": {
      "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-06": {
-     "phase": "follicular",
+    "2026-09-06": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
     },
-    "2026-10-07": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-08": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-09": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-10": {
-     "phase": "follicular",
-     "predicted": false,
-     "ovu": false,
-     "pending": false
-    },
-    "2026-10-11": {
-     "phase": "follicular",
+    "2026-09-07": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -4624,6 +4558,42 @@
     },
     "2026-10-18": {
      "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-06": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-07": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-08": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-09": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-10": {
+     "phase": "follicular",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-11": {
+     "phase": "follicular",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -4696,6 +4666,36 @@
     },
     "2026-10-30": {
      "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-01": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-02": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-03": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-04": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-05": {
+     "phase": "period",
      "predicted": false,
      "ovu": false,
      "pending": false
@@ -5503,6 +5503,1323 @@
     {
      "iso": "2027-01-28",
      "n": 20846,
+     "hit": false
+    }
+   ],
+   "dayNumSamples": {
+    "1970-01-01": 0,
+    "2024-02-29": 19782,
+    "2026-01-01": 20454,
+    "2026-06-01": 20605,
+    "2026-11-14": 20771,
+    "2026-06-01T12:34:56": 20605
+   },
+   "dayStrSamples": {
+    "0": "1970-01-01",
+    "1": "1970-01-02",
+    "19875": "2024-06-01",
+    "20454": "2026-01-01",
+    "20678": "2026-08-13",
+    "-1": "1969-12-31"
+   }
+  },
+  "shortCycleOverlap288": {
+   "cycle": 18,
+   "length": 4,
+   "nextStart": 20703,
+   "nextStartIso": "2026-09-07",
+   "todayN": 20786,
+   "inWindow": false,
+   "dayOfPeriod": 0,
+   "untilNext": -83,
+   "estimated": false,
+   "lastLen": 4,
+   "pending": null,
+   "gaps": [
+    18,
+    18
+   ],
+   "itemCount": 3,
+   "episodes": [
+    {
+     "start": 20649,
+     "end": 20653,
+     "length": 5
+    },
+    {
+     "start": 20667,
+     "end": 20670,
+     "length": 4
+    },
+    {
+     "start": 20685,
+     "end": 20688,
+     "length": 4
+    }
+   ],
+   "dayInCycle": 18,
+   "todayPhase": null,
+   "phases": {
+    "2026-10-17": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-10-18": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-19": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-20": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-21": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-22": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-23": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-24": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-25": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-26": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-27": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-28": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-29": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-30": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-13": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-14": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-15": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-16": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-29": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-09-30": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-01": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-02": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-03": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-04": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-05": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-06": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-07": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-08": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-09": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-10": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-11": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-10-12": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-25": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-26": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-27": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-28": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-11": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-09-12": {
+     "phase": "fertile",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-13": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-14": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-15": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-16": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-17": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-18": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-19": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-20": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-21": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-22": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-23": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-24": {
+     "phase": "luteal",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-07": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-08": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-09": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-10": {
+     "phase": "period",
+     "predicted": true,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-20": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-07-21": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-22": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-23": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-24": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-25": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-26": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-27": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-28": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-29": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-30": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-31": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-01": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-15": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-16": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-17": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-18": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-07-19": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-06": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-08-07": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-08": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-09": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-10": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-11": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-12": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-13": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-14": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-15": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-16": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-17": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-18": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-19": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-02": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-03": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-04": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-05": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-24": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": true,
+     "pending": false
+    },
+    "2026-08-25": {
+     "phase": "fertile",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-26": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-27": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-28": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-29": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-30": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-31": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-01": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-02": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-03": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-04": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-05": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-09-06": {
+     "phase": "luteal",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-20": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-21": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-22": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    },
+    "2026-08-23": {
+     "phase": "period",
+     "predicted": false,
+     "ovu": false,
+     "pending": false
+    }
+   },
+   "hits": [
+    {
+     "iso": "2026-07-14",
+     "n": 20648,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-15",
+     "n": 20649,
+     "hit": true,
+     "epStart": 20649,
+     "epEnd": 20653,
+     "epLength": 5,
+     "ownerId": "s1"
+    },
+    {
+     "iso": "2026-07-16",
+     "n": 20650,
+     "hit": true,
+     "epStart": 20649,
+     "epEnd": 20653,
+     "epLength": 5,
+     "ownerId": "s1"
+    },
+    {
+     "iso": "2026-07-17",
+     "n": 20651,
+     "hit": true,
+     "epStart": 20649,
+     "epEnd": 20653,
+     "epLength": 5,
+     "ownerId": "s1"
+    },
+    {
+     "iso": "2026-07-18",
+     "n": 20652,
+     "hit": true,
+     "epStart": 20649,
+     "epEnd": 20653,
+     "epLength": 5,
+     "ownerId": "s1"
+    },
+    {
+     "iso": "2026-07-19",
+     "n": 20653,
+     "hit": true,
+     "epStart": 20649,
+     "epEnd": 20653,
+     "epLength": 5,
+     "ownerId": "s1"
+    },
+    {
+     "iso": "2026-07-20",
+     "n": 20654,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-21",
+     "n": 20655,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-22",
+     "n": 20656,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-23",
+     "n": 20657,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-24",
+     "n": 20658,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-25",
+     "n": 20659,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-26",
+     "n": 20660,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-27",
+     "n": 20661,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-28",
+     "n": 20662,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-29",
+     "n": 20663,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-30",
+     "n": 20664,
+     "hit": false
+    },
+    {
+     "iso": "2026-07-31",
+     "n": 20665,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-01",
+     "n": 20666,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-02",
+     "n": 20667,
+     "hit": true,
+     "epStart": 20667,
+     "epEnd": 20670,
+     "epLength": 4,
+     "ownerId": "s2"
+    },
+    {
+     "iso": "2026-08-03",
+     "n": 20668,
+     "hit": true,
+     "epStart": 20667,
+     "epEnd": 20670,
+     "epLength": 4,
+     "ownerId": "s2"
+    },
+    {
+     "iso": "2026-08-04",
+     "n": 20669,
+     "hit": true,
+     "epStart": 20667,
+     "epEnd": 20670,
+     "epLength": 4,
+     "ownerId": "s2"
+    },
+    {
+     "iso": "2026-08-05",
+     "n": 20670,
+     "hit": true,
+     "epStart": 20667,
+     "epEnd": 20670,
+     "epLength": 4,
+     "ownerId": "s2"
+    },
+    {
+     "iso": "2026-08-06",
+     "n": 20671,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-07",
+     "n": 20672,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-08",
+     "n": 20673,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-09",
+     "n": 20674,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-10",
+     "n": 20675,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-11",
+     "n": 20676,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-12",
+     "n": 20677,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-13",
+     "n": 20678,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-14",
+     "n": 20679,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-15",
+     "n": 20680,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-16",
+     "n": 20681,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-17",
+     "n": 20682,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-18",
+     "n": 20683,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-19",
+     "n": 20684,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-20",
+     "n": 20685,
+     "hit": true,
+     "epStart": 20685,
+     "epEnd": 20688,
+     "epLength": 4,
+     "ownerId": "s3"
+    },
+    {
+     "iso": "2026-08-21",
+     "n": 20686,
+     "hit": true,
+     "epStart": 20685,
+     "epEnd": 20688,
+     "epLength": 4,
+     "ownerId": "s3"
+    },
+    {
+     "iso": "2026-08-22",
+     "n": 20687,
+     "hit": true,
+     "epStart": 20685,
+     "epEnd": 20688,
+     "epLength": 4,
+     "ownerId": "s3"
+    },
+    {
+     "iso": "2026-08-23",
+     "n": 20688,
+     "hit": true,
+     "epStart": 20685,
+     "epEnd": 20688,
+     "epLength": 4,
+     "ownerId": "s3"
+    },
+    {
+     "iso": "2026-08-24",
+     "n": 20689,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-25",
+     "n": 20690,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-26",
+     "n": 20691,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-27",
+     "n": 20692,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-28",
+     "n": 20693,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-29",
+     "n": 20694,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-30",
+     "n": 20695,
+     "hit": false
+    },
+    {
+     "iso": "2026-08-31",
+     "n": 20696,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-01",
+     "n": 20697,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-02",
+     "n": 20698,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-03",
+     "n": 20699,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-04",
+     "n": 20700,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-05",
+     "n": 20701,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-06",
+     "n": 20702,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-07",
+     "n": 20703,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-08",
+     "n": 20704,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-09",
+     "n": 20705,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-10",
+     "n": 20706,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-11",
+     "n": 20707,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-12",
+     "n": 20708,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-13",
+     "n": 20709,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-14",
+     "n": 20710,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-15",
+     "n": 20711,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-16",
+     "n": 20712,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-17",
+     "n": 20713,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-18",
+     "n": 20714,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-19",
+     "n": 20715,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-20",
+     "n": 20716,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-21",
+     "n": 20717,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-22",
+     "n": 20718,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-23",
+     "n": 20719,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-24",
+     "n": 20720,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-25",
+     "n": 20721,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-26",
+     "n": 20722,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-27",
+     "n": 20723,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-28",
+     "n": 20724,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-29",
+     "n": 20725,
+     "hit": false
+    },
+    {
+     "iso": "2026-09-30",
+     "n": 20726,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-01",
+     "n": 20727,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-02",
+     "n": 20728,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-03",
+     "n": 20729,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-04",
+     "n": 20730,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-05",
+     "n": 20731,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-06",
+     "n": 20732,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-07",
+     "n": 20733,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-08",
+     "n": 20734,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-09",
+     "n": 20735,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-10",
+     "n": 20736,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-11",
+     "n": 20737,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-12",
+     "n": 20738,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-13",
+     "n": 20739,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-14",
+     "n": 20740,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-15",
+     "n": 20741,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-16",
+     "n": 20742,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-17",
+     "n": 20743,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-18",
+     "n": 20744,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-19",
+     "n": 20745,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-20",
+     "n": 20746,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-21",
+     "n": 20747,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-22",
+     "n": 20748,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-23",
+     "n": 20749,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-24",
+     "n": 20750,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-25",
+     "n": 20751,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-26",
+     "n": 20752,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-27",
+     "n": 20753,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-28",
+     "n": 20754,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-29",
+     "n": 20755,
+     "hit": false
+    },
+    {
+     "iso": "2026-10-30",
+     "n": 20756,
+     "hit": false
+    },
+    {
+     "iso": "2026-11-28",
+     "n": 20785,
+     "hit": false
+    },
+    {
+     "iso": "2026-11-29",
+     "n": 20786,
+     "hit": false
+    },
+    {
+     "iso": "2026-11-30",
+     "n": 20787,
      "hit": false
     }
    ],

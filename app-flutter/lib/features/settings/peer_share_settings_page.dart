@@ -891,8 +891,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                 ? '异常（已降级画布）· ${_diag.mapErrorCode}'
                     '${_diag.mapErrorCallback.isEmpty ? '' : ' · ${_diag.mapErrorCallback}'}'
                     '${_diag.mapErrorAtMs != null ? ' · ${_fmtMs(_diag.mapErrorAtMs)}' : ''}'
+                    // 2.8.8 1B：异常原文一并上屏（此前只有错误码，看不出是哪条）
+                    '${_diag.mapErrorMessage.isEmpty ? '' : ' · ${_diag.mapErrorMessage}'}'
                 : (_diag.mapStatus == 'loaded'
-                    ? '高德底图正常'
+                    ? '高德底图正常${_diag.mapTolerated > 0 ? '（已消化 ${_diag.mapTolerated} 条非致命提示）' : ''}'
                     : '尚未加载（进入轨迹页后更新）'),
             warn: _diag.mapErrorCode.isNotEmpty,
           ),

@@ -528,24 +528,33 @@ Map<String, PhaseMark> cyclePhases(PeriodData d) {
   void mark(int s, int len, bool predicted, int? cyc) {
     var cycle = cyc ?? d.cycle;
     if (cycle < 1) cycle = 1;
-    // 周期过短时排卵日会落进经期里，夹一下，宁可卵泡期 0 天
+    final periodEnd = s + len - 1;
+    // 🔴 2.8.8 修（与 period.js 同步）：排卵日必须落在经期结束之后。
+    // 原实现只夹了 ovu ≥ s+len，但 fertile 窗口是 [ovu-5, ovu+1]：
+    // 周期 18 天时 ovu-5 = s-1，fertile 会把整段真实经期涂成排卵紫。
     final ovuRaw = s + cycle - 14;
-    final ovu = ovuRaw < s + len ? s + len : ovuRaw;
+    final ovu = ovuRaw < periodEnd + 1 ? periodEnd + 1 : ovuRaw;
     void put(int n, String phase) {
       if (n >= 0) map[dayStr(n)] = PhaseMark(phase, predicted);
     }
 
-    for (var i = 0; i < len; i++) {
-      put(s + i, 'period');
+    // 阶段涂色跳过真实经期日；period 最后写，经期恒赢
+    void putPhase(int n, String phase) {
+      if (n < 0 || n <= periodEnd) return;
+      put(n, phase);
+    }
+
+    for (var i = ovu - 5; i <= ovu + 1; i++) {
+      putPhase(i, 'fertile');
     }
     for (var i = s + len; i <= ovu - 6; i++) {
-      put(i, 'follicular');
-    }
-    for (var i = ovu - 5; i <= ovu + 1; i++) {
-      put(i, 'fertile');
+      putPhase(i, 'follicular');
     }
     for (var i = ovu + 2; i < s + cycle; i++) {
-      put(i, 'luteal');
+      putPhase(i, 'luteal');
+    }
+    for (var i = 0; i < len; i++) {
+      put(s + i, 'period');
     }
     final k = dayStr(ovu);
     final existing = map[k];
@@ -575,6 +584,14 @@ Map<String, PhaseMark> cyclePhases(PeriodData d) {
   if (pg != null && le != null) {
     for (var i = le.end + 1; i <= pg.end; i++) {
       if (i >= 0) map[dayStr(i)] = PhaseMark('period', false, pending: true);
+    }
+  }
+  // 2.8.8 兜底盖章：真实经期段（确认天数）恒涂经期，任何预测/阶段涂色都不许覆盖。
+  for (final e in eps) {
+    for (var i = 0; i < e.length; i++) {
+      final n = e.start + i;
+      if (n < 0) continue;
+      map[dayStr(n)] = PhaseMark('period', false);
     }
   }
   return map;

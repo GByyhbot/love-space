@@ -126,6 +126,7 @@ class PeerDiagnosticsSnapshot {
     this.mapErrorMessage = '',
     this.mapErrorCallback = '',
     this.mapErrorAtMs,
+    this.mapTolerated = 0,
     this.shadowEnabled = false,
     this.shadowSdkVersion = '',
     this.shadowAttempts = 0,
@@ -178,6 +179,9 @@ class PeerDiagnosticsSnapshot {
   final String mapStatus;
   final String mapErrorCode;
   final String mapErrorMessage;
+
+  /// 2.8.8 1B：被就地消化的非致命提示条数（未开通计费能力那三类）。
+  final int mapTolerated;
   final String mapErrorCallback;
   final int? mapErrorAtMs;
   final bool shadowEnabled;
@@ -285,6 +289,7 @@ class PeerDiagnosticsSnapshot {
       mapErrorMessage: (mp['errorMessage'] ?? '').toString(),
       mapErrorCallback: (mp['callback'] ?? '').toString(),
       mapErrorAtMs: _asPosInt(mp['errorAt']),
+      mapTolerated: _asInt(mp['toleratedCount']),
       shadowEnabled: sh['enabled'] == true,
       shadowSdkVersion: (sh['sdkVersion'] ?? '').toString(),
       shadowAttempts: _asInt(sh['attempts']),

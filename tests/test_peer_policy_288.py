@@ -311,11 +311,15 @@ def test_audit_is_read_only(client_a):
 # ── 4. 聚合 ─────────────────────────────────────────────────────────
 
 def test_hourly_split_across_hours(client_a, client_b):
-    start = _day_start()
+    # ⚠️ 用「昨天」而非今天：2.8.7 一套账把当日上界钉在 now（未来片段必被裁），
+    # 而这条用例的事件落在 02:30 —— 在 02:30 之前跑就会被裁掉（历史日不受影响）。
+    day = (dt.datetime.now(TZ) - dt.timedelta(days=1)).strftime('%Y-%m-%d')
+    start = _day_start(day)
     # 02:30 结束、时长 2 小时 → 00:30–02:30 跨三个小时
     _telemetry(client_a, 'state.screen',
                {'session_sec': 7200, 'on': False}, ts=start + 9000)
-    j = client_b.get('/api/peer/usage-daily', headers=HEADERS).json()['peer']
+    j = client_b.get(f'/api/peer/usage-daily?date={day}',
+                     headers=HEADERS).json()['peer']
     assert j['hourly'][0] == 1800
     assert j['hourly'][1] == 3600
     assert j['hourly'][2] == 1800

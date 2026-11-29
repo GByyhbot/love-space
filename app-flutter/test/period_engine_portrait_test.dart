@@ -136,7 +136,12 @@ void main() {
     expect(meta['today'], '2026-11-14');
   });
 
-  for (final name in const ['multiCycle', 'singleNoGap', 'fragmentMerge']) {
+  for (final name in const [
+    'multiCycle',
+    'singleNoGap',
+    'fragmentMerge',
+    'shortCycleOverlap288',
+  ]) {
     test('对拍 · $name · 三组夹具逐项全等', () {
       _checkCase(
         name,
@@ -145,6 +150,31 @@ void main() {
       );
     });
   }
+
+  test('1A 回归 · 短周期下真实经期日恒为经期，fertile 不许压过去', () {
+    final c = (cases['shortCycleOverlap288'] as Map).cast<String, dynamic>();
+    final d = periodData(_rows(c['records']), today: c['today'] as String);
+    final ph = cyclePhases(d);
+
+    // 数据侧：18 天间隔被如实算出（不是模型 bug —— 见回执推导链）
+    expect(d.cycle, 18);
+    expect(d.predictionSampleCount, 2);
+
+    // 真实经期日：8/2–8/5、8/20–8/23（len=4）恒为 period，一天都不许被涂成阶段色
+    for (final day in const ['02', '03', '04', '05', '20', '21', '22', '23']) {
+      expect(ph['2026-08-$day']?.phase, 'period',
+          reason: '8/$day 是真实经期日，必须涂经期');
+      expect(ph['2026-08-$day']?.predicted, isFalse,
+          reason: '真实经期日不是预测值');
+    }
+    // 排卵日与 fertile 仍要在（8/6、8/24），但不得落在真实经期区间内
+    expect(ph['2026-08-06']?.phase, 'fertile');
+    expect(ph['2026-08-06']?.ovu, isTrue);
+    expect(ph['2026-08-24']?.phase, 'fertile');
+    expect(ph['2026-08-24']?.ovu, isTrue);
+    // 8/19–8/25 这段原本被整片涂紫：19 现在属于黄体、20–23 经期
+    expect(ph['2026-08-19']?.phase, 'luteal');
+  });
 
   test('dayNum / dayStr 样本逐项全等（period.js:30-31 实读移植）', () {
     final dns = (expected['dayNumSamples'] as Map).cast<String, dynamic>();

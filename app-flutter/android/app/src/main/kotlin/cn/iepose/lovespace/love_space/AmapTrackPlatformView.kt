@@ -37,6 +37,29 @@ object AmapDiagnostics {
     private const val TAG = "AmapDiagnostics"
     private val loggerRegistered = AtomicBoolean(false)
 
+    /** 应用上下文（写原生诊断日志用，由 register 时注入）。 */
+    @Volatile
+    private var appCtx: android.content.Context? = null
+
+    /**
+     * 2.8.8 1B：普通 Key 未开通计费能力时，SDK 在 AuthTask 里无条件抛的三类
+     * 提示性异常。本应用只用标准日图 + 折线 + 标记，从不用地形图/GLTF/MVT，
+     * 因此就地消化，不让它把整页降级成画布。
+     */
+    private val toleratedFeatures = listOf(
+        "FEATURE_TERRAIN_NOT_SUPPORT",
+        "FEATURE_GLTF_NOT_SUPPORT",
+        "FEATURE_MVT_NOT_SUPPORT",
+    )
+
+    @Volatile
+    var toleratedCount: Int = 0
+        private set
+
+    @Volatile
+    var lastTolerated: String = ""
+        private set
+
     @Volatile
     var status: String = "idle"
         private set
@@ -60,7 +83,8 @@ object AmapDiagnostics {
     @Volatile
     private var activeErrorSink: ((code: String, callback: String, message: String) -> Unit)? = null
 
-    fun ensureExceptionLogger() {
+    fun ensureExceptionLogger(context: android.content.Context? = null) {
+        context?.applicationContext?.let { appCtx = it }
         if (!loggerRegistered.compareAndSet(false, true)) return
         try {
             MapsInitializer.setExceptionLogger(object : ExceptionLogger {
@@ -77,7 +101,19 @@ object AmapDiagnostics {
                     val code = "sdk:$type"
                     val callback = "ExceptionLogger.onException"
                     val msg = t?.message ?: "AMap SDK exception ($type)"
+                    // 2.8.8 1B：三类「未开通计费能力」的提示性异常就地消化——
+                    // 只记 logcat + 诊断信息级，不 recordError、不 emit 到 Dart，
+                    // 真地图继续用（此前一律当致命 → 整页降级画布 + 自检行假红）。
+                    if (toleratedFeatures.any { msg.contains(it) }) {
+                        toleratedCount += 1
+                        lastTolerated = msg
+                        android.util.Log.i(TAG, "tolerated (feature not used): $msg")
+                        writeNativeDiag("tolerated", callback, msg, t)
+                        return
+                    }
+                    // 其余仍走致命路径；同时把「完整消息 + 堆栈」写进原生诊断日志
                     android.util.Log.w(TAG, "$callback -> $msg", t)
+                    writeNativeDiag("fatal", callback, msg, t)
                     recordError(code, callback, msg)
                 }
             })
@@ -112,12 +148,34 @@ object AmapDiagnostics {
         activeErrorSink?.invoke(code, callback, message)
     }
 
+    /**
+     * 原生诊断日志（`peer-loc/map-diag.log`）：完整消息 + 堆栈，不再只进 logcat
+     * （logcat 会被截断/滚动丢失，真机事后无从追溯）。
+     */
+    private fun writeNativeDiag(kind: String, callback: String, message: String, t: Throwable?) {
+        val ctx = appCtx ?: return
+        try {
+            val dir = java.io.File(ctx.getExternalFilesDir(null), "peer-loc")
+            if (!dir.exists()) dir.mkdirs()
+            val sb = StringBuilder()
+            sb.append('[').append(System.currentTimeMillis()).append("] ")
+                .append(kind).append(' ').append(callback).append(" -> ").append(message).append('\n')
+            if (t != null) {
+                sb.append(t.stackTraceToString()).append('\n')
+            }
+            java.io.File(dir, "map-diag.log").appendText(sb.toString())
+        } catch (_: Throwable) {
+        }
+    }
+
     fun snapshot(): Map<String, Any?> = mapOf(
         "status" to status,
         "errorCode" to errorCode,
         "errorMessage" to errorMessage,
         "callback" to errorCallback,
         "errorAt" to errorAtMs,
+        "toleratedCount" to toleratedCount,
+        "lastTolerated" to lastTolerated,
     )
 }
 
@@ -159,7 +217,7 @@ object AmapPreload {
             MapsInitializer.updatePrivacyShow(appCtx, true, true)
             MapsInitializer.updatePrivacyAgree(appCtx, true)
             AmapShadowEvaluator.ensurePrivacy(appCtx)
-            AmapDiagnostics.ensureExceptionLogger()
+            AmapDiagnostics.ensureExceptionLogger(appCtx)
             MapsInitializer.initialize(appCtx)
             System.loadLibrary("AMapSDK_MAP_v9_8_3")
             android.util.Log.i(
