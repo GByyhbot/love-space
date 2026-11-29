@@ -208,6 +208,26 @@ List<StayLabelPlacement> layoutStayLabels({
   return placed;
 }
 
+/// 轨迹页选日窗口：今天往前 14 天（含今天共 15 天，与后端留存 15 天对齐）。
+const int trackDateWindowDays = 14;
+
+DateTime _dateOnly(DateTime d) => DateTime(d.year, d.month, d.day);
+
+String _isoOf(DateTime d) =>
+    '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
+/// 选日是否可选（纯函数，供单测与日历边界共用）。
+///
+/// [iso] 为目标日 `yyyy-MM-dd`；[today] 可注入以便测试。未来日期与窗口外都不可选。
+bool trackDateSelectable(String iso, {DateTime? today}) {
+  final t = _dateOnly(today ?? DateTime.now());
+  final d = DateTime.tryParse(iso);
+  if (d == null) return false;
+  final day = _dateOnly(d);
+  if (day.isAfter(t)) return false;
+  return t.difference(day).inDays <= trackDateWindowDays;
+}
+
 class PeerTrackPage extends ConsumerStatefulWidget {
   const PeerTrackPage({
     super.key,
@@ -469,6 +489,50 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     );
   }
 
+
+  /// 按钮上显示的日期文案：今天显示「今天」，其余显示「M月D日」。
+  String _dateLabel() {
+    if (_date.isEmpty) return '今天';
+    final d = DateTime.tryParse(_date);
+    if (d == null) return '今天';
+    return '${d.month}月${d.day}日';
+  }
+
+  /// 是否为「自定义日」（既不是今天也不是昨天）——用于按钮高亮。
+  bool get _isCustomDate => _date.isNotEmpty && _date != _yesterday();
+
+  /// 打开日历选日。范围 = 近 15 天；今天映射回 `''`（现有口径一字不改），
+  /// 昨天映射回昨天胶囊同值；其余直接写 ISO。
+  Future<void> _pickDate() async {
+    final now = _dateOnly(DateTime.now());
+    final first = now.subtract(const Duration(days: trackDateWindowDays));
+    final initial = _date.isEmpty ? now : (DateTime.tryParse(_date) ?? now);
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: initial.isBefore(first) ? first : (initial.isAfter(now) ? now : initial),
+      firstDate: first,
+      lastDate: now,
+      helpText: '选择日期（近 15 天）',
+      cancelText: '取消',
+      confirmText: '确定',
+    );
+    if (picked == null || !mounted) return;
+    final iso = _isoOf(picked);
+    if (!trackDateSelectable(iso)) return; // 双保险：日历已限范围，这里再挡一次
+    final mapped = iso == _isoOf(now) ? '' : iso;
+    if (mapped == _date) return;
+    setState(() {
+      _date = mapped;
+      // 与切胶囊同口径：清解析缓存 / 停留选中 / 回放状态，再 _load()
+      _cachedSide = null;
+      _selectedStayIndex = null;
+      _playing = false;
+      _tNotifier.value = null;
+      _timer?.cancel();
+    });
+    _load();
+  }
+
   Widget _topBar(ThemeData theme, ColorScheme cs) {
     final y = _yesterday();
     return Row(children: [
@@ -489,11 +553,15 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         }),
       ),
       const SizedBox(width: 8),
+      // 日历选日入口：显示当前所选日期，自定义日高亮（零新增背景模糊）
+      _dateChip(theme, cs),
+      const SizedBox(width: 6),
       Expanded(
         child: Align(
           alignment: Alignment.centerRight,
           child: LiquidPillSegmented<String>(
-            selected: _date.isEmpty ? '' : y,
+            // 自定义日不落进任何胶囊（否则会错亮「昨天」）
+            selected: _date.isEmpty ? '' : (_date == y ? y : '__custom__'),
             segments: [
               const LiquidPillSegment(
                 key: Key('track-date-today'),
@@ -590,6 +658,50 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   }
 
   /// 与「回到轨迹」同套胶囊的图标钮（纯 Container+BoxDecoration，不使用背景模糊滤镜）。
+  /// 日历选日胶囊：显示当前所选日期；自定义日高亮。
+  /// 与 `_mapPillIconButton` 同一视觉语言（纯 Container + Material/InkWell，
+  /// 不引入背景模糊滤镜，模糊白名单文件集合保持不变）。
+  Widget _dateChip(ThemeData theme, ColorScheme cs) {
+    final selected = _isCustomDate;
+    final fg = selected ? cs.primary : cs.onSurface;
+    return Container(
+      decoration: BoxDecoration(
+        color: selected
+            ? cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.22 : 0.12)
+            : (theme.brightness == Brightness.dark
+                ? cs.surfaceContainerHigh.withValues(alpha: 0.94)
+                : cs.surface.withValues(alpha: 0.96)),
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        border: Border.all(
+          color: selected
+              ? cs.primary.withValues(alpha: 0.55)
+              : cs.outline.withValues(alpha: 0.30),
+          width: 0.9,
+        ),
+      ),
+      child: Material(
+        type: MaterialType.transparency,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: InkWell(
+          key: const Key('track-date-picker'),
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          onTap: _pickDate,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.calendar_today_rounded, size: 13, color: fg),
+              const SizedBox(width: 5),
+              Text(
+                _dateLabel(),
+                style: theme.textTheme.labelMedium?.copyWith(color: fg),
+              ),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _mapPillIconButton(
     ThemeData theme,
     ColorScheme cs, {
