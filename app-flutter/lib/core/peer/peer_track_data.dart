@@ -136,6 +136,84 @@ class PeerTrackSegment {
   }
 }
 
+/// 移动段交通方式分档（服务端按剔除静止点对后的中位速度判定）。
+class PeerTransportSegment {
+  const PeerTransportSegment({
+    required this.transport,
+    required this.startTs,
+    required this.endTs,
+    this.distanceM = 0,
+    this.rawDistanceM = 0,
+    this.snapped = false,
+    this.pointStartIdx,
+    this.pointEndIdx,
+  });
+
+  /// `walk` / `bike` / `car`。
+  final String transport;
+  final double startTs;
+  final double endTs;
+  final double distanceM;
+  final double rawDistanceM;
+  final bool snapped;
+  final int? pointStartIdx;
+  final int? pointEndIdx;
+
+  static PeerTransportSegment? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final s = (raw['start_ts'] as num?)?.toDouble();
+    final e = (raw['end_ts'] as num?)?.toDouble();
+    if (s == null || e == null) return null;
+    final mode = (raw['transport'] ?? 'walk').toString();
+    return PeerTransportSegment(
+      transport: (mode == 'car' || mode == 'bike') ? mode : 'walk',
+      startTs: s,
+      endTs: e,
+      distanceM: (raw['distance_m'] as num?)?.toDouble() ?? 0,
+      rawDistanceM: (raw['raw_distance_m'] as num?)?.toDouble() ?? 0,
+      snapped: raw['snapped'] == true,
+      pointStartIdx: (raw['point_start_idx'] as num?)?.toInt(),
+      pointEndIdx: (raw['point_end_idx'] as num?)?.toInt(),
+    );
+  }
+}
+
+/// 按交通方式汇总的「已移动」里程（开车段用吸附真值距离，其余用展示线距离）。
+class PeerTransportSummary {
+  const PeerTransportSummary({
+    this.walkM = 0,
+    this.bikeM = 0,
+    this.carM = 0,
+  });
+
+  final double walkM;
+  final double bikeM;
+  final double carM;
+
+  bool get isEmpty => walkM <= 0 && bikeM <= 0 && carM <= 0;
+
+  static PeerTransportSummary? fromJson(Object? raw) {
+    if (raw is! Map) return null;
+    final s = PeerTransportSummary(
+      walkM: (raw['walk_m'] as num?)?.toDouble() ?? 0,
+      bikeM: (raw['bike_m'] as num?)?.toDouble() ?? 0,
+      carM: (raw['car_m'] as num?)?.toDouble() ?? 0,
+    );
+    return s.isEmpty ? null : s;
+  }
+
+  static String _fmtDist(double m) =>
+      m >= 1000 ? '${(m / 1000).toStringAsFixed(1)} 公里' : '${m.round()} 米';
+
+  String formatTransportSummaryZh() {
+    final parts = <String>[];
+    if (carM > 0) parts.add('驾车 ${_fmtDist(carM)}');
+    if (bikeM > 0) parts.add('骑行 ${_fmtDist(bikeM)}');
+    if (walkM > 0) parts.add('步行 ${_fmtDist(walkM)}');
+    return parts.join(' · ');
+  }
+}
+
 /// 一侧的当日轨迹。
 class PeerTrackSide {
   const PeerTrackSide({
@@ -149,6 +227,9 @@ class PeerTrackSide {
     this.displayPoints,
     this.displaySegments,
     this.displayDistanceM,
+    this.snapped = false,
+    this.transportSegments = const <PeerTransportSegment>[],
+    this.transportSummary,
     this.latestLat,
     this.latestLng,
     this.latestUpdated,
@@ -170,6 +251,11 @@ class PeerTrackSide {
   final List<PeerTrackPoint>? displayPoints;
   final List<PeerTrackSegment>? displaySegments;
   final double? displayDistanceM;
+
+  /// 道路吸附 + 交通方式分档（低版本后端缺字段时自然回落 false / 空 / null）。
+  final bool snapped;
+  final List<PeerTransportSegment> transportSegments;
+  final PeerTransportSummary? transportSummary;
 
   final double? latestLat;
   final double? latestLng;
@@ -200,6 +286,9 @@ class PeerTrackSide {
         displayPoints: displayPoints,
         displaySegments: displaySegments,
         displayDistanceM: displayDistanceM,
+        snapped: snapped,
+        transportSegments: transportSegments,
+        transportSummary: transportSummary,
         latestLat: latestLat,
         latestLng: latestLng,
         latestUpdated: latestUpdated,
@@ -231,6 +320,10 @@ class PeerTrackSide {
           ? list(j['display_segments'], PeerTrackSegment.fromJson)
           : null,
       displayDistanceM: (j['display_distance_m'] as num?)?.toDouble(),
+      snapped: j['snapped'] == true,
+      transportSegments:
+          list(j['transport_segments'], PeerTransportSegment.fromJson),
+      transportSummary: PeerTransportSummary.fromJson(j['transport_summary']),
       latestLat: (latest?['lat'] as num?)?.toDouble(),
       latestLng: (latest?['lng'] as num?)?.toDouble(),
       latestUpdated: (latest?['updated'] as num?)?.toDouble(),

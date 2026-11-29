@@ -19,7 +19,7 @@ import math
 import time
 from zoneinfo import ZoneInfo
 
-from . import db
+from . import db, track_snap
 
 # 轨迹滤波（既定参数，令文 §3）
 MAX_ACC_M = 50.0
@@ -325,14 +325,136 @@ def empty_track():
     """关闭/停用时的空壳轨迹（**字段齐、值为空**，端上不用判 key 是否存在）。"""
     return {'level': 'off', 'points': [], 'stays': [], 'segments': [],
             'distance_m': 0.0, 'display_points': [], 'display_segments': [],
-            'display_distance_m': 0.0, 'latest': None}
+            'display_distance_m': 0.0, 'snapped': False,
+            'transport_segments': [], 'transport_summary': {}, 'latest': None}
+
+
+def _stay_anchor_endpoints(stay, points, start_i, end_i, anchor):
+    lat = float(stay['lat'])
+    lng = float(stay['lng'])
+    pn = (stay.get('place_name') or anchor.get('place_name') or '').strip()
+    acc = anchor.get('acc')
+    ep = [{
+        'ts': float(points[start_i]['ts']),
+        'lat': lat,
+        'lng': lng,
+        'acc': acc,
+        'speed': 0.0,
+        'place_name': pn,
+    }]
+    if end_i > start_i:
+        ep.append({
+            'ts': float(points[end_i]['ts']),
+            'lat': lat,
+            'lng': lng,
+            'acc': acc,
+            'speed': 0.0,
+            'place_name': pn,
+        })
+    return ep
+
+
+def build_snapped_display(c, user_id, day, points, stays, ranges, *, now=None):
+    """生成融合道路吸附 + 交通方式分档的展示线。
+
+    - 停留窗锚点口径与 build_display_points 完全一致；
+    - 移动段按剔除静止点对后的中位速度判 walk/bike/car；
+    - 仅 car 段送 track_snap.snap_segment，其余保留原移动点列；
+    - `display_distance_m == sum(transport_summary.values()) == total_distance_m(display_points)` 严格闭合。
+    """
+    if not points:
+        return [], [], {'walk_m': 0.0, 'bike_m': 0.0, 'car_m': 0.0}, 0.0
+
+    now_wall = float(time.time() if now is None else now)
+    budget_deadline = time.monotonic() + track_snap.TOTAL_SNAP_BUDGET_SEC
+    runs = track_snap.extract_moving_runs(points, ranges)
+    runs_by_prev_stay = {}
+    for run in runs:
+        runs_by_prev_stay.setdefault(run[3], []).append(run)
+
+    display = []
+    transport_segs = []
+    summary = {'walk_m': 0.0, 'bike_m': 0.0, 'car_m': 0.0}
+
+    def _emit_run(run):
+        seg_start_i, seg_end_i, seg_pts, prev_idx, next_idx = run
+        pre_anchor = display[-1] if prev_idx is not None and display else None
+        next_anchor_pt = None
+        if next_idx is not None:
+            ns_i, _ne_i, n_anchor = ranges[next_idx]
+            next_anchor_pt = _stay_anchor_endpoints(stays[next_idx], points, ns_i, ns_i, n_anchor)[0]
+
+        if len(seg_pts) < 2:
+            raw_bridged = ([pre_anchor] if pre_anchor is not None else []) + seg_pts
+            if next_anchor_pt is not None:
+                raw_bridged = raw_bridged + [next_anchor_pt]
+            summary['walk_m'] += total_distance_m(raw_bridged)
+            for p in seg_pts:
+                display.append(dict(p))
+            return
+
+        kind, _med = track_snap.classify_transport(seg_pts)
+        raw_bridged = ([pre_anchor] if pre_anchor is not None else []) + seg_pts
+        if next_anchor_pt is not None:
+            raw_bridged = raw_bridged + [next_anchor_pt]
+        raw_dist_m = total_distance_m(raw_bridged)
+
+        is_tail = (seg_end_i == len(points) - 1) and (
+            (now_wall - float(seg_pts[-1]['ts'])) < track_snap.ONGOING_TAIL_WINDOW_SEC
+        )
+        snap_res = None
+        if kind == 'car':
+            snap_res = track_snap.snap_segment(
+                c, str(user_id), day, seg_pts,
+                is_ongoing_tail=is_tail,
+                now=now_wall,
+                budget_deadline=budget_deadline,
+            )
+
+        did_snap = bool(snap_res and snap_res.get('snapped'))
+        chosen_pts = snap_res['points'] if did_snap else seg_pts
+
+        pt_start_idx = (len(display) - 1) if pre_anchor is not None else len(display)
+        for p in chosen_pts:
+            display.append(dict(p))
+        pt_end_idx = len(display) if next_idx is not None else (len(display) - 1)
+
+        eff_bridged = ([pre_anchor] if pre_anchor is not None else []) + chosen_pts
+        if next_anchor_pt is not None:
+            eff_bridged = eff_bridged + [next_anchor_pt]
+        eff_dist_m = total_distance_m(eff_bridged) if did_snap else raw_dist_m
+
+        summary[f'{kind}_m'] += eff_dist_m
+        transport_segs.append({
+            'transport': kind,
+            'start_ts': float(chosen_pts[0]['ts']),
+            'end_ts': float(chosen_pts[-1]['ts']),
+            'distance_m': round(eff_dist_m, 1),
+            'raw_distance_m': round(raw_dist_m, 1),
+            'snapped': did_snap,
+            'point_start_idx': int(pt_start_idx),
+            'point_end_idx': int(pt_end_idx),
+        })
+
+    for run in runs_by_prev_stay.get(None, []):
+        _emit_run(run)
+
+    for idx, (start_i, end_i, anchor) in enumerate(ranges):
+        for ep in _stay_anchor_endpoints(stays[idx], points, start_i, end_i, anchor):
+            display.append(ep)
+        for run in runs_by_prev_stay.get(idx, []):
+            _emit_run(run)
+
+    summary_rounded = {k: round(v, 1) for k, v in summary.items()}
+    total_eff_m = round(sum(summary_rounded.values()), 1)
+    return display, transport_segs, summary_rounded, total_eff_m
 
 
 def track_for(c, user_id, day, policy):
     """某人的当日轨迹（已按 policy 裁剪）。返回 dict（供调用方包 closed_off）。
 
-    · exact：原始点列（兼容旧版）+ 展示线（停留窗塌缩为锚点，移动段保留）+ 距离 + 停留点 + 分段；
-    · street：**无点列**（含展示线空），只有网格化停留点与街区级最新位置；
+    · exact：原始点列（兼容旧版）+ 展示线（停留窗塌缩 + 开车段吸附去毛刺）+ 距离 + 停留点 + 分段；
+    · street：**无点列**（含展示线空，零外部调用），只有网格化停留点与街区级最新位置；
     · off：由调用方按既有 `closed_off` 明示（这里返回空壳）。
     """
     level = policy.get('location_level', 'exact')
@@ -368,6 +490,9 @@ def track_for(c, user_id, day, policy):
             'display_points': [],
             'display_segments': [],
             'display_distance_m': None,
+            'snapped': False,
+            'transport_segments': [],
+            'transport_summary': {},
             'latest': ({'lat': grid_round(latest['lat']),
                         'lng': grid_round(latest['lng']),
                         'place_name': (latest['place_name'] or '').strip(),
@@ -377,7 +502,9 @@ def track_for(c, user_id, day, policy):
     pts = filter_points(rows)
     stays, stay_ranges = cluster_stays_with_ranges(pts)
     stays = name_stays(c, stays, pts)
-    display_pts = build_display_points(pts, stays, stay_ranges)
+    display_pts, transport_segs, transport_summary, total_eff_m = build_snapped_display(
+        c, user_id, day, pts, stays, stay_ranges,
+    )
     latest = c.execute(
         'SELECT lat,lng,place_name,updated FROM peer_location_latest WHERE user=?',
         (user_id,)).fetchone()
@@ -389,7 +516,10 @@ def track_for(c, user_id, day, policy):
         'distance_m': round(total_distance_m(pts), 1),
         'display_points': display_pts,
         'display_segments': speed_segments(display_pts),
-        'display_distance_m': round(total_distance_m(display_pts), 1),
+        'display_distance_m': total_eff_m,
+        'snapped': any(s['snapped'] for s in transport_segs),
+        'transport_segments': transport_segs,
+        'transport_summary': transport_summary,
         'latest': ({'lat': latest['lat'], 'lng': latest['lng'],
                     'place_name': (latest['place_name'] or '').strip(),
                     'updated': db.ts_to_sec(latest['updated'])} if latest else None),

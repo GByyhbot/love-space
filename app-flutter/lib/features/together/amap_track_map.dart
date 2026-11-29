@@ -21,6 +21,35 @@ import 'package:flutter/services.dart';
 import '../../core/peer/peer_track_data.dart';
 import '../../core/theme/tokens.dart';
 
+/// 交通方式三档配色（深浅主题均清晰可读，且零背景模糊滤镜）。
+Color transportModeColor(String mode, Brightness brightness) {
+  final dark = brightness == Brightness.dark;
+  return switch (mode) {
+    'car' => dark ? const Color(0xFFFF7875) : const Color(0xFFD94E4E),
+    'bike' => dark ? const Color(0xFFF0AD4E) : const Color(0xFFD98A1C),
+    _ => dark ? const Color(0xFF52C98F) : const Color(0xFF2E9E6B),
+  };
+}
+
+/// 按移动段索引或时间范围从展示线点列切片。
+List<PeerTrackPoint> sliceSegmentPoints(
+  List<PeerTrackPoint> pts,
+  PeerTransportSegment seg,
+) {
+  if (pts.isEmpty) return const <PeerTrackPoint>[];
+  final si = seg.pointStartIdx;
+  final ei = seg.pointEndIdx;
+  if (si != null && ei != null && pts.length >= 2) {
+    final a = si.clamp(0, pts.length - 1);
+    final b = ei.clamp(a, pts.length - 1);
+    if (b > a) return pts.sublist(a, b + 1);
+  }
+  return [
+    for (final p in pts)
+      if (p.ts >= seg.startTs - 1e-3 && p.ts <= seg.endTs + 1e-3) p,
+  ];
+}
+
 class AmapTrackMapWidget extends StatefulWidget {
   const AmapTrackMapWidget({
     super.key,
@@ -114,13 +143,31 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
   }
 
   Map<String, Object?> _buildTrackPayload(BuildContext context) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
+    final brightness = Theme.of(context).brightness;
+    final dark = brightness == Brightness.dark;
+    final pts = widget.side.effectivePoints;
+    final segs = widget.side.transportSegments;
+    final polylines = <Map<String, Object?>>[];
+    if (!widget.side.isStreet && segs.isNotEmpty && pts.length >= 2) {
+      for (final s in segs) {
+        final slice = sliceSegmentPoints(pts, s);
+        if (slice.length < 2) continue;
+        polylines.add(<String, Object?>{
+          'color': transportModeColor(s.transport, brightness).toARGB32(),
+          'points': [
+            for (final p in slice)
+              <String, Object?>{'lat': p.lat, 'lng': p.lng},
+          ],
+        });
+      }
+    }
     return <String, Object?>{
       'isStreet': widget.side.isStreet,
       'dark': dark,
       'pathColor': widget.pathColor.toARGB32(),
+      if (polylines.isNotEmpty) 'polylines': polylines,
       'points': [
-        for (final p in widget.side.effectivePoints)
+        for (final p in pts)
           <String, Object?>{
             'lat': p.lat,
             'lng': p.lng,

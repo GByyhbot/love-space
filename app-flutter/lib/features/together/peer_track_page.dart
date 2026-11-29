@@ -570,7 +570,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           replayLng: reading?.lng,
           pathColor: cs.primary,
           bottomOverlayInset: bottomOverlayInset,
-          fallbackBuilder: (_) => CustomPaint(
+          fallbackBuilder: (ctx) => CustomPaint(
             key: const Key('track-canvas'),
             painter: _TrackPainter(
               side: side,
@@ -581,6 +581,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               reading: reading,
               labelColor: cs.onSurface,
               bgLabel: cs.surface,
+              brightness: Theme.of(ctx).brightness,
             ),
           ),
         );
@@ -634,13 +635,79 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     );
   }
 
-  /// 全屏态：地图占满整页；顶部悬浮条（TA/我 + 今天/昨天 + 收起）、
-  /// 紧凑 HUD、底部回放条；停留列表与其他卡片隐藏。
+  Widget _legendItem(ThemeData theme, ColorScheme cs, Color color, String label) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(width: 12, height: 2.5, color: color),
+        const SizedBox(width: 4),
+        Text(
+          label,
+          style: theme.textTheme.labelSmall
+              ?.copyWith(color: cs.outline, fontSize: 10),
+        ),
+      ],
+    );
+  }
+
+  Widget _legendPill(ThemeData theme, ColorScheme cs, PeerTrackSide side) {
+    final useTransport = side.transportSegments.isNotEmpty;
+    return Container(
+      key: const Key('track-legend-pill'),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: cs.surface.withValues(alpha: 0.88),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(
+          color: cs.outlineVariant.withValues(alpha: 0.45),
+        ),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: useTransport
+            ? [
+                _legendItem(
+                  theme,
+                  cs,
+                  transportModeColor('walk', theme.brightness),
+                  '步行',
+                ),
+                const SizedBox(width: 8),
+                _legendItem(
+                  theme,
+                  cs,
+                  transportModeColor('bike', theme.brightness),
+                  '骑行',
+                ),
+                const SizedBox(width: 8),
+                _legendItem(
+                  theme,
+                  cs,
+                  transportModeColor('car', theme.brightness),
+                  '驾车',
+                ),
+              ]
+            : [
+                _legendItem(theme, cs, cs.primary, '步行/静止'),
+                const SizedBox(width: 8),
+                _legendItem(theme, cs, cs.tertiary, '驾车/通勤'),
+              ],
+      ),
+    );
+  }
+
+  /// 全屏态：地图占满整页；顶部悬浮条（TA/我 + 收起）、紧凑 HUD、图例与底部回放条；
+  /// 停留列表与其他卡片隐藏（零新增背景模糊滤镜）。
   Widget _fullscreenBody(
       ThemeData theme, ColorScheme cs, PeerTrackSide side, bool hasReplay) {
     final pad = MediaQuery.paddingOf(context);
     final overlayBottom = hasReplay ? (pad.bottom + 128.0) : (pad.bottom + 16.0);
     final ready = !side.hidden && side.effectivePoints.isNotEmpty;
+    final summaryText = (!side.isStreet &&
+            side.transportSummary != null &&
+            !side.transportSummary!.isEmpty)
+        ? side.transportSummary!.formatTransportSummaryZh()
+        : '';
     return Stack(
       children: [
         Positioned.fill(
@@ -691,6 +758,65 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             ),
           ]),
         ),
+        if (!side.hidden && side.hasTrack)
+          Positioned(
+            top: pad.top + 56,
+            left: 12,
+            right: 12,
+            child: Container(
+              key: const Key('track-fullscreen-hud'),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                color: cs.surface.withValues(alpha: 0.90),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.55),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
+                      color: side.isStreet ? cs.secondary : cs.primary,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    side.isStreet ? '仅街区（不画折线）' : '当日路线',
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                  if (side.effectiveDistanceM != null) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        summaryText.isEmpty
+                            ? '已移动 ${_km(side.effectiveDistanceM!)}'
+                            : '已移动 ${_km(side.effectiveDistanceM!)} · $summaryText',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.right,
+                        style: tabularStyle(
+                          theme.textTheme.labelSmall
+                              ?.copyWith(color: cs.outline),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        if (ready && !side.isStreet && side.effectivePoints.length >= 2)
+          Positioned(
+            bottom: overlayBottom,
+            left: 12,
+            child: _legendPill(theme, cs, side),
+          ),
         if (hasReplay)
           Positioned(
             left: 12,
@@ -789,34 +915,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                   Positioned(
                     bottom: 8,
                     left: 8,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: cs.surface.withValues(alpha: 0.86),
-                        borderRadius: BorderRadius.circular(8),
-                        border: Border.all(
-                          color: cs.outlineVariant.withValues(alpha: 0.45),
-                        ),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Container(width: 12, height: 2.5, color: cs.primary),
-                          const SizedBox(width: 4),
-                          Text('步行/静止',
-                              style: theme.textTheme.labelSmall
-                                  ?.copyWith(color: cs.outline, fontSize: 10)),
-                          const SizedBox(width: 8),
-                          Container(
-                              width: 12, height: 2.5, color: cs.tertiary),
-                          const SizedBox(width: 4),
-                          Text('驾车/通勤',
-                              style: theme.textTheme.labelSmall
-                                  ?.copyWith(color: cs.outline, fontSize: 10)),
-                        ],
-                      ),
-                    ),
+                    child: _legendPill(theme, cs, side),
                   ),
               ],
             ),
@@ -1126,6 +1225,7 @@ class _TrackPainter extends CustomPainter {
     required this.gridColor,
     required this.labelColor,
     required this.bgLabel,
+    this.brightness = Brightness.light,
     this.reading,
   });
 
@@ -1136,6 +1236,7 @@ class _TrackPainter extends CustomPainter {
   final Color gridColor;
   final Color labelColor;
   final Color bgLabel;
+  final Brightness brightness;
   final ReplayPoint? reading;
 
   @override
@@ -1158,42 +1259,70 @@ class _TrackPainter extends CustomPainter {
     );
     if (!mapper.valid) return;
 
-    // 折线：步行/静止实线，驾车虚线；数百点按像素步长抽稀，防卡顿
+    // 折线：有交通分档时按三色实线分段绘，缺省回退老版步行实线/驾车虚线
     if (!side.isStreet && pts.length >= 2) {
-      final solidPath = Path();
-      final drivePaint = Paint()
-        ..color = driveColor
-        ..strokeWidth = 2.8
-        ..style = PaintingStyle.stroke
-        ..strokeCap = StrokeCap.round;
-
-      var prevPt = pts.first;
-      var prevPx = mapper.toOffset(prevPt.lat, prevPt.lng);
-      for (var i = 1; i < pts.length; i++) {
-        final curPt = pts[i];
-        final curPx = mapper.toOffset(curPt.lat, curPt.lng);
-        final isLast = i == pts.length - 1;
-        if (!isLast && (curPx - prevPx).distanceSquared < 1.5) {
-          continue;
+      if (side.transportSegments.isNotEmpty) {
+        for (final seg in side.transportSegments) {
+          final slice = sliceSegmentPoints(pts, seg);
+          if (slice.length < 2) continue;
+          final segPath = Path();
+          var prevPx = mapper.toOffset(slice.first.lat, slice.first.lng);
+          segPath.moveTo(prevPx.dx, prevPx.dy);
+          for (var i = 1; i < slice.length; i++) {
+            final curPx = mapper.toOffset(slice[i].lat, slice[i].lng);
+            final isLast = i == slice.length - 1;
+            if (!isLast && (curPx - prevPx).distanceSquared < 1.5) {
+              continue;
+            }
+            segPath.lineTo(curPx.dx, curPx.dy);
+            prevPx = curPx;
+          }
+          canvas.drawPath(
+            segPath,
+            Paint()
+              ..color = transportModeColor(seg.transport, brightness)
+              ..strokeWidth = 3.0
+              ..style = PaintingStyle.stroke
+              ..strokeCap = StrokeCap.round
+              ..strokeJoin = StrokeJoin.round,
+          );
         }
-        if (_driveBetween(prevPt.ts, curPt.ts)) {
-          _dashLine(canvas, prevPx, curPx, drivePaint);
-        } else {
-          solidPath.moveTo(prevPx.dx, prevPx.dy);
-          solidPath.lineTo(curPx.dx, curPx.dy);
-        }
-        prevPt = curPt;
-        prevPx = curPx;
-      }
-      canvas.drawPath(
-        solidPath,
-        Paint()
-          ..color = pathColor
-          ..strokeWidth = 3.0
+      } else {
+        final solidPath = Path();
+        final drivePaint = Paint()
+          ..color = driveColor
+          ..strokeWidth = 2.8
           ..style = PaintingStyle.stroke
-          ..strokeCap = StrokeCap.round
-          ..strokeJoin = StrokeJoin.round,
-      );
+          ..strokeCap = StrokeCap.round;
+
+        var prevPt = pts.first;
+        var prevPx = mapper.toOffset(prevPt.lat, prevPt.lng);
+        for (var i = 1; i < pts.length; i++) {
+          final curPt = pts[i];
+          final curPx = mapper.toOffset(curPt.lat, curPt.lng);
+          final isLast = i == pts.length - 1;
+          if (!isLast && (curPx - prevPx).distanceSquared < 1.5) {
+            continue;
+          }
+          if (_driveBetween(prevPt.ts, curPt.ts)) {
+            _dashLine(canvas, prevPx, curPx, drivePaint);
+          } else {
+            solidPath.moveTo(prevPx.dx, prevPx.dy);
+            solidPath.lineTo(curPx.dx, curPx.dy);
+          }
+          prevPt = curPt;
+          prevPx = curPx;
+        }
+        canvas.drawPath(
+          solidPath,
+          Paint()
+            ..color = pathColor
+            ..strokeWidth = 3.0
+            ..style = PaintingStyle.stroke
+            ..strokeCap = StrokeCap.round
+            ..strokeJoin = StrokeJoin.round,
+        );
+      }
 
       final firstPx = mapper.toOffset(pts.first.lat, pts.first.lng);
       final lastPx = mapper.toOffset(pts.last.lat, pts.last.lng);
@@ -1281,5 +1410,6 @@ class _TrackPainter extends CustomPainter {
       old.reading != reading ||
       old.side != side ||
       old.pathColor != pathColor ||
-      old.bgLabel != bgLabel;
+      old.bgLabel != bgLabel ||
+      old.brightness != brightness;
 }

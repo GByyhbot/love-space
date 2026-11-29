@@ -412,24 +412,54 @@ class AmapTrackPlatformView(
         }
 
         @Suppress("UNCHECKED_CAST")
+        val rawPolylines = data["polylines"] as? List<Map<String, Any?>>
+        @Suppress("UNCHECKED_CAST")
         val rawPoints = (data["points"] as? List<Map<String, Any?>>) ?: emptyList()
-        val polyCoords = mutableListOf<LatLng>()
         if (!isStreet) {
-            for (pt in rawPoints) {
-                val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
-                val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
-                val ll = LatLng(lat, lng)
-                polyCoords.add(ll)
-                recordCoord(ll)
+            var drewSegments = false
+            if (!rawPolylines.isNullOrEmpty()) {
+                for (seg in rawPolylines) {
+                    val segColor = (seg["color"] as? Number)?.toInt() ?: pathColor
+                    @Suppress("UNCHECKED_CAST")
+                    val segPts = (seg["points"] as? List<Map<String, Any?>>) ?: emptyList()
+                    val segCoords = mutableListOf<LatLng>()
+                    for (pt in segPts) {
+                        val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
+                        val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
+                        val ll = LatLng(lat, lng)
+                        segCoords.add(ll)
+                        recordCoord(ll)
+                    }
+                    if (segCoords.size >= 2) {
+                        map.addPolyline(
+                            PolylineOptions()
+                                .addAll(segCoords)
+                                .width(12f)
+                                .color(segColor)
+                                .useGradient(false)
+                        )
+                        drewSegments = true
+                    }
+                }
             }
-            if (polyCoords.size >= 2) {
-                map.addPolyline(
-                    PolylineOptions()
-                        .addAll(polyCoords)
-                        .width(12f)
-                        .color(pathColor)
-                        .useGradient(false)
-                )
+            if (!drewSegments) {
+                val polyCoords = mutableListOf<LatLng>()
+                for (pt in rawPoints) {
+                    val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
+                    val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
+                    val ll = LatLng(lat, lng)
+                    polyCoords.add(ll)
+                    recordCoord(ll)
+                }
+                if (polyCoords.size >= 2) {
+                    map.addPolyline(
+                        PolylineOptions()
+                            .addAll(polyCoords)
+                            .width(12f)
+                            .color(pathColor)
+                            .useGradient(false)
+                    )
+                }
             }
         }
 

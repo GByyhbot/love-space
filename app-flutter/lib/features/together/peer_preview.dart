@@ -59,6 +59,9 @@ PeerTrackSide previewTrack(PeerTrackSide mine, PeerPolicy policy) {
         displayPoints: const <PeerTrackPoint>[],
         displaySegments: const <PeerTrackSegment>[],
         displayDistanceM: null,
+        snapped: false,
+        transportSegments: const <PeerTransportSegment>[],
+        transportSummary: null,
         stays: mine.stays
             .map((s) => PeerTrackStay(
                   lat: _grid(s.lat),

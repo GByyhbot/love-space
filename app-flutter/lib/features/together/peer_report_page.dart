@@ -983,7 +983,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
             cs,
             '仅街区共享 · ${track.stays.length} 个停留点（不提供精确距离）',
           )
-        else
+        else ...[
           Text(
             '已移动 ${_distanceText(track.effectiveDistanceM)} · ${track.stays.length} 个停留点',
             key: const Key('peer-footprint-line'),
@@ -995,6 +995,20 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
               ),
             ),
           ),
+          if (track.transportSummary != null &&
+              !track.transportSummary!.isEmpty) ...[
+            const SizedBox(height: 2),
+            Text(
+              track.transportSummary!.formatTransportSummaryZh(),
+              key: const Key('peer-footprint-transport'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tabularStyle(
+                theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              ),
+            ),
+          ],
+        ],
         if (names.isNotEmpty) ...[
           const SizedBox(height: 4),
           Text(

@@ -59,12 +59,9 @@ services:
       MAX_UPLOAD_MB: "${MAX_UPLOAD_MB:-250}"
       # 低存储告警阈值（MB）
       LOW_STORAGE_MB: "${LOW_STORAGE_MB:-1024}"
-      # Built-in browser/native push server; must be HTTPS.
-      NTFY_SERVER: ${NTFY_SERVER:-https://ntfy.350921.xyz}
-      # 内置 ntfy 系统推送总开关：0=停用（默认，通知走企业微信/Web Push），1=恢复手机弹窗
-      NTFY_ENABLED: ${NTFY_ENABLED:-0}
       # Encrypt newly generated full backups when configured.
       BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
       BACKUP_EXTRA_DIR: ${BACKUP_EXTRA_DIR:-}
       RUN_WORKER: ${RUN_WORKER:-true}
       NOTIFY_ALLOWED_PRIVATE_HOSTS: ${NOTIFY_ALLOWED_PRIVATE_HOSTS:-}
+      AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}

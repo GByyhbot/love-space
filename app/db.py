@@ -241,6 +241,18 @@ def init():
           detail TEXT NOT NULL);
         CREATE INDEX IF NOT EXISTS peer_policy_audit_ts
           ON peer_policy_audit(ts DESC);
+        CREATE TABLE IF NOT EXISTS peer_track_snap_cache(
+          user TEXT NOT NULL REFERENCES users(id),
+          day TEXT NOT NULL,
+          seg_hash TEXT NOT NULL,
+          raw_count INTEGER NOT NULL,
+          snapped_json TEXT NOT NULL,
+          snapped_distance_m REAL NOT NULL,
+          spur_pruned INTEGER NOT NULL DEFAULT 0,
+          created REAL NOT NULL,
+          PRIMARY KEY(user, day, seg_hash));
+        CREATE INDEX IF NOT EXISTS peer_track_snap_cache_created
+          ON peer_track_snap_cache(created);
         ''')
         c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('content_revision',0)")
         # 刷新的颗粒度：内容变了不等于"整站都变了"。
