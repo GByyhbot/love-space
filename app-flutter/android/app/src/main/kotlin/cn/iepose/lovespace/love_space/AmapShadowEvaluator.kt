@@ -239,6 +239,9 @@ object AmapShadowEvaluator {
         handleAmapLocation(sample, loc)
     }
 
+    /** 诊断用只读出口（不含日志、不落盘全值；供 PeerLocNative.signatureCheck 打码展示）。 */
+    fun readApiKeyForDiagnostics(context: Context): String? = readApiKey(context)
+
     fun ensurePrivacy(context: Context) {
         val ctx = context.applicationContext ?: context
         try {
@@ -275,6 +278,9 @@ object AmapShadowEvaluator {
         }
         try {
             ensurePrivacy(ctx)
+            // 分支 B 兜底（2026-11-29）：v2-only 签名下 SDK 自取签名可能取错，
+            // 显式把 Manifest 里的同一个 Key 再喂给定位客户端一次（值不写死）。
+            runCatching { AMapLocationClient.setApiKey(key) }
             val c = AMapLocationClient(ctx)
             val opt = AMapLocationClientOption().apply {
                 setLocationMode(AMapLocationClientOption.AMapLocationMode.Hight_Accuracy)

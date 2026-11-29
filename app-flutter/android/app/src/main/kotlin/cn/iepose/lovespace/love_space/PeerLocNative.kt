@@ -559,6 +559,57 @@ object PeerLocNative {
         return openNotificationSettings(context)
     }
 
+    /**
+     * 分支 B 诊断（2026-11-29）：并排给出两种取法的签名 SHA1。
+     *
+     * 高德 SDK 走的是 `GET_SIGNATURES`（v1 语义）那一串去拼 scode；而我们的
+     * APK 是 **v2-only**（无 v1/JAR 签名），Android 17 + targetSdk 36 上两条 API
+     * 的返回值不一定等价 —— 这是「配置全对却 INVALID_USER_SCODE」的头号嫌疑。
+     */
+    fun signatureCheck(context: Context): Map<String, Any?> {
+        val ctx = context.applicationContext ?: context
+        val pkg = ctx.packageName
+        fun sha1Hex(bytes: ByteArray?): String {
+            if (bytes == null || bytes.isEmpty()) return ""
+            val md = java.security.MessageDigest.getInstance("SHA-1")
+            return md.digest(bytes).joinToString(":") { String.format("%02X", it) }
+        }
+        var v1 = ""
+        var v2 = ""
+        try {
+            @Suppress("DEPRECATION")
+            val pi = ctx.packageManager.getPackageInfo(pkg, android.content.pm.PackageManager.GET_SIGNATURES)
+            v1 = sha1Hex(pi.signatures?.firstOrNull()?.toByteArray())
+        } catch (_: Throwable) {}
+        try {
+            if (android.os.Build.VERSION.SDK_INT >= 28) {
+                val pi = ctx.packageManager.getPackageInfo(
+                    pkg, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES)
+                v2 = sha1Hex(pi.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray())
+            }
+        } catch (_: Throwable) {}
+        val key = AmapShadowEvaluator.readApiKeyForDiagnostics(ctx)
+        val out = mapOf(
+            "package" to pkg,
+            "sigV1" to v1,
+            "sigV2" to v2,
+            "sameSig" to (v1.isNotEmpty() && v1 == v2),
+            "keyLen" to (key?.length ?: 0),
+            "keyHead" to (key?.take(4) ?: ""),
+            "keyTail" to (key?.takeLast(4) ?: ""),
+        )
+        // 落盘一份：手机连着电脑时 adb 直接取，不必读屏幕
+        try {
+            val dir = java.io.File(ctx.getExternalFilesDir(null), "peer-loc")
+            if (!dir.exists()) dir.mkdirs()
+            java.io.File(dir, "signature-check.txt").writeText(
+                "[${System.currentTimeMillis()}] pkg=$pkg\n" +
+                "sigV1=$v1\nsigV2=$v2\nsame=${v1.isNotEmpty() && v1 == v2}\n" +
+                "keyLen=${key?.length ?: 0} key=${key?.let { it.take(4) + "…" + it.takeLast(4) } ?: "(none)"}\n")
+        } catch (_: Throwable) {}
+        return out
+    }
+
     fun diagnostics(context: Context): Map<String, Any?> {
         val ctx = context.applicationContext ?: context
         return mapOf(
@@ -568,6 +619,7 @@ object PeerLocNative {
             "permissions" to permissions(ctx),
             "map" to AmapDiagnostics.snapshot(),
             "amapShadow" to AmapShadowEvaluator.diagnostics(ctx),
+            "signature" to signatureCheck(ctx),
             "lastFlushAt" to lastFlushWallMs,
             "lastStateEmitAt" to lastStateEmitMs,
             "lastUsagePullAt" to lastUsagePullMs,

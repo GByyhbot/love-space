@@ -909,6 +909,21 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                     ? '已停 · 已采 ${_diag.shadowSucceeded}/${_diag.shadowAttempts}'
                     : '未运行（随定位采集启停）'),
           ),
+          if (_diag.sigV1.isNotEmpty || _diag.sigV2.isNotEmpty) ...[
+            _diagRow(theme, cs, '签名 SHA1（v1 取法）',
+                _diag.sigV1.isEmpty ? '取不到' : _diag.sigV1),
+            _diagRow(
+              theme,
+              cs,
+              '签名 SHA1（v2 取法）',
+              _diag.sigV2.isEmpty ? '取不到' : _diag.sigV2,
+              warn: _diag.sigV1.isNotEmpty &&
+                  _diag.sigV2.isNotEmpty &&
+                  _diag.sigV1 != _diag.sigV2,
+            ),
+            _diagRow(theme, cs, '包内 Key 回读',
+                _diag.keyMasked.isEmpty ? '取不到' : _diag.keyMasked),
+          ],
           if (_diag.locError != null)
             _diagRow(theme, cs, '最近错误', _diag.locError!, warn: true),
         ]),

@@ -135,6 +135,10 @@ class PeerDiagnosticsSnapshot {
     this.shadowLastAcc,
     this.shadowLogBytes = 0,
     this.shadowLogPath = '',
+    this.sigV1 = '',
+    this.sigV2 = '',
+    this.sigPkg = '',
+    this.keyMasked = '',
   });
 
   final bool locRunning;
@@ -186,6 +190,13 @@ class PeerDiagnosticsSnapshot {
   final int shadowLogBytes;
   final String shadowLogPath;
 
+  /// 分支 B 诊断：签名 SHA1 两版（v1 GET_SIGNATURES / v2 GET_SIGNING_CERTIFICATES）
+  /// 与包内 Key 打码（长度 + 前4后4）。空串 = 旧包未提供。
+  final String sigV1;
+  final String sigV2;
+  final String sigPkg;
+  final String keyMasked;
+
   static const PeerDiagnosticsSnapshot unavailable = PeerDiagnosticsSnapshot(
     locRunning: false,
     locReceived: 0,
@@ -230,6 +241,7 @@ class PeerDiagnosticsSnapshot {
     final pm = (m['permissions'] as Map?)?.cast<Object?, Object?>();
     final mp = (m['map'] as Map?)?.cast<Object?, Object?>() ?? const {};
     final sh = (m['amapShadow'] as Map?)?.cast<Object?, Object?>() ?? const {};
+    final sg = (m['signature'] as Map?)?.cast<Object?, Object?>() ?? const {};
     final errRaw = loc['error']?.toString();
     return PeerDiagnosticsSnapshot(
       locRunning: loc['running'] == true,
@@ -282,6 +294,12 @@ class PeerDiagnosticsSnapshot {
       shadowLastAcc: (sh['lastAcc'] as num?)?.toDouble(),
       shadowLogBytes: _asInt(sh['logBytes']),
       shadowLogPath: (sh['logPath'] ?? '').toString(),
+      sigV1: (sg['sigV1'] ?? '').toString(),
+      sigV2: (sg['sigV2'] ?? '').toString(),
+      sigPkg: (sg['package'] ?? '').toString(),
+      keyMasked: sg['keyLen'] == null
+          ? ''
+          : 'len=${sg['keyLen']} ${sg['keyHead'] ?? ''}…${sg['keyTail'] ?? ''}',
     );
   }
 }
