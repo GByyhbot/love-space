@@ -117,8 +117,6 @@ flutter test
 | `BACKUP_PASSWORD` | 空 | 设置后新备份使用 AES-GCM 加密；忘记密码无法恢复 |
 | `RUN_WORKER` | `true` | 是否运行内置定时任务（媒体转码、备份、通知投递、保留期清理） |
 | `NOTIFY_ALLOWED_PRIVATE_HOSTS` | 空 | 允许通知发往的内网地址白名单（自建 Bark/Webhook 用） |
-| `NTFY_SERVER` | `https://ntfy.350921.xyz` | ntfy 推送服务地址；必须为 HTTPS |
-| `NTFY_ENABLED` | `0` | 内置 ntfy 系统推送总开关：默认关（通知走 App 前台服务 / 企业微信 / Web Push），`1` 才恢复 ntfy 弹窗 |
 
 ### 通知方式说明
 
