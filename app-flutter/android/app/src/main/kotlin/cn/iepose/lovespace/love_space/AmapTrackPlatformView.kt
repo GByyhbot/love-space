@@ -49,8 +49,8 @@ object AmapDiagnostics {
     /**
      * 2.8.8 1B 补修（2026-11-30）：白名单必须用**消息原文**匹配。
      *
-     * 上一版把 SDK 常量名当消息比（`msg.contains("FEATURE_GLTF_NOT_SUPPORT")`），
-     * 而真机抛的是常量**值**（中文「GLTF功能不支持」），白名单自始至终是死的。
+     * 上一版把 SDK 常量**名**当消息比，而真机抛的是常量**值**（中文
+     * 「GLTF功能不支持」），白名单自始至终是死的。
      * 现在直接引用 SDK 常量本身（值由 SDK 定义，杜绝转写漂移）。
      */
     private val toleratedFeatures: List<String> = listOf(
