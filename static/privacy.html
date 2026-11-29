@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<title>恋爱空间隐私协议</title>
+<meta name="robots" content="index,follow" />
+<style>
+  :root {
+    color-scheme: light dark;
+    --fg: #1c1c1e;
+    --fg-dim: #6b6b70;
+    --bg: #ffffff;
+    --rule: #e8e8ec;
+    --accent: #c2557a;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --fg: #f2f2f4;
+      --fg-dim: #9a9aa1;
+      --bg: #121214;
+      --rule: #2a2a2e;
+      --accent: #f08aa8;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--fg);
+    font: 16px/1.75 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+          "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    -webkit-text-size-adjust: 100%;
+  }
+  main {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: calc(28px + env(safe-area-inset-top)) 20px calc(48px + env(safe-area-inset-bottom));
+  }
+  h1 {
+    font-size: 24px;
+    line-height: 1.35;
+    margin: 0 0 6px;
+    letter-spacing: .01em;
+  }
+  .meta {
+    color: var(--fg-dim);
+    font-size: 13px;
+    margin: 0 0 28px;
+  }
+  h2 {
+    font-size: 16px;
+    margin: 30px 0 10px;
+    padding-left: 10px;
+    border-left: 3px solid var(--accent);
+    letter-spacing: .01em;
+  }
+  p { margin: 0 0 14px; }
+  .lead {
+    color: var(--fg-dim);
+    font-size: 15px;
+    padding: 14px 16px;
+    border: 1px solid var(--rule);
+    border-radius: 12px;
+    margin-bottom: 26px;
+  }
+  footer {
+    margin-top: 34px;
+    padding-top: 16px;
+    border-top: 1px solid var(--rule);
+    color: var(--fg-dim);
+    font-size: 13px;
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>恋爱空间隐私协议</h1>
+  <p class="meta">最后更新：2026 年 11 月 29 日</p>
+
+  <p class="lead">
+    恋爱空间是一款仅供两位已绑定伴侣个人使用的应用，由使用者自行部署在自有服务器上，不面向公众提供服务。
+  </p>
+
+  <h2>一、我们处理的信息</h2>
+  <p>
+    为实现伴侣间的位置与状态共享，本应用会在使用者主动开启相应开关后，处理以下信息：位置信息（用于足迹与轨迹展示）、设备状态（电量、网络、亮屏与解锁事件）、应用使用情况（使用者主动开启后）。生理期等健康记录由使用者手动录入。
+  </p>
+
+  <h2>二、信息的使用与存储</h2>
+  <p>
+    上述信息仅在两位已绑定的使用者之间互相展示，存储于使用者自有服务器，不出售、不向任何第三方提供。位置轨迹数据滚动保留 15 天后自动删除。地图展示与道路纠偏由高德地图 SDK 提供服务，调用时仅发送必要的坐标信息。
+  </p>
+
+  <h2>三、权限与开关</h2>
+  <p>
+    位置、应用使用情况等每一类共享都有独立开关，使用者可随时关闭；关闭后立即停止采集与上报，不补报。敏感应用在设备本地脱敏后才上报。
+  </p>
+
+  <h2>四、联系我们</h2>
+  <p>
+    如对本协议有疑问，请通过应用内渠道联系部署者本人。
+  </p>
+
+  <footer>恋爱空间 · 本页为静态说明页，不需要登录即可访问。</footer>
+</main>
+</body>
+</html>
