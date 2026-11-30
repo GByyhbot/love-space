@@ -1,0 +1,163 @@
+package cn.iepose.lovespace.love_space
+
+import android.content.Context
+import android.location.Location
+import android.util.Log
+import com.amap.api.location.AMapLocation
+import com.amap.api.location.AMapLocationClient
+import com.amap.api.location.AMapLocationClientOption
+import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+
+/**
+ * 2.8.10 定位换源 · 高德**连续定位**主源（施工规格 2026-11-30 §1）。
+ *
+ * 与影子链严格分开，别混：
+ * · 影子链 `AmapShadowEvaluator` 用 `setOnceLocation(true)` **单次**定位，
+ *   每次采样 start 一次 —— 静止场景下 SDK 只能回 `same_req` 复用解，
+ *   这就是那 101 分钟「零新解」的设计来源，**不是高德当主源时的形态**；
+ * · 本对象用 `setOnceLocation(false)` **连续**定位，节律与原生链对齐
+ *   （`LocationDebounceConfig.MOVING_MIN_TIME_MS` = 30 s）。
+ *
+ * 生命周期由 `PeerLocNative` 管（start/stop 二选一，原生路径一行不改）。
+ */
+internal object AmapLocGate {
+    const val TYPE_SAME_REQ = 2
+    const val TYPE_FIX_CACHE = 4
+    const val TYPE_LAST_CACHE = 9
+
+    /** 复用解名单：2=same_req（上次请求结果）、4=fix_cache（定位缓存）、9=last_cache（最近一次缓存）。 */
+    fun shouldDrop(locationType: Int): Boolean =
+        locationType == TYPE_SAME_REQ ||
+            locationType == TYPE_FIX_CACHE ||
+            locationType == TYPE_LAST_CACHE
+
+    /** 坐标系分支：只有 WGS84 需要转 GCJ-02，GCJ-02 直用（二次转换会整体偏移）。 */
+    fun needsWgs84Conversion(coordType: String?): Boolean =
+        (coordType ?: "").uppercase(Locale.ROOT) == AMapLocation.COORD_TYPE_WGS84
+
+    /** 放行类型的中文名（诊断/回执用）。 */
+    fun typeName(code: Int): String = when (code) {
+        1 -> "gps"
+        2 -> "same_req"
+        4 -> "fix_cache"
+        5 -> "wifi"
+        6 -> "cell"
+        8 -> "offline"
+        9 -> "last_cache"
+        11 -> "coarse"
+        else -> "type_$code"
+    }
+}
+
+object AmapLocSource {
+    private const val TAG = "AmapLocSource"
+
+    /** 连续模式采样间隔：与原生移动节律同值（30 s），不另 invent。 */
+    const val INTERVAL_MS: Long = LocationDebounceConfig.MOVING_MIN_TIME_MS
+
+    @Volatile
+    private var client: AMapLocationClient? = null
+
+    /** 新解累计数（护栏放行并交给去抖管线）。 */
+    private val newFixes = AtomicInteger(0)
+
+    /** 护栏丢弃累计数（2/4/9）。 */
+    private val dropped = AtomicInteger(0)
+
+    /** 错误帧累计数（errCode != 0，不算新解也不算护栏丢弃）。 */
+    private val errors = AtomicInteger(0)
+
+    fun stats(): Map<String, Any?> = mapOf(
+        "newFixes" to newFixes.get(),
+        "dropped" to dropped.get(),
+        "errors" to errors.get(),
+        "running" to (client != null),
+    )
+
+    fun isRunning(): Boolean = client != null
+
+    /**
+     * 启动连续定位。成功返回 true；无 Key / 异常返回 false（调用方回退原生链）。
+     *
+     * [onFix] 只在**新解**时回调，参数已是 GCJ-02 坐标（WGS84 已按现行口径转换）。
+     */
+    fun start(
+        context: Context,
+        onFix: (lat: Double, lng: Double, acc: Float, speed: Float, timeMs: Long) -> Unit,
+    ): Boolean {
+        val ctx = context.applicationContext ?: context
+        if (client != null) return true
+        val key = AmapShadowEvaluator.readApiKeyForDiagnostics(ctx)
+        if (key.isNullOrBlank()) {
+            Log.w(TAG, "no api key -> 回退原生")
+            return false
+        }
+        return try {
+            // 隐私合规：与影子链同一调用方式（照搬，不改语义）
+            AmapShadowEvaluator.ensurePrivacy(ctx)
+            runCatching { AMapLocationClient.setApiKey(key) }
+            val c = AMapLocationClient(ctx)
+            val opt = AMapLocationClientOption().apply {
+                setLocationMode(AMapLocationClientOption.AMapLocationMode.Hight_Accuracy)
+                setOnceLocation(false)          // 连续定位（本段核心）
+                setOnceLocationLatest(false)    // 不取最近一次缓存结果
+                setInterval(INTERVAL_MS)        // 30 s，对齐原生移动节律
+                setLocationCacheEnable(false)   // SDK 层关缓存
+                setNeedAddress(false)           // 地址走现行 Geocoder 链
+                setMockEnable(false)            // 防模拟点
+                setHttpTimeOut(8_000L)          // 沿用影子链值
+            }
+            c.setLocationOption(opt)
+            c.setLocationListener { loc: AMapLocation? ->
+                if (loc == null) {
+                    errors.incrementAndGet()
+                    return@setLocationListener
+                }
+                if (loc.errorCode != 0) {
+                    errors.incrementAndGet()
+                    Log.w(TAG, "err ${loc.errorCode}: ${loc.errorInfo}")
+                    return@setLocationListener
+                }
+                if (AmapLocGate.shouldDrop(loc.locationType)) {
+                    dropped.incrementAndGet()
+                    return@setLocationListener
+                }
+                val (lat, lng) = if (AmapLocGate.needsWgs84Conversion(loc.coordType)) {
+                    PeerLocNative.wgs84ToGcj02(loc.latitude, loc.longitude)
+                } else {
+                    loc.latitude to loc.longitude
+                }
+                newFixes.incrementAndGet()
+                val timeMs = if (loc.time > 0L) loc.time else System.currentTimeMillis()
+                val speed = if (loc.speed > 0f) loc.speed else 0f
+                onFix(lat, lng, if (loc.accuracy > 0f) loc.accuracy else 9999f, speed, timeMs)
+            }
+            c.startLocation()
+            client = c
+            Log.i(TAG, "started: continuous, interval=${INTERVAL_MS}ms")
+            true
+        } catch (t: Throwable) {
+            Log.w(TAG, "start failed: ${t.javaClass.simpleName} ${t.message}")
+            runCatching { client?.stopLocation() }
+            client = null
+            false
+        }
+    }
+
+    fun stop() {
+        runCatching { client?.stopLocation() }
+        runCatching { client?.onDestroy() }
+        client = null
+    }
+
+    /** 组装成与原生等价的 Location（provider 固定 amap），供 PeerLocNative 现行管线消费。 */
+    fun toLocation(lat: Double, lng: Double, acc: Float, speed: Float, timeMs: Long): Location =
+        Location("amap").apply {
+            latitude = lat
+            longitude = lng
+            accuracy = acc
+            this.speed = speed
+            time = timeMs
+        }
+}

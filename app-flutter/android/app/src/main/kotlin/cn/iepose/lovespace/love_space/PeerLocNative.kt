@@ -143,6 +143,25 @@ object PeerLocNative {
 
     private var lm: LocationManager? = null
     private val listeners = mutableListOf<LocationListener>()
+
+    // ── 2.8.10 换源（规格 2026-11-30 §3）：源开关持久化 ────────────────
+    // 偏好文件 `peer_loc`，键 `source`：`amap`（默认，本段交付即默认高德）/ `native`。
+    private const val PREF_LOC = "peer_loc"
+    private const val KEY_SOURCE = "source"
+    const val SOURCE_AMAP = "amap"
+    const val SOURCE_NATIVE = "native"
+
+    fun readLocationSource(ctx: Context): String =
+        ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE)
+            .getString(KEY_SOURCE, SOURCE_AMAP) ?: SOURCE_AMAP
+
+    fun writeLocationSource(ctx: Context, source: String): Boolean {
+        if (source != SOURCE_AMAP && source != SOURCE_NATIVE) return false
+        ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE).edit()
+            .putString(KEY_SOURCE, source).apply()
+        return true
+    }
+
     private val handler = Handler(Looper.getMainLooper())
 
     /** 状态事件回传 Dart 用的 messenger（register 时存，emit 时建通道）。 */
@@ -627,6 +646,10 @@ object PeerLocNative {
             "lastUsageRawCount" to lastUsageRawCount,
             "policySummary" to lastPolicySummary,
             "policyHalted" to policyHalted,
+            // 2.8.10 换源诊断三项（验收要读）
+            "locationSource" to readLocationSource(ctx),
+            "amapNewFixes" to AmapLocSource.stats()["newFixes"],
+            "amapDropped" to AmapLocSource.stats()["dropped"],
         )
     }
 
@@ -648,6 +671,22 @@ object PeerLocNative {
         if (reason != null) {
             log("start denied: $reason")
             return
+        }
+        // 2.8.10 换源：默认高德连续定位；开关切 native 或高德起不来则走现行原生链
+        if (readLocationSource(context) == SOURCE_AMAP) {
+            val started = AmapLocSource.start(context) { lat, lng, acc, speed, timeMs ->
+                // 已经是 GCJ-02（WGS84 已在 AmapLocSource 里按现行口径转过），
+                // 这里 provider=amap 让下游知道不做二次转换
+                onLocation(AmapLocSource.toLocation(lat, lng, acc, speed, timeMs), providerOverride = SOURCE_AMAP)
+            }
+            if (started) {
+                ensureHeartbeatReceiver(context)
+                AmapShadowEvaluator.start(context)
+                updateAdaptiveSampling(debouncer.state)
+                log("start: primary=amap interval=${AmapLocSource.INTERVAL_MS}ms")
+                return
+            }
+            log("start: amap unavailable -> fallback native")
         }
         val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         lm = manager
@@ -730,6 +769,7 @@ object PeerLocNative {
         cancelHeartbeat(appContext)
         unregisterHeartbeatReceiver()
         AmapShadowEvaluator.stop()
+        AmapLocSource.stop()
         // 原实现是 `val manager = lm ?: return` 提前返回，导致 lm 为空时
         // 不清理状态；这里改成「有就摘监听、无论如何清状态」
         val manager = lm
@@ -1582,7 +1622,7 @@ object PeerLocNative {
 
     // ── 采集与判定 ──────────────────────────────────────────────────────
 
-    private fun onLocation(location: Location) {
+    private fun onLocation(location: Location, providerOverride: String? = null) {
         // 同上兜底：定位到达时顺手校准一次网络状态（真变化才会发）
         if (stateEnabled) {
             val curNet = readNet()
@@ -1594,7 +1634,12 @@ object PeerLocNative {
         lastReceivedAt = System.currentTimeMillis()
         appContext?.let { maybeGeocodeAsync(it, location.latitude, location.longitude) }
         val acc = if (location.hasAccuracy()) location.accuracy.toDouble() else 9999.0
-        val gcj = wgs84ToGcj02(location.latitude, location.longitude)
+        // 高德点已是 GCJ-02（AmapLocSource 里 WGS84 才转），此处不许再转一次
+        val gcj = if (providerOverride == SOURCE_AMAP) {
+            location.latitude to location.longitude
+        } else {
+            wgs84ToGcj02(location.latitude, location.longitude)
+        }
         val rawSpeed = if (location.hasSpeed()) location.speed.toDouble() else null
         val outcome = debouncer.process(
             RawFix(
@@ -1646,6 +1691,8 @@ object PeerLocNative {
                     put("lng", f.lng)
                     put("acc", f.acc)
                     put("speed", f.speed ?: 0.0)
+                    // 2.8.10：标源（后端按源取精度门的前置条件）
+                    put("provider", providerOverride ?: SOURCE_NATIVE)
                     if (pn.isNotEmpty()) put("place_name", pn)
                 }
                 if (f.acc <= ACC_LATEST_ONLY_M) {

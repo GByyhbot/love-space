@@ -5,6 +5,8 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <uses-permission android:name="android.permission.ACCESS_WIFI_STATE"/>
+    <!-- 2.8.10 换源（规格 §6）：高德定位 SDK WiFi 辅助定位需要，仅此一项 -->
+    <uses-permission android:name="android.permission.CHANGE_WIFI_STATE"/>
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION"/>
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
@@ -81,7 +83,7 @@
         <meta-data
             android:name="com.amap.api.v2.apikey"
             android:value="${AMAP_API_KEY}" />
-        <!-- 高德定位评估链（3dmap 9.8.3 内置定位模块所需的 APSService，仅评估期使用） -->
+        <!-- 高德定位服务（3dmap 9.8.3 内置定位模块的 APSService；2.8.10 起高德为主源，此前仅评估期使用） -->
         <service
             android:name="com.amap.api.location.APSService"
             android:exported="false" />
