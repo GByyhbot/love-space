@@ -32,6 +32,16 @@ from . import db
 POINT_RETENTION_DAYS = 15
 EVENT_RETENTION_DAYS = 15
 LOCATION_BATCH_MAX = 50
+
+def point_src(pt) -> str:
+    """2.8.10 换源：上报点的源标识 → `src` 列值（白名单，未知/缺失一律 native）。
+
+    客户端按**实际生效的源**上报 `provider`（回退到原生就报 native，不许虚报）；
+    旧版本客户端不带该字段，落 native —— 语义正确，它们本来就是原生采的。
+    """
+    raw = pt.get('provider') if isinstance(pt, dict) else None
+    return 'amap' if isinstance(raw, str) and raw.strip().lower() == 'amap' else 'native'
+
 EVENTS_BATCH_MAX = 100
 
 # 四类共享开关键（缺省全开）

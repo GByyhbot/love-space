@@ -350,6 +350,10 @@ def init():
         _points_cols = {r[1] for r in c.execute('PRAGMA table_info(peer_location_points)')}
         if 'place_name' not in _points_cols:
             c.execute("ALTER TABLE peer_location_points ADD COLUMN place_name TEXT NOT NULL DEFAULT ''")
+        # 2.8.10 换源：点位标源（amap/native），滤波精度门按源取值。
+        # 存量行落 native —— 语义正确：它们本来就是原生采的。
+        if 'src' not in _points_cols:
+            c.execute("ALTER TABLE peer_location_points ADD COLUMN src TEXT NOT NULL DEFAULT 'native'")
 
         # 仅对携带 client_id 的手动报备做幂等防重（弱网重试不重复入流）
         c.execute(

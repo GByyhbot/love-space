@@ -23,6 +23,9 @@ from . import db, track_snap
 
 # 轨迹滤波（既定参数，令文 §3）
 MAX_ACC_M = 50.0
+# 2.8.10 换源：精度门按点源取值。高德自报 acc 偏保守（实测 50–100 m 档
+# 与原生配对中位 18.6 m），沿用 50 m 会冤杀好点；原生维持 50 m。
+ACC_MAX_BY_SRC = {'amap': 100.0, 'native': MAX_ACC_M}
 MAX_IMPLIED_SPEED = 45.0  # m/s ≈ 162 km/h
 # 停留聚类
 STAY_RADIUS_M = 80.0
@@ -83,15 +86,26 @@ def _payload(row):
 
 # ── 轨迹 ────────────────────────────────────────────────────────────
 
+def acc_limit_for(row):
+    """按点源取精度门：amap 100 m / native（含缺失 src 的旧行）50 m。"""
+    src = ''
+    try:
+        src = str(row.get('src') or '').strip().lower()
+    except (AttributeError, KeyError):
+        src = ''
+    return ACC_MAX_BY_SRC.get(src, MAX_ACC_M)
+
+
 def filter_points(rows):
-    """读侧滤波：精度太差（acc>50m）丢弃；相邻点隐含速度 >45m/s 判漂移丢弃。
+    """读侧滤波：精度太差丢弃（阈值按源：amap 100 m / native 50 m）；
+    相邻点隐含速度 >45m/s 判漂移丢弃（两源同门）。
 
     返回按 ts 升序的新列表（不改入参）。
     """
     pts = []
     for r in rows:
         acc = r['acc']
-        if acc is not None and float(acc) > MAX_ACC_M:
+        if acc is not None and float(acc) > acc_limit_for(r):
             continue
         pts.append({'ts': float(r['ts']), 'lat': float(r['lat']),
                     'lng': float(r['lng']),
