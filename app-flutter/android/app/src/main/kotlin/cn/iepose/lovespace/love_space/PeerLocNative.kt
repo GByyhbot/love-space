@@ -151,6 +151,21 @@ object PeerLocNative {
     const val SOURCE_AMAP = "amap"
     const val SOURCE_NATIVE = "native"
 
+    /**
+     * 运行判定「唯一口径」（修复令第 1 项）：
+     * 源=amap 看高德客户端是否起来；源=native 看原生监听列表。
+     *
+     * 🔴 历史坑：换源首轮判定仍用「listeners 非空」→ amap 路径从不加 listeners，
+     * 于是 toggle 恒判失败、status 恒「未运行」、心跳永不武装（31 条 fatal 实证）。
+     */
+    fun isCollectorRunning(source: String, amapRunning: Boolean, nativeListeners: Int): Boolean =
+        if (source == SOURCE_AMAP) amapRunning else nativeListeners > 0
+
+    private fun collectorRunning(): Boolean {
+        val ctx = appContext ?: return false
+        return isCollectorRunning(readLocationSource(ctx), AmapLocSource.isRunning(), listeners.size)
+    }
+
     fun readLocationSource(ctx: Context): String =
         ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE)
             .getString(KEY_SOURCE, SOURCE_AMAP) ?: SOURCE_AMAP
@@ -365,7 +380,7 @@ object PeerLocNative {
         heartbeatTicks = 0
         lastAccepted = null
         start(context)
-        val running = listeners.isNotEmpty()
+        val running = collectorRunning()
         val reason = if (running) "" else "采集启动失败（前台服务未运行或被系统拒绝），请重启 App 后重试"
         log("toggle-on: running=$running")
         if (!running) fatal(context, "toggle-on start failed (listeners empty)")
@@ -376,7 +391,7 @@ object PeerLocNative {
     fun status(): Map<String, Any?> {
         val db = debouncer.diagnostics()
         return mapOf(
-            "running" to listeners.isNotEmpty(),
+            "running" to collectorRunning(),
             "received" to receivedCount,
             "lastReceivedAt" to lastReceivedAt,
             "queue" to queue.size,
@@ -663,10 +678,33 @@ object PeerLocNative {
         } catch (_: Exception) {}
     }
 
+    /**
+     * 零新解看门狗（修复令第 2 项）：高德启动成功 ≠ 真在产点。
+     * 挂一次延迟检查（2 个采样周期 + 2 s 余量），若届时仍零新解且零回调：
+     * 写 fatal 留痕 → 停高德 → 回退原生启动（把源偏好也改回 native，免得重启又撞同一坑）。
+     */
+    private fun armAmapZeroFixWatchdog(context: Context) {
+        val ctx = context.applicationContext ?: context
+        val delay = AmapLocSource.INTERVAL_MS * 2 + 2_000L
+        handler.postDelayed({
+            val st = AmapLocSource.stats()
+            val fixes = (st["newFixes"] as? Int) ?: 0
+            val callbacks = (st["callbacks"] as? Int) ?: 0
+            if (!AmapZeroFixGate.shouldFallback(delay, AmapLocSource.INTERVAL_MS, fixes, callbacks)) return@postDelayed
+            if (!collectorRunning()) return@postDelayed  // 已被用户关掉，不折腾
+            fatal(ctx, "amap zero-fix fallback: 2 intervals elapsed, fixes=0 callbacks=0")
+            log("amap zero-fix -> fallback native")
+            writeLocationSource(ctx, SOURCE_NATIVE)
+            AmapLocSource.stop()
+            @Suppress("UNCHECKED_CAST")
+            start(ctx)
+        }, delay)
+    }
+
     @Synchronized
     fun start(context: Context) {
         appContext = context.applicationContext
-        if (listeners.isNotEmpty()) return
+        if (collectorRunning()) return
         val reason = startReason(context)
         if (reason != null) {
             log("start denied: $reason")
@@ -684,6 +722,7 @@ object PeerLocNative {
                 AmapShadowEvaluator.start(context)
                 updateAdaptiveSampling(debouncer.state)
                 log("start: primary=amap interval=${AmapLocSource.INTERVAL_MS}ms")
+                armAmapZeroFixWatchdog(context)
                 return
             }
             log("start: amap unavailable -> fallback native")
@@ -1431,7 +1470,7 @@ object PeerLocNative {
     /** 采集中且有历史定位就维持闹钟（fix8 无回调兜底：不再要求 stillMode）。 */
     private fun maybeArmHeartbeat() {
         val ctx = appContext ?: return
-        val running = listeners.isNotEmpty()
+        val running = collectorRunning()
         val hasHistory = HeartbeatGate.hasHistory(lastAccepted != null, lastSent != null)
         if (!HeartbeatGate.shouldArm(running, hasHistory)) return
         scheduleHeartbeat(ctx)
@@ -1460,7 +1499,7 @@ object PeerLocNative {
         // 使用会话的唤醒点之二：心跳 tick（既有静止心跳，不新增定时器）
         appContext?.let { runCatching { drainUsage(it) } }
         val ctx = appContext
-        val running = listeners.isNotEmpty()
+        val running = collectorRunning()
         val hasHistory = HeartbeatGate.hasHistory(lastAccepted != null, lastSent != null)
         val now = SystemClock.elapsedRealtime()
         // 停采即收摊（开关关闭 / 422 自愈 / stop()）
@@ -1849,7 +1888,7 @@ object PeerLocNative {
                 // 尾随补发：仅在成功路径（失败立即重试会在无网夜空转打点，
                 // 留给下一个 tick / 回调再发）
                 val tail = FlushGate.shouldTailFlush(
-                    flushPending, ok && !selfHeal, listeners.isNotEmpty())
+                    flushPending, ok && !selfHeal, collectorRunning())
                 flushPending = false
                 if (tail) flush()
             }

@@ -50,6 +50,18 @@ internal object AmapLocGate {
     }
 }
 
+/**
+ * 零新解看门狗（修复令第 2 项）：高德启动成功但一个采样周期都没产出新解 → 判死回退。
+ *
+ * 判据：`newFixes == 0` 且**没有任何回调** 且 已过 `>= 2 × interval`。
+ * 只要有过回调（含 error / 护栏丢弃）就不判死——那说明 SDK 在跑，只是没新解，
+ * 归因交给诊断读数，别把「在跑但卡住」和「根本没起来」混为一谈。
+ */
+internal object AmapZeroFixGate {
+    fun shouldFallback(elapsedMs: Long, intervalMs: Long, newFixes: Int, callbacks: Int): Boolean =
+        newFixes == 0 && callbacks == 0 && elapsedMs >= intervalMs * 2
+}
+
 object AmapLocSource {
     private const val TAG = "AmapLocSource"
 
@@ -68,8 +80,12 @@ object AmapLocSource {
     /** 错误帧累计数（errCode != 0，不算新解也不算护栏丢弃）。 */
     private val errors = AtomicInteger(0)
 
+    /** 任意回调累计（含 error/护栏丢弃）——零新解看门狗判「有没有动静」用。 */
+    private val callbacks = AtomicInteger(0)
+
     fun stats(): Map<String, Any?> = mapOf(
         "newFixes" to newFixes.get(),
+        "callbacks" to callbacks.get(),
         "dropped" to dropped.get(),
         "errors" to errors.get(),
         "running" to (client != null),
@@ -110,6 +126,7 @@ object AmapLocSource {
             }
             c.setLocationOption(opt)
             c.setLocationListener { loc: AMapLocation? ->
+                callbacks.incrementAndGet()
                 if (loc == null) {
                     errors.incrementAndGet()
                     return@setLocationListener
