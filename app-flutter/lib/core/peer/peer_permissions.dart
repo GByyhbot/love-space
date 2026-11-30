@@ -298,9 +298,11 @@ class PeerDiagnosticsSnapshot {
       mapErrorCallback: (mp['callback'] ?? '').toString(),
       mapErrorAtMs: _asPosInt(mp['errorAt']),
       mapTolerated: _asInt(mp['toleratedCount']),
-      locationSource: (mp['locationSource'] ?? '').toString(),
-      amapNewFixes: _asInt(mp['amapNewFixes']),
-      amapDropped: _asInt(mp['amapDropped']),
+      // 2.8.10 修复：这三项在原生 diagnostics() 的**顶层**（不是 map 子 Map），
+      // 早前误从 mp 读 → 恒空/恒 0（自检页显示"未知 / 0/0"）。
+      locationSource: (m['locationSource'] ?? '').toString(),
+      amapNewFixes: _asInt(m['amapNewFixes']),
+      amapDropped: _asInt(m['amapDropped']),
       shadowEnabled: sh['enabled'] == true,
       shadowSdkVersion: (sh['sdkVersion'] ?? '').toString(),
       shadowAttempts: _asInt(sh['attempts']),
