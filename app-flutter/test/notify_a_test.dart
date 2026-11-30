@@ -462,8 +462,10 @@ void main() {
       expect(channelNames['ntfy'], 'ntfy');
     });
 
-    test('② 12 事件含 period，中文名逐字对齐 Web', () {
-      expect(eventNames.length, 12);
+    test('② 17 事件含 period/报备三类，中文名逐字对齐 Web', () {
+      // 2.8.8 汉化批：新增 peer / peer_battery_low / peer_alert /
+      // peer_report / peer_report_ack 五项（后端 db.notice 实存事件）
+      expect(eventNames.length, 17);
       expect(eventNames['chat'], '聊天消息');
       expect(eventNames['comment'], '点赞与评论');
       expect(eventNames['note'], '留言');
@@ -476,6 +478,11 @@ void main() {
       expect(eventNames['backup'], '备份失败');
       expect(eventNames['storage'], '空间不足');
       expect(eventNames['system'], '系统消息');
+      expect(eventNames['peer'], '报备');
+      expect(eventNames['peer_battery_low'], '电量提醒');
+      expect(eventNames['peer_alert'], '定位守护');
+      expect(eventNames['peer_report'], '报备提醒');
+      expect(eventNames['peer_report_ack'], '报备回应');
     });
 
     test('③ 10 种 config 字段表逐项对齐，port 默认 465、两个非必填', () {
@@ -560,7 +567,7 @@ void main() {
       expect(noticeTimeLabel(0), '');
       expect(unreadBadgeLabel(99), '99');
       expect(unreadBadgeLabel(100), '99+');
-      expect(defaultSelectedEvents().length, 12);
+      expect(defaultSelectedEvents().length, 17); // 2.8.8：+5 报备类事件
     });
   });
 

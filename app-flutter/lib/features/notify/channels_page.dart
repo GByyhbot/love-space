@@ -605,6 +605,8 @@ class _ChannelFormState extends State<_ChannelForm> {
                 enableSuggestions: false,
                 decoration: InputDecoration(
                   labelText: f.required ? f.label : '${f.label}（可选）',
+                  // 技术原名降为输入提示（2.8.8 汉化批）
+                  hintText: f.hint.isEmpty ? null : f.hint,
                   border: const OutlineInputBorder(),
                   isDense: true,
                 ),

@@ -184,9 +184,8 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
       // 安装界面拉起；用户取消系统安装不报错、不 nag
       Navigator.of(context).pop();
     } else {
-      // 透出枚举原值：permissionDenied / noAppToOpen / fileNotFound / unknown
-      // （旧实现一律提示「允许安装未知应用」，把 FileProvider 失败也说成权限问题）
-      _failWith('install', '调起安装失败（ResultType: ${result.type.name}）');
+      // 2.8.8 汉化批：界面只说中文；枚举原值留在 Trace（复制诊断信息里可见）
+      _failWith('install', describeInstallResult(result.type.name));
     }
   }
 

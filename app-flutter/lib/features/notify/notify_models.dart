@@ -44,6 +44,12 @@ const Map<String, String> eventNames = <String, String>{
   'backup': '备份失败',
   'storage': '空间不足',
   'system': '系统消息',
+  // 2.8.8 汉化批：报备/电量/定位守护三类此前未登记，通知页会原样回显英文 id
+  'peer': '报备',
+  'peer_battery_low': '电量提醒',
+  'peer_alert': '定位守护',
+  'peer_report': '报备提醒',
+  'peer_report_ack': '报备回应',
 };
 
 /// 发送记录状态文案（`app.js:1498`）。
@@ -72,6 +78,7 @@ class ChannelConfigField {
     required this.type,
     this.required = true,
     this.initialValue = '',
+    this.hint = '',
   });
 
   final String key;
@@ -79,6 +86,9 @@ class ChannelConfigField {
   final ChannelFieldType type;
   final bool required;
   final String initialValue;
+
+  /// 技术原名/格式提示（2.8.8 汉化批：主标签中文，英文原名降为输入提示）。
+  final String hint;
 }
 
 /// 10 种渠道的 config 字段表（键顺序 / 标签 / 类型逐项对齐 `app.js:2436`）。
@@ -86,16 +96,17 @@ const Map<String, List<ChannelConfigField>> channelConfigs =
     <String, List<ChannelConfigField>>{
   'smtp': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'host', label: 'SMTP 主机', type: ChannelFieldType.text),
+        key: 'host', label: '邮件服务器地址', type: ChannelFieldType.text, hint: 'SMTP host'),
     ChannelConfigField(
         key: 'port',
-        label: '端口：465 或 587',
+        label: '端口',
+        hint: '465 或 587',
         type: ChannelFieldType.number,
         initialValue: '465'),
     ChannelConfigField(
-        key: 'username', label: '登录用户名', type: ChannelFieldType.text),
+        key: 'username', label: '登录用户名', type: ChannelFieldType.text, hint: 'SMTP username'),
     ChannelConfigField(
-        key: 'password', label: '邮箱授权码', type: ChannelFieldType.password),
+        key: 'password', label: '邮箱授权码', type: ChannelFieldType.password, hint: 'SMTP password'),
     ChannelConfigField(
         key: 'from', label: '发件邮箱', type: ChannelFieldType.email),
     ChannelConfigField(
@@ -103,7 +114,7 @@ const Map<String, List<ChannelConfigField>> channelConfigs =
   ],
   'bark': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'key', label: '设备 Key', type: ChannelFieldType.password),
+        key: 'key', label: '设备密钥', type: ChannelFieldType.password, hint: 'Device Key'),
     ChannelConfigField(
         key: 'url',
         label: '服务地址（默认 https://api.day.app）',
@@ -112,60 +123,67 @@ const Map<String, List<ChannelConfigField>> channelConfigs =
   ],
   'serverchan': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'key', label: 'SendKey', type: ChannelFieldType.password),
+        key: 'key', label: '发送密钥', type: ChannelFieldType.password, hint: 'SendKey'),
   ],
   'pushplus': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'token', label: 'Token', type: ChannelFieldType.password),
+        key: 'token', label: '访问令牌', type: ChannelFieldType.password, hint: 'Token'),
   ],
   'wecom': <ChannelConfigField>[
     ChannelConfigField(
         key: 'url',
-        label: '企业微信机器人 Webhook 地址',
+        label: '机器人地址',
+        hint: 'Webhook URL',
         type: ChannelFieldType.url),
   ],
   'webhook': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'url', label: 'HTTPS Webhook 地址', type: ChannelFieldType.url),
+        key: 'url', label: 'Webhook 地址', type: ChannelFieldType.url, hint: 'https://'),
     ChannelConfigField(
         key: 'token',
-        label: 'Bearer Token（可选）',
+        label: '访问令牌（可选）',
+        hint: 'Bearer Token',
         type: ChannelFieldType.password,
         required: false),
   ],
   'telegram': <ChannelConfigField>[
     ChannelConfigField(
         key: 'token',
-        label: 'Bot Token（数字:字母）',
+        label: '机器人令牌',
+        hint: 'Bot Token，形如 数字:字母',
         type: ChannelFieldType.password),
     ChannelConfigField(
         key: 'chat_id',
-        label: 'Chat ID（群组为负数）',
+        label: '群组 ID',
+        hint: 'Chat ID，群聊为负数',
         type: ChannelFieldType.text),
   ],
   'dingtalk': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'token', label: 'access_token', type: ChannelFieldType.password),
+        key: 'token', label: '访问令牌', type: ChannelFieldType.password, hint: 'access_token'),
     ChannelConfigField(
         key: 'secret',
-        label: '加签 secret（SEC 开头）',
+        label: '加签密钥',
+        hint: 'SEC 开头',
         type: ChannelFieldType.password),
   ],
   'feishu': <ChannelConfigField>[
     ChannelConfigField(
-        key: 'token', label: 'Webhook token', type: ChannelFieldType.password),
+        key: 'token', label: 'Webhook 令牌', type: ChannelFieldType.password, hint: 'token'),
     ChannelConfigField(
         key: 'secret',
-        label: '签名校验 secret',
+        label: '签名校验密钥',
+        hint: 'secret',
         type: ChannelFieldType.password),
   ],
   'ntfy': <ChannelConfigField>[
     ChannelConfigField(
         key: 'host',
-        label: '服务地址（如 https://ntfy.sh）',
+        label: '服务地址',
+        hint: 'https://ntfy.sh',
         type: ChannelFieldType.url),
     ChannelConfigField(
-        key: 'topic', label: 'Topic 名称', type: ChannelFieldType.text),
+        key: 'topic', label: '主题名称', type: ChannelFieldType.text, hint: 'Topic'),
   ],
 };
 
@@ -291,7 +309,8 @@ class DeliveryItem {
 String channelLabel(String kind) => channelNames[kind] ?? kind;
 
 /// 事件中文名（未知事件原样回显，不臆造文案）。
-String eventLabel(String id) => eventNames[id] ?? id;
+/// 未登记事件回中文通用词（2.8.8 汉化批：不许再回显英文原名）。
+String eventLabel(String id) => eventNames[id] ?? '其他提醒';
 
 /// 发送状态中文名（`app.js:1498`）。
 String deliveryStatusLabel(String status) =>

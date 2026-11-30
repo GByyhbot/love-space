@@ -182,14 +182,9 @@ class AuthNotifier extends Notifier<AuthPhase> {
   }
 
   /// 从响应体提取服务端中文文案（validateStatus<500 时 4xx 走正常响应）
-  String? _detailOf(Object? data) {
-    if (data is Map && data['detail'] != null) return data['detail'].toString();
-    if (data is List && data.isNotEmpty) {
-      final first = data.first;
-      if (first is Map && first['msg'] != null) return first['msg'].toString();
-    }
-    return null;
-  }
+  /// 2.8.8 汉化批：列表型 detail 走统一中文化（`responseDetail` 已含该逻辑），
+  /// 不再 `toString()` 把 `[{loc,msg,type,input}]` 整串打到界面上。
+  String? _detailOf(Object? data) => responseDetail(data);
 
   /// 三态认证提交（对齐 Web renderAuth → POST /api/{mode}）：
   /// login：username/password；setup/join：再加 name（与邀请 token）。

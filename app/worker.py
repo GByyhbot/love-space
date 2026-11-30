@@ -29,6 +29,7 @@ from .backups import BackupRefused, create_backup, storage_lock
 # 也不该直接放弃到第二天，留出自愈窗口。
 BACKUP_RETRY_AFTER = 3600
 from . import notifications
+from . import validation
 
 log = logging.getLogger('love.worker')
 
@@ -233,7 +234,7 @@ def process_media(stop=None):
             (folder / preview).unlink(missing_ok=True)
         # 真实原因只进日志（ffmpeg 报错里可能有路径），用户看到一句人话
         log.exception('附件 %s 转码失败', row['id'])
-        finish_media(row, 'original', error='预览转换失败（%s），原文件仍保留' % type(exc).__name__,
+        finish_media(row, 'original', error=validation.zh_exception_message(exc, '预览转换失败') + '，原文件仍保留',
                      duration=duration)
 
 
@@ -408,7 +409,7 @@ def deliver():
                 with connect() as c:
                     c.execute('UPDATE deliveries SET status=?,next_at=?,error=? WHERE id=?',
                               ('failed' if attempts >= 4 else 'pending', now() + min(3600, 60 * 2 ** attempts),
-                               '发送失败（' + type(e).__name__ + '），请检查渠道配置、网络和额度', row['id']))
+                               validation.zh_exception_message(e, '发送失败') + '，请检查渠道配置、网络和额度', row['id']))
 
     # 串行投递（原来是 12 线程池）：并发写同一个 SQLite 库是 SQLITE_BUSY 的头号来源，
     # 而这里是两个人的空间、通常只有两三个渠道，并发带来的收益是 0，风险却是实打实的。
@@ -446,7 +447,7 @@ def deliver_pushes():
             with connect() as c:
                 c.execute('UPDATE push_outbox SET status=?,next_at=?,error=? WHERE id=?',
                           ('failed' if attempts >= 6 else 'pending', now() + min(3600, 30 * 2 ** attempts),
-                           '推送失败（' + type(e).__name__ + '），稍后重试', row['id']))
+                           validation.zh_exception_message(e, '推送失败') + '，稍后重试', row['id']))
 
 
 def deliver_webpushes():
@@ -503,7 +504,7 @@ def deliver_webpushes():
                     c.execute('UPDATE webpush_outbox SET status=?,next_at=?,error=? WHERE id=?',
                               ('failed' if attempts >= 6 else 'pending',
                                now() + min(3600, 30 * 2 ** attempts),
-                               '浏览器推送失败（' + type(exc).__name__ + '），稍后重试', row['id']))
+                               validation.zh_exception_message(exc, '浏览器推送失败') + '，稍后重试', row['id']))
 
     # 同上：串行，避免并发写库
     for device in by_subscription.values():
@@ -665,7 +666,7 @@ def _backup_step():
             with connect() as c:
                 db.set_setting(c, 'last_backup', now() - 86400 + BACKUP_RETRY_AFTER)
                 day = dt.datetime.now(dt.timezone.utc).date().isoformat()
-                db.notice(c, 'backup', f'自动备份失败（{type(exc).__name__}），请检查存储和目录权限',
+                db.notice(c, 'backup', f'自动备份失败（{validation.zh_exception_label(exc)}），请检查存储和目录权限',
                           dedupe='backup-failed:' + day)
     _warn_if_backup_stale()
 

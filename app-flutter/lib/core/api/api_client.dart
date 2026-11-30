@@ -332,12 +332,84 @@ const String genericErrorText = '出了点小问题，稍后再试';
 /// · `{"detail": "中文原文"}`（手动 HTTPException / 业务校验，如 403/429/422）
 /// · `[{"msg": "..."}]`（Pydantic Field 校验型 422）
 /// 返回 null 表示响应体里没有可用文案。
-String? responseDetail(Object? data) {
-  if (data is Map && data['detail'] != null) return data['detail'].toString();
-  if (data is List && data.isNotEmpty) {
-    final first = data.first;
-    if (first is Map && first['msg'] != null) return first['msg'].toString();
+/// 2.8.8 汉化批：把 Pydantic 风格的校验错误（`detail` 为数组）翻成中文。
+///
+/// 背景：老服务端 / 未装新处理器的环境下 422 会回 `[{loc,msg,type,input}]`，
+/// 旧实现把 `msg` 原样上屏（英文 "String should have at least 10 characters"），
+/// 且 `detail.toString()` 会把整串结构连同 input 一起打到界面。
+/// 这里只认「字段 + 类型」两件事，产出与后端 `app/validation.py` 同口径的中文，
+/// **既不回显 input，也不回显英文原文**。
+const Map<String, String> _fieldZh = <String, String>{
+  'username': '账号',
+  'password': '密码',
+  'name': '昵称',
+  'title': '标题',
+  'content': '内容',
+  'text': '内容',
+  'emoji': '表情',
+  'kind': '渠道类型',
+  'endpoint': '地址',
+  'events': '提醒类型',
+  'start': '开始日期',
+  'length': '持续天数',
+  'cycle': '周期天数',
+  'date': '日期',
+};
+
+String _zhFieldOf(Object? loc) {
+  if (loc is List) {
+    for (final p in loc.reversed) {
+      if (p is String && p != 'body') return _fieldZh[p] ?? '该字段';
+    }
   }
+  return '该字段';
+}
+
+String zhValidationMessage(Object? errors) {
+  if (errors is! List || errors.isEmpty) return genericErrorText;
+  final first = errors.first;
+  if (first is! Map) return genericErrorText;
+  final field = _zhFieldOf(first['loc']);
+  final type = (first['type'] ?? '').toString();
+  final ctx = first['ctx'] is Map ? first['ctx'] as Map : const {};
+  switch (type) {
+    case 'missing':
+      return '请填写$field';
+    case 'string_too_short':
+      final n = ctx['min_length'];
+      return n == null ? '$field太短' : '$field至少 $n 个字符';
+    case 'string_too_long':
+      final n = ctx['max_length'];
+      return n == null ? '$field太长' : '$field最多 $n 个字符';
+    case 'string_pattern_mismatch':
+      return '$field格式不正确';
+    case 'int_parsing':
+    case 'float_parsing':
+      return '$field必须是数字';
+    case 'bool_parsing':
+      return '$field取值不正确';
+    case 'greater_than':
+    case 'greater_than_equal':
+    case 'less_than':
+    case 'less_than_equal':
+      return '$field超出允许范围';
+    default:
+      break;
+  }
+  // 服务端已给中文 msg 时直接用它（新处理器就是这条路），英文一律不展示
+  final msg = (first['msg'] ?? '').toString();
+  if (msg.isNotEmpty && !msg.contains(RegExp(r'[A-Za-z]{3,}'))) return msg;
+  return genericErrorText;
+}
+
+String? responseDetail(Object? data) {
+  if (data is Map && data['detail'] != null) {
+    final d = data['detail'];
+    if (d is String) return d.isEmpty ? null : d;
+    // 列表型 detail（Pydantic 原生 422）：只取中文文案，不许整串 toString 上屏
+    return zhValidationMessage(d);
+  }
+  if (data is List && data.isNotEmpty) return zhValidationMessage(data);
   return null;
 }
 

@@ -23,6 +23,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from fastapi import Body, Depends, FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -37,6 +38,7 @@ from . import notice_title
 from . import peer
 from . import peer_agg
 from . import report_routes
+from . import validation
 from . import rev_cache
 from . import importers
 from . import period
@@ -102,6 +104,8 @@ async def lifespan(app):
 
 
 app = FastAPI(title='恋爱空间', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+# 2.8.8 汉化批：422 校验错误一律中文口径，且响应体不带 input 回显（密码原文不许外泄）
+app.add_exception_handler(RequestValidationError, validation.validation_exception_handler)
 app.include_router(report_routes.router)  # 情侣主动报备（P0）：/api/peer/report、/ack、/report-presets
 
 

@@ -177,3 +177,23 @@ String _prettyJson(Object? v, [String indent = '']) {
 
 String _quote(String s) =>
     '"${s.replaceAll(r'\', r'\\').replaceAll('"', r'\"').replaceAll('\n', r'\n')}"';
+
+/// 2.8.8 汉化批：安装结果枚举 → 中文阶段文案（**带英文枚举名的串不许上屏**）。
+/// 原始 ResultType 仍写进 Trace（`install.resultType`），排障时从「复制诊断信息」取。
+String describeInstallResult(String typeName) {
+  switch (typeName) {
+    case 'done':
+      return '已拉起安装';
+    case 'permissionDenied':
+      return '请在系统设置里允许本应用安装未知应用';
+    case 'noAppToOpen':
+      return '系统里没有可用的安装器';
+    case 'fileNotFound':
+      return '安装包已不存在，请重新下载';
+    default:
+      return '调起安装失败，请重试';
+  }
+}
+
+/// 2.8.8 汉化批：检查更新失败的中文阶段文案（异常原文只进诊断信息）。
+String checkUpdateFailText() => '检查更新失败，请检查网络后重试';

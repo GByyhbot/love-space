@@ -36,7 +36,7 @@ import 'package:dio/dio.dart';
 import 'channel_scheduler.dart';
 import 'update_trace.dart';
 import 'sha256_verifier.dart';
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart' show kIsWeb, debugPrint;
 import 'package:flutter/widgets.dart' show BuildContext;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
@@ -277,7 +277,11 @@ Future<List<GithubRelease>> fetchReleases(Dio dio, {UpdateTrace? trace}) async {
       lastError = e;
     }
   }
-  throw Exception('全部检查通道失败：${describeError(lastError)}');
+  // 2.8.8 汉化批：界面只给中文阶段文案；原文仅进日志/诊断，不上屏
+  if (lastError != null) {
+    debugPrint('[update] 全部通道检查失败：${describeError(lastError)}');
+  }
+  throw Exception(checkUpdateFailText());
 }
 
 /// ── 本地状态 ─────────────────────────────────────────────────────────

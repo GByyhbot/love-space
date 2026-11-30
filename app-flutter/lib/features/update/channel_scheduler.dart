@@ -10,7 +10,6 @@
 ///   以前检查阶段只走直连，墙内一挂就没有第二条路。
 library;
 
-import 'update_trace.dart';
 
 /// 通道类型（对齐 Trace 的 `channelType` 枚举值）。
 enum ChannelType {
@@ -128,5 +127,5 @@ SwitchDecision decideSwitch({int? statusCode, Object? error}) {
     return SwitchDecision(true, 'HTTP $statusCode：非预期状态，尝试下一条');
   }
   // 无状态码 = 网络层异常（超时 / DNS / 建连 / 中断）→ 换线路
-  return SwitchDecision(true, '网络异常：${describeError(error)}');
+  return SwitchDecision(true, '网络异常，请稍后重试');
 }
