@@ -29,7 +29,8 @@ from app import config, notice_title
     ('mood', {'content': '有点累', 'emoji': '😮‍💨'}, {}, '对方记录了心情：有点累'),
     ('mood', {'emoji': '☀️'}, {}, '对方记录了心情：☀️'),
     ('mood', {}, {}, '对方记录了今日心情'),
-    ('note', {'content': '记得带伞'}, {}, '对方留了一条留言：记得带伞'),
+    # 2.8.9 收口：留言标题不再带正文摘录（条件内容只许进页面）
+    ('note', {'content': '记得带伞'}, {}, '对方留了一条留言'),
     ('album', {'title': '毕业旅行'}, {}, '对方新建了相册「毕业旅行」'),
     ('anniversary', {'title': '在一起'}, {}, '对方添加了纪念日「在一起」'),
     ('wish', {'title': '去北海道'}, {}, '对方添加了一个共同愿望：去北海道'),
@@ -47,12 +48,13 @@ def test_build_title_templates(kind, body, extra, expect):
 
 
 def test_excerpt_truncates_and_collapses_whitespace():
+    # 2.8.9 收口后标题不再带摘录——本用例改为守住「长正文也不得进标题」，
+    # excerpt() 本身的行为在注释/系统消息等处仍被使用，另有独立用例覆盖。
     long_text = '一二三四五六七八九十' * 4  # 40 字
     title = notice_title.build_title('note', {'content': long_text})
-    assert title == '对方留了一条留言：' + long_text[:30] + '…'
-    assert len(title) == len('对方留了一条留言：') + 31
-    # 换行/多空格压成单空格
-    assert notice_title.build_title('note', {'content': 'a\n\n   b'}) == '对方留了一条留言：a b'
+    assert title == '对方留了一条留言'
+    assert long_text[:10] not in title
+    assert notice_title.build_title('note', {'content': 'a\n\n   b'}) == '对方留了一条留言'
 
 
 def test_period_never_carries_content():
@@ -149,7 +151,8 @@ def test_question_answer_notice_and_dedupe(client_b, client_a):
     q = client_b.post('/api/records', json={
         'kind': 'question', 'body': {'title': '你最喜欢我哪一点'}, 'client_id': 'n-q-1'}).json()
     client_b.post(f"/api/records/{q['id']}/answer", json={'content': '全部'})
-    assert _notice_titles(client_a, 1)[0] == '对方回答了情侣问答：全部'
+    # 2.8.9 收口：回答摘录不再进标题
+    assert _notice_titles(client_a, 1)[0] == '对方回答了情侣问答'
     n = len(client_a.get('/api/notices').json())
     client_b.post(f"/api/records/{q['id']}/answer", json={'content': '全部，还有别的'})
     assert len(client_a.get('/api/notices').json()) == n, '同日改答案不许重复通知'
