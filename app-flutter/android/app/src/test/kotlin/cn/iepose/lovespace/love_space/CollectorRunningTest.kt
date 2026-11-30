@@ -15,19 +15,19 @@ class CollectorRunningTest {
     @Test
     fun `amap 源只看高德客户端，不看原生监听列表`() {
         // amap 起来了、listeners 为空 → 就是在跑（这正是首轮误判的场景）
-        assertTrue(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_AMAP, true, 0))
+        assertTrue(CollectorRunningGate.isRunning("amap", true, 0))
         // amap 没起来、listeners 为空 → 没在跑（看门狗回退前）
-        assertFalse(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_AMAP, false, 0))
+        assertFalse(CollectorRunningGate.isRunning("amap", false, 0))
         // 🔴 amap 源下 listeners 有值也不代表在跑（高德才是实际源）
-        assertFalse(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_AMAP, false, 3))
+        assertFalse(CollectorRunningGate.isRunning("amap", false, 3))
     }
 
     @Test
     fun `native 源只看原生监听列表，不看高德`() {
-        assertTrue(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_NATIVE, false, 1))
-        assertFalse(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_NATIVE, false, 0))
+        assertTrue(CollectorRunningGate.isRunning("native", false, 1))
+        assertFalse(CollectorRunningGate.isRunning("native", false, 0))
         // 🔴 native 源下高德客户端在跑也不算数（回退后高德已停，这里防串味）
-        assertFalse(PeerLocNative.isCollectorRunning(PeerLocNative.SOURCE_NATIVE, true, 0))
+        assertFalse(CollectorRunningGate.isRunning("native", true, 0))
     }
 
     @Test

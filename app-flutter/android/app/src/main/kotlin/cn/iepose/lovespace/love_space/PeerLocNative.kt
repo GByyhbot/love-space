@@ -159,7 +159,7 @@ object PeerLocNative {
      * 于是 toggle 恒判失败、status 恒「未运行」、心跳永不武装（31 条 fatal 实证）。
      */
     fun isCollectorRunning(source: String, amapRunning: Boolean, nativeListeners: Int): Boolean =
-        if (source == SOURCE_AMAP) amapRunning else nativeListeners > 0
+        CollectorRunningGate.isRunning(source, amapRunning, nativeListeners)
 
     private fun collectorRunning(): Boolean {
         val ctx = appContext ?: return false
