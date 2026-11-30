@@ -62,14 +62,17 @@ Future<void> writePeerExpectedSyncPending(bool pending) async {
   } catch (_) {}
 }
 
-Dio _buildCollectorSyncDio(String baseUrl, String token) {
+/// 建上报用 Dio（公开以便单测核验请求头：写操作必须带 `X-Love-Space: 1`）。
+Dio buildCollectorSyncDio(String baseUrl, String token) {
   final dio = Dio(BaseOptions(
     baseUrl: baseUrl,
     connectTimeout: const Duration(seconds: 5),
     receiveTimeout: const Duration(seconds: 5),
     sendTimeout: const Duration(seconds: 5),
     validateStatus: api.validateAppStatus,
-    headers: {'Cookie': 'love_session=$token'},
+    // 🔴 写操作必须带 X-Love-Space: 1（`main.py:283` 的跨站闸门）；
+    // 漏带 → PUT 一律 403，落行永远 0（2.8.8 实测 5 次全 403 就是这个）。
+    headers: {'Cookie': 'love_session=$token', 'X-Love-Space': '1'},
   ));
   final adapter = IOHttpClientAdapter();
   adapter.createHttpClient = () {
@@ -108,7 +111,7 @@ Future<bool> syncPeerCollectorExpected({
         await writePeerExpectedSyncPending(true);
         return false;
       }
-      client = _buildCollectorSyncDio(base, tok);
+      client = buildCollectorSyncDio(base, tok);
       ownsClient = true;
     }
 

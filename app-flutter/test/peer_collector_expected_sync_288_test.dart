@@ -72,6 +72,14 @@ void main() {
     ]);
   });
 
+
+  test('上报 Dio 必须带 X-Love-Space: 1（漏带 → 服务端一律 403，落行恒 0）', () {
+    final dio = buildCollectorSyncDio('https://example.test/', 'tok');
+    expect(dio.options.headers['X-Love-Space'], '1');
+    expect(dio.options.headers['Cookie'], 'love_session=tok');
+    dio.close(force: true);
+  });
+
   test('上报失败记入本地待补报标记且不抛异常；下次重试成功后清除标记', () async {
     await writePeerExpectedOn(true);
     var shouldFail = true;
