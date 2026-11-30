@@ -883,6 +883,21 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             '当前策略摘要',
             _diag.policySummary.isEmpty ? '尚未下发' : _diag.policySummary,
           ),
+          // 2.8.10 换源诊断（规格 §4：验收期从这里读）
+          _diagRow(
+            theme,
+            cs,
+            '定位源',
+            _diag.locationSource.isEmpty
+                ? '未知（原生未上报）'
+                : (_diag.locationSource == 'amap' ? '高德（主源）' : '原生（回退）'),
+          ),
+          _diagRow(
+            theme,
+            cs,
+            '高德新解 / 护栏丢弃',
+            '${_diag.amapNewFixes} / ${_diag.amapDropped}',
+          ),
           _diagRow(
             theme,
             cs,

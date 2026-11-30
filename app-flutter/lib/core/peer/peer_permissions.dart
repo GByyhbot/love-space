@@ -128,6 +128,9 @@ class PeerDiagnosticsSnapshot {
     this.mapErrorAtMs,
     this.mapTolerated = 0,
     this.shadowEnabled = false,
+    this.locationSource = '',
+    this.amapNewFixes = 0,
+    this.amapDropped = 0,
     this.shadowSdkVersion = '',
     this.shadowAttempts = 0,
     this.shadowSucceeded = 0,
@@ -185,6 +188,11 @@ class PeerDiagnosticsSnapshot {
   final String mapErrorCallback;
   final int? mapErrorAtMs;
   final bool shadowEnabled;
+
+  /// 2.8.10 换源诊断：当前定位源（amap/native）、高德新解累计、护栏丢弃累计。
+  final String locationSource;
+  final int amapNewFixes;
+  final int amapDropped;
   final String shadowSdkVersion;
   final int shadowAttempts;
   final int shadowSucceeded;
@@ -290,6 +298,9 @@ class PeerDiagnosticsSnapshot {
       mapErrorCallback: (mp['callback'] ?? '').toString(),
       mapErrorAtMs: _asPosInt(mp['errorAt']),
       mapTolerated: _asInt(mp['toleratedCount']),
+      locationSource: (mp['locationSource'] ?? '').toString(),
+      amapNewFixes: _asInt(mp['amapNewFixes']),
+      amapDropped: _asInt(mp['amapDropped']),
       shadowEnabled: sh['enabled'] == true,
       shadowSdkVersion: (sh['sdkVersion'] ?? '').toString(),
       shadowAttempts: _asInt(sh['attempts']),
