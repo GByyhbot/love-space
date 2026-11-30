@@ -108,8 +108,10 @@ def build_title(kind, body=None, *, first_media_mime=None, album_name=None,
         return '对方记录了今日心情'
 
     if kind == 'note':
-        text = excerpt(b.get('content'))
-        return f'对方留了一条留言：{text}' if text else '对方留了一条留言'
+        # 2.8.9 收口：标题层不许带正文摘录。
+        # 悄悄留言是「条件内容」，全文只许进页面；通知行（App/Web/系统推送/企微）一律只说
+        # 「对方留了一条留言」——有无正文同文案，杜绝从标题绕过锁定态。
+        return '对方留了一条留言'
 
     if kind == 'album':
         return f'对方新建了相册「{title}」' if title else '对方新建了一个相册'
@@ -143,8 +145,8 @@ def build_title(kind, body=None, *, first_media_mime=None, album_name=None,
         return '对方喜欢了你的记录'
 
     if kind == 'answer':
-        text = excerpt(answer_text)
-        return f'对方回答了情侣问答：{text}' if text else '对方回答了情侣问答'
+        # 2.8.9 收口：问答是「双答才揭晓」的条件内容，一方答案不许印进标题
+        return '对方回答了情侣问答'
 
     if kind == 'check':
         return f'对方完成了打卡「{title}」' if title else '对方完成了一次打卡'
