@@ -6,6 +6,7 @@
     python -m app.manage decrypt <备份.enc> <输出.zip> --password <密码>
 """
 import argparse
+import json
 
 
 def main():
@@ -16,6 +17,11 @@ def main():
     restore.add_argument('source', help='备份文件路径（zip 或加密的 .enc）')
     restore.add_argument('destination', help='恢复目标目录（必须为空或不存在）')
     restore.add_argument('--password', default='', help='备份密码（加密备份必填）')
+    bexif = sub.add_parser('backfill-exif', help='回填 media 的 EXIF 派生列（taken_at / gps / exif_scanned）')
+    bexif.add_argument('--batch', type=int, default=50, help='每批条数与事务粒度（默认 50）')
+    bexif.add_argument('--retry-failed', action='store_true', help='连 exif_scanned=2 的失败项一起重试')
+    bexif.add_argument('--dry-run', action='store_true', help='只演练一批、不写库')
+    bexif.add_argument('--report', default='', help='对账报告 JSON 落盘路径')
     decrypt = sub.add_parser('decrypt', help='将加密备份解密为普通 zip')
     decrypt.add_argument('source', help='加密备份 .enc 文件路径')
     decrypt.add_argument('output', help='输出 zip 文件路径')
@@ -31,6 +37,11 @@ def main():
         restore_backup(args.source, args.destination, args.password)
         print('恢复完成:', args.destination)
         print('下一步：停止旧服务，将 DATA_DIR 指向该目录后重新启动。')
+    elif args.command == 'backfill-exif':
+        from .manage_exif import run_backfill_exif
+        rep = run_backfill_exif(batch=args.batch, retry_failed=args.retry_failed,
+                                dry_run=args.dry_run, report_path=args.report)
+        print(json.dumps(rep, ensure_ascii=False, indent=2))
     elif args.command == 'decrypt':
         from pathlib import Path
         from .backups import decrypt_bytes

@@ -175,10 +175,20 @@ def init():
           status TEXT NOT NULL DEFAULT 'pending', preview TEXT, error TEXT, created REAL NOT NULL,
           attached INTEGER NOT NULL DEFAULT 0, zone TEXT NOT NULL DEFAULT '',
           duration REAL,  -- 2.6.0 P5：转码时长（秒，REAL 可空；存量行保持 NULL，前端/API 容错）
-          transcript TEXT);  -- 2.7.0 ASR：转写缓存（media_id 路径成功后落库，可空）
+          transcript TEXT,  -- 2.7.0 ASR：转写缓存（media_id 路径成功后落库，可空）
+          -- 2.9.2 图片地图：EXIF 派生列。taken_at 只来自照片自身 EXIF，
+          -- 绝不用 created / body.date 填充（否则「按时间」会退化成按上传时间）。
+          taken_at REAL,
+          gps_lat REAL,   -- WGS-84 十进制度，原始值；GCJ-02 只在 API 出口转一次
+          gps_lng REAL,
+          exif_scanned INTEGER NOT NULL DEFAULT 0);  -- 0 未扫 / 1 已扫 / 2 失败
         -- 2.6.0 性能段 P6：media 此前除主键外零索引——转码认领（worker 每 2s
         -- 全表扫+排序）与选图/选片（mime 前缀 LIKE + created 排序）全靠 SCAN。
         -- 幂等 DDL 放基线块（与 records_kind 同款）：新库建表即带，存量库启动即补。
+        -- 2.9.2 图片地图：排序与聚合索引（规格 1.1 两条，逐字）
+        CREATE INDEX IF NOT EXISTS media_taken ON media(taken_at DESC, created DESC);
+        CREATE INDEX IF NOT EXISTS media_gps ON media(gps_lat, gps_lng)
+          WHERE gps_lat IS NOT NULL AND gps_lng IS NOT NULL;
         CREATE INDEX IF NOT EXISTS media_claim ON media(status, attached, created);
         CREATE INDEX IF NOT EXISTS media_mime_created ON media(mime COLLATE NOCASE, created DESC);
         CREATE TABLE IF NOT EXISTS likes(record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,
@@ -537,7 +547,31 @@ MIGRATIONS = {
     # 轨迹时间戳单位修复令：peer 轨迹点 ts 毫秒 → 秒（先备份原行，幂等，秒级数据不动）
     4: ('peer_location_points.ts 毫秒归一为秒（含 latest.updated/state_updated 兜底）',
         lambda c: migrate_peer_ts_to_sec(c)),
+    # 2.9.2 图片地图：media 四列 EXIF 派生字段 + 两条索引（幂等，存量行走 exif_scanned=0 待回填）
+    5: ('media 加 taken_at/gps_lat/gps_lng/exif_scanned 与索引（图片地图）',
+        lambda c: migrate_media_exif(c)),
 }
+
+
+def migrate_media_exif(c):
+    """2.9.2 图片地图：media 补 EXIF 四列 + media_taken / media_gps 索引。
+
+    幂等：列已存在则跳过；索引 CREATE IF NOT EXISTS。存量行 exif_scanned 默认 0，
+    由 `python -m app.manage backfill-exif` 分批回填（本迁移不读文件、不解析图像，
+    保证部署时零 IO 风险）。
+    """
+    cols = {r[1] for r in c.execute('PRAGMA table_info(media)')}
+    if 'taken_at' not in cols:
+        c.execute('ALTER TABLE media ADD COLUMN taken_at REAL')
+    if 'gps_lat' not in cols:
+        c.execute('ALTER TABLE media ADD COLUMN gps_lat REAL')
+    if 'gps_lng' not in cols:
+        c.execute('ALTER TABLE media ADD COLUMN gps_lng REAL')
+    if 'exif_scanned' not in cols:
+        c.execute('ALTER TABLE media ADD COLUMN exif_scanned INTEGER NOT NULL DEFAULT 0')
+    c.execute('CREATE INDEX IF NOT EXISTS media_taken ON media(taken_at DESC, created DESC)')
+    c.execute('CREATE INDEX IF NOT EXISTS media_gps ON media(gps_lat, gps_lng) '
+              'WHERE gps_lat IS NOT NULL AND gps_lng IS NOT NULL')
 
 
 PEER_TS_BACKUP_TABLE = 'peer_location_points_ms_backup'

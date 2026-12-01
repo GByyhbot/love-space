@@ -1,9 +1,11 @@
 import asyncio
+import base64
 import contextlib
 import datetime as dt
 import io
 import ipaddress
 import json
+import math
 import logging
 import os
 import re
@@ -33,6 +35,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
 from . import db
+from . import exif_meta
 from . import asr as asr_mod
 from . import notice_title
 from . import peer
@@ -2422,9 +2425,22 @@ def upload(request: Request, file: UploadFile = File(...), user=Depends(current_
             # video/mp4 就能入库回显。按图片 verify 的先例，嗅探魔数。
             if not sniff_media(path, mime):
                 raise HTTPException(422, '文件内容与声明的类型不符，请重新选择')
+        # 2.9.2 图片地图：服务端统一提取 EXIF（唯一事实源，不依赖客户端提交）。
+        # 只读文件头；异常一律降级 None 且不阻断上传，扫描失败记 exif_scanned=2。
+        taken_at = gps_lat = gps_lng = None
+        scanned = 0
+        if mime.startswith('image/'):
+            meta = exif_meta.extract_image_exif(path)
+            taken_at = meta.get('taken_at')
+            gps_lat = meta.get('gps_lat')
+            gps_lng = meta.get('gps_lng')
+            scanned = 1 if (taken_at is not None or gps_lat is not None) else 2
         with connect() as c:
-            c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created) VALUES (?,?,?,?,?,?,?)',
-                      (mid, user['id'], Path(file.filename or '记录').name[:200], mime, size, ext, now()))
+            c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,'
+                      'taken_at,gps_lat,gps_lng,exif_scanned) '
+                      'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                      (mid, user['id'], Path(file.filename or '记录').name[:200], mime, size, ext,
+                       now(), taken_at, gps_lat, gps_lng, scanned))
     except Exception as e:
         path.unlink(missing_ok=True)
         if isinstance(e, HTTPException):
@@ -2478,39 +2494,245 @@ def _conditional(response: FileResponse, request: Request, path: Path):
     return response
 
 
-@app.get('/api/photos')
-def photos(album: str = '', user=Depends(current_user)):
-    """相册汇总：先收集记录里的媒体引用，再批量取媒体，消除逐张查询的 N+1。"""
-    with connect() as c:
-        refs = []  # [(mid, record_id, date, caption)]，按记录时间倒序，同一媒体只留首次出现
-        seen = set()
-        for row in c.execute("SELECT id,body FROM records WHERE kind='post' AND deleted IS NULL ORDER BY created DESC"):
-            body = json.loads(row['body'])
-            if album and body.get('album') != album:
+def _photo_candidates(c, album: str = '', include_gps: bool = False) -> list[dict]:
+    """相册候选集：记录引用 → 媒体行，同 mid 只留首次出现（归属口径不变）。
+
+    返回未排序的条目列表，每项含 media 原字段 + record_id/date/caption + created/
+    taken_at/has_gps。排序与分页由调用方统一做（规格 §2.1：先在全量候选集上排序再切片）。
+    """
+    refs = []  # [(mid, record_id, date, caption)]，按记录时间倒序，同一媒体只留首次出现
+    seen = set()
+    for row in c.execute("SELECT id,body FROM records WHERE kind='post' AND deleted IS NULL ORDER BY created DESC"):
+        body = json.loads(row['body'])
+        if album and body.get('album') != album:
+            continue
+        for mid in body.get('media', []):
+            if mid in seen:
                 continue
-            for mid in body.get('media', []):
-                if mid in seen:
-                    continue
-                seen.add(mid)
-                refs.append((mid, row['id'], body.get('date', ''), body.get('content', '')))
-        if not refs:
-            return []
-        # SQLite 默认变量上限 999，按 500 分块批量查
-        media_map = {}
-        ids = [ref[0] for ref in refs]
-        for start in range(0, len(ids), 500):
-            chunk = ids[start:start + 500]
-            placeholders = ','.join('?' for _ in chunk)
-            for m in c.execute(
-                    f"SELECT id,name,mime,owner,status,preview FROM media "
-                    f"WHERE id IN ({placeholders}) AND mime LIKE 'image/%'", chunk):
-                media_map[m['id']] = dict(m)
-        result = []
-        for mid, record_id, date, caption in refs:
-            media = media_map.get(mid)
-            if media:
-                result.append({**media, 'record_id': record_id, 'date': date, 'caption': caption})
-    return result
+            seen.add(mid)
+            refs.append((mid, row['id'], body.get('date', ''), body.get('content', '')))
+    if not refs:
+        return []
+    media_map = {}
+    ids = [ref[0] for ref in refs]
+    for start in range(0, len(ids), 500):  # SQLite 变量上限 999，分块
+        chunk = ids[start:start + 500]
+        placeholders = ','.join('?' for _ in chunk)
+        for m in c.execute(
+                f"SELECT id,name,mime,owner,status,preview,created,taken_at,gps_lat,gps_lng "
+                f"FROM media WHERE id IN ({placeholders}) AND mime LIKE 'image/%'", chunk):
+            media_map[m['id']] = dict(m)
+    out = []
+    for mid, record_id, date, caption in refs:
+        media = media_map.get(mid)
+        if not media:
+            continue
+        item = {
+            **{k: media[k] for k in ('id', 'name', 'mime', 'owner', 'status', 'preview')},
+            'record_id': record_id,
+            'date': date,
+            'caption': caption,
+            'created': float(media['created'] or 0.0),
+            'taken_at': media['taken_at'],
+            'has_gps': media['gps_lat'] is not None and media['gps_lng'] is not None,
+        }
+        if include_gps:  # 仅 map 聚合用；带下划线=私有键，photos 出口不带
+            item['_gps_lat'] = media['gps_lat']
+            item['_gps_lng'] = media['gps_lng']
+        out.append(item)
+    return out
+
+
+def _photo_sort_key(item: dict, sort: str):
+    """全序键（规格 §2.1，逐字实现；降序即返回负值后的元组）。"""
+    if sort == 'taken':
+        has_taken = 1 if item['taken_at'] is not None else 0
+        taken = item['taken_at'] if item['taken_at'] is not None else -1.0
+        return (-has_taken, -taken, -item['created'], item['id'])
+    return (-item['created'], item['id'])
+
+
+def _encode_cursor(sort: str, item: dict) -> str:
+    payload = {
+        's': sort,
+        'ht': 1 if item['taken_at'] is not None else 0,
+        't': item['taken_at'],
+        'c': item['created'],
+        'id': item['id'],
+    }
+    raw = json.dumps(payload, separators=(',', ':')).encode()
+    return base64.urlsafe_b64encode(raw).decode().rstrip('=')
+
+
+def _decode_cursor(cursor: str) -> dict | None:
+    try:
+        pad = '=' * (-len(cursor) % 4)
+        return json.loads(base64.urlsafe_b64decode(cursor + pad).decode())
+    except Exception:
+        return None
+
+
+def _after_cursor(item: dict, sort: str, cur: dict) -> bool:
+    """item 是否严格排在游标之后（即下一页该取的那一侧）。规格 §2.1 三段判定。"""
+    cur_id = str(cur.get('id') or '')
+    cur_c = float(cur.get('c') or 0.0)
+    if sort != 'taken':
+        return (-item['created'], item['id']) > (-cur_c, cur_id)
+    item_ht = 1 if item['taken_at'] is not None else 0
+    cur_ht = int(cur.get('ht') or 0)
+    if cur_ht == 1:
+        cur_t = float(cur.get('t') if cur.get('t') is not None else -1.0)
+        if item_ht == 1:
+            item_t = float(item['taken_at'])
+            return (-item_t, -item['created'], item['id']) > (-cur_t, -cur_c, cur_id)
+        return True  # 有时间照片翻完，进入无时间区间
+    if item_ht == 1:
+        return False
+    return (-item['created'], item['id']) > (-cur_c, cur_id)
+
+
+@app.get('/api/photos')
+def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = '',
+           user=Depends(current_user)):
+    """相册汇总：先收集记录里的媒体引用，再批量取媒体，消除逐张查询的 N+1。
+
+    2.9.2 起支持 `sort=upload|taken` 与游标分页（`paged=1` 形态）：
+    · limit=0（默认）保持**老行为**——直接返回 List，老 App / 老单测零破坏；
+    · limit=1..200 返回 {items, next_cursor, has_more, total}；
+    · 排序在**全量候选集**上统一做后再按游标切片，绝不允许按页各自排。
+    """
+    if sort not in ('upload', 'taken'):
+        raise HTTPException(422, 'sort 只支持 upload / taken')
+    limit = max(0, min(200, limit))
+    with connect() as c:
+        items = _photo_candidates(c, album)
+    if not items:
+        return [] if limit == 0 else {'items': [], 'next_cursor': None, 'has_more': False, 'total': 0}
+    items.sort(key=lambda it: _photo_sort_key(it, sort))
+    if limit == 0:
+        return items  # 老调用：全量 List，字段只增不改
+    total_all = len(items)  # total 是全量候选总数（游标过滤前），供前端显示
+    cur = _decode_cursor(cursor) if cursor else None
+    if cur is not None:
+        cur_sort = cur.get('s')
+        if cur_sort and cur_sort != sort:
+            raise HTTPException(422, 'cursor 与 sort 不匹配')
+        items = [it for it in items if _after_cursor(it, sort, cur)]
+    page = items[:limit]
+    has_more = len(items) > limit
+    next_cursor = _encode_cursor(sort, page[-1]) if has_more and page else None
+    return {
+        'items': page,
+        'next_cursor': next_cursor,
+        'has_more': has_more,
+        'total': total_all,
+    }
+
+
+@app.get('/api/photos/map')
+def photos_map(min_lat: float | None = None, max_lat: float | None = None,
+               min_lng: float | None = None, max_lng: float | None = None,
+               zoom: float = 4.0, album: str = '', user=Depends(current_user)):
+    """图片地图：服务端网格聚合（规格 §3.1）。
+
+    · 数据范围同 /api/photos（记录引用、未删、去重、仅 image），并强制双 GPS 非空——
+      无 GPS 的图永不进返回集，也用轨迹/上传位置冒充；
+    · 库里存 WGS-84，**只在这里转一次 GCJ-02**（境外原样），响应带 coord_sys；
+    · 聚合网格 cell_deg = 360 / 2**zoom * 0.35；zoom >= 16 时只合并 15m 内重叠点。
+    """
+    zoom = max(1.0, min(20.0, float(zoom)))
+    with connect() as c:
+        items = _photo_candidates(c, album, include_gps=True)
+    with_gps = []
+    for it in items:
+        lat, lng = it.get('_gps_lat'), it.get('_gps_lng')
+        if lat is None or lng is None:
+            continue
+        lat, lng = float(lat), float(lng)
+        if min_lat is not None and lat < min_lat:
+            continue
+        if max_lat is not None and lat > max_lat:
+            continue
+        if min_lng is not None and lng < min_lng:
+            continue
+        if max_lng is not None and lng > max_lng:
+            continue
+        gcj_lat, gcj_lng = exif_meta.wgs84_to_gcj02(lat, lng)
+        with_gps.append({'id': it['id'], 'lat': gcj_lat, 'lng': gcj_lng,
+                         'taken_at': it['taken_at'], 'created': it['created']})
+    total = len(with_gps)
+    if not with_gps:
+        return {'coord_sys': 'gcj02', 'total_with_gps': 0, 'bounds': None, 'clusters': []}
+
+    lats = [p_['lat'] for p_ in with_gps]
+    lngs = [p_['lng'] for p_ in with_gps]
+    bounds = {'min_lat': min(lats), 'max_lat': max(lats),
+              'min_lng': min(lngs), 'max_lng': max(lngs)}
+    cell = 360.0 / (2 ** zoom) * 0.35
+    groups: dict[tuple, list[dict]] = {}
+    if zoom >= 16:
+        # 近逐点：只合并 15 m 内重叠点（按 taken/created 倒序贪心归并）
+        with_gps.sort(key=lambda x: (-(x['taken_at'] or -1), -x['created'], x['id']))
+        for p_ in with_gps:
+            placed = False
+            for key, members in groups.items():
+                head = members[0]
+                if _haversine_m(head['lat'], head['lng'], p_['lat'], p_['lng']) <= 15.0:
+                    members.append(p_)
+                    placed = True
+                    break
+            if not placed:
+                groups[(p_['id'],)] = [p_]
+    else:
+        for p_ in with_gps:
+            key = (int(p_['lat'] // cell), int(p_['lng'] // cell))
+            groups.setdefault(key, []).append(p_)
+
+    clusters = []
+    for key, members in groups.items():
+        members.sort(key=lambda x: (-(x['taken_at'] or -1), -x['created'], x['id']))
+        c_lat = sum(m['lat'] for m in members) / len(members)
+        c_lng = sum(m['lng'] for m in members) / len(members)
+        cid = f'g_{key[0]}_{key[1]}' if len(key) == 2 else f'p_{key[0]}'
+        clusters.append({
+            'id': cid,
+            'lat': c_lat,
+            'lng': c_lng,
+            'count': len(members),
+            'cover_id': members[0]['id'],
+            'photo_ids': [m['id'] for m in members],
+        })
+    clusters.sort(key=lambda c_: (-c_['count'], c_['id']))
+    return {'coord_sys': 'gcj02', 'total_with_gps': total, 'bounds': bounds, 'clusters': clusters}
+
+
+def _haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
+    r = 6371000.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp = p2 - p1
+    dl = math.radians(lng2 - lng1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+@app.post('/api/photos/by-ids')
+def photos_by_ids(body: dict = Body(default=...), user=Depends(current_user)):
+    """簇详情取图：按拍摄时间新→旧（无时间按上传新→旧）返回，直接喂现有查看器。"""
+    ids = body.get('ids') or []
+    if not isinstance(ids, list):
+        raise HTTPException(422, 'ids 必须是数组')
+    ids = [str(i) for i in ids][:500]
+    if not ids:
+        return []
+    with connect() as c:
+        items = _photo_candidates(c, '')
+    index = {it['id']: it for it in items}
+    picked = [index[i] for i in ids if i in index]
+    picked.sort(key=lambda it: (
+        -(1 if it['taken_at'] is not None else 0),
+        -(it['taken_at'] if it['taken_at'] is not None else -1.0),
+        -it['created'], it['id']))
+    return picked
 
 
 @app.get('/api/media/images')

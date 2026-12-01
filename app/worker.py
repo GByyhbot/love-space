@@ -190,6 +190,8 @@ def process_media(stop=None):
                     image.thumbnail((1600, 1600))
                     image.save(folder / preview, quality=86)
             except Exception:
+                # 2.9.2：HEIC 等 verify() 失败的图在这里兜底补提 EXIF（上传时可能没读到）
+                _backfill_one_exif(row)
                 if not shutil.which('ffmpeg'):
                     raise
                 run_ffmpeg(['ffmpeg', '-y', '-i', str(path), '-frames:v', '1', str(folder / preview)],
@@ -814,3 +816,25 @@ if __name__ == '__main__':
     db.init()
     cipher()
     run(threading.Event())
+
+def _backfill_one_exif(row):
+    """2.9.2 图片地图：单张图补提 EXIF（HEIC 兜底路径用；幂等，失败只记 2 不抛）。"""
+    try:
+        from . import db as _db
+        from . import exif_meta
+        folder = _db.media_dir(row['zone'], row['mime'], row['created'])
+        original = folder / (row['id'] + row['ext'])
+        if not original.is_file():
+            for alt in _db.legacy_media_paths(row, row['id'] + row['ext']):
+                if alt.is_file():
+                    original = alt
+                    break
+        if not original.is_file():
+            return
+        meta = exif_meta.extract_image_exif(original)
+        scanned = 1 if (meta.get('taken_at') is not None or meta.get('gps_lat') is not None) else 2
+        with _db.connect() as c:
+            c.execute('UPDATE media SET taken_at=?, gps_lat=?, gps_lng=?, exif_scanned=? WHERE id=?',
+                      (meta.get('taken_at'), meta.get('gps_lat'), meta.get('gps_lng'), scanned, row['id']))
+    except Exception:
+        pass
