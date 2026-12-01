@@ -21,7 +21,7 @@ class AdaptiveIntervalGateTest {
     }
 
     @Test
-    fun `慢档间隔 60s 保住约 100m 短移动（1.66m/s × 60s ≈ 100m）`() {
+    fun `慢档间隔 60s 保住约 100m 短移动`() {
         // 慢档步行 1.66 m/s，60 s 一跳约 100 m——必须留得住，不被吞
         assertEquals(60_000L, AdaptiveIntervalGate.Band.SLOW.intervalMs)
         val stepMeters = 1.66 * 60.0
