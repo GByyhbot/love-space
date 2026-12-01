@@ -414,17 +414,28 @@ def test_orphan_media_auto_cleanup(client_a, client_b):
     r = client_a.post('/api/records', headers=HEADERS,
                       json={'kind': 'diary', 'body': {'content': '存下来的日记', 'media': [kept]}})
     assert r.status_code == 200
-    # 模拟这两个文件是 25 小时前上传的（created 变了，分目录位置随之变化，需同步挪文件）
+    # 模拟这两个文件是 25 小时前上传的（created 变了，分目录位置随之变化，需同步挪文件）。
+    #
+    # 🔴 2026-12-01 修复（跨月红灯）：旧实现用「orphan 那一行的 zone」算一个公共 old 目录，
+    # 但 kept 挂进记录后 DB 的 zone 从 inbox 变成 private、**物理文件仍在 inbox/**，
+    # 于是 old 目录里根本没有 kept 文件、rename 被 if 跳过；跨 UTC 月界（25h 前是上个月）
+    # 时新旧目录不同月，文件没挪走 → GET /media/kept 404。
+    # 改法：按**真实位置**搜（media 树下找 mid+ext），与 zone/月份无关；断言口径不变。
+    root = DATA / 'media'
+
+    def _locate(mid, ext):
+        hits = [p for p in root.rglob(mid + ext) if p.is_file()]
+        return hits[0] if hits else None
+
     with connect() as c:
-        row = c.execute('SELECT * FROM media WHERE id=?', (orphan,)).fetchone()
-        old = media_dir(row['zone'], row['mime'], row['created'])
         c.execute('UPDATE media SET created=? WHERE id IN (?,?)', (now() - 25 * 3600, orphan, kept))
         for mid in (orphan, kept):
             m = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
             new = media_dir(m['zone'], m['mime'], m['created'])
             new.mkdir(parents=True, exist_ok=True)
-            if (old / (mid + m['ext'])).is_file():
-                (old / (mid + m['ext'])).rename(new / (mid + m['ext']))
+            src = _locate(mid, m['ext'])
+            if src is not None and src.parent != new:
+                src.rename(new / (mid + m['ext']))
 
     cleanup()
 
