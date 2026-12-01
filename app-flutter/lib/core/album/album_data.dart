@@ -13,6 +13,16 @@ library;
 /// · [album] 仅视频条目有值（来自记录 body.album，客户端按它筛相册）；
 ///   照片由服务端 /api/photos?album= 筛好，恒为空串；
 /// · [preview] 视频条目无意义（瓦片走 /media/{mid}?poster=true 首帧）。
+/// 2.9.2 相册排序口径（规格 §2.1）：
+/// · [upload] 严格按**上传时间**新→旧（锚点是 media.created，绝不偷用拍摄时间/body.date）；
+/// · [taken]  按**拍摄时间**新→旧，无拍摄时间的沉底、组内按上传时间新→旧。
+enum AlbumSort {
+  upload,
+  taken;
+
+  String get wire => this == AlbumSort.taken ? 'taken' : 'upload';
+}
+
 class PhotoItem {
   const PhotoItem({
     required this.id,
@@ -24,6 +34,9 @@ class PhotoItem {
     this.date = '',
     this.caption = '',
     this.album = '',
+    this.created = 0,
+    this.takenAt,
+    this.hasGps = false,
   });
 
   final String id;
@@ -35,6 +48,15 @@ class PhotoItem {
   final String date; // post 的 body.date（发生日 yyyy-MM-dd）
   final String caption; // post 的 body.content
   final String album; // 视频条目的归属相册（body.album）；照片恒为 ''
+
+  /// media.created（Unix 秒）——**上传时间**，排序锚点（规格裁定 3）。
+  final double created;
+
+  /// EXIF 拍摄时间（Unix 秒）；null = 无拍摄时间（截图/转发图/视频）。
+  final double? takenAt;
+
+  /// 是否有 EXIF GPS（地图入口用；坐标只在服务端转 GCJ-02）。
+  final bool hasGps;
 
   bool get isVideo => mime.startsWith('video/');
 
@@ -48,6 +70,9 @@ class PhotoItem {
         date: (j['date'] ?? '').toString(),
         caption: (j['caption'] ?? '').toString(),
         album: (j['album'] ?? '').toString(),
+        created: (j['created'] as num?)?.toDouble() ?? 0,
+        takenAt: (j['taken_at'] as num?)?.toDouble(),
+        hasGps: j['has_gps'] == true,
       );
 }
 
@@ -88,6 +113,35 @@ Map<String, dynamic> mergeAlbumBody(
 }
 
 /// 解析照片列表（畸形条目容错跳过，绝不抛异常）
+/// 2.9.2 分页响应（`paged=1` 形态）：{items, next_cursor, has_more, total}。
+class PhotoPage {
+  const PhotoPage({this.items = const [], this.nextCursor, this.hasMore = false, this.total = 0});
+  final List<PhotoItem> items;
+  final String? nextCursor;
+  final bool hasMore;
+  final int total;
+}
+
+/// 兼容两种响应：老形态 List（limit=0 全量）与新形态 {items,...}。
+PhotoPage parsePhotoPage(Object? data) {
+  if (data is List) {
+    final items = parsePhotos(data);
+    return PhotoPage(items: items, total: items.length);
+  }
+  if (data is Map) {
+    final items = parsePhotos(data['items']);
+    return PhotoPage(
+      items: items,
+      nextCursor: (data['next_cursor'] as String?)?.trim().isEmpty ?? true
+          ? null
+          : data['next_cursor'] as String,
+      hasMore: data['has_more'] == true,
+      total: (data['total'] as num?)?.toInt() ?? items.length,
+    );
+  }
+  return const PhotoPage();
+}
+
 List<PhotoItem> parsePhotos(Object? data) {
   if (data is! List) return const [];
   final out = <PhotoItem>[];
@@ -121,12 +175,17 @@ class PhotoMonthGroup {
   final List<PhotoItem> photos;
 }
 
-/// 按 date 的 yyyy-MM 分组（对齐 Web albumsPage 的「按时间」视图）：
-/// key 倒序（空 key 排最后），组内 date 倒序，date 相同保序（服务端序）。
-List<PhotoMonthGroup> groupPhotosByMonth(List<PhotoItem> photos) {
+/// 2.9.2：月份分组支持两种口径（规格 §2.2）。
+///
+/// · [AlbumSort.upload]：月份取 **created**（上传时间）的 yyyy-MM，组内 created 倒序。
+///   修掉旧实现用 body.date 分组、导致 album_only 无 body.date 的图沉底到「还没有填日期」的 bug。
+/// · [AlbumSort.taken]：月份取 **takenAt**（拍摄时间）的 yyyy-MM，组内 takenAt 倒序、
+///   无拍摄时间的沉到末尾「无拍摄时间」组（组内仍按上传时间新→旧）。
+List<PhotoMonthGroup> groupPhotosByMonth(List<PhotoItem> photos,
+    {AlbumSort sort = AlbumSort.upload}) {
   final buckets = <String, List<PhotoItem>>{};
   for (final p in photos) {
-    final key = p.date.length >= 7 ? p.date.substring(0, 7) : '';
+    final key = sort == AlbumSort.taken ? _monthKeyOfEpoch(p.takenAt) : _monthKeyOfEpoch(p.created);
     buckets.putIfAbsent(key, () => <PhotoItem>[]).add(p);
   }
   final keys = buckets.keys.toList()
@@ -139,21 +198,33 @@ List<PhotoMonthGroup> groupPhotosByMonth(List<PhotoItem> photos) {
     for (final k in keys)
       PhotoMonthGroup(
         key: k,
-        label: monthGroupLabel(k),
-        photos: _sortByDateDesc(buckets[k]!),
+        label: sort == AlbumSort.taken && k.isEmpty ? '无拍摄时间' : monthGroupLabel(k),
+        photos: _sortInGroup(buckets[k]!, sort),
       ),
   ];
 }
 
-/// 组内 date 倒序（稳定：相同 date 用插入序号保序）
-List<PhotoItem> _sortByDateDesc(List<PhotoItem> src) {
+/// Unix 秒 → 本地时区 yyyy-MM；<=0 或 null 返回 ''（无时间）。
+String _monthKeyOfEpoch(double? epoch) {
+  if (epoch == null || epoch <= 0) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch((epoch * 1000).round());
+  final m = d.month.toString().padLeft(2, '0');
+  return '${d.year}-$m';
+}
+
+/// 组内排序（稳定：同键用原序保序）。
+List<PhotoItem> _sortInGroup(List<PhotoItem> src, AlbumSort sort) {
   final indexed = <int, PhotoItem>{
     for (var i = 0; i < src.length; i++) i: src[i],
   };
   final order = indexed.keys.toList()
     ..sort((a, b) {
-      final c = indexed[b]!.date.compareTo(indexed[a]!.date);
-      return c != 0 ? c : a.compareTo(b);
+      final pa = indexed[a]!, pb = indexed[b]!;
+      final ca = sort == AlbumSort.taken ? (pa.takenAt ?? -1) : pa.created;
+      final cb = sort == AlbumSort.taken ? (pb.takenAt ?? -1) : pb.created;
+      if (ca != cb) return cb.compareTo(ca); // 新在前
+      if (pa.created != pb.created) return pb.created.compareTo(pa.created);
+      return a.compareTo(b);
     });
   return [for (final i in order) indexed[i]!];
 }
@@ -266,7 +337,8 @@ List<PhotoItem> videosForAlbum(List<PhotoItem> videos, String albumId) =>
 /// · date 倒序；date 相同保持原相对序（照片先于视频，稳定）；
 /// · 空 date 排最后（对齐时间视图「还没有填日期」组）；
 /// · 跨类 mid 去重兜底（正常 image/video 不相交，纯保险）。
-List<PhotoItem> mergePhotoVideo(List<PhotoItem> photos, List<PhotoItem> videos) {
+List<PhotoItem> mergePhotoVideo(List<PhotoItem> photos, List<PhotoItem> videos,
+    {AlbumSort sort = AlbumSort.upload}) {
   final merged = <PhotoItem>[...photos, ...videos];
   final seen = <String>{};
   final deduped = <PhotoItem>[
@@ -278,11 +350,17 @@ List<PhotoItem> mergePhotoVideo(List<PhotoItem> photos, List<PhotoItem> videos) 
   };
   final order = indexed.keys.toList()
     ..sort((a, b) {
-      final da = indexed[a]!.date;
-      final db = indexed[b]!.date;
-      if (da.isEmpty != db.isEmpty) return da.isEmpty ? 1 : -1; // 空 date 最后
-      final c = db.compareTo(da); // date 倒序（新在前）
-      return c != 0 ? c : a.compareTo(b); // 稳定：原序（照片在前）
+      final pa = indexed[a]!, pb = indexed[b]!;
+      // 2.9.2：upload 锚点 = media.created（绝不用 body.date，修 album_only 沉底 bug）；
+      // taken 口径下视频一律按「无拍摄时间」处理（规格裁定 3）。
+      if (sort == AlbumSort.taken) {
+        final ta = pa.isVideo ? null : pa.takenAt;
+        final tb = pb.isVideo ? null : pb.takenAt;
+        if ((ta == null) != (tb == null)) return ta == null ? 1 : -1;
+        if (ta != null && tb != null && ta != tb) return tb.compareTo(ta);
+      }
+      if (pa.created != pb.created) return pb.created.compareTo(pa.created);
+      return a.compareTo(b); // 稳定：原序（照片在前）
     });
   return [for (final i in order) indexed[i]!];
 }

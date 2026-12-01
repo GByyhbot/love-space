@@ -27,6 +27,11 @@ class AlbumState {
     this.loading = false,
     this.skeleton = false,
     this.error,
+    this.sort = AlbumSort.upload,
+    this.nextCursor,
+    this.hasMore = false,
+    this.total = 0,
+    this.loadingMore = false,
   });
   /// 仅照片（当前筛选下，服务端 /api/photos?album= 已筛）——查看器数据集
   /// （口径：视频不进照片查看器，翻页只走照片）。
@@ -43,6 +48,15 @@ class AlbumState {
   final bool skeleton; // 首屏骨架（仅首次拉取）
   final String? error;
 
+  /// 2.9.2 排序口径（默认严格按上传时间，规格裁定 3）。
+  final AlbumSort sort;
+
+  /// 2.9.2 分页游标（服务端不透明串）；null = 没有下一页。
+  final String? nextCursor;
+  final bool hasMore;
+  final int total;
+  final bool loadingMore;
+
   AlbumState copyWith({
     List<PhotoItem>? photos,
     List<PhotoItem>? videos,
@@ -54,6 +68,11 @@ class AlbumState {
     bool? loading,
     bool? skeleton,
     String? error,
+    AlbumSort? sort,
+    String? nextCursor,
+    bool? hasMore,
+    int? total,
+    bool? loadingMore,
   }) =>
       AlbumState(
         photos: photos ?? this.photos,
@@ -66,6 +85,11 @@ class AlbumState {
         loading: loading ?? this.loading,
         skeleton: skeleton ?? this.skeleton,
         error: error,
+        sort: sort ?? this.sort,
+        nextCursor: nextCursor,
+        hasMore: hasMore ?? this.hasMore,
+        total: total ?? this.total,
+        loadingMore: loadingMore ?? this.loadingMore,
       );
 }
 
@@ -95,12 +119,15 @@ class AlbumController extends Notifier<AlbumState> {
     if (_disposed) return;
     final seq = ++_reqSeq;
     final album = state.selectedAlbum; // 捕获本次筛选，防 await 期间被改
+    final sort = state.sort;
     state = state.copyWith(loading: true, error: null,
         skeleton: !_skeletonSeen);
     try {
       final dio = await ref.read(api.dioProvider.future);
       final photosR = await dio.get('/api/photos', queryParameters: {
         if (album.isNotEmpty) 'album': album,
+        'sort': sort.wire,
+        'limit': 60, // 2.9.2 分页首屏（paged 形态）
       });
       final albumsR = await dio.get('/api/records',
           queryParameters: {'kind': 'album', 'limit': 200});
@@ -110,13 +137,19 @@ class AlbumController extends Notifier<AlbumState> {
         'limit': 1000,
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
-      final photos = parsePhotos(photosR.data);
+      final page = parsePhotoPage(photosR.data);
+      final photos = page.items;
       final videos = parseVideos(videosR.data);
       state = state.copyWith(
         photos: photos,
         videos: videos,
         albums: parseAlbumRecords(albumsR.data),
-        items: mergePhotoVideo(photos, videosForAlbum(videos, album)),
+        items: mergePhotoVideo(photos, videosForAlbum(videos, album), sort: sort),
+        sort: sort,
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+        total: page.total,
+        loadingMore: false,
       );
       _skeletonSeen = true;
       state = state.copyWith(loading: false, skeleton: false);
@@ -128,6 +161,54 @@ class AlbumController extends Notifier<AlbumState> {
       }
     }
     _loaded = true;
+  }
+
+  /// 2.9.2 切换排序口径（upload / taken）→ reset 重拉。
+  Future<void> setSort(AlbumSort sort) async {
+    if (_disposed || state.sort == sort) return;
+    state = state.copyWith(sort: sort);
+    await load();
+  }
+
+  /// 2.9.2 触底加载下一页：按游标追加照片（视频不参与分页，已在首屏取全）。
+  Future<void> loadMore() async {
+    if (_disposed || state.loadingMore || !state.hasMore) return;
+    final cursor = state.nextCursor;
+    if (cursor == null || cursor.isEmpty) return;
+    final seq = _reqSeq;
+    final album = state.selectedAlbum;
+    final sort = state.sort;
+    final existing = state.photos;
+    state = state.copyWith(loadingMore: true);
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.get('/api/photos', queryParameters: {
+        if (album.isNotEmpty) 'album': album,
+        'sort': sort.wire,
+        'limit': 60,
+        'cursor': cursor,
+      });
+      if (_disposed || seq != _reqSeq || state.sort != sort) return;
+      final page = parsePhotoPage(r.data);
+      final seen = {for (final p in existing) p.id};
+      final appended = [
+        ...existing,
+        for (final p in page.items)
+          if (seen.add(p.id)) p,
+      ];
+      state = state.copyWith(
+        photos: appended,
+        items: mergePhotoVideo(appended, videosForAlbum(state.videos, album), sort: sort),
+        nextCursor: page.nextCursor,
+        hasMore: page.hasMore,
+        total: page.total,
+        loadingMore: false,
+      );
+    } catch (e) {
+      if (!_disposed && seq == _reqSeq) {
+        state = state.copyWith(loadingMore: false, error: api.errorDetail(e));
+      }
+    }
   }
 
   /// 切换相册筛选（空=全部照片）→ reset 重拉；同时退出选图态（换相册即取消）。

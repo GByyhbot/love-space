@@ -195,7 +195,8 @@ object AmapDiagnostics {
 /**
  * 阻止外层竖向滚动列表（Flutter / Android 父容器）在触摸事件按下与滑动过程中抢走地图手势。
  */
-private class MapTouchFrameLayout(context: Context) : FrameLayout(context) {
+// 2.9.2：照片地图 PlatformView 复用同一触摸容器（只放开可见性，行为零改动）。
+internal class MapTouchFrameLayout(context: Context) : FrameLayout(context) {
     override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
         when (ev.actionMasked) {
             MotionEvent.ACTION_DOWN,

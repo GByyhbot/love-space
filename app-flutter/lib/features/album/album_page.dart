@@ -127,6 +127,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _heading(context),
               _viewTabs(context, st),
+              if (st.view == AlbumView.byTime) _sortBar(context, st),
               if (st.view == AlbumView.byAlbum) _albumCoverRow(context, st),
               Expanded(child: _body(context, st)),
             ]),
@@ -157,15 +158,53 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     // 分段器（SettingsSegmented 共用组件）。
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: SettingsSegmented<AlbumView>(
-        segments: const [
-          (AlbumView.byAlbum, '按相册分类'),
-          (AlbumView.byTime, '按时间'),
-        ],
-        selected: st.view,
-        onChanged: (v) =>
-            ref.read(albumControllerProvider.notifier).setView(v),
-      ),
+      child: Row(children: [
+        Expanded(
+          child: SettingsSegmented<AlbumView>(
+            segments: const [
+              (AlbumView.byAlbum, '按相册分类'),
+              (AlbumView.byTime, '按时间'),
+            ],
+            selected: st.view,
+            onChanged: (v) =>
+                ref.read(albumControllerProvider.notifier).setView(v),
+          ),
+        ),
+        const SizedBox(width: 8),
+        // 2.9.2 图片地图入口（规格 §3.2：二级页 push，系统返回回相册）
+        IconButton(
+          key: const Key('album-map-entry'),
+          tooltip: '照片地图',
+          icon: const Icon(Icons.map_outlined, size: 20),
+          onPressed: () => context.push('/album/map',
+              extra: {'album': st.selectedAlbum}),
+        ),
+      ]),
+    );
+  }
+
+  /// 2.9.2 排序切换条（「按时间」视图内）：上传时间 / 拍摄时间。
+  /// 默认 upload 严格按 media.created；taken 按 EXIF 拍摄时间、无时间沉底。
+  Widget _sortBar(BuildContext context, AlbumState st) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+      child: Row(children: [
+        Text('排序', style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: cs.onSurfaceVariant)),
+        const SizedBox(width: 8),
+        Expanded(
+          child: SettingsSegmented<AlbumSort>(
+            segments: const [
+              (AlbumSort.upload, '按上传'),
+              (AlbumSort.taken, '按拍摄'),
+            ],
+            selected: st.sort,
+            onChanged: (v) =>
+                ref.read(albumControllerProvider.notifier).setSort(v),
+          ),
+        ),
+      ]),
     );
   }
 
@@ -569,7 +608,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
 
   Widget _timeList(BuildContext context, AlbumState st) {
     final items = st.items;
-    final groups = groupPhotosByMonth(items);
+    final groups = groupPhotosByMonth(items, sort: st.sort);
     final photoIndex = <PhotoItem, int>{
       for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
     };
@@ -583,8 +622,24 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       onRefresh: () => ref.read(albumControllerProvider.notifier).load(),
       child: ListView.builder(
         padding: const EdgeInsets.fromLTRB(16, 4, 16, Spacing.pageBottom),
-        itemCount: groups.length,
+        // 2.9.2：末尾多一行——有下一页时显示加载态并触发 loadMore
+        itemCount: groups.length + (st.hasMore || st.loadingMore ? 1 : 0),
         itemBuilder: (_, gi) {
+          if (gi >= groups.length) {
+            // 触底加载：构建到这一行即请求下一页（游标分页，服务端全序切片）
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              ref.read(albumControllerProvider.notifier).loadMore();
+            });
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 18),
+              child: Center(
+                child: SizedBox(
+                  width: 18, height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+                ),
+              ),
+            );
+          }
           final g = groups[gi];
           return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             // 2.3.4（推广段一重做）：分组头补 3px primary 竖线 + primary-dark

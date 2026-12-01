@@ -96,20 +96,23 @@ void main() {
       expect(out.single.title, '旅行');
     });
 
-    test('groupPhotosByMonth：新月份在前、组内 date 倒序、无日期排最后', () {
+    test('groupPhotosByMonth：2.9.2 起按 created 分组（不再用 body.date）', () {
+      // 2026-11-20 / 11-13 / 10-01 / 09-02 / 无 created 各一条（epoch 见下）
+      double ts(int y, int m, int d) =>
+          DateTime.utc(y, m, d).millisecondsSinceEpoch / 1000;
       final photos = [
-        PhotoItem.fromJson(_photo('p1', date: '2026-09-02')),
-        PhotoItem.fromJson(_photo('p2', date: '2026-11-13')),
-        PhotoItem.fromJson(_photo('p3', date: '2026-11-20')),
-        PhotoItem.fromJson(_photo('p4', date: '')),
-        PhotoItem.fromJson(_photo('p5', date: '2026-10-01')),
+        PhotoItem(id: 'p1', created: ts(2026, 9, 2)),
+        PhotoItem(id: 'p2', created: ts(2026, 11, 13)),
+        PhotoItem(id: 'p3', created: ts(2026, 11, 20)),
+        PhotoItem(id: 'p4'), // 无 created → 无时间组
+        PhotoItem(id: 'p5', created: ts(2026, 10, 1)),
       ];
       final groups = groupPhotosByMonth(photos);
       expect(groups.map((g) => g.key).toList(),
           ['2026-11', '2026-10', '2026-09', '']);
       expect(groups[0].label, '2026 年 11 月');
       expect(groups[0].photos.map((p) => p.id).toList(), ['p3', 'p2']);
-      expect(groups.last.label, '还没有填日期');
+      expect(groups.last.label, '还没有填日期'); // upload 口径下无 created 才落这里
       expect(monthGroupLabel(''), '还没有填日期');
       expect(monthGroupLabel('2026-01'), '2026 年 1 月');
     });

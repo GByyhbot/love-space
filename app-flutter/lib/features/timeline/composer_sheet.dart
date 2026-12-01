@@ -11,6 +11,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart' show Dio;
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'composer_song_sheet.dart' show showComposerSongSheet;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -82,6 +83,23 @@ class ComposerMedia {
   final String mime;
   String? uploadedId;
   double progress = 0; // 0..1（上传中）
+}
+
+/// 2.9.2 原图入口（裁定 1：加原图入口、保住定位）：
+/// 走系统文件选择（Android = ACTION_OPEN_DOCUMENT / SAF），多选、仅图片，
+/// **不经 Photo Picker 的坐标剥离**，字节不重编码——这样 EXIF 的 GPS/拍摄时间
+/// 才能到服务端。与既有 pickImageVideoFiles 并存，走同一上传链路。
+Future<List<XFile>> pickOriginalImageFiles() async {
+  final result = await FilePicker.platform.pickFiles(
+    type: FileType.image,
+    allowMultiple: true,
+    withData: false,
+  );
+  if (result == null) return const <XFile>[];
+  return [
+    for (final f in result.files)
+      if ((f.path ?? '').isNotEmpty) XFile(f.path!),
+  ];
 }
 
 /// 选图/视频共用入口（2.4.1 第 16 项抽共用：行为等价 composer 原实现——
@@ -373,6 +391,13 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
 
   Future<void> _pickImageVideo() async {
     final picked = await pickImageVideoFiles();
+    if (picked.isEmpty) return;
+    await _addMedia(picked);
+  }
+
+  /// 2.9.2 原图入口（裁定 1）：系统文件选择取原文件，保留 EXIF 位置。
+  Future<void> _pickOriginal() async {
+    final picked = await pickOriginalImageFiles();
     if (picked.isEmpty) return;
     await _addMedia(picked);
   }
@@ -840,6 +865,23 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                   _song == null ? '音乐' : '已选歌', onTap: _pickSong),
             ),
           ]),
+          // 2.9.2 原图入口（裁定 1）：Photo Picker 会剥掉 GPS，要进照片地图得走这里。
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              key: const Key('composer-add-original'),
+              onPressed: _pickOriginal,
+              icon: const Icon(Icons.place_outlined, size: 15),
+              style: TextButton.styleFrom(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                minimumSize: const Size(0, 30),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              label: Text('原图（保留位置）',
+                  style: theme.textTheme.labelMedium
+                      ?.copyWith(color: theme.colorScheme.primary)),
+            ),
+          ),
           if (_song != null)
             Padding(
               padding: const EdgeInsets.only(top: 6),

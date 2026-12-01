@@ -25,7 +25,7 @@ import '../../core/ui/selection_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show GlassActionBar;
 import 'composer_sheet.dart' show AlbumChoice, ComposerMedia, fetchAlbumList,
-    pickImageVideoFiles;
+    pickImageVideoFiles, pickOriginalImageFiles;
 
 /// 打开传照片 sheet（发布抽屉「传照片」入口）。
 Future<void> showPhotoUploadSheet(BuildContext context) {
@@ -77,6 +77,29 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       });
     } catch (_) {
       if (mounted) setState(() => _albumsLoading = false);
+    }
+  }
+
+  /// 2.9.2 原图入口（裁定 1）：走系统文件选择取原文件，保留 EXIF 位置。
+  Future<void> _pickOriginal() async {
+    final picked = await pickOriginalImageFiles();
+    if (picked.isEmpty || !mounted) return;
+    for (final x in picked) {
+      final bytes = await File(x.path).length();
+      final err = validateUploadFile(x.name, bytes);
+      if (err != null) {
+        _toast('${x.name}：$err', tone: ChatToastTone.warning);
+        continue;
+      }
+      setState(() => _media
+          .add(ComposerMedia(localFile: ChatLocalFile(path: x.path, name: x.name))));
+    }
+    if (_media.length > maxMediaPerRecord) {
+      setState(() {
+        while (_media.length > maxMediaPerRecord) {
+          _media.removeLast();
+        }
+      });
     }
   }
 
@@ -205,7 +228,26 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
             ),
           ]),
         ]),
-        const SizedBox(height: 10),
+        const SizedBox(height: 6),
+        // 2.9.2 原图入口（裁定 1）：与「添加照片/视频」并存——Photo Picker 那条
+        // 会剥掉 GPS，走这里取原文件才能进照片地图。
+        Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            key: const Key('photo-add-original'),
+            onPressed: _uploading ? null : _pickOriginal,
+            icon: const Icon(Icons.place_outlined, size: 15),
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 6),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+            label: Text('原图（保留位置）',
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(color: theme.colorScheme.primary)),
+          ),
+        ),
+        const SizedBox(height: 4),
         // 媒体区：虚线「+ 添加照片/视频」格 + 已选缩略网格（视频播放徽标 +
         // 可移除；上传中进度条）。🔴 限高容器：min Column 内 Flexible 包
         // shrinkWrap GridView 会取内容全高溢出（C 组门禁 widget 场景抓出），

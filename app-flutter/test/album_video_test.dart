@@ -140,18 +140,18 @@ void main() {
       expect(videosForAlbum(videos, 'a1').map((v) => v.id).toList(), ['v1']);
     });
 
-    test('mergePhotoVideo：照片+视频统一 date 倒序，空 date 最后，跨类去重', () {
+    test('mergePhotoVideo：2.9.2 起按 created 倒序（不再用 body.date），跨类去重', () {
       final photos = [
-        PhotoItem(id: 'p1', mime: 'image/jpeg', date: '2026-11-02'),
-        PhotoItem(id: 'p2', mime: 'image/jpeg', date: ''),
+        PhotoItem(id: 'p1', mime: 'image/jpeg', created: 300, date: '2026-11-02'),
+        PhotoItem(id: 'p2', mime: 'image/jpeg', created: 100, date: ''),
       ];
       final videos = [
-        PhotoItem(id: 'v1', mime: 'video/mp4', date: '2026-11-01'),
-        PhotoItem(id: 'v2', mime: 'video/mp4', date: '2026-11-03'),
+        PhotoItem(id: 'v1', mime: 'video/mp4', created: 200, date: '2026-11-01'),
+        PhotoItem(id: 'v2', mime: 'video/mp4', created: 400, date: '2026-11-03'),
       ];
       final merged = mergePhotoVideo(photos, videos);
       expect(merged.map((e) => e.id).toList(),
-          ['v2', 'p1', 'v1', 'p2'], reason: 'date 倒序统一穿插，空 date 最后');
+          ['v2', 'p1', 'v1', 'p2'], reason: 'created 倒序统一穿插，最小 created 最后');
       // 跨类同 mid 兜底去重
       final dup = mergePhotoVideo(
           [PhotoItem(id: 'x', mime: 'image/jpeg')],

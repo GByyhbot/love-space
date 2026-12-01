@@ -34,5 +34,10 @@ class MainActivity : AudioServiceActivity() {
             AmapConfigChannel.VIEW_TYPE,
             AmapTrackViewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+        // 2.9.2 照片地图（独立视图类型，与轨迹页互不影响）
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            AmapPhotoMapConfig.VIEW_TYPE,
+            AmapPhotoMapViewFactory(flutterEngine.dartExecutor.binaryMessenger)
+        )
     }
 }
