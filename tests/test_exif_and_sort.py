@@ -337,11 +337,22 @@ def test_upload_stores_exif_gps_and_taken_at(client_a):
                       files={'file': ('gps.jpg', buf.getvalue(), 'image/jpeg')})
     assert r.status_code == 200, r.text
     mid = r.json()['id']
-
-    with db.connect() as c:
-        row = c.execute('SELECT taken_at,gps_lat,gps_lng,exif_scanned FROM media WHERE id=?',
-                        (mid,)).fetchone()
-    assert row['taken_at'] is not None, '拍摄时间未落库'
-    assert row['gps_lat'] == pytest.approx(31.2304, abs=1e-4)
-    assert row['gps_lng'] == pytest.approx(121.4737, abs=1e-4)
-    assert row['exif_scanned'] == 1
+    try:
+        with db.connect() as c:
+            row = c.execute('SELECT taken_at,gps_lat,gps_lng,exif_scanned,zone,mime,ext,created '
+                            'FROM media WHERE id=?', (mid,)).fetchone()
+        assert row['taken_at'] is not None, '拍摄时间未落库'
+        assert row['gps_lat'] == pytest.approx(31.2304, abs=1e-4)
+        assert row['gps_lng'] == pytest.approx(121.4737, abs=1e-4)
+        assert row['exif_scanned'] == 1
+    finally:
+        # 自清理：不留 media 行与文件，避免污染后续用例（CI 全量顺序下曾出现连带失败）
+        try:
+            with db.connect() as c:
+                r2 = c.execute('SELECT zone,mime,created FROM media WHERE id=?', (mid,)).fetchone()
+                c.execute('DELETE FROM media WHERE id=?', (mid,))
+            if r2 is not None:
+                (db.media_dir(r2['zone'], r2['mime'], r2['created']) / (mid + '.jpg')).unlink(
+                    missing_ok=True)
+        except Exception:
+            pass
