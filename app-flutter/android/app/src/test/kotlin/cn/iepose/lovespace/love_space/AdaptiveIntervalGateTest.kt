@@ -60,10 +60,10 @@ class AdaptiveIntervalGateTest {
 class L1SecureStoreGateTest {
 
     private fun encRoundTrip(raw: String): String {
-        // 用简单可逆变换模拟 AES-GCM 的「加密→解密」往返；真机走 AndroidKeyStore。
-        // 这里只为钉住「篡改密文 → 判缺失」这一语义。
-        val b64 = android.util.Base64.encodeToString(raw.toByteArray(), android.util.Base64.NO_WRAP)
-        return String(android.util.Base64.decode(b64, android.util.Base64.NO_WRAP))
+        // 用纯 JVM 的 java.util.Base64 模拟「编码→解码」往返；真机走 AndroidKeyStore。
+        // 🔴 #533 教训：android.util.Base64 在无 Robolectric 的 JVM 单测里是桩，一调就抛 Stub!。
+        val b64 = java.util.Base64.getEncoder().encodeToString(raw.toByteArray())
+        return String(java.util.Base64.getDecoder().decode(b64))
     }
 
     @Test
@@ -77,7 +77,7 @@ class L1SecureStoreGateTest {
         // 真机实现里 decrypt 失败返回 null → 视为缺失；这里钉住「判缺失不抛」。
         fun decryptOrNull(stored: String?): String? = try {
             if (stored == null) null
-            else String(android.util.Base64.decode(stored, android.util.Base64.NO_WRAP))
+            else String(java.util.Base64.getDecoder().decode(stored))
         } catch (_: Throwable) { null }
         // 非法 Base64 = 被篡改的密文
         assertEquals(null, decryptOrNull("!!!not-valid-base64!!!"))
