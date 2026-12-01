@@ -14,7 +14,7 @@ package cn.iepose.lovespace.love_space
  * 迟滞：连续 2 个新解落在新档速度带才切档，防临界速度来回跳档。
  * 速度缺失 / 为 0 时保持当前档（不因一次静默点误降档）。
  */
-internal object AdaptiveIntervalGate {
+object AdaptiveIntervalGate {
     enum class Band(val intervalMs: Long, val label: String) {
         SLOW(60_000L, "慢"),
         MEDIUM(30_000L, "中"),
@@ -44,7 +44,7 @@ internal object AdaptiveIntervalGate {
      */
     fun nextBand(current: Band, speed: Double?, consecutiveInTarget: Int): Band {
         if (!hasUsableSpeed(speed)) return current
-        val target = bandForSpeed(speed)
+        val target = bandForSpeed(speed!!)
         if (target == current) return current
         return if (consecutiveInTarget >= HYSTERESIS_COUNT) target else current
     }
