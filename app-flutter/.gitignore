@@ -49,3 +49,6 @@ app.*.map.json
 
 # android 子项目构建产物（file_picker compileSdk patch 触发的本地构建）
 android/build/
+
+# ---- golden 失败输出产物（flutter test --update-goldens 失败时自动落盘，绝不入库）----
+test/failures/
