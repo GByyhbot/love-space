@@ -185,10 +185,9 @@ def init():
         -- 2.6.0 性能段 P6：media 此前除主键外零索引——转码认领（worker 每 2s
         -- 全表扫+排序）与选图/选片（mime 前缀 LIKE + created 排序）全靠 SCAN。
         -- 幂等 DDL 放基线块（与 records_kind 同款）：新库建表即带，存量库启动即补。
-        -- 2.9.2 图片地图：排序与聚合索引（规格 1.1 两条，逐字）
-        CREATE INDEX IF NOT EXISTS media_taken ON media(taken_at DESC, created DESC);
-        CREATE INDEX IF NOT EXISTS media_gps ON media(gps_lat, gps_lng)
-          WHERE gps_lat IS NOT NULL AND gps_lng IS NOT NULL;
+        -- 2.9.2 图片地图的两条索引不在这里建：旧库 CREATE IF NOT EXISTS 会跳过建表，
+        -- 而索引引用 taken_at/gps_lat 会直接报 no such column。统一放迁移 5 里建
+        -- （新库同样会跑迁移，故两边都有）。
         CREATE INDEX IF NOT EXISTS media_claim ON media(status, attached, created);
         CREATE INDEX IF NOT EXISTS media_mime_created ON media(mime COLLATE NOCASE, created DESC);
         CREATE TABLE IF NOT EXISTS likes(record_id TEXT NOT NULL REFERENCES records(id) ON DELETE CASCADE,

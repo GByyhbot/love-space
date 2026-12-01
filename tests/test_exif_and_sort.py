@@ -297,7 +297,51 @@ def test_backfill_idempotent_and_counts(tmp_path, monkeypatch):
                 return FakeCursor([dict(r) for r in rows])
             return FakeCursor([])
 
+    monkeypatch.setattr(db, 'init', lambda: None)  # 回填命令内部会 db.init()（幂等）
     monkeypatch.setattr(db, 'connect', lambda: FakeConn())
     rep = manage_exif.run_backfill_exif(batch=10, report_path='')
     assert rep['missing_file'] >= 1
     assert any(f['reason'] == 'missing_file' for f in rep['failed_items'])
+
+
+# ── 7. 上传链路：服务端落库带 GPS（规格 §1.3 / 原图入口后半段）─────────
+
+def test_upload_stores_exif_gps_and_taken_at(client_a):
+    """带 EXIF 的原图上传后，库里 gps_lat/gps_lng/taken_at 必须非空、exif_scanned=1。
+
+    这条是「原图入口」的服务端后半段：客户端把原文件送上来，服务端统一提取并落库。
+    """
+    import io as _io
+
+    from PIL import Image as _Image
+    from PIL.TiffImagePlugin import IFDRational as _R
+
+    def _dms(v):
+        v = abs(v)
+        d = int(v)
+        m = int((v - d) * 60)
+        s = (v - d - m / 60.0) * 3600.0
+        return (_R(d, 1), _R(m, 1), _R(round(s * 10000), 10000))
+
+    im = _Image.new('RGB', (24, 24), (100, 150, 200))
+    exif = _Image.Exif()
+    exif[36867] = '2023:07:08 09:10:11'
+    exif[36881] = '+08:00'
+    g = exif.get_ifd(0x8825)
+    g[1] = 'N'; g[2] = _dms(31.2304)
+    g[3] = 'E'; g[4] = _dms(121.4737)
+    buf = _io.BytesIO()
+    im.save(buf, 'JPEG', exif=exif)
+
+    r = client_a.post('/api/media',
+                      files={'file': ('gps.jpg', buf.getvalue(), 'image/jpeg')})
+    assert r.status_code == 200, r.text
+    mid = r.json()['id']
+
+    with db.connect() as c:
+        row = c.execute('SELECT taken_at,gps_lat,gps_lng,exif_scanned FROM media WHERE id=?',
+                        (mid,)).fetchone()
+    assert row['taken_at'] is not None, '拍摄时间未落库'
+    assert row['gps_lat'] == pytest.approx(31.2304, abs=1e-4)
+    assert row['gps_lng'] == pytest.approx(121.4737, abs=1e-4)
+    assert row['exif_scanned'] == 1

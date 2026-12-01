@@ -38,6 +38,7 @@ def run_backfill_exif(batch: int = 50, retry_failed: bool = False,
     """执行回填，返回对账报告 dict（同时按需落盘 JSON）。"""
     from . import db, exif_meta
 
+    db.init()  # 幂等：确保 media 的 EXIF 四列/索引已就位（管理命令可独立运行）
     batch = max(1, min(500, int(batch or 50)))
     scanned_filter = 'exif_scanned IN (0,2)' if retry_failed else 'exif_scanned = 0'
     report = {
