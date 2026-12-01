@@ -356,9 +356,9 @@ void main() {
       // 上月标签精确断言（'10' 会同时命中年份/趋势列等多处，用整句）。
       // 🔴 2026-12-01 修复（跨月红灯）：原来把「10 月」写死，跨月必红；
       // 改为按当前日期动态推出"上个月"，断言口径不变（仍是整句精确匹配）。
-      final _now = DateTime.now();
-      final _prevMonth = _now.month == 1 ? 12 : _now.month - 1;
-      expect(find.text('$_prevMonth 月一起花了'), findsOneWidget);
+      final nowLocal = DateTime.now();
+      final prevMonth = nowLocal.month == 1 ? 12 : nowLocal.month - 1;
+      expect(find.text('$prevMonth 月一起花了'), findsOneWidget);
       // 上月汇总数字变化：当月合计=0（上月只有 30 计入累计；按人两行也归零）
       expect(find.text('¥0.00'), findsWidgets);
     });
