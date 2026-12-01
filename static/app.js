@@ -41,7 +41,10 @@ const paths = {
  game:'M7 9h10a4 4 0 0 1 4 4v2a3 3 0 0 1-5 2l-1-1H9l-1 1a3 3 0 0 1-5-2v-2a4 4 0 0 1 4-4Zm0 3v3M5.5 12.5h3M16 12h.01M18 14h.01'
 };
 const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${paths[name] || paths.heart}"/></svg>`;
-const state = {page:'home', tab:'', me:null, records:[], photos:[], notices:[], channels:[], deliveries:[], webpush:null, nativePush:null, dashboard:null, weekly:null, weekOffset:0, periodDay:'', timelinePosts:[],timelineCursor:null,timelineHasMore:false,timelineSkeleton:false,timelineAutoLoaded:false,vtNext:false,stream:null, online:navigator.onLine, linkRoutes:null, linkProbing:false};
+const state = {page:'home', tab:'', me:null, records:[], photos:[], notices:[], channels:[], deliveries:[], webpush:null, nativePush:null, dashboard:null, weekly:null, weekOffset:0, periodDay:'', timelinePosts:[],timelineCursor:null,timelineHasMore:false,timelineSkeleton:false,timelineAutoLoaded:false,vtNext:false,stream:null, online:navigator.onLine, linkRoutes:null, linkProbing:false,
+ /* 2.9.2 相册：按需请求的当前页照片、排序口径与游标（不再依赖 state.records 筛主题相册）*/
+ albumPhotos:null, albumSort:'upload', albumNextCursor:null, albumHasMore:false,
+ albumTotal:0, albumLoading:false, mapPhotosBackup:null};
 let modalCleanup = null, focusReturn = null, refreshing = false;
 
 function clearUserLocalData(userId) {
@@ -340,7 +343,7 @@ function renderPage() {
  /* 消息区高度监听统一在这里挂/换：不在聊天页时它自己 disconnect 掉，不留野观察者 */
  watchChatLog();
  if(state.page==='timeline')paintTimelineExtras();
- if(state.page==='albums')setupBlurUp();
+ if(state.page==='albums'){setupBlurUp();setupAlbumScroll();if(state.albumView==='map'&&window.PhotoMap)PhotoMap.open(state.album||'');}
  if(state.page==='messages') {
   const ta=$('#chat-text');
   ta.value=localStorage.getItem('chat-text:'+state.me.user.id)||'';
@@ -946,23 +949,91 @@ function setupBlurUp(){
    月份分组不依赖任何手工维护，翻老照片时最直觉。 */
 function albumsPage() {
  const selected=state.album||'',view=state.albumView||'album';
- const photos=state.photos.filter(p=>!selected||state.records.find(r=>r.id===p.record_id)?.body.album===selected);
  const albums=recordsOf('album');
- const views=`<div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button></div>`;
- const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${state.photos.length}</button>${albums.map(a=>`<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${esc(a.body.title)}</button>`).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
+ const sort=state.albumSort||'upload';
+ const list=state.albumPhotos;
+ const views=`<div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button><button data-action="album-map" class="${view==='map'?'active':''}">🗺 地图</button></div>`;
+ const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${list?(state.albumTotal||list.length):state.photos.length}</button>${albums.map(a=>`<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${esc(a.body.title)}</button>`).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
+ const sortBar=view==='date'?`<div class="album-sortbar"><span class="album-sort-label">排序</span><div class="tabs"><button data-action="album-sort" data-sort="upload" class="${sort==='upload'?'active':''}">按上传</button><button data-action="album-sort" data-sort="taken" class="${sort==='taken'?'active':''}">按拍摄</button></div></div>`:'';
  const editRow=selected?`<div class="inline-actions" style="margin:0 0 18px">${button('编辑相册','edit-record','small secondary','edit',`data-id="${selected}"`)}${button('删除相册分类','delete-record','small secondary','trash',`data-id="${selected}"`)}</div>`:'';
+ if(view==='map'){
+  return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。','upload-album','上传照片','photo')}${views}
+   <div class="photo-map-wrap">
+    <button class="photo-map-back" data-action="album-view" data-view="album">← 回相册</button>
+    <span id="photo-map-count" class="photo-map-count"></span>
+    <div id="photo-map"></div>
+    <div id="photo-map-drawer" class="photo-map-drawer" hidden></div>
+   </div>`;
+ }
  let body='';
- if(!photos.length)body=empty('每一张，都是喜欢你的证据','直接上传，或在发布动态时添加照片，都会收藏在这里。','upload-album','上传第一张照片');
- else if(view==='date'){
+ if(!list){
+  body='<div class="album-loading">正在整理照片…</div>';
+  setTimeout(()=>loadAlbumPhotos(true),0);
+ } else if(!list.length){
+  body=empty('每一张，都是喜欢你的证据','直接上传，或在发布动态时添加照片，都会收藏在这里。','upload-album','上传第一张照片');
+ } else if(view==='date'){
+  // 2.9.2：月份分组按当前排序口径（upload 用 created、taken 用 takenAt，无拍摄时间沉底）
   const groups={};
-  photos.forEach(p=>{const key=String(p.date||'').slice(0,7);groups[key]=groups[key]||[];groups[key].push(p);});
-  body=Object.keys(groups).sort().reverse().map(key=>{
-   const list=groups[key].slice().sort((a,b)=>String(b.date||'').localeCompare(String(a.date||'')));
-   const title=key?`${key.slice(0,4)} 年 ${Number(key.slice(5))} 月`:'还没有填日期';
-   return `<section class="album-group"><h3 class="album-group-head">${title}<small>${list.length} 张</small></h3>${photoGrid(list)}</section>`;
+  list.forEach(p=>{
+   const stamp=sort==='taken'?(p.taken_at||0):(p.created||0);
+   const key=stamp>0?monthKeyOf(stamp):'';
+   (groups[key]=groups[key]||[]).push(p);
+  });
+  body=Object.keys(groups).sort((a,b)=>{if(!a)return 1;if(!b)return -1;return b.localeCompare(a);}).map(key=>{
+   const title=key?`${key.slice(0,4)} 年 ${Number(key.slice(5))} 月`:(sort==='taken'?'无拍摄时间':'还没有填日期');
+   return `<section class="album-group"><h3 class="album-group-head">${title}<small>${groups[key].length} 张</small></h3>${photoGrid(groups[key])}</section>`;
   }).join('');
- } else body=photoGrid(photos);
- return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。','upload-album','上传照片','photo')}${views}${chips}${editRow}${body}`;
+  if(state.albumHasMore)body+=`<div class="album-more" data-album-more>正在加载更多…</div>`;
+ } else {
+  body=photoGrid(list);
+  if(state.albumHasMore)body+=`<div class="album-more" data-album-more>正在加载更多…</div>`;
+ }
+ return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。','upload-album','上传照片','photo')}${views}${chips}${sortBar}${editRow}${body}`;
+}
+
+/** Unix 秒 → 本地 yyyy-MM（与 App 侧 _monthKeyOfEpoch 同口径）。 */
+function monthKeyOf(sec){
+ const tz=state.me?.space.timezone||'Asia/Shanghai';
+ const p=new Intl.DateTimeFormat('zh-CN',{timeZone:tz,year:'numeric',month:'2-digit'}).formatToParts(new Date(sec*1000));
+ const y=p.find(x=>x.type==='year')?.value||'';
+ const m=p.find(x=>x.type==='month')?.value||'';
+ return y&&m?`${y}-${m}`:'';
+}
+
+/** 2.9.2：相册按需请求（规格 §2.2——不再靠分页不全的 state.records 筛主题相册）。 */
+async function loadAlbumPhotos(reset){
+ if(state.albumLoading)return;
+ state.albumLoading=true;
+ try{
+  const sort=state.albumSort||'upload',album=state.album||'';
+  const params=new URLSearchParams({sort,limit:'60'});
+  if(album)params.set('album',album);
+  if(!reset&&state.albumNextCursor)params.set('cursor',state.albumNextCursor);
+  const data=await api('/photos?'+params.toString());
+  const items=Array.isArray(data)?data:(data.items||[]);
+  state.albumPhotos=reset||!state.albumPhotos?items:[...state.albumPhotos,...items.filter(p=>!state.albumPhotos.some(x=>x.id===p.id))];
+  state.albumNextCursor=data.next_cursor||null;
+  state.albumHasMore=!!data.has_more;
+  state.albumTotal=data.total??(state.albumPhotos||[]).length;
+ }catch(e){
+  state.albumPhotos=state.albumPhotos||[];
+  toast(e.message||'照片没拉下来');
+ }finally{
+  state.albumLoading=false;
+  renderPage();
+ }
+}
+
+/** 相册触底加载：进入按时间视图时挂滚动监听（页面重绘会重挂，不重复注册）。 */
+function setupAlbumScroll(){
+ if(state.page!=='albums')return;
+ const host=$('#page');
+ if(!host||host.dataset.albumScroll)return;
+ host.dataset.albumScroll='1';
+ host.addEventListener('scroll',()=>{
+  if(!state.albumHasMore||state.albumLoading)return;
+  if(host.scrollTop+host.clientHeight>=host.scrollHeight-200)loadAlbumPhotos(false);
+ },{passive:true});
 }
 
 /* ── 私聊渲染 / 壁纸 / 表情 / 贴纸：已拆分到 static/chat.js（原 753–1075 行）── */
@@ -2394,6 +2465,8 @@ function photoReturnEl(){
  return el;
 }
 function closePhotoViewer(){
+ // 2.9.2 地图抽屉进来的查看器：关闭时把相册翻页集合还原（地图视野不受影响）
+ if(state.mapPhotosBackup){state.photos=state.mapPhotosBackup;state.mapPhotosBackup=null;}
  const img = $('.lightbox-image');
  if(!vtOk() || !img || !lbFromAlbum) return closeModal();
  const el = photoReturnEl();
@@ -2519,7 +2592,21 @@ async function act(action,id,el) {
  if(action==='mood-quick')return quickMoodForm();
  if(action==='mood-history')return navigate('together','mood');
  if(action==='personal-tab')return id==='settings'?navigate('settings'):navigate('personal',id);
- if(action==='album-filter'){state.album=id;return renderPage();}
+ if(action==='album-filter'){state.album=id;state.albumPhotos=null;state.albumNextCursor=null;return renderPage();}
+ if(action==='album-sort'){const v=el.dataset.sort==='taken'?'taken':'upload';if(state.albumSort!==v){state.albumSort=v;state.albumPhotos=null;state.albumNextCursor=null;renderPage();}return;}
+ if(action==='album-map'){state.albumView='map';state.albumPhotos=null;return renderPage();}
+ if(action==='photo-map-close'){window.PhotoMap&&PhotoMap.closeDrawer();return;}
+ if(action==='photo-map-open'){
+  const drawer=el.closest('#photo-map-drawer');
+  let ids=[];try{ids=JSON.parse(drawer?.dataset.photos||'[]');}catch{}
+  const idx=Number(el.dataset.index||0);
+  if(!ids.length)return;
+  /* 查看器翻页集合临时切到本簇照片（关闭后由 photo-map 恢复），复用现有 photoModal */
+  state.mapPhotosBackup=state.mapPhotosBackup||state.photos;
+  state.photos=ids.map(mid=>({id:mid}));
+  photoModal(ids[idx]);
+  return;
+ }
  if(action==='album-view'){state.albumView=el.dataset.view==='date'?'date':'album';return renderPage();}
  if(action==='edit-record')return recordForm(r.kind,r);
  if(action==='delete-record')return confirmAction('暂时收起这份回忆？',r.kind==='album'?'只删除相册分类，里面的照片仍会保留在全部照片中。':'记录会进入作者的回收站，回收站不会自动删除，可随时恢复。',async()=>{await del('/records/'+id);if(state.album===id)state.album='';});
