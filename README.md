@@ -1,10 +1,10 @@
 # 恋爱空间
 
-一个**只属于两个人的私密恋爱空间**：发动态、存照片、聊天、听歌、写日记、记纪念日、留惊喜，还有正在落地的定位守护与情侣报备。手机体验优先，Docker 自行部署，数据完全自己掌握。
+一个**只属于两个人的私密恋爱空间**：发动态、存照片、聊天、听歌、写日记、记纪念日、留惊喜，还有定位守护与情侣报备。手机体验优先，Docker 自行部署，数据完全自己掌握。
 
-当前正式版本 **v2.7.1**（Web + Flutter Android App 同号）；**2.8.0 定位守护**开发中——后端已入库，App 侧在 `experiment/peer-loc-verify` 分支做双机 24 小时验证，通过后再合并发布。
+当前正式版本 **v2.9.1**（Web + Flutter Android App 同号）。定位守护与自动报备已全部上线：高德定位主源（原生为回退）、被杀自恢复与断联告警、频率自适应、轨迹道路吸附均已落地。
 
-📄 **项目展示页**：[`docs/showcase/index.html`](docs/showcase/index.html) —— 项目空间页的存档副本，随阶段进度不定期刷新；下载到本地用浏览器打开即可看渲染效果。
+📄 **项目展示页**：[在线版（GitHub Pages）](https://gbyyhbot.github.io/love-space/showcase/) —— 源码在 [`docs/showcase/index.html`](docs/showcase/index.html)，随阶段进度不定期刷新。
 
 ## 功能一览
 
@@ -19,11 +19,12 @@
 - **通知** — App 前台服务保持 SSE 长连接发原生通知；外部渠道以企业微信机器人为主，另支持浏览器系统推送、SMTP、Bark、Server酱、PushPlus、Webhook、Telegram、钉钉、飞书、ntfy；铃铛未读数与通知中心均不计聊天消息
 - **数据保障** — 每日自动备份（可 AES-GCM 加密）、手动备份、个人数据导出、完整恢复与迁移；媒体按来源分区存放（chat / timeline / music / private / space / inbox）
 
-## 定位守护（2.8.0，开发中）
+## 定位守护与情侣报备（已上线）
 
-- **后端（已入库）** — peer 五表（最新状态 / 轨迹点 / 围栏点 / 报备事件 / 使用统计）、轨迹与事件上报接口（Cookie 鉴权 + 写门禁、client_id 幂等）、双方状态与按日轨迹查询、SOS 强推送口径、SSE 第 7 段 `peer_revision`（只刷定位与报备，不触发整站刷新）；轨迹保留 15 天滚动删除
-- **App（验证中）** — 路线 B：原生 LocationManager 采集 + 端上 GCJ-02 转换 + Leaflet 地图，零地图 Key；已完成通道注册修复、定位前台服务权限声明、电池豁免入口与期望态显示，正在双机 24 小时验证（断档与耗电达标后才决定是否加自动恢复 / 独立定位服务）
-- **情侣主动报备（P0，方案已定稿未落地）** — 一键快捷报备 + 伴侣表情回应（Ack）+ 多渠道推送，复用 peer 事件流，手动报备不被 15 天清理误删。方案见 [`docs/couple-report-plan.md`](docs/couple-report-plan.md)
+- **后端** — peer 五表（最新状态 / 轨迹点 / 围栏点 / 报备事件 / 使用统计）、轨迹与事件上报接口（Cookie 鉴权 + 写门禁、client_id 幂等）、双方状态与按日轨迹查询、SOS 强推送口径、SSE 第 7 段 `peer_revision`（只刷定位与报备，不触发整站刷新）；落点带来源标记（src），服务端按源设精度门（高德 100 m / 原生 50 m）；轨迹保留 15 天滚动删除
+- **App 采集** — 高德连续定位为主源、原生 LocationManager 为回退兜底（零 GMS），端上 GCJ-02 转换；轨迹页为可拖动的高德真地图 + 道路吸附；采样频率自适应三档（步行 60 s / 中速 30 s / 车速 15 s，迟滞防抖档），驻留侧有点位吸收与 15 分钟心跳补点
+- **自动报备** — 报备页四页签（今日 / 轨迹 / 手机 / 设置）：足迹与轨迹回放、设备状态（电量 / 网络 / 解锁）、应用使用时间流与「正在使用」；分档策略可关、全局可停、暂停不补报，敏感应用端侧脱敏后才出设备，双方审计透明；手动报备不被 15 天清理误删
+- **保活与兜底** — L1 被杀自恢复（前台服务协同复活 + 周期看门狗，凭据原生安全副本续跑）；系统强行停止等端侧无解场景由 L2 服务端断联巡检兜底（白天 45 分钟 / 夜间 90 分钟无落点经企业微信告警机主，恢复自动消警）
 
 ## 快速开始（Docker Compose，推荐）
 
@@ -55,7 +56,7 @@ curl http://127.0.0.1:1314/health
 
 ### 镜像与标签（二标制）
 
-镜像由 GitHub Actions 构建，**每个仓库只维护两个标签**：`latest` + 当前版本号（如 `2.7.1`），历史的 `sha-*` / `edge` / 小版本标签不再前进。
+镜像由 GitHub Actions 构建，**每个仓库只维护两个标签**：`latest` + 当前版本号（如 `2.9.1`），历史的 `sha-*` / `edge` / 小版本标签不再前进。
 
 | 仓库 | 地址 |
 | --- | --- |
@@ -64,7 +65,7 @@ curl http://127.0.0.1:1314/health
 
 ```bash
 # 固定到某个版本，改 .env 后重建（不要用 --force-recreate，用 down/up 才能真正换容器）
-echo "LOVE_IMAGE=ghcr.io/gbyyhbot/love-space:2.7.1" >> .env
+echo "LOVE_IMAGE=ghcr.io/gbyyhbot/love-space:2.9.1" >> .env
 docker compose pull && docker compose down && docker compose up -d
 ```
 
@@ -199,7 +200,7 @@ pytest            # 全部测试：API 验收 + 媒体链路 + 安全 + 版本�
 
 ### 网页版本号从 git tag 来，不要手改代码
 
-`/api/status` 的 `version` / `build` 是构建期注入的：`LOVE_VERSION` 取最近的 `v*` tag（注意必须 `--match 'v*'`，否则会撞上 APK 的 `app-v*` Release tag 算出错误版本），`LOVE_BUILD` 为短 commit + 日期。发版只需要打 tag：`git tag v2.7.1 && git push --tags`。
+`/api/status` 的 `version` / `build` 是构建期注入的：`LOVE_VERSION` 取最近的 `v*` tag（注意必须 `--match 'v*'`，否则会撞上 APK 的 `app-v*` Release tag 算出错误版本），`LOVE_BUILD` 为短 commit + 日期。发版只需要打 tag：`git tag v2.9.1 && git push --tags`。
 
 ### 真机验收
 
