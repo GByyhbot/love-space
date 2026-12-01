@@ -222,7 +222,7 @@ void main() {
       expect(find.textContaining('矿区宿舍'), findsWidgets);
     });
 
-    testWidgets('PeerDiagnosticsSnapshot 与采集自检卡片展示高德影子评估状态', (tester) async {
+    testWidgets('PeerDiagnosticsSnapshot 与采集自检卡片展示换源诊断（影子评估已拆除）', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -242,6 +242,10 @@ void main() {
           case 'diagnostics':
             return <String, Object?>{
               'location': <String, Object?>{'running': true, 'received': 10},
+              // 2.9.0：换源诊断三项在顶层
+              'locationSource': 'amap',
+              'amapNewFixes': 12,
+              'amapDropped': 1,
               'state': <String, Object?>{'enabled': true, 'emitted': 2},
               'usage': <String, Object?>{'granted': true, 'enabled': true},
               'permissions': <String, Object?>{
@@ -251,17 +255,6 @@ void main() {
                 'notification': true,
                 'batteryIgnored': true,
               },
-              'amapShadow': <String, Object?>{
-                'enabled': true,
-                'sdkVersion': '6.4.1',
-                'attempts': 12,
-                'succeeded': 11,
-                'failed': 1,
-                'lastLocType': 'wifi',
-                'lastAcc': 15.0,
-                'logBytes': 4096,
-                'logPath': '/sdcard/peer-loc/amap-shadow-eval.jsonl',
-              },
             };
           default:
             return <String, Object?>{};
@@ -269,9 +262,10 @@ void main() {
       });
 
       final snap = await peerDiagnosticsStatus();
-      expect(snap.shadowEnabled, isTrue);
-      expect(snap.shadowSdkVersion, '6.4.1');
-      expect(snap.shadowSucceeded, 11);
+      // 2.9.0：影子评估链已拆除（amapShadow 段不再产出），改验换源诊断三项
+      expect(snap.locationSource, 'amap');
+      expect(snap.amapNewFixes, 12);
+      expect(snap.amapDropped, 1);
 
       final adapter = _Adapter((o) {
         if (o.uri.path == '/api/peer/settings') {
@@ -312,8 +306,12 @@ void main() {
       await tester.scrollUntilVisible(card, 300);
       await tester.pumpAndSettle();
 
-      expect(find.text('高德影子评估'), findsOneWidget);
-      expect(find.textContaining('采样 11/12 · wifi ±15m'), findsOneWidget);
+      // 2.9.0：影子行已拆，改为验证换源两行在面板上真实可见
+      expect(find.text('定位源'), findsOneWidget);
+      expect(find.text('高德（主源）'), findsOneWidget);
+      expect(find.text('高德新解 / 护栏丢弃'), findsOneWidget);
+      expect(find.text('12 / 1'), findsOneWidget);
+      expect(find.text('高德影子评估'), findsNothing);
     });
   });
 }

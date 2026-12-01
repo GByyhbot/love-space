@@ -78,3 +78,18 @@ def test_src_column_default_is_native():
         ).fetchone()['sql']
         assert "DEFAULT 'native'" in ddl.replace('DEFAULT "native"', "DEFAULT 'native'"), \
             f'src 列缺少 native 默认值：{ddl}'
+
+
+def test_heartbeat_point_keeps_derived_source():
+    """心跳补点（pl-hb-*）带派生源 provider=amap → 落 src=amap 且不被 50m 门冤杀。
+
+    链路层：客户端由 HeartbeatProviderGate 选源（Kotlin 侧已单测），
+    此处验后半段——上报体 provider → point_src → filter_points 全通。
+    """
+    from app.peer import point_src
+
+    hb = {'id': 'pl-hb-1796000000000', 'ts': 1796000000, 'lat': 37.4052,
+          'lng': 101.2870, 'acc': 3.8, 'speed': 0.0, 'provider': 'amap'}
+    assert point_src(hb) == 'amap'
+    row = _pt(hb['id'], 1796000000.0, 80.0, point_src(hb))
+    assert len(filter_points([row])) == 1, 'amap 心跳点 acc=80 也应保留（100 m 门）'

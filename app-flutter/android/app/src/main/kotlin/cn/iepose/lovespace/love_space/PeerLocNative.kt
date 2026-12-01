@@ -286,7 +286,6 @@ object PeerLocNative {
                 }
                 "status" -> result.success(status())
                 "exportFatal" -> result.success(exportFatalLog())
-                "exportShadowLog" -> result.success(AmapShadowEvaluator.exportLog(context))
                 // ── 2.8.0 fix6 B3：电池优化豁免（设置卡入口）──────────
                 // 状态查询走平台 API（PowerManager），不做任何推断；
                 // 申请走系统对话框（ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS），
@@ -421,14 +420,7 @@ object PeerLocNative {
         val f = java.io.File(
             (ctx?.getExternalFilesDir(null) ?: ctx?.filesDir), "peer-loc${java.io.File.separator}fatal-native.txt")
         val fatalText = if (f.exists()) f.readText() else ""
-        val shadowSummary = AmapShadowEvaluator.summaryLine(ctx)
-        val content = if (shadowSummary.isEmpty()) {
-            fatalText
-        } else if (fatalText.isEmpty()) {
-            "[shadow-eval] $shadowSummary\n"
-        } else {
-            "$fatalText\n[shadow-eval] $shadowSummary\n"
-        }
+        val content = fatalText
         return mapOf("path" to (if (f.exists()) f.absolutePath else ""),
                      "content" to content)
     }
@@ -622,7 +614,7 @@ object PeerLocNative {
                 v2 = sha1Hex(pi.signingInfo?.apkContentsSigners?.firstOrNull()?.toByteArray())
             }
         } catch (_: Throwable) {}
-        val key = AmapShadowEvaluator.readApiKeyForDiagnostics(ctx)
+        val key = AmapLocSource.readApiKey(ctx)
         val out = mapOf(
             "package" to pkg,
             "sigV1" to v1,
@@ -652,7 +644,6 @@ object PeerLocNative {
             "usage" to usageStatus(ctx),
             "permissions" to permissions(ctx),
             "map" to AmapDiagnostics.snapshot(),
-            "amapShadow" to AmapShadowEvaluator.diagnostics(ctx),
             "signature" to signatureCheck(ctx),
             "lastFlushAt" to lastFlushWallMs,
             "lastStateEmitAt" to lastStateEmitMs,
@@ -719,7 +710,6 @@ object PeerLocNative {
             }
             if (started) {
                 ensureHeartbeatReceiver(context)
-                AmapShadowEvaluator.start(context)
                 updateAdaptiveSampling(debouncer.state)
                 log("start: primary=amap interval=${AmapLocSource.INTERVAL_MS}ms")
                 armAmapZeroFixWatchdog(context)
@@ -734,7 +724,6 @@ object PeerLocNative {
         // fix7：心跳广播接收器随采集会话注册/注销（不写清单——本仓库约定
         // 只动这一处原生文件；进程由 FGS 保活，动态接收器足够）
         ensureHeartbeatReceiver(context)
-        AmapShadowEvaluator.start(context)
         try {
             manager.requestLocationUpdates(
                 LocationManager.GPS_PROVIDER,
@@ -807,7 +796,6 @@ object PeerLocNative {
         // fix7：先摘闹钟与接收器（任何一条退出路径都必须取消，防泄漏/空转）
         cancelHeartbeat(appContext)
         unregisterHeartbeatReceiver()
-        AmapShadowEvaluator.stop()
         AmapLocSource.stop()
         // 原实现是 `val manager = lm ?: return` 提前返回，导致 lm 为空时
         // 不清理状态；这里改成「有就摘监听、无论如何清状态」
@@ -1525,6 +1513,20 @@ object PeerLocNative {
      * 无历史点时只保鲜 latest。两者都做「刷新 lastSent + 立即 flush」，
      * 保证对方端最后在线不冻结。
      */
+    /**
+     * 心跳补点的源标识（Muse 2026-12-01 裁定）：跟随**派生源点**的来源，
+     * 取不到再跟随当前生效源。
+     *
+     * 为什么不能写死 native：心跳点派生自 `lastAccepted`（最近一次已接受的真实定位），
+     * 高德生效时它就是 amap 点；一律记 native 会污染按 src 的统计与分源滤波
+     * （12-01 对账里 41 条 native 全是心跳点，就是这个错）。
+     */
+    private fun heartbeatProvider(): String {
+        val fromDerived = lastAccepted?.optString("provider")
+        val current = appContext?.let { readLocationSource(it) } ?: SOURCE_NATIVE
+        return HeartbeatProviderGate.pick(fromDerived, current)
+    }
+
     private fun emitHeartbeat(atElapsed: Long) {
         val nowMs = System.currentTimeMillis()
         val lockedFix = debouncer.heartbeatFix(nowMs)
@@ -1550,6 +1552,7 @@ object PeerLocNative {
                 put("lng", lockedFix.lng)
                 put("acc", lockedFix.acc)
                 put("speed", 0.0)
+                put("provider", heartbeatProvider())
                 if (pn.isNotEmpty()) put("place_name", pn)
             }
             enqueue(point)
@@ -1565,6 +1568,7 @@ object PeerLocNative {
                 put("lng", src.getDouble("lng"))
                 put("acc", src.getDouble("acc"))
                 put("speed", 0.0) // 静止心跳，速度按 0 记
+                put("provider", heartbeatProvider())
                 if (pn.isNotEmpty()) put("place_name", pn)
             }
             enqueue(point)
@@ -1579,18 +1583,6 @@ object PeerLocNative {
         }
         val lat = hbLat
         val lng = hbLng
-        AmapShadowEvaluator.sampleAligned(
-            context = appContext,
-            trigger = "heartbeat",
-            nativeTsMs = nowMs,
-            nativeLatGcj = lat,
-            nativeLngGcj = lng,
-            nativeAcc = lockedFix?.acc ?: src?.optDouble("acc", 50.0) ?: 50.0,
-            nativeProvider = "heartbeat",
-            nativeSpeed = 0.0,
-            nativeDebounce = if (lockedFix != null) "hb_anchor" else if (src != null) "hb_last" else "hb_latest",
-            nativeState = debouncer.state.name,
-        )
         lastSent = JSONObject().apply {
             put("lat", lat); put("lng", lng)
             put("battery", readBattery()); put("charging", readCharging())
@@ -1693,18 +1685,6 @@ object PeerLocNative {
             is DebounceOutcome.Emit -> if (outcome.isAnchor) "emit_anchor" else "emit_move"
             is DebounceOutcome.Drop -> "drop_${outcome.reason.name.lowercase(Locale.ROOT)}"
         }
-        AmapShadowEvaluator.sampleAligned(
-            context = appContext,
-            trigger = "callback",
-            nativeTsMs = location.time,
-            nativeLatGcj = gcj.first,
-            nativeLngGcj = gcj.second,
-            nativeAcc = acc,
-            nativeProvider = location.provider ?: "",
-            nativeSpeed = rawSpeed,
-            nativeDebounce = debounceTag,
-            nativeState = debouncer.state.name,
-        )
         updateAdaptiveSampling(debouncer.state)
         when (outcome) {
             is DebounceOutcome.Drop -> {

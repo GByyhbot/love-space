@@ -12,3 +12,13 @@ internal object CollectorRunningGate {
     fun isRunning(source: String, amapRunning: Boolean, nativeListeners: Int): Boolean =
         if (source == "amap") amapRunning else nativeListeners > 0
 }
+
+/**
+ * 心跳补点的源标识（Muse 2026-12-01 裁定）：**跟随派生源点**的来源，
+ * 取不到再跟随当前生效源。纯函数便于 JVM 单测，避免又出现
+ * 「心跳点一律记 native」把 src 统计与分源门污染掉。
+ */
+internal object HeartbeatProviderGate {
+    fun pick(derivedSource: String?, currentSource: String): String =
+        if (derivedSource == "amap" || derivedSource == "native") derivedSource else currentSource
+}

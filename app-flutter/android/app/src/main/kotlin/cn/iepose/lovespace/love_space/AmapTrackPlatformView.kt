@@ -229,7 +229,7 @@ object AmapPreload {
             val appCtx = context.applicationContext
             MapsInitializer.updatePrivacyShow(appCtx, true, true)
             MapsInitializer.updatePrivacyAgree(appCtx, true)
-            AmapShadowEvaluator.ensurePrivacy(appCtx)
+            AmapLocSource.ensurePrivacy(appCtx)
             AmapDiagnostics.ensureExceptionLogger(appCtx)
             MapsInitializer.initialize(appCtx)
             System.loadLibrary("AMapSDK_MAP_v9_8_3")

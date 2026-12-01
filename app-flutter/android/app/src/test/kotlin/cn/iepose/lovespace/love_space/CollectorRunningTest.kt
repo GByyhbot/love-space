@@ -43,3 +43,23 @@ class CollectorRunningTest {
         assertFalse(AmapZeroFixGate.shouldFallback(interval * 3, interval, 0, 5))
     }
 }
+
+/**
+ * 心跳补点源标识（Muse 2026-12-01 裁定）：跟随派生源，取不到跟随当前源。
+ * 事故背景：心跳点一律不带 provider → 落库全记 native（12-01 对账 41 条 native 全是它）。
+ */
+class HeartbeatProviderGateTest {
+
+    @org.junit.Test
+    fun `派生源优先`() {
+        org.junit.Assert.assertEquals("amap", HeartbeatProviderGate.pick("amap", "native"))
+        org.junit.Assert.assertEquals("native", HeartbeatProviderGate.pick("native", "amap"))
+    }
+
+    @org.junit.Test
+    fun `取不到派生源时跟随当前生效源`() {
+        org.junit.Assert.assertEquals("amap", HeartbeatProviderGate.pick(null, "amap"))
+        org.junit.Assert.assertEquals("native", HeartbeatProviderGate.pick("", "native"))
+        org.junit.Assert.assertEquals("amap", HeartbeatProviderGate.pick("garbage", "amap"))
+    }
+}

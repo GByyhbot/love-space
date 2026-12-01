@@ -1,6 +1,7 @@
 package cn.iepose.lovespace.love_space
 
 import android.content.Context
+import android.content.pm.PackageManager
 import android.location.Location
 import android.util.Log
 import com.amap.api.location.AMapLocation
@@ -13,7 +14,7 @@ import java.util.concurrent.atomic.AtomicInteger
  * 2.8.10 定位换源 · 高德**连续定位**主源（施工规格 2026-11-30 §1）。
  *
  * 与影子链严格分开，别混：
- * · 影子链 `AmapShadowEvaluator` 用 `setOnceLocation(true)` **单次**定位，
+ * · 已拆除的影子评估链当年用 `setOnceLocation(true)` **单次**定位，
  *   每次采样 start 一次 —— 静止场景下 SDK 只能回 `same_req` 复用解，
  *   这就是那 101 分钟「零新解」的设计来源，**不是高德当主源时的形态**；
  * · 本对象用 `setOnceLocation(false)` **连续**定位，节律与原生链对齐
@@ -104,14 +105,14 @@ object AmapLocSource {
     ): Boolean {
         val ctx = context.applicationContext ?: context
         if (client != null) return true
-        val key = AmapShadowEvaluator.readApiKeyForDiagnostics(ctx)
+        val key = readApiKey(ctx)
         if (key.isNullOrBlank()) {
             Log.w(TAG, "no api key -> 回退原生")
             return false
         }
         return try {
             // 隐私合规：与影子链同一调用方式（照搬，不改语义）
-            AmapShadowEvaluator.ensurePrivacy(ctx)
+            ensurePrivacy(ctx)
             runCatching { AMapLocationClient.setApiKey(key) }
             val c = AMapLocationClient(ctx)
             val opt = AMapLocationClientOption().apply {
@@ -159,6 +160,37 @@ object AmapLocSource {
             runCatching { client?.stopLocation() }
             client = null
             false
+        }
+    }
+
+    /**
+     * 高德隐私合规（自影子评估链（2.9.0 已拆除）**原样迁入**，
+     * 影子链拆除后主源与轨迹底图共用；语义一字未改）。
+     */
+    fun ensurePrivacy(context: Context) {
+        val ctx = context.applicationContext ?: context
+        try {
+            AMapLocationClient.updatePrivacyShow(ctx, true, true)
+            AMapLocationClient.updatePrivacyAgree(ctx, true)
+        } catch (t: Throwable) {
+            Log.w(TAG, "updatePrivacy failed: ${t.message}")
+        }
+    }
+
+    /**
+     * 读 Manifest meta-data 里的高德 Key（自影子评估链（已拆除）的同名实现
+     * **原样迁入**，值不写死，仅用于 setApiKey 兜底与诊断打码展示）。
+     */
+    fun readApiKey(context: Context): String? {
+        return try {
+            @Suppress("DEPRECATION")
+            val info = context.packageManager.getApplicationInfo(
+                context.packageName,
+                PackageManager.GET_META_DATA,
+            )
+            info.metaData?.getString("com.amap.api.v2.apikey")?.trim()
+        } catch (_: Throwable) {
+            null
         }
     }
 

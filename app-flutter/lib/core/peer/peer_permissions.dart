@@ -127,18 +127,9 @@ class PeerDiagnosticsSnapshot {
     this.mapErrorCallback = '',
     this.mapErrorAtMs,
     this.mapTolerated = 0,
-    this.shadowEnabled = false,
     this.locationSource = '',
     this.amapNewFixes = 0,
     this.amapDropped = 0,
-    this.shadowSdkVersion = '',
-    this.shadowAttempts = 0,
-    this.shadowSucceeded = 0,
-    this.shadowFailed = 0,
-    this.shadowLastLocType = '',
-    this.shadowLastAcc,
-    this.shadowLogBytes = 0,
-    this.shadowLogPath = '',
     this.sigV1 = '',
     this.sigV2 = '',
     this.sigPkg = '',
@@ -187,20 +178,11 @@ class PeerDiagnosticsSnapshot {
   final int mapTolerated;
   final String mapErrorCallback;
   final int? mapErrorAtMs;
-  final bool shadowEnabled;
 
   /// 2.8.10 换源诊断：当前定位源（amap/native）、高德新解累计、护栏丢弃累计。
   final String locationSource;
   final int amapNewFixes;
   final int amapDropped;
-  final String shadowSdkVersion;
-  final int shadowAttempts;
-  final int shadowSucceeded;
-  final int shadowFailed;
-  final String shadowLastLocType;
-  final double? shadowLastAcc;
-  final int shadowLogBytes;
-  final String shadowLogPath;
 
   /// 分支 B 诊断：签名 SHA1 两版（v1 GET_SIGNATURES / v2 GET_SIGNING_CERTIFICATES）
   /// 与包内 Key 打码（长度 + 前4后4）。空串 = 旧包未提供。
@@ -252,7 +234,6 @@ class PeerDiagnosticsSnapshot {
     final us = (m['usage'] as Map?)?.cast<Object?, Object?>() ?? const {};
     final pm = (m['permissions'] as Map?)?.cast<Object?, Object?>();
     final mp = (m['map'] as Map?)?.cast<Object?, Object?>() ?? const {};
-    final sh = (m['amapShadow'] as Map?)?.cast<Object?, Object?>() ?? const {};
     final sg = (m['signature'] as Map?)?.cast<Object?, Object?>() ?? const {};
     final errRaw = loc['error']?.toString();
     return PeerDiagnosticsSnapshot(
@@ -303,15 +284,6 @@ class PeerDiagnosticsSnapshot {
       locationSource: (m['locationSource'] ?? '').toString(),
       amapNewFixes: _asInt(m['amapNewFixes']),
       amapDropped: _asInt(m['amapDropped']),
-      shadowEnabled: sh['enabled'] == true,
-      shadowSdkVersion: (sh['sdkVersion'] ?? '').toString(),
-      shadowAttempts: _asInt(sh['attempts']),
-      shadowSucceeded: _asInt(sh['succeeded']),
-      shadowFailed: _asInt(sh['failed']),
-      shadowLastLocType: (sh['lastLocType'] ?? '').toString(),
-      shadowLastAcc: (sh['lastAcc'] as num?)?.toDouble(),
-      shadowLogBytes: _asInt(sh['logBytes']),
-      shadowLogPath: (sh['logPath'] ?? '').toString(),
       sigV1: (sg['sigV1'] ?? '').toString(),
       sigV2: (sg['sigV2'] ?? '').toString(),
       sigPkg: (sg['package'] ?? '').toString(),
