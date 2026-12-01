@@ -901,6 +901,12 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           _diagRow(
             theme,
             cs,
+            '当前间隔档',
+            _diag.locBand.isEmpty ? '未知' : _diag.locBand,
+          ),
+          _diagRow(
+            theme,
+            cs,
             '轨迹底图',
             _diag.mapErrorCode.isNotEmpty
                 ? '异常（已降级画布）· ${_diag.mapErrorCode}'

@@ -84,12 +84,73 @@ object AmapLocSource {
     /** 任意回调累计（含 error/护栏丢弃）——零新解看门狗判「有没有动静」用。 */
     private val callbacks = AtomicInteger(0)
 
+    // ── 2.9.1 频率自适应：当前档 + 迟滞计数 ──────────────────────────
+    @Volatile
+    private var currentBand: AdaptiveIntervalGate.Band = AdaptiveIntervalGate.Band.MEDIUM
+
+    /** 连续落在「目标档」的新解计数（迟滞；目标变了重置）。 */
+    @Volatile
+    private var consecutiveInTarget = 0
+
+    @Volatile
+    private var lastTargetBand: AdaptiveIntervalGate.Band = AdaptiveIntervalGate.Band.MEDIUM
+
+    fun currentBand(): AdaptiveIntervalGate.Band = currentBand
+
+    /**
+     * 切档：对活着的客户端 `setLocationOption` 重设间隔，**不停启客户端**——
+     * 不得重置零新解看门狗计时、不得让 collectorRunning 闪断（补令第 2 项）。
+     */
+    fun applyBand(band: AdaptiveIntervalGate.Band) {
+        if (band == currentBand) return
+        val c = client ?: return
+        val opt = AMapLocationClientOption().apply {
+            setLocationMode(AMapLocationClientOption.AMapLocationMode.Hight_Accuracy)
+            setOnceLocation(false)
+            setOnceLocationLatest(false)
+            setInterval(band.intervalMs)
+            setLocationCacheEnable(false)
+            setNeedAddress(false)
+            setMockEnable(false)
+            setHttpTimeOut(8_000L)
+        }
+        runCatching { c.setLocationOption(opt) }
+            .onSuccess { currentBand = band; Log.i(TAG, "band -> ${band.label} (${band.intervalMs}ms)") }
+            .onFailure { Log.w(TAG, "applyBand failed: ${it.message}") }
+    }
+
+    /**
+     * 由新解速度驱动选档（补令第 3 项交给 PeerLocNative 在 onFix 里调）。
+     * 返回本次是否发生了切档（供诊断）。
+     */
+    fun onSpeedSample(speed: Double?): Boolean {
+        val cur = currentBand
+        val target = AdaptiveIntervalGate.bandForSpeed(speed ?: 0.0)
+        val usable = AdaptiveIntervalGate.hasUsableSpeed(speed)
+        if (!usable) {
+            return false  // 无速度：保持当前档，迟滞计数不清
+        }
+        if (target != lastTargetBand) {
+            lastTargetBand = target
+            consecutiveInTarget = 0
+        }
+        consecutiveInTarget += 1
+        val next = AdaptiveIntervalGate.nextBand(cur, speed, consecutiveInTarget)
+        if (next != cur) {
+            applyBand(next)
+            return true
+        }
+        return false
+    }
+
     fun stats(): Map<String, Any?> = mapOf(
         "newFixes" to newFixes.get(),
         "callbacks" to callbacks.get(),
         "dropped" to dropped.get(),
         "errors" to errors.get(),
         "running" to (client != null),
+        "band" to currentBand.label,
+        "intervalMs" to currentBand.intervalMs,
     )
 
     fun isRunning(): Boolean = client != null

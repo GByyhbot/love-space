@@ -130,6 +130,7 @@ class PeerDiagnosticsSnapshot {
     this.locationSource = '',
     this.amapNewFixes = 0,
     this.amapDropped = 0,
+    this.locBand = '',
     this.sigV1 = '',
     this.sigV2 = '',
     this.sigPkg = '',
@@ -183,6 +184,9 @@ class PeerDiagnosticsSnapshot {
   final String locationSource;
   final int amapNewFixes;
   final int amapDropped;
+
+  /// 2.9.1 频率自适应：当前档位（慢/中/快）。
+  final String locBand;
 
   /// 分支 B 诊断：签名 SHA1 两版（v1 GET_SIGNATURES / v2 GET_SIGNING_CERTIFICATES）
   /// 与包内 Key 打码（长度 + 前4后4）。空串 = 旧包未提供。
@@ -284,6 +288,7 @@ class PeerDiagnosticsSnapshot {
       locationSource: (m['locationSource'] ?? '').toString(),
       amapNewFixes: _asInt(m['amapNewFixes']),
       amapDropped: _asInt(m['amapDropped']),
+      locBand: (m['locBand'] ?? '').toString(),
       sigV1: (sg['sigV1'] ?? '').toString(),
       sigV2: (sg['sigV2'] ?? '').toString(),
       sigPkg: (sg['package'] ?? '').toString(),

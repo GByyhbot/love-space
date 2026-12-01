@@ -26,6 +26,19 @@ import 'local_notifications.dart';
 import 'notified_store.dart';
 import 'notify_decision.dart';
 import 'notify_latency_log.dart';
+import 'package:flutter/services.dart';
+
+/// L1 被杀自恢复：服务 isolate 侧的原生通道（机制 A，Muse 2026-12-01）。
+const _l1Channel = MethodChannel('peer_loc/native');
+
+/// 调原生 ensureResumedFromPersisted；失败静默（恢复失败不许拖垮消息链）。
+Future<void> _tryResumeLocation() async {
+  try {
+    await _l1Channel.invokeMethod<bool>('ensureResumed');
+  } catch (_) {
+    // 原生侧已自落 log；这里吞掉，不打断消息链
+  }
+}
 
 /// 服务 isolate 配置键（notify_service.dart 侧 FlutterForegroundTask.saveData
 /// 写入，TaskHandler 内 getData 读出）
@@ -172,6 +185,8 @@ class NotifyTaskHandler extends TaskHandler {
     }
     _probeTimer = Timer.periodic(kProbeInterval, (_) => _probe());
     _connect();
+    // 机制 A：消息链启动后、每次 onStart 都跑一次定位恢复（FGS 被杀复活时拉一把）。
+    unawaited(_tryResumeLocation());
   }
 
   @override

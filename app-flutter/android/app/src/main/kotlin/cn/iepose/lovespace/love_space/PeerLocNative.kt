@@ -121,6 +121,8 @@ import kotlin.math.PI
  * [peer-loc] 前缀调试日志（采样切换/上报成败/补传量），本段保留不删。
  */
 object PeerLocNative {
+    /** 看门狗/恢复口使用的单例引用。 */
+    val instance: PeerLocNative get() = this
     private const val CHANNEL = "peer_loc/native"
     const val TAG = "peer-loc"
 
@@ -164,6 +166,47 @@ object PeerLocNative {
     private fun collectorRunning(): Boolean {
         val ctx = appContext ?: return false
         return isCollectorRunning(readLocationSource(ctx), AmapLocSource.isRunning(), listeners.size)
+    }
+
+    /** 供看门狗（纯原生入口）只读采集态；不依赖 Dart。 */
+    fun collectorRunningPublic(ctx: Context): Boolean {
+        val c = appContext ?: ctx.applicationContext
+        return isCollectorRunning(readLocationSource(c), AmapLocSource.isRunning(), listeners.size)
+    }
+
+    /**
+     * L1 被杀自恢复 · 无 Activity 入口（机制 A 主路径，Muse 2026-12-01）。
+     *
+     * 从原生侧安全副本读 expected_on / cookie / baseUrl；expected_on=true 且
+     * 采集没在跑时，回填凭据并调现行 `start()`（按源路径，含 CollectorRunningGate
+     * 与零新解看门狗），**不另写一套启动逻辑**。
+     *
+     * 失败隔离：任何一步失败只落 log 一行，不抛异常——恢复失败不许拖垮
+     * 调用方（NotifyTaskHandler.onStart 的消息链 / WorkManager worker）。
+     */
+    @Synchronized
+    fun ensureResumedFromPersisted(ctx: Context): Boolean {
+        return try {
+            if (collectorRunning()) return true
+            if (!L1SecureStore.readExpectedOn(ctx)) {
+                log("resume: expected_on=false, skip")
+                return false
+            }
+            val cookie = L1SecureStore.readCookie(ctx)
+            val base = L1SecureStore.readBaseUrl(ctx)
+            if (cookie.isNullOrBlank() || base.isNullOrBlank()) {
+                log("resume: missing cookie/base in secure store, skip")
+                return false
+            }
+            sessionCookie = cookie
+            baseUrl = base
+            log("resume: restoring from persisted (source=${readLocationSource(ctx)})")
+            start(ctx)
+            collectorRunning()
+        } catch (t: Throwable) {
+            log("resume failed: ${t.javaClass.simpleName} ${t.message}")
+            false
+        }
     }
 
     fun readLocationSource(ctx: Context): String =
@@ -254,7 +297,13 @@ object PeerLocNative {
                     val enable = args?.get("enable") == true
                     sessionCookie = args?.get("cookie") as? String
                     baseUrl = args?.get("baseUrl") as? String
-                    result.success(toggle(context, enable))
+                    val r = toggle(context, enable)
+                    // 凭据/线路变更即刷新安全副本（enable=false 已在 toggle 里落 false）
+                    if (enable && r["ok"] == true) {
+                        L1SecureStore.writeAll(context, expectedOn = true,
+                            cookie = sessionCookie, baseUrl = baseUrl)
+                    }
+                    result.success(r)
                 }
                 // ── 2.8.7 自动报备：设备状态采集开关（独立于定位）────────
                 // 为什么不挂在 toggle 里：验收要求「只开 events、关 location
@@ -266,6 +315,8 @@ object PeerLocNative {
                     result.success(toggleState(context, args?.get("enable") == true))
                 }
                 "stateStatus" -> result.success(stateStatus())
+                // L1 自恢复：FGS 复活 / WorkManager 看门狗调用的无 Activity 恢复口
+                "ensureResumed" -> result.success(ensureResumedFromPersisted(context))
                 // ── 2.8.7 全量：应用使用采集（UsageStats）＋ 分档策略执行 ──
                 // 采集同样不新建服务：queryEvents 骑既有唤醒点（心跳 tick /
                 // 熄屏 / Dart 回前台拉一次），只把会话投给 Dart 入队。
@@ -347,6 +398,7 @@ object PeerLocNative {
     fun toggle(context: Context, enable: Boolean): Map<String, Any?> {
         if (!enable) {
             stop()
+            L1SecureStore.writeExpectedOn(context, false)
             return mapOf("ok" to true, "reason" to "", "detail" to detailMap(context))
         }
         // 权限系统真实状态分开回报（缺前台/缺后台两种 reason，Dart 对应引导）
@@ -380,6 +432,10 @@ object PeerLocNative {
         lastAccepted = null
         start(context)
         val running = collectorRunning()
+        if (running) {
+            L1SecureStore.writeAll(context, expectedOn = true, cookie = sessionCookie, baseUrl = baseUrl)
+            LocationWatchdog.ensureScheduled(context)
+        }
         val reason = if (running) "" else "采集启动失败（前台服务未运行或被系统拒绝），请重启 App 后重试"
         log("toggle-on: running=$running")
         if (!running) fatal(context, "toggle-on start failed (listeners empty)")
@@ -656,6 +712,9 @@ object PeerLocNative {
             "locationSource" to readLocationSource(ctx),
             "amapNewFixes" to AmapLocSource.stats()["newFixes"],
             "amapDropped" to AmapLocSource.stats()["dropped"],
+            // 2.9.1 频率自适应：当前档位（慢/中/快）
+            "locBand" to AmapLocSource.stats()["band"],
+            "locIntervalMs" to AmapLocSource.stats()["intervalMs"],
         )
     }
 
@@ -745,6 +804,39 @@ object PeerLocNative {
             log("start partial-error: ${e.message}") // provider 被系统关闭不整体失败
         }
     }
+
+    /**
+     * 2.9.1 频率自适应（补令第 3 项）：原生回退链的 minTime 跟随同一档表。
+     *
+     * 与既有 `updateAdaptiveSampling` 的关系：后者只管「静止/移动」二态切换
+     * （静止停 GPS 省电、移动恢复），本方法只管移动态下的**间隔分档**；
+     * 两者正交，不打架——静止锁定优先（不切档），恢复移动后按速度重新选档。
+     */
+    private fun applyNativeIntervalForBand(band: AdaptiveIntervalGate.Band) {
+        val manager = lm ?: return
+        val listener = listeners.firstOrNull() ?: return
+        if (adaptiveStationaryActive) return  // 静止锁定中不动 minTime
+        val minTime = band.intervalMs
+        if (minTime == lastNativeMinTime) return
+        try {
+            manager.removeUpdates(listener)
+            manager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER, minTime,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M, listener, Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER, minTime,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M, listener, Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+            lastNativeMinTime = minTime
+            log("native interval -> ${band.label} (${minTime}ms)")
+        } catch (e: Exception) {
+            log("native interval switch failed: ${e.message}")
+        }
+    }
+
+    @Volatile
+    private var lastNativeMinTime = LocationDebounceConfig.MOVING_MIN_TIME_MS
 
     /** 乙·自适应采样切换：STATIONARY_LOCKED 停 GPS 省电，仅留 NETWORK+PASSIVE 唤醒；MOVING 恢复 GPS。 */
     private fun updateAdaptiveSampling(target: DebounceState) {
@@ -1672,6 +1764,15 @@ object PeerLocNative {
             wgs84ToGcj02(location.latitude, location.longitude)
         }
         val rawSpeed = if (location.hasSpeed()) location.speed.toDouble() else null
+        // 2.9.1 频率自适应：速度样本驱动同一档表（高德/原生共用一套选档逻辑），
+        // 静止锁定中不切档（去抖状态优先）。
+        if (debouncer.state.name != "STATIONARY_LOCKED") {
+            AmapLocSource.onSpeedSample(rawSpeed)
+            // 原生回退态：把当前档同步到原生 minTime
+            if (providerOverride != SOURCE_AMAP) {
+                applyNativeIntervalForBand(AmapLocSource.currentBand())
+            }
+        }
         val outcome = debouncer.process(
             RawFix(
                 lat = gcj.first,

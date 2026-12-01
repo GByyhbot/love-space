@@ -637,6 +637,18 @@ class PeerVerifyCardState extends ConsumerState<PeerVerifyCard> {
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
             child: Text(
+              // 机制 E（L1 自恢复，Muse 2026-12-01）：最近任务加锁指引
+              '若发现后台定位偶尔中断，可在「最近任务」里长按本应用卡片并选择'
+              '「锁定」、同时开启系统自启动——可减少被系统清理，恢复更及时。',
+              style: Theme.of(context)
+                  .textTheme
+                  .bodySmall
+                  ?.copyWith(color: cs.outline),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: Text(
               '小米机型还需在「设置 → 应用 → 本应用」里单独开启「自启动」与'
               '「后台高耗电时不限制」——这两项系统开关无法由 App 代开。',
               style: Theme.of(context)

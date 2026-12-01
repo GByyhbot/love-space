@@ -121,6 +121,9 @@ dependencies {
     coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")
     // 高德地图 Android 3D SDK（轨迹页签大图真地图 PlatformView；支持 AGP 9.1 / Java 17）
     implementation("com.amap.api:3dmap:9.8.3")
+    // L1 被杀自恢复 · 机制 B：WorkManager 周期看门狗（版本写死 2.11.2，Muse 2026-12-01）
+    // 只做「expected_on && !collectorRunning → 恢复」这一件事，零 GMS、零保活。
+    implementation("androidx.work:work-runtime-ktx:2.11.2")
     // 2.8.0 fix7：静止心跳判定（HeartbeatGate）走 JVM 单测，不依赖真机
     testImplementation("junit:junit:4.13.2")
 }
