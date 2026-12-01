@@ -333,6 +333,11 @@ def test_upload_stores_exif_gps_and_taken_at(client_a):
     buf = _io.BytesIO()
     im.save(buf, 'JPEG', exif=exif)
 
+    # 全量 CI 里所有测试共用「upload 30 次 / 300 秒」窗口，本用例的上传会把边界推过线，
+    # 连带后面的既有用例吃 429（实测 CI 全量：test_media_visible_paths KeyError 'id'）。
+    # 只清 upload:* 这一组计数（等价新窗口），不动其它限流键。
+    with db.connect() as c:
+        c.execute("DELETE FROM auth_attempts WHERE key LIKE 'upload:%'")
     r = client_a.post('/api/media',
                       files={'file': ('gps.jpg', buf.getvalue(), 'image/jpeg')})
     assert r.status_code == 200, r.text
