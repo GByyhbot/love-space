@@ -1,15 +1,38 @@
-/// 2.9.3 原图入口定位权限守卫（修复令 2026-12-02）。
+/// 2.9.3/2.9.5 原图入口定位权限与图片/视频分开守卫。
 ///
-/// 钉两件事：
+/// 钉四件事：
 /// 1. 权限网关纯逻辑：`granted` 放行、其余一律走申请；本次已问过不再问（不反复弹）；
-/// 2. 两个「原图（保留位置）」入口在**调起选择器之前**确实过了权限网关
-///    （与 map_exception_tolerate_288 同法的源码守卫——通道本身在 JVM 单测里跑不到）。
+/// 2. 两个「图片」入口（composer_sheet / photo_upload_sheet）在**调起选择器之前**
+///    确实过了权限网关，且走 pickOriginalImageFiles() 原图含定位链；
+/// 3. 两个「视频」入口走 pickVideoFile()，绝不走原图定位链或权限网关；
+/// 4. 两个弹层已移除合并入口（「图/视频」「添加照片/视频」）与独立「原图（保留位置）」行，
+///    且「图片」「视频」在一屏内无溢出渲染。
 library;
 
+import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/media/photo_loc_permission.dart';
+import 'package:love_space/features/timeline/composer_sheet.dart';
+import 'package:love_space/features/timeline/photo_upload_sheet.dart';
+
+class _EmptyAdapter implements HttpClientAdapter {
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(RequestOptions options,
+      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+    return ResponseBody.fromString(jsonEncode(<Object>[]), 200,
+        headers: {Headers.contentTypeHeader: const ['application/json']});
+  }
+}
 
 void main() {
   group('权限网关纯逻辑', () {
@@ -37,28 +60,118 @@ void main() {
     });
   });
 
-  group('入口结构守卫', () {
+  group('入口结构与图片/视频分开守卫', () {
     String read(String p) => File(p).readAsStringSync();
 
-    test('photo_upload_sheet：_pickOriginal 先过权限网关再调选择器', () {
+    String methodBody(String src, String sig) {
+      final start = src.indexOf(sig);
+      expect(start, greaterThan(-1), reason: '缺少方法 $sig');
+      final next = src.indexOf('\n  Future<', start + sig.length);
+      return next == -1 ? src.substring(start) : src.substring(start, next);
+    }
+
+    test('photo_upload_sheet：图片过网关走原图链，视频走 pickVideoFile 且不过原图链', () {
       final src = read('lib/features/timeline/photo_upload_sheet.dart');
-      final iGate = src.indexOf('ensurePhotoLocationPermission');
-      final iPicker = src.indexOf('pickOriginalImageFiles()');
-      expect(iGate, greaterThan(-1), reason: '入口未接权限网关');
+      final origBody = methodBody(src, 'Future<void> _pickOriginal() async {');
+      final iGate = origBody.indexOf('ensurePhotoLocationPermission');
+      final iPicker = origBody.indexOf('pickOriginalImageFiles()');
+      expect(iGate, greaterThan(-1), reason: '图片入口未接权限网关');
       expect(iPicker, greaterThan(-1));
       expect(iGate, lessThan(iPicker), reason: '必须先确认权限再调起选择器');
+
+      final vidBody = methodBody(src, 'Future<void> _pickVideo() async {');
+      expect(vidBody.contains('pickVideoFile()'), isTrue,
+          reason: '视频入口须走 pickVideoFile()');
+      expect(vidBody.contains('pickOriginalImageFiles'), isFalse,
+          reason: '视频入口不得走原图链');
+      expect(vidBody.contains('ensurePhotoLocationPermission'), isFalse,
+          reason: '视频入口不得走定位权限网关');
+
+      expect(src.contains("Key('photo-add-image')"), isTrue);
+      expect(src.contains("Key('photo-add-video')"), isTrue);
+      expect(src.contains('onTap: _uploading ? null : _pickOriginal'), isTrue);
+      expect(src.contains('onTap: _uploading ? null : _pickVideo'), isTrue);
+      expect(src.contains('photo-add-original'), isFalse);
+      expect(src.contains('原图（保留位置）'), isFalse);
+      expect(src.contains('添加照片/视频'), isFalse);
     });
 
-    test('composer_sheet：_pickOriginal 先过权限网关再调选择器', () {
+    test('composer_sheet：图片过网关走原图链，视频走 pickVideoFile 且不过原图链', () {
       final src = read('lib/features/timeline/composer_sheet.dart');
-      final iGate = src.indexOf('ensurePhotoLocationPermission');
-      final iPicker = src.indexOf('pickOriginalImageFiles()');
-      expect(iGate, greaterThan(-1), reason: '入口未接权限网关');
+      final origBody = methodBody(src, 'Future<void> _pickOriginal() async {');
+      final iGate = origBody.indexOf('ensurePhotoLocationPermission');
+      final iPicker = origBody.indexOf('pickOriginalImageFiles()');
+      expect(iGate, greaterThan(-1), reason: '图片入口未接权限网关');
       expect(iPicker, greaterThan(-1));
-      // composer 里 pickOriginalImageFiles 的定义在文件前部，故按 _pickOriginal 方法体内偏移比较
-      final iMethod = src.indexOf('Future<void> _pickOriginal() async {');
-      expect(iMethod, greaterThan(-1));
-      expect(iGate, greaterThan(iMethod), reason: '权限确认须写在 _pickOriginal 方法体内');
+      expect(iGate, lessThan(iPicker), reason: '权限确认须在调起选择器之前');
+
+      final vidBody = methodBody(src, 'Future<void> _pickVideo() async {');
+      expect(vidBody.contains('pickVideoFile()'), isTrue,
+          reason: '视频入口须走 pickVideoFile()');
+      expect(vidBody.contains('pickOriginalImageFiles'), isFalse,
+          reason: '视频入口不得走原图链');
+      expect(vidBody.contains('ensurePhotoLocationPermission'), isFalse,
+          reason: '视频入口不得走定位权限网关');
+
+      expect(src.contains("Key('composer-add-image')"), isTrue);
+      expect(src.contains("Key('composer-add-video')"), isTrue);
+      expect(src.contains('onTap: _pickOriginal'), isTrue);
+      expect(src.contains('onTap: _pickVideo'), isTrue);
+      expect(src.contains('composer-add-original'), isFalse);
+      expect(src.contains('原图（保留位置）'), isFalse);
+      expect(src.contains("'图/视频'"), isFalse);
+    });
+
+    testWidgets('ComposerSheet 渲染「图片」「视频」且无独立原图行（393 宽零溢出）',
+        (tester) async {
+      tester.view.physicalSize = const Size(393, 859);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = _EmptyAdapter();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [api.dioProvider.overrideWith((ref) async => dio)],
+        child: const MaterialApp(
+          home: Scaffold(body: SafeArea(child: ComposerSheet())),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('composer-add-image')), findsOneWidget);
+      expect(find.byKey(const Key('composer-add-video')), findsOneWidget);
+      expect(find.text('图片'), findsOneWidget);
+      expect(find.text('视频'), findsOneWidget);
+      expect(find.text('音频'), findsOneWidget);
+      expect(find.text('录音'), findsOneWidget);
+      expect(find.text('音乐'), findsOneWidget);
+      expect(find.text('图/视频'), findsNothing);
+      expect(find.text('原图（保留位置）'), findsNothing);
+      expect(find.byKey(const Key('composer-add-original')), findsNothing);
+    });
+
+    testWidgets('PhotoUploadSheet 渲染「图片」「视频」且无独立原图行', (tester) async {
+      tester.view.physicalSize = const Size(393, 859);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = _EmptyAdapter();
+      await tester.pumpWidget(ProviderScope(
+        overrides: [api.dioProvider.overrideWith((ref) async => dio)],
+        child: const MaterialApp(
+          home: Scaffold(body: SafeArea(child: PhotoUploadSheet())),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('photo-add-image')), findsOneWidget);
+      expect(find.byKey(const Key('photo-add-video')), findsOneWidget);
+      expect(find.text('图片'), findsOneWidget);
+      expect(find.text('视频'), findsOneWidget);
+      expect(find.text('添加照片/视频'), findsNothing);
+      expect(find.text('原图（保留位置）'), findsNothing);
+      expect(find.byKey(const Key('photo-add-original')), findsNothing);
     });
 
     test('说明文案照令原句', () {

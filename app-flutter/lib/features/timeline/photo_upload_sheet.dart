@@ -1,8 +1,7 @@
-/// 传照片专属 sheet（2.4.1 第 16 项）：发布抽屉「传照片」不再借用 composer
-/// 完整态弹层，改开本 sheet——外壳同 composer（抓手 + 标题 + 关闭圆钮）。
-/// 媒体区 = 虚线描边「+ 添加照片/视频」格 + 已选缩略网格（视频播放徽标 +
-/// 可移除）；选图/上传走 composer 现有链路（pickImageVideoFiles +
-/// validateUploadFile + uploadChatMedia 两段式，行为等价，不新写通道）；
+/// 传照片专属 sheet（2.4.1 第 16 项 / 2.9.5 图片/视频分开）：
+/// 媒体区 = 虚线描边「图片」「视频」双格 + 已选缩略网格（视频播放徽标 +
+/// 可移除）；图片默认走原图含定位链（pickOriginalImageFiles + ensurePhotoLocationPermission），
+/// 视频走 pickVideoFile + validateUploadFile + uploadChatMedia（不带坐标）；
 /// 相册选择框同第 12 项第 5 点（showSelectionSheet，首行「暂不分类」）。
 /// 玻璃栏「上传 N 项」未选禁用；上传中「上传中…」双钮禁用；失败顶部
 /// toast 原文；成功关 sheet + toast「已上传到相册」。
@@ -26,7 +25,7 @@ import '../../core/ui/selection_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show GlassActionBar;
 import 'composer_sheet.dart' show AlbumChoice, ComposerMedia, fetchAlbumList,
-    pickImageVideoFiles, pickOriginalImageFiles;
+    pickOriginalImageFiles, pickVideoFile;
 
 /// 打开传照片 sheet（发布抽屉「传照片」入口）。
 Future<void> showPhotoUploadSheet(BuildContext context) {
@@ -81,7 +80,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     }
   }
 
-  /// 2.9.2/2.9.4 原图入口（裁定 1）：系统选图 + MediaStore 补查原图定位。
+  /// 2.9.2/2.9.4/2.9.5 图片默认原图入口：权限网关 → 系统选图 + MediaStore 补查原图定位。
   Future<void> _pickOriginal() async {
     // 拒绝也照常打开选图（只是这次可能没定位），不阻断、不反复弹。
     await ensurePhotoLocationPermission(ref, context);
@@ -98,6 +97,8 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       setState(() => _media.add(ComposerMedia(localFile: f)));
     }
     if (_media.length > maxMediaPerRecord) {
+      _toast('一条记录最多 $maxMediaPerRecord 个附件，多出的已忽略',
+          tone: ChatToastTone.warning);
       setState(() {
         while (_media.length > maxMediaPerRecord) {
           _media.removeLast();
@@ -106,19 +107,18 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     }
   }
 
-  Future<void> _pick() async {
-    final picked = await pickImageVideoFiles();
-    if (picked.isEmpty || !mounted) return;
-    for (final x in picked) {
-      final bytes = await File(x.path).length();
-      final err = validateUploadFile(x.name, bytes);
-      if (err != null) {
-        _toast('${x.name}：$err', tone: ChatToastTone.warning);
-        continue;
-      }
-      setState(() => _media
-          .add(ComposerMedia(localFile: ChatLocalFile(path: x.path, name: x.name))));
+  /// 2.9.5 视频入口：只选视频，不走原图定位链（视频不带坐标）。
+  Future<void> _pickVideo() async {
+    final v = await pickVideoFile();
+    if (v == null || !mounted) return;
+    final bytes = await File(v.path).length();
+    final err = validateUploadFile(v.name, bytes);
+    if (err != null) {
+      _toast('${v.name}：$err', tone: ChatToastTone.warning);
+      return;
     }
+    setState(() => _media
+        .add(ComposerMedia(localFile: ChatLocalFile(path: v.path, name: v.name))));
     if (_media.length > maxMediaPerRecord) {
       _toast('一条记录最多 $maxMediaPerRecord 个附件，多出的已忽略',
           tone: ChatToastTone.warning);
@@ -233,27 +233,8 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
             ),
           ]),
         ]),
-        const SizedBox(height: 6),
-        // 2.9.2 原图入口（裁定 1）：与「添加照片/视频」并存——Photo Picker 那条
-        // 会剥掉 GPS，走这里取原文件才能进照片地图。
-        Align(
-          alignment: Alignment.centerLeft,
-          child: TextButton.icon(
-            key: const Key('photo-add-original'),
-            onPressed: _uploading ? null : _pickOriginal,
-            icon: const Icon(Icons.place_outlined, size: 15),
-            style: TextButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 6),
-              minimumSize: const Size(0, 30),
-              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-            ),
-            label: Text('原图（保留位置）',
-                style: theme.textTheme.labelMedium
-                    ?.copyWith(color: theme.colorScheme.primary)),
-          ),
-        ),
-        const SizedBox(height: 4),
-        // 媒体区：虚线「+ 添加照片/视频」格 + 已选缩略网格（视频播放徽标 +
+        const SizedBox(height: 10),
+        // 媒体区：虚线「图片」「视频」双格 + 已选缩略网格（视频播放徽标 +
         // 可移除；上传中进度条）。🔴 限高容器：min Column 内 Flexible 包
         // shrinkWrap GridView 会取内容全高溢出（C 组门禁 widget 场景抓出），
         // 用 maxHeight 0.35 屏高夹住，内容少收缩、多滚动。
@@ -268,21 +249,42 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
             crossAxisSpacing: 8,
             padding: EdgeInsets.zero,
             children: [
-              // 虚线添加格
+              // 虚线图片添加格（默认走原图含定位链）
               InkWell(
-                key: const Key('photo-add-tile'),
+                key: const Key('photo-add-image'),
                 borderRadius: BorderRadius.circular(12),
-                onTap: _uploading ? null : _pick,
+                onTap: _uploading ? null : _pickOriginal,
                 child: CustomPaint(
                   painter: _DashedRectPainter(
                       color: theme.colorScheme.outline.withValues(alpha: 0.7)),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.add_rounded, size: 26,
+                      Icon(Icons.image_rounded, size: 26,
                           color: theme.colorScheme.primary),
                       const SizedBox(height: 4),
-                      Text('添加照片/视频',
+                      Text('图片',
+                          style: theme.textTheme.labelSmall
+                              ?.copyWith(color: theme.colorScheme.primary)),
+                    ],
+                  ),
+                ),
+              ),
+              // 虚线视频添加格（走现有视频通道，不带坐标）
+              InkWell(
+                key: const Key('photo-add-video'),
+                borderRadius: BorderRadius.circular(12),
+                onTap: _uploading ? null : _pickVideo,
+                child: CustomPaint(
+                  painter: _DashedRectPainter(
+                      color: theme.colorScheme.outline.withValues(alpha: 0.7)),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(Icons.videocam_rounded, size: 26,
+                          color: theme.colorScheme.primary),
+                      const SizedBox(height: 4),
+                      Text('视频',
                           style: theme.textTheme.labelSmall
                               ?.copyWith(color: theme.colorScheme.primary)),
                     ],

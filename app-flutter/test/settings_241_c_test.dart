@@ -145,9 +145,14 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    // 外壳 + 虚线添加格 + 相册选择框在位
+    // 外壳 + 图片/视频双虚线添加格 + 相册选择框在位（2.9.5 图片/视频分开，无独立原图行）
     expect(find.text('传照片'), findsOneWidget);
-    expect(find.byKey(const Key('photo-add-tile')), findsOneWidget);
+    expect(find.byKey(const Key('photo-add-image')), findsOneWidget);
+    expect(find.byKey(const Key('photo-add-video')), findsOneWidget);
+    expect(find.text('图片'), findsOneWidget);
+    expect(find.text('视频'), findsOneWidget);
+    expect(find.byKey(const Key('photo-add-original')), findsNothing);
+    expect(find.text('原图（保留位置）'), findsNothing);
     expect(find.byKey(const Key('photo-album-field')), findsOneWidget);
     // 「上传 0 项」保存钮禁用（onPressed null）
     final saveBtn = tester.widget<FilledButton>(

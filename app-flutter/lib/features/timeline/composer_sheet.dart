@@ -54,8 +54,7 @@ Future<void> showComposerSheet(
   List<String>? initialMediaIds,
   String? initialAlbum,
 
-  /// 2.3.6（发布抽屉「传照片」）：打开弹层后自动触发图/视频选择一次——
-  /// 即现弹层「图/视频」入口的既有行为，仅省一次手点；null/false 零变化。
+  /// 2.3.6（发布抽屉「传照片」）：打开弹层后自动触发图片原图选择一次；null/false 零变化。
   bool autoPickMedia = false,
 }) {
   return showModalBottomSheet<void>(
@@ -121,14 +120,9 @@ Future<List<ChatLocalFile>> pickOriginalImageFiles() async {
   return out;
 }
 
-/// 选图/视频共用入口（2.4.1 第 16 项抽共用：行为等价 composer 原实现——
-/// 先多选图，未选到再退回选一个视频；不弹任何提示）。
-Future<List<XFile>> pickImageVideoFiles() async {
-  final picked = await ImagePicker().pickMultiImage();
-  if (picked.isNotEmpty) return picked;
-  final v = await ImagePicker().pickVideo(source: ImageSource.gallery);
-  return v == null ? const <XFile>[] : <XFile>[v];
-}
+/// 选视频共用入口（2.9.5 图片/视频分开：只选视频，不走原图定位链）。
+Future<XFile?> pickVideoFile() =>
+    ImagePicker().pickVideo(source: ImageSource.gallery);
 
 /// 相册分类抓取共用入口（2.4.1 第 16 项抽共用：请求与解析逐行等价
 /// composer 原实现——GET /api/records?kind=album&limit=200，失败静默空表）。
@@ -251,11 +245,10 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     // 监听字段变化，自动暂存（编辑态不写暂存，避免污染草稿文件）
     _title.addListener(_onFieldChanged);
     _content.addListener(_onFieldChanged);
-    // 2.3.6（发布抽屉「传照片」）：首帧稳定后自动触发一次图/视频选择——
-    // 即「图/视频」入口的既有行为，仅省一次手点。
+    // 2.3.6 / 2.9.5：首帧稳定后自动触发图片原图选择。
     if (widget.autoPickMedia) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) _pickImageVideo();
+        if (mounted) _pickOriginal();
       });
     }
   }
@@ -408,13 +401,14 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
 
   // ── 媒体选择 ───────────────────────────────────────────────
 
-  Future<void> _pickImageVideo() async {
-    final picked = await pickImageVideoFiles();
-    if (picked.isEmpty) return;
-    await _addMedia(picked);
+  /// 2.9.5 视频入口：只选视频，不走原图定位链。
+  Future<void> _pickVideo() async {
+    final v = await pickVideoFile();
+    if (v == null || !mounted) return;
+    await _addMedia([v]);
   }
 
-  /// 2.9.2/2.9.4 原图入口（裁定 1）：系统选图 + MediaStore 补查原图定位。
+  /// 2.9.2/2.9.4/2.9.5 图片默认原图入口：权限网关 → 系统选图 + MediaStore 补查原图定位。
   /// 拒绝权限也照常打开选图，不阻断、不反复弹。
   Future<void> _pickOriginal() async {
     await ensurePhotoLocationPermission(ref, context);
@@ -868,46 +862,42 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          // 2.4.1 第 12 项④：媒体入口 tile（图标上文字下、淡紫底 + 紫描边）；
-          // 2.4.12 加「音乐」第四入口——Wrap 防 393 宽挤压（历史溢出教训）。
-          Wrap(spacing: 8, runSpacing: 8, children: [
-            SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 32 - 24) / 4,
-              child: _mediaTile(theme, Icons.image_rounded, '图/视频',
-                  onTap: _pickImageVideo),
-            ),
-            SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 32 - 24) / 4,
-              child: _mediaTile(theme, Icons.audiotrack_rounded, '音频',
-                  onTap: _pickFromLibrary),
-            ),
-            SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 32 - 24) / 4,
-              child: _mediaTile(theme, Icons.mic_rounded, '录音',
-                  onTap: _recState == _recIdle ? _startRecord : null),
-            ),
-            SizedBox(
-              width: (MediaQuery.sizeOf(context).width - 32 - 24) / 4,
-              child: _mediaTile(theme, Icons.music_note_rounded,
-                  _song == null ? '音乐' : '已选歌', onTap: _pickSong),
-            ),
-          ]),
-          // 2.9.2 原图入口（裁定 1）：Photo Picker 会剥掉 GPS，要进照片地图得走这里。
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              key: const Key('composer-add-original'),
-              onPressed: _pickOriginal,
-              icon: const Icon(Icons.place_outlined, size: 15),
-              style: TextButton.styleFrom(
-                padding: const EdgeInsets.symmetric(horizontal: 4),
-                minimumSize: const Size(0, 30),
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-              ),
-              label: Text('原图（保留位置）',
-                  style: theme.textTheme.labelMedium
-                      ?.copyWith(color: theme.colorScheme.primary)),
-            ),
+          // 2.9.5 媒体入口（5 项一屏排布：图片/视频/音频/录音/音乐；图片默认原图带定位）。
+          LayoutBuilder(
+            builder: (context, constraints) {
+              const spacing = 8.0;
+              final tileW = (constraints.maxWidth - spacing * 4) / 5;
+              return Wrap(spacing: spacing, runSpacing: spacing, children: [
+                SizedBox(
+                  width: tileW,
+                  child: _mediaTile(theme, Icons.image_rounded, '图片',
+                      key: const Key('composer-add-image'),
+                      onTap: _pickOriginal),
+                ),
+                SizedBox(
+                  width: tileW,
+                  child: _mediaTile(theme, Icons.videocam_rounded, '视频',
+                      key: const Key('composer-add-video'),
+                      onTap: _pickVideo),
+                ),
+                SizedBox(
+                  width: tileW,
+                  child: _mediaTile(theme, Icons.audiotrack_rounded, '音频',
+                      onTap: _pickFromLibrary),
+                ),
+                SizedBox(
+                  width: tileW,
+                  child: _mediaTile(theme, Icons.mic_rounded, '录音',
+                      onTap: _recState == _recIdle ? _startRecord : null),
+                ),
+                SizedBox(
+                  width: tileW,
+                  child: _mediaTile(theme, Icons.music_note_rounded,
+                      _song == null ? '音乐' : '已选歌',
+                      onTap: _pickSong),
+                ),
+              ]);
+            },
           ),
           if (_song != null)
             Padding(
@@ -1071,12 +1061,14 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
 
   /// 媒体入口 tile（图标上文字下、淡紫底 + 紫描边）。
   Widget _mediaTile(ThemeData theme, IconData icon, String label,
-      {required VoidCallback? onTap}) {
+      {Key? key, required VoidCallback? onTap}) {
     return InkWell(
+      key: key,
       borderRadius: BorderRadius.circular(12),
       onTap: onTap,
       child: Container(
         height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
         decoration: BoxDecoration(
           color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
           borderRadius: BorderRadius.circular(12),
@@ -1089,6 +1081,8 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             Icon(icon, size: 20, color: theme.colorScheme.primary),
             const SizedBox(height: 4),
             Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall
                     ?.copyWith(color: theme.colorScheme.primary)),
           ],
