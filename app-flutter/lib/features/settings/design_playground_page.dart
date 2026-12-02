@@ -9,6 +9,9 @@ import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/apple_ui.dart';
+import 'package:love_space/core/ui/glass_button.dart';
+import 'package:love_space/core/ui/glass_dialog.dart';
+import 'package:love_space/core/ui/glass_search_bar.dart';
 import 'package:love_space/core/ui/liquid_glass.dart';
 import 'package:love_space/core/ui/pressable_scale.dart';
 import 'package:love_space/main.dart' show buildAppTheme;
@@ -29,6 +32,7 @@ class _DesignPlaygroundPageState extends State<DesignPlaygroundPage> {
   double? _lastUiMs;
   double? _lastRasterMs;
   bool _timingsAttached = false;
+  final TextEditingController _searchCtrl = TextEditingController();
 
   late final TimingsCallback _timingsCallback = _onTimings;
 
@@ -41,6 +45,7 @@ class _DesignPlaygroundPageState extends State<DesignPlaygroundPage> {
 
   @override
   void dispose() {
+    _searchCtrl.dispose();
     if (_timingsAttached) {
       SchedulerBinding.instance.removeTimingsCallback(_timingsCallback);
       _timingsAttached = false;
@@ -183,6 +188,66 @@ class _DesignPlaygroundPageState extends State<DesignPlaygroundPage> {
                           const Icon(Icons.touch_app_rounded),
                         ],
                       ),
+                    ),
+                  ),
+                  const SizedBox(height: Spacing.lg),
+                  LiquidGlassCard(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: <Widget>[
+                        Text(
+                          'A2 共享玻璃组件示例',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                        const SizedBox(height: Spacing.md),
+                        GlassSearchBar(
+                          capsuleKey: const Key('playground-a2-search'),
+                          controller: _searchCtrl,
+                          hintText: '搜索玻璃组件或记忆…',
+                          enableBlur: true,
+                          onClear: _searchCtrl.clear,
+                        ),
+                        const SizedBox(height: Spacing.md),
+                        Wrap(
+                          spacing: Spacing.sm,
+                          runSpacing: Spacing.sm,
+                          children: <Widget>[
+                            GlassButton(
+                              label: '主按钮',
+                              variant: GlassButtonVariant.primary,
+                              onPressed: () {},
+                            ),
+                            GlassButton(
+                              label: '次按钮',
+                              variant: GlassButtonVariant.secondary,
+                              onPressed: () {},
+                            ),
+                            GlassButton(
+                              key: const Key('playground-a2-open-dialog'),
+                              label: '弹窗过渡预览',
+                              variant: GlassButtonVariant.pill,
+                              icon: Icons.open_in_new_rounded,
+                              enableBlur: true,
+                              onPressed: () => showGlassDialog<void>(
+                                context: context,
+                                builder: (ctx) => GlassDialog(
+                                  title: const Text('A2 玻璃弹窗示例'),
+                                  content: const Text(
+                                    '弹窗组合复用 LiquidGlassSurface，并随无障碍设置自动退化透明与过渡动画。',
+                                  ),
+                                  actions: <Widget>[
+                                    GlassButton(
+                                      label: '知道了',
+                                      variant: GlassButtonVariant.primary,
+                                      onPressed: () => Navigator.pop(ctx),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
                   ),
                 ],

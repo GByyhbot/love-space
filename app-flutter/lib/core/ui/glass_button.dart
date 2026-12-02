@@ -1,0 +1,184 @@
+/// 共享液态玻璃按钮（3.0.0 A2）：支持 primary / secondary / pill 三态、0.8px 镜面描边与双无障碍降级。
+library;
+
+import 'package:flutter/material.dart';
+
+import 'package:love_space/core/theme/glass_theme.dart';
+import 'package:love_space/core/theme/glass_tokens.dart';
+import 'package:love_space/core/theme/motion.dart';
+import 'package:love_space/core/theme/tokens.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
+import 'package:love_space/core/ui/pressable_scale.dart';
+
+enum GlassButtonVariant { primary, secondary, pill }
+
+class GlassButton extends StatelessWidget {
+  const GlassButton({
+    super.key,
+    this.label,
+    this.child,
+    this.icon,
+    required this.onPressed,
+    this.variant = GlassButtonVariant.secondary,
+    this.tier = GlassTier.thin,
+    this.loading = false,
+    this.minHeight = AppTouch.minTarget,
+    this.padding,
+    this.borderRadius,
+    this.enableBlur = false,
+    this.expanded = false,
+  }) : assert(label != null || child != null, 'label 或 child 至少传其一');
+
+  final String? label;
+  final Widget? child;
+  final IconData? icon;
+  final VoidCallback? onPressed;
+  final GlassButtonVariant variant;
+  final GlassTier tier;
+  final bool loading;
+  final double minHeight;
+  final EdgeInsetsGeometry? padding;
+  final double? borderRadius;
+  final bool enableBlur;
+  final bool expanded;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final spec = GlassTierSpec.of(tier);
+
+    final enabled = onPressed != null && !loading;
+    final effectiveTap = enabled ? onPressed : null;
+    final radius = borderRadius ??
+        (variant == GlassButtonVariant.pill
+            ? AppRadius.pill
+            : AppRadius.medium);
+    final br = BorderRadius.circular(radius);
+    final contentPad = padding ??
+        EdgeInsets.symmetric(
+          horizontal: variant == GlassButtonVariant.pill ? Spacing.lg : Spacing.lg,
+          vertical: Spacing.sm,
+        );
+
+    final Color fg = switch (variant) {
+      GlassButtonVariant.primary =>
+        enabled ? cs.onPrimary : cs.onPrimary.withValues(alpha: 0.55),
+      GlassButtonVariant.secondary || GlassButtonVariant.pill =>
+        enabled ? cs.onSurface : cs.onSurface.withValues(alpha: 0.42),
+    };
+
+    final Color bg = switch (variant) {
+      GlassButtonVariant.primary => cs.primary.withValues(
+          alpha: !enabled
+              ? 0.45
+              : (reduceTransparency ? 1.0 : (dark ? 0.88 : 0.94)),
+        ),
+      GlassButtonVariant.secondary || GlassButtonVariant.pill => !enabled
+          ? cs.surfaceContainerHighest.withValues(alpha: dark ? 0.42 : 0.62)
+          : (enableBlur && !reduceTransparency
+              ? glass.tintColor(cs, tier)
+              : glass.fallbackColor(cs, tier)),
+    };
+
+    final Color border = variant == GlassButtonVariant.primary
+        ? Colors.white.withValues(alpha: dark ? 0.20 : 0.32)
+        : glass.borderColor(cs);
+
+    final Widget innerChild = ConstrainedBox(
+      constraints: BoxConstraints(
+        minWidth: expanded ? double.infinity : AppTouch.minTarget,
+        minHeight: minHeight,
+      ),
+      child: Center(
+        widthFactor: expanded ? null : 1.0,
+        child: Padding(
+          padding: contentPad,
+          child: Row(
+            mainAxisSize: expanded ? MainAxisSize.max : MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: <Widget>[
+              if (loading) ...<Widget>[
+                SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: fg,
+                  ),
+                ),
+                const SizedBox(width: Spacing.sm),
+              ] else if (icon != null) ...<Widget>[
+                Icon(icon, size: 18, color: fg),
+                const SizedBox(width: Spacing.sm),
+              ],
+              DefaultTextStyle.merge(
+                style: theme.textTheme.labelLarge?.copyWith(
+                  color: fg,
+                  fontWeight: FontWeight.w600,
+                ),
+                child: child ?? Text(label!, maxLines: 1, overflow: TextOverflow.ellipsis),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    final Widget tappable = Material(
+      type: MaterialType.transparency,
+      borderRadius: br,
+      child: InkWell(
+        borderRadius: br,
+        onTap: effectiveTap,
+        child: innerChild,
+      ),
+    );
+
+    final Widget surface = enableBlur
+        ? LiquidGlassSurface(
+            tier: tier,
+            sigma: spec.sigma,
+            tint: bg,
+            borderRadius: br,
+            enableSpecular: enabled,
+            child: tappable,
+          )
+        : AnimatedContainer(
+            duration: reduceMotion ? Duration.zero : Motion.fast,
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: br,
+              border: Border.all(
+                color: border,
+                width: GlassStrokeTokens.borderWidth,
+              ),
+              boxShadow: enabled
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
+                        blurRadius: 12,
+                        offset: const Offset(0, 3),
+                      ),
+                    ]
+                  : null,
+            ),
+            foregroundDecoration: enabled
+                ? BoxDecoration(
+                    borderRadius: br,
+                    gradient: glass.specularGradient(),
+                  )
+                : null,
+            child: tappable,
+          );
+
+    return PressableScale(
+      onTap: effectiveTap,
+      child: surface,
+    );
+  }
+}
