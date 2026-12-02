@@ -2645,12 +2645,14 @@ def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = 
 def photos_map(min_lat: float | None = None, max_lat: float | None = None,
                min_lng: float | None = None, max_lng: float | None = None,
                zoom: float = 4.0, album: str = '', user=Depends(current_user)):
-    """图片地图：服务端网格聚合（规格 §3.1）。
+    """图片地图：服务端网格聚合（B1 + 补令一裁定）。
 
     · 数据范围同 /api/photos（记录引用、未删、去重、仅 image），并强制双 GPS 非空——
-      无 GPS 的图永不进返回集，也用轨迹/上传位置冒充；
-    · 库里存 WGS-84，**只在这里转一次 GCJ-02**（境外原样），响应带 coord_sys；
-    · 聚合网格 cell_deg = 360 / 2**zoom * 0.35；zoom >= 16 时只合并 15m 内重叠点。
+      无 GPS 的图永不进返回集，不用轨迹/上传位置冒充；
+    · 库里存 WGS-84，**只在这里转一次 GCJ-02**（境外原样），再用 GCJ-02 bbox 过滤；
+    · 聚合网格 cell_deg = 360 / 2**zoom * 0.14；zoom >= 16 时只合并 15m 内重叠点；
+    · 簇位置严格锚定在封面照片（members[0]，按拍摄时间最新）的真实 GCJ-02 坐标，
+      禁止使用算术平均质心或网格几何中心，彻底消除跨公里偏差。
     """
     zoom = max(1.0, min(20.0, float(zoom)))
     with connect() as c:
@@ -2660,16 +2662,15 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
         lat, lng = it.get('_gps_lat'), it.get('_gps_lng')
         if lat is None or lng is None:
             continue
-        lat, lng = float(lat), float(lng)
-        if min_lat is not None and lat < min_lat:
+        gcj_lat, gcj_lng = exif_meta.wgs84_to_gcj02(float(lat), float(lng))
+        if min_lat is not None and gcj_lat < min_lat:
             continue
-        if max_lat is not None and lat > max_lat:
+        if max_lat is not None and gcj_lat > max_lat:
             continue
-        if min_lng is not None and lng < min_lng:
+        if min_lng is not None and gcj_lng < min_lng:
             continue
-        if max_lng is not None and lng > max_lng:
+        if max_lng is not None and gcj_lng > max_lng:
             continue
-        gcj_lat, gcj_lng = exif_meta.wgs84_to_gcj02(lat, lng)
         with_gps.append({'id': it['id'], 'lat': gcj_lat, 'lng': gcj_lng,
                          'taken_at': it['taken_at'], 'created': it['created']})
     total = len(with_gps)
@@ -2680,7 +2681,7 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
     lngs = [p_['lng'] for p_ in with_gps]
     bounds = {'min_lat': min(lats), 'max_lat': max(lats),
               'min_lng': min(lngs), 'max_lng': max(lngs)}
-    cell = 360.0 / (2 ** zoom) * 0.35
+    cell = 360.0 / (2 ** zoom) * 0.14
     groups: dict[tuple, list[dict]] = {}
     if zoom >= 16:
         # 近逐点：只合并 15 m 内重叠点（按 taken/created 倒序贪心归并）
@@ -2703,8 +2704,8 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
     clusters = []
     for key, members in groups.items():
         members.sort(key=lambda x: (-(x['taken_at'] or -1), -x['created'], x['id']))
-        c_lat = sum(m['lat'] for m in members) / len(members)
-        c_lng = sum(m['lng'] for m in members) / len(members)
+        c_lat = members[0]['lat']
+        c_lng = members[0]['lng']
         cid = f'g_{key[0]}_{key[1]}' if len(key) == 2 else f'p_{key[0]}'
         clusters.append({
             'id': cid,
