@@ -27,5 +27,11 @@ Future<bool> ensurePhotoLocationPermission(WidgetRef ref, BuildContext context) 
     await Future<void>.delayed(const Duration(milliseconds: 900));
   }
   final result = await PhotoLocPermissionGate.request();
-  return result == 'granted';
+  if (result == 'partial' && context.mounted) {
+    ref.read(chatToastProvider.notifier).show(
+          '已选「仅部分照片」：所选照片可正常读取位置，如需更换可到系统设置调整',
+          tone: ChatToastTone.info,
+        );
+  }
+  return result == 'granted' || result == 'partial';
 }

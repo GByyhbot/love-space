@@ -36,8 +36,9 @@ class _EmptyAdapter implements HttpClientAdapter {
 
 void main() {
   group('权限网关纯逻辑', () {
-    test('已授 → 放行，不申请', () {
+    test('已授与 Android 14+ 部分照片授权 → 放行，不反复申请', () {
       expect(PhotoLocPermissionGate.decide('granted'), PhotoLocPermAction.proceed);
+      expect(PhotoLocPermissionGate.decide('partial'), PhotoLocPermAction.proceed);
     });
 
     test('未授 / 未知状态 → 必须走一次申请', () {
@@ -179,21 +180,36 @@ void main() {
       expect(src.contains('允许读取照片位置，才能把拍摄地点一起存进相册地图'), isTrue);
     });
 
-    test('Manifest 已声明 ACCESS_MEDIA_LOCATION', () {
+    test('Manifest 已声明 ACCESS_MEDIA_LOCATION 与 Android 14 部分照片权限', () {
       final manifest =
           read('android/app/src/main/AndroidManifest.xml');
       expect(manifest.contains('android.permission.ACCESS_MEDIA_LOCATION'), isTrue,
           reason: '缺此权限时系统会在选图通道抹除 EXIF 定位');
+      expect(
+          manifest.contains('android.permission.READ_MEDIA_VISUAL_USER_SELECTED'),
+          isTrue,
+          reason: 'Android 14+ 部分照片访问需显式声明 READ_MEDIA_VISUAL_USER_SELECTED');
     });
 
-    test('原生通道已注册且转发权限结果', () {
+    test('原生通道已注册且统一转发 PhotoLocPermission 与 PeerLocNative 权限结果', () {
       final kotlin = read(
           'android/app/src/main/kotlin/cn/iepose/lovespace/love_space/PhotoLocPermission.kt');
       expect(kotlin.contains('ACCESS_MEDIA_LOCATION'), isTrue);
+      expect(kotlin.contains('READ_MEDIA_VISUAL_USER_SELECTED'), isTrue);
+      expect(kotlin.contains('"partial"'), isTrue);
+      final peerKotlin = read(
+          'android/app/src/main/kotlin/cn/iepose/lovespace/love_space/PeerLocNative.kt');
+      expect(peerKotlin.contains('PermissionRequestGate.isGranted'), isTrue);
+      expect(peerKotlin.contains('pendingPermResult'), isTrue);
       final main = read(
           'android/app/src/main/kotlin/cn/iepose/lovespace/love_space/MainActivity.kt');
       expect(main.contains('PhotoLocPermission.register'), isTrue);
       expect(main.contains('onRequestPermissionsResult'), isTrue);
+      expect(
+          main.contains('PeerLocNative.instance.onRequestPermissionsResult'),
+          isTrue);
+      final composer = read('lib/features/timeline/composer_sheet.dart');
+      expect(composer.contains('await _rec.ensurePermission()'), isTrue);
     });
   });
 }

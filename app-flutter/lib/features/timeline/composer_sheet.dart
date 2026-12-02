@@ -485,10 +485,8 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   }
 
   Future<void> _startRecord() async {
-    // record 5.x：hasPermission() 首次调用即在 Android 触发系统授权弹窗，
-    // 无独立 requestPermission API；返回 false 视为已拒绝。
-    // （时光线入口为按钮点击路径，弹窗合规——既有交互形态不动，2.7.0 ①-5）
-    if (!await _rec.hasPermission()) {
+    // B2 统一走 VoiceRecorder.ensurePermission()（会话级缓存，拒签不毒化）。
+    if (!await _rec.ensurePermission()) {
       _toast('没有录音权限，请到系统设置里给 App 开启麦克风权限',
           tone: ChatToastTone.warning);
       return;

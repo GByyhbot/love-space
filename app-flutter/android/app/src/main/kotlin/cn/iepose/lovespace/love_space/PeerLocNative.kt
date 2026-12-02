@@ -331,6 +331,8 @@ object PeerLocNative {
 
     // Diagnostics & activity reference
     private var activityRef: WeakReference<Activity>? = null
+    private var pendingPermResult: MethodChannel.Result? = null
+    private var pendingPermCode: Int = 0
     private var lastStateEmitMs = 0L
     private var lastUsagePullMs = 0L
     private var lastUsageEmitMs = 0L
@@ -444,9 +446,9 @@ object PeerLocNative {
                 "openAutoStartSettings" -> result.success(openAutoStartSettings(context))
                 "requestLocationPermission" -> {
                     val args = call.arguments() as? Map<*, *>
-                    result.success(requestLocationPermission(context, args?.get("background") == true))
+                    requestLocationPermissionAsync(context, args?.get("background") == true, result)
                 }
-                "requestNotificationPermission" -> result.success(requestNotificationPermission(context))
+                "requestNotificationPermission" -> requestNotificationPermissionAsync(context, result)
                 "diagnostics" -> result.success(diagnostics(context))
                 else -> result.notImplemented()
             }
@@ -705,9 +707,30 @@ object PeerLocNative {
         }
     }
 
-    fun requestLocationPermission(context: Context, background: Boolean): Boolean {
-        val act = activityRef?.get() ?: return false
-        return try {
+    fun requestLocationPermissionAsync(
+        context: Context,
+        background: Boolean,
+        result: MethodChannel.Result,
+    ) {
+        val ctx = context.applicationContext ?: context
+        if (!background && fineGranted(ctx)) {
+            result.success(true)
+            return
+        }
+        if (background && (backgroundGranted(ctx) || Build.VERSION.SDK_INT < Build.VERSION_CODES.Q)) {
+            result.success(true)
+            return
+        }
+        val act = activityRef?.get()
+        if (act == null) {
+            result.success(false)
+            return
+        }
+        pendingPermResult?.success(false)
+        val reqCode = if (!background) 2871 else 2872
+        pendingPermResult = result
+        pendingPermCode = reqCode
+        try {
             if (!background) {
                 ActivityCompat.requestPermissions(
                     act,
@@ -715,41 +738,64 @@ object PeerLocNative {
                         Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION,
                     ),
-                    2871,
+                    reqCode,
                 )
-                true
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            } else {
                 ActivityCompat.requestPermissions(
                     act,
                     arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION),
-                    2872,
+                    reqCode,
                 )
-                true
-            } else {
-                false
             }
         } catch (_: Exception) {
-            false
+            pendingPermResult = null
+            pendingPermCode = 0
+            result.success(false)
         }
     }
 
-    fun requestNotificationPermission(context: Context): Boolean {
+    fun requestNotificationPermissionAsync(context: Context, result: MethodChannel.Result) {
+        val ctx = context.applicationContext ?: context
+        if (notificationsEnabled(ctx)) {
+            result.success(true)
+            return
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val act = activityRef?.get()
             if (act != null) {
-                return try {
+                pendingPermResult?.success(false)
+                pendingPermResult = result
+                pendingPermCode = 2873
+                try {
                     ActivityCompat.requestPermissions(
                         act,
                         arrayOf(Manifest.permission.POST_NOTIFICATIONS),
                         2873,
                     )
-                    true
+                    return
                 } catch (_: Exception) {
-                    openNotificationSettings(context)
+                    pendingPermResult = null
+                    pendingPermCode = 0
                 }
             }
         }
-        return openNotificationSettings(context)
+        openNotificationSettings(context)
+        result.success(false)
+    }
+
+    fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (requestCode !in setOf(2871, 2872, 2873)) return false
+        val granted = PermissionRequestGate.isGranted(requestCode, permissions, grantResults)
+        if (pendingPermCode == requestCode) {
+            pendingPermResult?.success(granted)
+            pendingPermResult = null
+            pendingPermCode = 0
+        }
+        return true
     }
 
     /**
@@ -2264,6 +2310,38 @@ object PeerLocNative {
  * 各自 2xx 后都累加计数 → 「已报」虚高。这里把「能不能开跑」「收尾要不要补发」
  * 「怎么读 accepted」三条判定抽成纯函数，避免以后再被随手改坏。
  */
+internal object PermissionRequestGate {
+    private const val PERM_FINE = "android.permission.ACCESS_FINE_LOCATION"
+    private const val PERM_BG = "android.permission.ACCESS_BACKGROUND_LOCATION"
+    private const val PERM_POST_NOTIF = "android.permission.POST_NOTIFICATIONS"
+    private const val GRANT = PackageManager.PERMISSION_GRANTED
+
+    /**
+     * B2：按请求码判断系统弹窗实际是否授予所需核心权限。
+     * - 2871（定位）：Android 12+/HyperOS 仅选「大致位置」(coarse only) 时 fine 仍为 DENIED，必须返回 false。
+     * - 2872（后台定位）：须 `ACCESS_BACKGROUND_LOCATION` 授权。
+     * - 2873（通知）：须 `POST_NOTIFICATIONS` 授权。
+     */
+    fun isGranted(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ): Boolean {
+        if (grantResults.isEmpty()) return false
+        fun permAt(targetPerm: String, fallbackIdx: Int): Boolean {
+            val idx = permissions.indexOf(targetPerm)
+            val i = if (idx >= 0) idx else fallbackIdx
+            return i in grantResults.indices && grantResults[i] == GRANT
+        }
+        return when (requestCode) {
+            2871 -> permAt(PERM_FINE, 0)
+            2872 -> permAt(PERM_BG, 0)
+            2873 -> permAt(PERM_POST_NOTIF, 0)
+            else -> false
+        }
+    }
+}
+
 internal object FlushGate {
     /** 无在途请求才允许开跑。 */
     fun canStart(flushing: Boolean): Boolean = !flushing

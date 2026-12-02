@@ -80,7 +80,7 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-usage'),
             btnKey: const Key('peer-perm-usage-btn'),
             title: '应用使用情况访问',
-            desc: '统计亮屏时长与正在使用的应用',
+            desc: '统计亮屏时长与使用情况（小米/澎湃会有 10 秒安全倒计时提示，仅本机统计且敏感应用会自动脱敏）',
             granted: perms.usage,
             onGrant: () async {
               await openUsageAccessSettings();
@@ -94,11 +94,13 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-fine'),
             btnKey: const Key('peer-perm-fine-btn'),
             title: '精确定位',
-            desc: '采集最新位置与 Wi-Fi SSID',
+            desc: '用于更新足迹点位与 Wi-Fi 名称（不勾选也可正常聊天与浏览相册）',
             granted: perms.fine,
             onGrant: () async {
               final ok = await peerRequestLocationPermission(background: false);
-              if (!ok) await peerOpenAppSettings();
+              if (!ok && mounted) {
+                await peerOpenAppSettings();
+              }
               await widget.onRefresh(pullUsage: false);
             },
           ),
@@ -109,7 +111,7 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-bg'),
             btnKey: const Key('peer-perm-bg-btn'),
             title: '后台始终定位',
-            desc: '息屏或切后台后持续更新足迹',
+            desc: '由系统定时与移动事件唤醒后更新足迹点位（30/60 分钟单点低功耗模式，不再常驻耗电）',
             granted: perms.background,
             grantedLabel:
                 perms.background ? '已开启' : (perms.fine ? '仅前台' : '未开启'),
@@ -128,10 +130,11 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-notify'),
             btnKey: const Key('peer-perm-notify-btn'),
             title: '系统通知',
-            desc: '保证前台保活常驻通知与重要提醒送达',
+            desc: '用于实时消息推送、重要提醒与纪念日通知送达',
             granted: perms.notification,
             onGrant: () async {
-              await peerRequestNotificationPermission();
+              final ok = await peerRequestNotificationPermission();
+              if (!ok) await peerOpenNotificationSettings();
               await widget.onRefresh(pullUsage: false);
             },
           ),
@@ -142,7 +145,7 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-battery'),
             btnKey: const Key('peer-perm-battery-btn'),
             title: '忽略电池优化',
-            desc: '避免系统 Doze 限制定时心跳与使用采样',
+            desc: '避免系统 Doze 推迟 30/60 分钟定时单点唤醒与每日统计校准',
             granted: perms.batteryIgnored,
             grantedLabel: perms.batteryIgnored ? '已豁免' : '未豁免',
             onGrant: () async {
@@ -166,9 +169,15 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
                             style: theme.textTheme.bodyMedium
                                 ?.copyWith(fontWeight: FontWeight.w600)),
                         const SizedBox(height: 2),
-                        Text('系统后台查杀白名单（部分机型需手动开启）',
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.onSurfaceVariant)),
+                        Text(
+                          (perms.manufacturer.contains('xiaomi') ||
+                                  perms.manufacturer.contains('redmi') ||
+                                  perms.manufacturer.contains('poco'))
+                              ? 'HyperOS / MIUI：请配合自启动与「省电策略 → 无限制」防定时唤醒被推迟'
+                              : '系统后台查杀白名单（部分机型需手动开启，无需常驻挂卡）',
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: cs.onSurfaceVariant),
+                        ),
                       ],
                     ),
                   ),

@@ -21,9 +21,9 @@ class PhotoLocPermissionGate {
   /// 本次进程内是否已经主动申请过（防止反复弹系统框）。
   static bool _askedThisSession = false;
 
-  /// 纯逻辑：状态串 → 动作。`granted` 直接放行，其余都要走一次申请。
+  /// 纯逻辑：状态串 → 动作。`granted` 与 Android 14+ `partial`（已选部分照片）直接放行，其余走一次申请。
   static PhotoLocPermAction decide(String status) {
-    return status == 'granted'
+    return (status == 'granted' || status == 'partial')
         ? PhotoLocPermAction.proceed
         : PhotoLocPermAction.ask;
   }

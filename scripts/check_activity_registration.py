@@ -168,7 +168,7 @@ def check_source():
     else:
         print('  ✓ super 在前、PeerLocNative.register 在后')
 
-    print('\n[D] 源码 manifest：fix6 两项权限声明')
+    print('\n[D] 源码 manifest：核心权限声明配对守卫')
     try:
         raw = MANIFEST.read_text(encoding='utf-8')
     except OSError as exc:
@@ -179,7 +179,19 @@ def check_source():
              'location 型前台服务（合并清单里的 GeolocatorLocationService）'
              '在 targetSdk 34+ 必须持有该权限'),
             ('android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS',
-             '设置卡「忽略电池优化」入口发送系统意图的前提权限')):
+             '设置卡「忽略电池优化」入口发送系统意图的前提权限'),
+            ('android.permission.ACCESS_FINE_LOCATION',
+             '精确定位权限'),
+            ('android.permission.ACCESS_BACKGROUND_LOCATION',
+             'Android 10+ 后台定位权限'),
+            ('android.permission.READ_MEDIA_IMAGES',
+             'Android 13+ 读取原图权限'),
+            ('android.permission.READ_MEDIA_VISUAL_USER_SELECTED',
+             'Android 14+ 部分照片授权适配（B2）'),
+            ('android.permission.ACCESS_MEDIA_LOCATION',
+             '读取照片 EXIF/MediaStore GPS 坐标'),
+            ('android.permission.POST_NOTIFICATIONS',
+             'Android 13+ 系统通知运行时权限')):
         if perm in raw:
             print(f'  ✓ {perm}')
         else:

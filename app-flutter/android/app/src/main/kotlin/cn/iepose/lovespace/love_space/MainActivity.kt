@@ -43,13 +43,14 @@ class MainActivity : AudioServiceActivity() {
         )
     }
 
-    /** 2.9.3：ACCESS_MEDIA_LOCATION 的申请结果回给 PhotoLocPermission 通道。 */
+    /** B2：统一把权限申请结果回传给 PhotoLocPermission 与 PeerLocNative 通道。 */
     override fun onRequestPermissionsResult(
         requestCode: Int,
         permissions: Array<out String>,
         grantResults: IntArray,
     ) {
         if (PhotoLocPermission.onRequestResult(requestCode, grantResults)) return
+        if (PeerLocNative.instance.onRequestPermissionsResult(requestCode, permissions, grantResults)) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 }

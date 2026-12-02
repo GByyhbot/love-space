@@ -397,7 +397,7 @@ Future<bool> peerRequestIgnoreBatterySetting() =>
 String autoStartGuideForManufacturer(String manufacturer) {
   final m = manufacturer.trim().toLowerCase();
   if (m.contains('xiaomi') || m.contains('redmi') || m.contains('poco')) {
-    return '小米 /澎湃 OS：设置 → 应用设置 → 应用管理 → 恋爱空间 → 开启「自启动」，并在「省电策略」中选「无限制」。';
+    return '小米 / 澎湃 OS（三步防断联）：① 设置 → 应用管理 → 恋爱空间 → 开启「自启动」；② 省电策略选「无限制」；③ C2 点位模式无需长驻挂卡，可选最近任务卡片下拉加锁保障夜间定时唤醒。';
   }
   if (m.contains('oppo') || m.contains('realme') || m.contains('oneplus')) {
     return 'OPPO / ColorOS：设置 → 应用 → 自启动管理中允许「恋爱空间」，并在耗电管理中允许完全后台行为。';

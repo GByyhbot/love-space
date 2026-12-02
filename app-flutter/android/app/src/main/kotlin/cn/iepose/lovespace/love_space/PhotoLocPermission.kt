@@ -13,14 +13,40 @@ import io.flutter.plugin.common.MethodChannel
 import java.util.concurrent.Executors
 
 /**
- * 2.9.3/2.9.4 原图入口定位权限与 MediaStore 坐标网关（`cn.iepose.lovespace/photo_loc_perm`）。
+ * Pure-Kotlin gate for photo & media-location permissions (including Android 14+ partial access).
+ */
+internal object PhotoPermissionGate {
+    const val SDK_UPSIDE_DOWN_CAKE = 34
+    const val SDK_TIRAMISU = 33
+    const val SDK_Q = 29
+
+    fun computeStatus(
+        sdkInt: Int,
+        readImages: Boolean,
+        accessMediaLocation: Boolean,
+        readExternalStorage: Boolean,
+        readVisualSelected: Boolean,
+    ): String = when {
+        sdkInt >= SDK_UPSIDE_DOWN_CAKE -> when {
+            readImages && accessMediaLocation -> "granted"
+            readVisualSelected -> "partial"
+            else -> "denied"
+        }
+        sdkInt >= SDK_TIRAMISU -> if (readImages && accessMediaLocation) "granted" else "denied"
+        sdkInt >= SDK_Q -> if (readExternalStorage && accessMediaLocation) "granted" else "denied"
+        else -> if (readExternalStorage) "granted" else "denied"
+    }
+}
+
+/**
+ * 原图入口定位权限与 MediaStore 坐标网关（`cn.iepose.lovespace/photo_loc_perm`）。
  *
- * 口径：
- * - Android 13+ (API 33+): `READ_MEDIA_IMAGES` + `ACCESS_MEDIA_LOCATION`
+ * B2 升级：
+ * - Android 14+ (API 34+): 支持「仅允许访问部分照片」（`READ_MEDIA_VISUAL_USER_SELECTED` -> `"partial"`），
+ *   不把半授权误判为 `denied`；
+ * - Android 13 (API 33): `READ_MEDIA_IMAGES` + `ACCESS_MEDIA_LOCATION`
  * - Android 10–12 (API 29–32): `READ_EXTERNAL_STORAGE` + `ACCESS_MEDIA_LOCATION`
  * - Android 9 及以下 (<29): `READ_EXTERNAL_STORAGE`
- * - HyperOS 下用户随时可在系统设置切换或选「仅部分照片」：不缓存状态，每次实时 checkSelfPermission；
- *   选部分照片时 `READ_MEDIA_IMAGES` 为 denied，查不到即静默降级无定位，不报错、不阻断选图。
  */
 object PhotoLocPermission {
     const val CHANNEL = "cn.iepose.lovespace/photo_loc_perm"
@@ -28,10 +54,16 @@ object PhotoLocPermission {
 
     private var channel: MethodChannel? = null
     private var pending: MethodChannel.Result? = null
+    private var appContext: Context? = null
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun requiredPermissions(): Array<String> = when {
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> arrayOf(
+            Manifest.permission.READ_MEDIA_IMAGES,
+            Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+            Manifest.permission.ACCESS_MEDIA_LOCATION,
+        )
         Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU -> arrayOf(
             Manifest.permission.READ_MEDIA_IMAGES,
             Manifest.permission.ACCESS_MEDIA_LOCATION,
@@ -44,14 +76,16 @@ object PhotoLocPermission {
     }
 
     fun register(messenger: BinaryMessenger, activity: MainActivity) {
+        appContext = activity.applicationContext
         val ch = MethodChannel(messenger, CHANNEL)
         channel = ch
         ch.setMethodCallHandler { call, result ->
             when (call.method) {
-                "status" -> result.success(if (isGranted(activity)) "granted" else "denied")
+                "status" -> result.success(currentStatus(activity))
                 "request" -> {
-                    if (isGranted(activity)) {
-                        result.success("granted")
+                    val cur = currentStatus(activity)
+                    if (cur == "granted" || cur == "partial") {
+                        result.success(cur)
                         return@setMethodCallHandler
                     }
                     if (pending != null) {
@@ -97,16 +131,43 @@ object PhotoLocPermission {
         }
     }
 
-    fun isGranted(ctx: Context): Boolean = requiredPermissions().all { perm ->
-        ContextCompat.checkSelfPermission(ctx, perm) == PackageManager.PERMISSION_GRANTED
+    fun currentStatus(ctx: Context): String {
+        val readImages = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
+        val accessLoc = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.ACCESS_MEDIA_LOCATION) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        val readExt = ContextCompat.checkSelfPermission(
+            ctx, Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
+        val readVisualSelected = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ContextCompat.checkSelfPermission(
+                ctx, Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED) == PackageManager.PERMISSION_GRANTED
+        } else {
+            false
+        }
+        return PhotoPermissionGate.computeStatus(
+            sdkInt = Build.VERSION.SDK_INT,
+            readImages = readImages,
+            accessMediaLocation = accessLoc,
+            readExternalStorage = readExt,
+            readVisualSelected = readVisualSelected,
+        )
     }
+
+    fun isGranted(ctx: Context): Boolean = currentStatus(ctx) == "granted"
 
     /** MainActivity.onRequestPermissionsResult 转发到此；返回 true 表示本通道已消费。 */
     fun onRequestResult(requestCode: Int, grantResults: IntArray): Boolean {
         if (requestCode != REQ_CODE) return false
-        val ok = grantResults.isNotEmpty() &&
-            grantResults.all { it == PackageManager.PERMISSION_GRANTED }
-        pending?.success(if (ok) "granted" else "denied")
+        val status = appContext?.let { currentStatus(it) } ?: run {
+            val ok = grantResults.isNotEmpty() &&
+                grantResults.all { it == PackageManager.PERMISSION_GRANTED }
+            if (ok) "granted" else "denied"
+        }
+        pending?.success(status)
         pending = null
         return true
     }
