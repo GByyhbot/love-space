@@ -479,11 +479,11 @@ void main() {
         expect(find.textContaining('长时间无更新'), findsOneWidget);
       });
 
-      testWidgets('PeerTrackPage 极值与浮条 ($tag)', (tester) async {
+      testWidgets('PeerTrackPage 极值与足迹时间线 ($tag)', (tester) async {
         await _pumpAdapted(tester, const PeerTrackPage(),
             size: size, brightness: brightness);
         expect(find.byKey(const Key('track-canvas')), findsOneWidget);
-        expect(find.byKey(const Key('track-replay')), findsOneWidget);
+        expect(find.byKey(const Key('track-timeline')), findsOneWidget);
       });
 
       testWidgets('PeerPhonePage 极值与交互 ($tag)', (tester) async {

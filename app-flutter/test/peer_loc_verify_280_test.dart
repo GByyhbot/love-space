@@ -66,21 +66,21 @@ void main() {
       expect(kt.contains('"exportFatalLog" ->') || kt.contains('exportFatalLog()'),
           isTrue, reason: 'fatal 导出入口');
       // 权限两值分开回报（缺前台/缺后台两种 reason）
-      expect(kt.contains('val fine = fineGranted(context)'), isTrue);
-      expect(kt.contains('val bg = backgroundGranted(context)'), isTrue);
+      expect(kt.contains('val fine = fineGranted(ctx)'), isTrue);
+      expect(kt.contains('val bg = backgroundGranted(ctx)'), isTrue);
       expect(kt.contains('需要把定位权限设为「始终允许」') ||
           kt.contains('始终允许'), isTrue, reason: '缺后台对应引导文案');
       // 返回结构 {ok, reason, detail}
       expect(kt.contains('"detail" to detail'), isTrue);
-      // 采集核不动：采样参数/队列/422 自愈
-      expect(kt.contains('MIN_DISTANCE_M = 25f'), isTrue);
-      expect(kt.contains('MIN_TIME_MS = 15_000L'), isTrue);
-      // fix7：心跳周期改为单一事实源 HeartbeatGate.HEARTBEAT_MS（值仍是 5 min）
-      expect(kt.contains('STILL_HEARTBEAT_MS = HeartbeatGate.HEARTBEAT_MS'), isTrue,
-          reason: '心跳周期必须引用 HeartbeatGate 常量，不许各写一份');
-      expect(kt.contains('const val HEARTBEAT_MS = 5 * 60_000L'), isTrue,
-          reason: '5 分钟口径钉在 HeartbeatGate');
-      // fix7：静止心跳必须是 AlarmManager 真定时器（Handler.postDelayed 在 Doze 下停表）
+      // 采集核 C2 口径：点位采样调度 + 队列/422 自愈
+      expect(kt.contains('SAMPLE_ALARM_ACTION'), isTrue);
+      expect(kt.contains('PointSamplingGate.shouldTrigger'), isTrue,
+          reason: 'C2 触发源冷却门必须走 PointSamplingGate');
+      expect(kt.contains('PointSamplingGate.classifyDisplacement'), isTrue,
+          reason: 'C2 50m 静止保鲜分流必须走 PointSamplingGate');
+      expect(kt.contains('pl-hb-'), isFalse,
+          reason: 'C2 已取消静止伪造心跳点');
+      // 定时兜底用 AlarmManager 非精确 Doze 闹钟（Handler.postDelayed 在 Doze 下停表）
       expect(kt.contains('setAndAllowWhileIdle'), isTrue, reason: 'Doze 穿透档');
       expect(kt.contains('AlarmManager.ELAPSED_REALTIME_WAKEUP'), isTrue);
       expect(kt.contains('SystemClock.elapsedRealtime()'), isTrue,
@@ -88,19 +88,15 @@ void main() {
       expect(kt.contains('QUEUE_MAX = 50'), isTrue);
       expect(kt.contains('BATCH_MAX = 5'), isTrue);
       expect(kt.contains('X-Love-Space'), isTrue);
-      // fix8：① flush 单飞（在途只允许一个，尾随补发）；② 「已报」按服务端
-      // accepted 累加（旧实现的 batch.length() 会把同一批重复计数 → 卡面虚高）；
-      // ③ 无回调兜底心跳（不再以 stillMode 为挂表前提）。纯逻辑细节由
-      // android/app/src/test 下的 HeartbeatGateTest / FlushGateTest 覆盖，
-      // 这里只钉形态，防被整体改回去。
+      // flush 单飞 + accepted 计数（纯逻辑由 PointSamplingGateTest / FlushGateTest 覆盖）
       expect(kt.contains('FlushGate.canStart(flushing)'), isTrue,
           reason: 'flush 必须单飞：在途请求不许再开第二个线程');
       expect(kt.contains('reportedCount += accepted'), isTrue,
           reason: '「已报」按服务端 accepted 累加');
       expect(kt.contains('reportedCount += batch.length()'), isFalse,
           reason: '禁止回退到按本地批次长度计数（同批重发会重复计数）');
-      expect(kt.contains('maybeArmHeartbeat()'), isTrue,
-          reason: '无回调兜底：采集中且有历史定位就维持 5 min 闹钟');
+      expect(kt.contains('triggerSample('), isTrue,
+          reason: 'C2 必须提供按触发源唤醒单次采样的统一入口');
       // 探针保留
       expect(kt.contains('receivedCount'), isTrue, reason: '回调实证探针保留');
       // fatal 落盘（原生侧）+ 导出

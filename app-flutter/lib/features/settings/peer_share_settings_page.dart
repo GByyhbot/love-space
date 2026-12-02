@@ -21,6 +21,7 @@ import '../../core/peer/peer_policy.dart';
 import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_report_queue.dart';
 import '../../core/peer/peer_state_collector.dart';
+import '../../core/peer/peer_track_data.dart' show triggerLabelZh;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -52,6 +53,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
   PeerDiagnosticsSnapshot _diag = PeerDiagnosticsSnapshot.unavailable;
   int _outboxTelemetry = 0;
   bool _diagRefreshing = false;
+  int _sampleIntervalMin = 30;
 
   @override
   void initState() {
@@ -78,17 +80,22 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     if (pullUsage) {
       await pullUsageSamples();
     }
+    final intervalFuture = peerSampleIntervalMin();
     final results = await Future.wait<Object?>([
       peerVerifyStatus(),
       peerPermissionStatus(),
       peerDiagnosticsStatus(),
     ]);
+    final intervalMin = await intervalFuture;
     if (!mounted) return;
     final status = (results[0] as Map?) ?? const {};
+    final diag = results[2] as PeerDiagnosticsSnapshot;
     setState(() {
       _running = status['running'] == true;
       _perms = results[1] as PeerPermissionSnapshot;
-      _diag = results[2] as PeerDiagnosticsSnapshot;
+      _diag = diag;
+      _sampleIntervalMin =
+          diag.channelAvailable ? diag.sampleIntervalMin : intervalMin;
     });
     unawaited(
       reportOutbox.telemetryCount().then((n) {
@@ -483,6 +490,20 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
         toast: '软件记录已调为${v.label}');
   }
 
+  Future<void> _onPickSampleInterval(int intervalMin) async {
+    if (_sampleIntervalMin == intervalMin || _saving) return;
+    setState(() => _sampleIntervalMin = intervalMin);
+    final ok = await setPeerSampleInterval(intervalMin);
+    if (!mounted) return;
+    ref.read(chatToastProvider.notifier).show(
+          ok
+              ? '点位采样已调为每 $intervalMin 分钟'
+              : '已保存偏好（原生调度将在下次重启生效）',
+          tone: ok ? ChatToastTone.success : ChatToastTone.info,
+        );
+    unawaited(_refreshNativeAndDiag());
+  }
+
   Widget _levels(ThemeData theme, ColorScheme cs, PeerShareSettings s) {
     final p = s.policy;
     return LiquidGlassCard(
@@ -503,12 +524,26 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           cs,
           key: 'location',
           title: '位置与轨迹',
-          desc: '精确轨迹 / 仅街区（≈500m 网格）/ 关闭',
+          desc: '精确点位 / 仅街区（≈500m 网格）/ 关闭',
           value: p.locLevel,
           values: LocLevel.values,
           label: (v) => v.label,
           onPick: (v) => _onPickLocLevel(p, v),
         ),
+        if (p.locLevel != LocLevel.off) ...[
+          Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
+          _levelGroup<int>(
+            theme,
+            cs,
+            key: 'sample-interval',
+            title: '点位采样周期',
+            desc: '定时单点 + 移动/解锁/切网补点，推荐 30 分钟；60 分钟更省电',
+            value: _sampleIntervalMin,
+            values: const [30, 60],
+            label: (m) => m == 30 ? '每 30 分钟（推荐）' : '每 60 分钟（省电）',
+            onPick: _onPickSampleInterval,
+          ),
+        ],
         Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
         _levelGroup<UsageLevel>(
           theme,
@@ -872,10 +907,30 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           _diagRow(
             theme,
             cs,
-            '定位去抖/锚点',
-            _diag.debounceState.isEmpty
-                ? '尚未初始化'
-                : '${_diag.debounceState == 'STATIONARY_LOCKED' ? '静止锁定' : '移动中'} · 锚点锁 ${_diag.anchorLockCount} 次 · 退避阶 ${_diag.backoffStep}\n滤除: 精度${_diag.droppedAccuracy} / 跳变${_diag.droppedSpike} / 回弹${_diag.droppedBounce} / 静止吸收${_diag.droppedStationary}',
+            '定位采样模式',
+            _diag.channelAvailable
+                ? '稀疏点位 · 每 $_sampleIntervalMin 分钟'
+                : '原生通道未连接',
+          ),
+          _diagRow(
+            theme,
+            cs,
+            '上次打点',
+            _formatLastSample(_diag),
+          ),
+          _diagRow(
+            theme,
+            cs,
+            '下次计划窗口',
+            _diag.nextSampleAtMs != null && _diag.nextSampleAtMs! > 0
+                ? '约 ${_fmtHm(_diag.nextSampleAtMs)}'
+                : '静止保鲜中',
+          ),
+          _diagRow(
+            theme,
+            cs,
+            '今日落点 / 静止保鲜',
+            '${_diag.todayPointsCount} 点 / ${_diag.todayRefreshCount} 次保鲜',
           ),
           _diagRow(
             theme,
@@ -883,7 +938,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             '当前策略摘要',
             _diag.policySummary.isEmpty ? '尚未下发' : _diag.policySummary,
           ),
-          // 2.8.10 换源诊断（规格 §4：验收期从这里读）
           _diagRow(
             theme,
             cs,
@@ -897,12 +951,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             cs,
             '高德新解 / 护栏丢弃',
             '${_diag.amapNewFixes} / ${_diag.amapDropped}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '当前间隔档',
-            _diag.locBand.isEmpty ? '未知' : _diag.locBand,
           ),
           _diagRow(
             theme,
@@ -938,6 +986,28 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             _diagRow(theme, cs, '最近错误', _diag.locError!, warn: true),
         ]),
       );
+
+  String _fmtHm(int? ms) {
+    if (ms == null || ms <= 0) return '无';
+    final d = DateTime.fromMillisecondsSinceEpoch(ms);
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${two(d.hour)}:${two(d.minute)}';
+  }
+
+  String _formatLastSample(PeerDiagnosticsSnapshot diag) {
+    if (diag.lastSampleAtMs == null || diag.lastSampleAtMs! <= 0) {
+      return '暂无记录';
+    }
+    final hm = _fmtHm(diag.lastSampleAtMs);
+    final trig = triggerLabelZh(diag.lastSampleTrigger);
+    final acc = diag.lastSampleAcc > 0
+        ? '±${diag.lastSampleAcc.round()}m'
+        : '—';
+    final src = diag.lastSampleSrc == 'amap'
+        ? '高德'
+        : (diag.lastSampleSrc == 'native' ? '原生' : '未知');
+    return '$hm · $trig · 精度 $acc · $src';
+  }
 
   Widget _diagRow(ThemeData theme, ColorScheme cs, String label, String value,
           {bool warn = false}) =>

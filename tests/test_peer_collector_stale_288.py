@@ -121,7 +121,7 @@ def test_collector_state_endpoint_and_wecom_channel(anon, client_a, client_b):
     uid_a, uid_b = _uid(client_a), _uid(client_b)
     now_day = _ts(2026, 11, 29, 14, 50)
     with db.connect() as c:
-        _arm_user(c, uid_a, updated_ts=now_day - 50 * 60, state_updated_ts=now_day - 50 * 60)
+        _arm_user(c, uid_a, updated_ts=now_day - 80 * 60, state_updated_ts=now_day - 80 * 60)
         actions = peer.check_collector_stale(c, now_day)
         assert len(actions) == 1
         assert len(_alerts_for(c, uid_a)) == 1
@@ -138,7 +138,7 @@ def test_collector_state_endpoint_and_wecom_channel(anon, client_a, client_b):
 def test_four_arming_conditions_disproved_individually(client_a):
     uid = _uid(client_a)
     now_day = _ts(2026, 11, 29, 14, 50)
-    stale_ts = now_day - 60 * 60
+    stale_ts = now_day - 80 * 60
 
     # (a) 从未上报 collector_expected → 永不武装（休眠）
     with db.connect() as c:
@@ -182,13 +182,13 @@ def test_four_arming_conditions_disproved_individually(client_a):
 def test_day_night_thresholds_and_message_classification(client_a):
     uid = _uid(client_a)
 
-    # 日间 14:00: 44m 不触发，45m 触发
+    # 日间 14:00 (默认 30m 档): 74m 不触发，75m 触发
     day_now = _ts(2026, 11, 29, 14, 0)
     with db.connect() as c:
-        _arm_user(c, uid, updated_ts=day_now - 44 * 60, state_updated_ts=day_now - 44 * 60)
+        _arm_user(c, uid, updated_ts=day_now - 74 * 60, state_updated_ts=day_now - 74 * 60)
         assert peer.check_collector_stale(c, day_now) == []
 
-        _arm_user(c, uid, updated_ts=day_now - 45 * 60, state_updated_ts=day_now - 45 * 60)
+        _arm_user(c, uid, updated_ts=day_now - 75 * 60, state_updated_ts=day_now - 75 * 60)
         acts = peer.check_collector_stale(c, day_now)
         assert len(acts) == 1 and acts[0]['kind'] == 'process'
         assert '进程/服务疑似已停止，请打开 App 恢复' in acts[0]['title']
@@ -197,26 +197,50 @@ def test_day_night_thresholds_and_message_classification(client_a):
     with db.connect() as c:
         c.execute('DELETE FROM app_state WHERE key=?', (peer.collector_stale_state_key(uid),))
         c.execute("DELETE FROM notices WHERE event='peer_alert'")
-        _arm_user(c, uid, updated_ts=day_now - 50 * 60, state_updated_ts=day_now - 5 * 60)
+        _arm_user(c, uid, updated_ts=day_now - 80 * 60, state_updated_ts=day_now - 5 * 60)
         acts = peer.check_collector_stale(c, day_now)
         assert len(acts) == 1 and acts[0]['kind'] == 'location_only'
         assert '后台定位权限或 GPS 信号疑似中断' in acts[0]['title']
 
-    # 夜间 02:00 / 23:30: 50m 与 89m 不触发，90m 触发
+    # 夜间 02:00 / 23:30 (30m 档): 89m 与 149m 不触发，150m 触发
     with db.connect() as c:
         c.execute('DELETE FROM app_state WHERE key=?', (peer.collector_stale_state_key(uid),))
         c.execute("DELETE FROM notices WHERE event='peer_alert'")
         night_02 = _ts(2026, 11, 29, 2, 0)
-        _arm_user(c, uid, updated_ts=night_02 - 50 * 60, state_updated_ts=night_02 - 50 * 60)
+        _arm_user(c, uid, updated_ts=night_02 - 89 * 60, state_updated_ts=night_02 - 89 * 60)
         assert peer.check_collector_stale(c, night_02) == []
 
         night_2330 = _ts(2026, 11, 29, 23, 30)
-        _arm_user(c, uid, updated_ts=night_2330 - 89 * 60, state_updated_ts=night_2330 - 89 * 60)
+        _arm_user(c, uid, updated_ts=night_2330 - 149 * 60, state_updated_ts=night_2330 - 149 * 60)
         assert peer.check_collector_stale(c, night_2330) == []
 
-        _arm_user(c, uid, updated_ts=night_2330 - 90 * 60, state_updated_ts=night_2330 - 90 * 60)
+        _arm_user(c, uid, updated_ts=night_2330 - 150 * 60, state_updated_ts=night_2330 - 150 * 60)
         acts = peer.check_collector_stale(c, night_2330)
         assert len(acts) == 1 and acts[0]['kind'] == 'process'
+
+    # 60 分钟省电档: 日间 135m / 夜间 240m
+    with db.connect() as c:
+        c.execute('DELETE FROM app_state WHERE key=?', (peer.collector_stale_state_key(uid),))
+        c.execute("DELETE FROM notices WHERE event='peer_alert'")
+        peer.save_collector_expected(c, uid, True, now_ts=day_now, sample_interval_min=60)
+        c.execute('UPDATE peer_location_latest SET updated=?, state_updated=? WHERE user=?',
+                  (day_now - 134 * 60, day_now - 134 * 60, uid))
+        assert peer.check_collector_stale(c, day_now) == []
+        c.execute('UPDATE peer_location_latest SET updated=?, state_updated=? WHERE user=?',
+                  (day_now - 135 * 60, day_now - 135 * 60, uid))
+        acts = peer.check_collector_stale(c, day_now)
+        assert len(acts) == 1 and acts[0]['action'] == 'alert'
+
+        c.execute('DELETE FROM app_state WHERE key=?', (peer.collector_stale_state_key(uid),))
+        c.execute("DELETE FROM notices WHERE event='peer_alert'")
+        c.execute('UPDATE peer_location_latest SET updated=?, state_updated=? WHERE user=?',
+                  (night_02 - 239 * 60, night_02 - 239 * 60, uid))
+        assert peer.check_collector_stale(c, night_02) == []
+        c.execute('UPDATE peer_location_latest SET updated=?, state_updated=? WHERE user=?',
+                  (night_02 - 240 * 60, night_02 - 240 * 60, uid))
+        acts = peer.check_collector_stale(c, night_02)
+        assert len(acts) == 1 and acts[0]['action'] == 'alert'
+        peer.save_collector_expected(c, uid, True, now_ts=day_now, sample_interval_min=30)
 
 
 # ── 4. 武装锁单发 + 12h 温和复报封顶 + 恢复自动销警 ──────────────────────
@@ -227,21 +251,21 @@ def test_armed_lock_12h_cap_and_auto_recovery(client_a):
 
     with db.connect() as c:
         _arm_user(c, uid, updated_ts=t0, state_updated_ts=t0)
-        # +45m 首报 1 条
-        a1 = peer.check_collector_stale(c, t0 + 45 * 60)
+        # +75m 首报 1 条
+        a1 = peer.check_collector_stale(c, t0 + 75 * 60)
         assert len(a1) == 1 and a1[0]['action'] == 'alert'
         assert len(_alerts_for(c, uid)) == 1
 
-        # +60m, +120m 重复巡检绝不刷屏
-        assert peer.check_collector_stale(c, t0 + 60 * 60) == []
-        assert peer.check_collector_stale(c, t0 + 120 * 60) == []
+        # +90m, +150m 重复巡检绝不刷屏
+        assert peer.check_collector_stale(c, t0 + 90 * 60) == []
+        assert peer.check_collector_stale(c, t0 + 150 * 60) == []
         assert len(_alerts_for(c, uid)) == 1
 
         # 距首报差 1 秒未满 12h 不复报
-        assert peer.check_collector_stale(c, t0 + 45 * 60 + 12 * 3600 - 1) == []
+        assert peer.check_collector_stale(c, t0 + 75 * 60 + 12 * 3600 - 1) == []
 
         # 满 12h 温和复报 1 条
-        a2 = peer.check_collector_stale(c, t0 + 45 * 60 + 12 * 3600)
+        a2 = peer.check_collector_stale(c, t0 + 75 * 60 + 12 * 3600)
         assert len(a2) == 1 and a2[0]['action'] == 'remind_12h'
         assert len(_alerts_for(c, uid)) == 2
 
@@ -251,18 +275,18 @@ def test_armed_lock_12h_cap_and_auto_recovery(client_a):
         assert len(_alerts_for(c, uid)) == 2
 
         # 恢复：新点位距今 <300s → 销警重武装 + 补发恢复通知
-        rec_ts = t0 + 95 * 60
+        rec_ts = t0 + 125 * 60
         c.execute('UPDATE peer_location_latest SET updated=?, state_updated=? WHERE user=?',
                   (rec_ts, rec_ts, uid))
         a_rec = peer.check_collector_stale(c, rec_ts + 60)
         assert len(a_rec) == 1 and a_rec[0]['action'] == 'recovered'
-        assert a_rec[0]['outage_min'] == 95
-        assert a_rec[0]['title'] == '✅ 定位已恢复连接（本次中断约 95 分钟）'
+        assert a_rec[0]['outage_min'] == 125
+        assert a_rec[0]['title'] == '✅ 定位已恢复连接（本次中断约 125 分钟）'
         assert len(_alerts_for(c, uid)) == 3
         assert peer.load_collector_stale_state(c, uid)['armed'] is True
 
-        # 再次断联 50 分钟能重新触发告警
-        a_next = peer.check_collector_stale(c, rec_ts + 50 * 60)
+        # 再次断联 80 分钟能重新触发告警
+        a_next = peer.check_collector_stale(c, rec_ts + 80 * 60)
         assert len(a_next) == 1 and a_next[0]['action'] == 'alert'
         assert len(_alerts_for(c, uid)) == 4
 

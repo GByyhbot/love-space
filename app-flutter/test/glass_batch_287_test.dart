@@ -381,10 +381,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 250));
 
       expect(find.textContaining('万象天地'), findsWidgets);
-      final replayBox =
-          tester.getRect(find.byKey(const Key('track-replay')));
+      final timelineBox =
+          tester.getRect(find.byKey(const Key('track-timeline')));
       final staysBox = tester.getRect(find.byKey(const Key('track-stays')));
-      expect(replayBox.bottom, lessThanOrEqualTo(staysBox.top));
+      expect(timelineBox.bottom, lessThanOrEqualTo(staysBox.top));
     });
   });
 

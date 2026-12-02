@@ -231,19 +231,22 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.byKey(const Key('track-legend-pill')), findsOneWidget);
-      expect(find.text('步行'), findsOneWidget);
-      expect(find.text('骑行'), findsOneWidget);
-      expect(find.text('驾车'), findsOneWidget);
+      expect(find.byKey(const Key('track-legend-pill')), findsNothing);
       expect(find.textContaining('11.3 公里'), findsWidgets);
 
       await tester.tap(find.byKey(const Key('track-fullscreen-enter')));
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('track-fullscreen-hud')), findsOneWidget);
-      expect(find.byKey(const Key('track-legend-pill')), findsOneWidget);
+      expect(find.byKey(const Key('track-legend-pill')), findsNothing);
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.textContaining('家'), findsNothing);
+
+      // 退回小窗后滚出足迹时间线卡片
+      await tester.tap(find.byKey(const Key('track-fullscreen-exit')));
+      await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.byKey(const Key('track-timeline')), 200);
+      expect(find.byKey(const Key('track-timeline')), findsOneWidget);
 
       // 今日足迹卡分档副行
       tester.view.devicePixelRatio = 1.0;
@@ -299,8 +302,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
-      expect(find.text('步行/静止'), findsOneWidget);
-      expect(find.text('驾车/通勤'), findsOneWidget);
+      expect(find.byKey(const Key('track-legend-pill')), findsNothing);
+      await tester.scrollUntilVisible(find.byKey(const Key('track-timeline')), 200);
+      expect(find.byKey(const Key('track-timeline')), findsOneWidget);
 
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(393, 2400);
@@ -316,7 +320,7 @@ void main() {
       expect(find.byKey(const Key('peer-footprint-transport')), findsNothing);
     });
 
-    testWidgets('Android 原生 Map 接收分段 polylines payload（MethodChannel 验证）',
+    testWidgets('Android 原生 Map 接收足迹点位 markers（无连续 polylines）',
         (tester) async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
@@ -337,11 +341,10 @@ void main() {
         find.byKey(const Key('track-amap-view')),
       );
       final params = (androidView.creationParams as Map).cast<String, dynamic>();
-      final polylines = (params['polylines'] as List).cast<Map>();
-      expect(polylines.length, 2);
-      expect((polylines[0]['points'] as List).length, 2);
-      expect((polylines[1]['points'] as List).length, 3);
-      expect(polylines[0]['color'], isNot(equals(polylines[1]['color'])));
+      expect(params.containsKey('polylines'), isFalse);
+      final markers = (params['markers'] as List).cast<Map>();
+      expect(markers, isNotEmpty);
+      expect(markers.first['title'].toString(), contains('#1'));
     });
   });
 }

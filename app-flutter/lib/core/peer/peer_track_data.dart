@@ -27,6 +27,7 @@ class PeerTrackPoint {
     this.acc,
     this.speed,
     this.placeName = '',
+    this.trigger = '',
   });
 
   final double ts;
@@ -35,6 +36,7 @@ class PeerTrackPoint {
   final double? acc;
   final double? speed;
   final String placeName;
+  final String trigger;
 
   static PeerTrackPoint? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -49,8 +51,158 @@ class PeerTrackPoint {
       acc: (raw['acc'] as num?)?.toDouble(),
       speed: (raw['speed'] as num?)?.toDouble(),
       placeName: (raw['place_name'] ?? '').toString().trim(),
+      trigger: (raw['trigger'] ?? '').toString().trim(),
     );
   }
+}
+
+String triggerLabelZh(String trigger) {
+  switch (trigger.trim().toLowerCase()) {
+    case 'timer':
+      return '定时更新';
+    case 'unlock':
+      return '解锁更新';
+    case 'net_change':
+      return '切网更新';
+    case 'sig_motion':
+      return '到新地点';
+    case 'sos':
+      return '紧急求助';
+    case 'manual':
+      return '手动更新';
+    default:
+      return '足迹记录';
+  }
+}
+
+/// C2 足迹节点：合并稀疏单点或兼容压缩旧版稠密连续轨迹（按 80m / 15m 聚簇，时间线倒序）。
+class FootprintNode {
+  const FootprintNode({
+    required this.orderIndex,
+    required this.lat,
+    required this.lng,
+    required this.startTs,
+    required this.endTs,
+    required this.placeName,
+    required this.trigger,
+    this.pointCount = 1,
+    this.durationSec = 0,
+  });
+
+  /// 按当天从早到晚的正序序号（1..N），地图标记与时间线卡片共用，便于图文对照。
+  final int orderIndex;
+  final double lat;
+  final double lng;
+  final double startTs;
+  final double endTs;
+  final String placeName;
+  final String trigger;
+  final int pointCount;
+  final int durationSec;
+
+  String get displayPlace => placeName.isEmpty ? '位置更新' : placeName;
+}
+
+/// 将当日有效点列聚簇为足迹节点并按时间**倒序**返回（最新在最前）。
+/// 新版稀疏点位通常 1 点即 1 节点；旧版连续日（点间距 <5m 且点数 >30）自然压扁成紧凑足迹流。
+List<FootprintNode> clusterFootprintPoints(
+  List<PeerTrackPoint> pts,
+  List<PeerTrackStay> stays, {
+  double radiusM = 80.0,
+  double windowSec = 900.0,
+}) {
+  if (pts.isEmpty && stays.isEmpty) return const <FootprintNode>[];
+
+  String matchPlace(double lat, double lng, double ts, String rawPlace) {
+    if (rawPlace.isNotEmpty) return rawPlace;
+    for (final s in stays) {
+      final end = s.leftAt ?? double.infinity;
+      if (ts >= s.arrivedAt - 120 && ts <= end + 120) {
+        if (s.placeName.isNotEmpty) return s.placeName;
+      }
+      if (_stayDistMeters(lat, lng, s.lat, s.lng) <= 100.0 && s.placeName.isNotEmpty) {
+        return s.placeName;
+      }
+    }
+    return '';
+  }
+
+  final rawChrono = <FootprintNode>[];
+  if (pts.isEmpty) {
+    for (var i = 0; i < stays.length; i++) {
+      final s = stays[i];
+      rawChrono.add(FootprintNode(
+        orderIndex: i + 1,
+        lat: s.lat,
+        lng: s.lng,
+        startTs: s.arrivedAt,
+        endTs: s.leftAt ?? s.arrivedAt,
+        placeName: s.placeName,
+        trigger: 'stay',
+        durationSec: s.durationSec,
+      ));
+    }
+  } else {
+    final sorted = List<PeerTrackPoint>.from(pts)
+      ..sort((a, b) => a.ts.compareTo(b.ts));
+    var curFirst = sorted.first;
+    var curLast = sorted.first;
+    var curPlace = matchPlace(curFirst.lat, curFirst.lng, curFirst.ts, curFirst.placeName);
+    var curTrigger = curFirst.trigger;
+    var curCount = 1;
+
+    void flushCluster() {
+      var dur = (curLast.ts - curFirst.ts).round().clamp(0, 86400);
+      for (final s in stays) {
+        if (_stayDistMeters(curFirst.lat, curFirst.lng, s.lat, s.lng) <= 100.0 &&
+            curFirst.ts <= (s.leftAt ?? double.infinity) + 120 &&
+            curLast.ts >= s.arrivedAt - 120) {
+          dur = math.max(dur, s.durationSec);
+          if (curPlace.isEmpty && s.placeName.isNotEmpty) {
+            curPlace = s.placeName;
+          }
+        }
+      }
+      rawChrono.add(FootprintNode(
+        orderIndex: rawChrono.length + 1,
+        lat: curFirst.lat,
+        lng: curFirst.lng,
+        startTs: curFirst.ts,
+        endTs: curLast.ts,
+        placeName: curPlace,
+        trigger: curTrigger,
+        pointCount: curCount,
+        durationSec: dur,
+      ));
+    }
+
+    for (var i = 1; i < sorted.length; i++) {
+      final p = sorted[i];
+      final dist = _stayDistMeters(curFirst.lat, curFirst.lng, p.lat, p.lng);
+      final gap = p.ts - curLast.ts;
+      final canMerge = dist <= radiusM && gap <= windowSec;
+      if (canMerge) {
+        curLast = p;
+        curCount += 1;
+        if (curPlace.isEmpty) {
+          curPlace = matchPlace(p.lat, p.lng, p.ts, p.placeName);
+        }
+        if (curTrigger.isEmpty && p.trigger.isNotEmpty) {
+          curTrigger = p.trigger;
+        }
+      } else {
+        flushCluster();
+        curFirst = p;
+        curLast = p;
+        curPlace = matchPlace(p.lat, p.lng, p.ts, p.placeName);
+        curTrigger = p.trigger;
+        curCount = 1;
+      }
+    }
+    flushCluster();
+  }
+
+  return rawChrono.reversed.toList(growable: false);
 }
 
 /// 一个停留点（服务端聚类 + 命名）。

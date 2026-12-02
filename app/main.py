@@ -1947,13 +1947,15 @@ def peer_location(request: Request, body: dict = Body(default=...),
             # 2.8.10 换源：源标识落 src 列（白名单，未知值一律按 native）。
             # 客户端按「实际生效的源」上报 provider；老版本不带 → native。
             pt_src = peer.point_src(pt)
+            raw_trig = pt.get('trigger')
+            pt_trigger = raw_trig.strip()[:16] if isinstance(raw_trig, str) else ''
             c.execute('INSERT INTO peer_location_points'
-                      '(id,user,ts,lat,lng,acc,speed,backfill,place_name,src,created) '
-                      'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                      '(id,user,ts,lat,lng,acc,speed,backfill,place_name,src,trigger,created) '
+                      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                       # 写侧归一：任何版本客户端发毫秒进来都按秒落库（ts>1e11 → /1000）
                       (pid, user['id'], db.ts_to_sec(pt['ts']), plat,
                        plng, pt.get('acc'), pt.get('speed'),
-                       1 if pt.get('backfill') else 0, pt_place, pt_src, now()))
+                       1 if pt.get('backfill') else 0, pt_place, pt_src, pt_trigger, now()))
             accepted += 1
         latest = body.get('latest')
         if isinstance(latest, dict) and isinstance(latest.get('lat'), (int, float)):
@@ -2299,12 +2301,16 @@ def peer_collector_state_get(user=Depends(current_user)):
 
 @app.put('/api/peer/collector-state')
 def peer_collector_state_put(body: dict = Body(default=...), user=Depends(current_user)):
-    """端侧上报采集期望态（collector_expected 布尔 + 更新时间），供 L2 断联巡检武装。"""
+    """端侧上报采集期望态（expected + 可选 sample_interval_min=30|60），供 L2 断联巡检武装。"""
     if not isinstance(body, dict) or not isinstance(body.get('expected'), bool):
         raise HTTPException(422, 'expected 必须为布尔值')
+    interval_min = body.get('sample_interval_min')
+    if interval_min is not None and interval_min not in (30, 60):
+        raise HTTPException(422, 'sample_interval_min 仅支持 30 或 60')
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')
-        return peer.save_collector_expected(c, user['id'], body['expected'])
+        return peer.save_collector_expected(
+            c, user['id'], body['expected'], sample_interval_min=interval_min)
 
 
 @app.post('/api/asr')

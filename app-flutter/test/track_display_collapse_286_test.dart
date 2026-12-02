@@ -17,7 +17,6 @@ import 'package:love_space/features/personal/personal_controller.dart'
 import 'package:love_space/features/settings/peer_share_settings_page.dart';
 import 'package:love_space/features/together/peer_preview.dart';
 import 'package:love_space/features/together/peer_track_page.dart';
-import 'package:love_space/features/together/track_replay.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _Adapter implements HttpClientAdapter {
@@ -138,19 +137,21 @@ void main() {
       expect(street.effectiveDistanceM, isNull);
     });
 
-    test('回放沿展示线在停留段内固定于同一锚点', () {
-      const anchorLat = 31.2305;
-      const anchorLng = 121.4705;
-      const displayPts = [
-        PeerTrackPoint(ts: 100, lat: anchorLat, lng: anchorLng, speed: 0),
-        PeerTrackPoint(ts: 1000, lat: anchorLat, lng: anchorLng, speed: 0),
-        PeerTrackPoint(ts: 1300, lat: 31.2350, lng: 121.4750, speed: 2.0),
+    test('C2 足迹聚类：同 80m/15min 内点位合并并按时间倒序展示，保留触发标签', () {
+      const pts = [
+        PeerTrackPoint(ts: 100, lat: 31.2305, lng: 121.4705, placeName: '家里', trigger: 'timer'),
+        PeerTrackPoint(ts: 400, lat: 31.2306, lng: 121.4705, trigger: 'unlock'),
+        PeerTrackPoint(ts: 2000, lat: 31.2380, lng: 121.4780, placeName: '公司', trigger: 'sig_motion'),
       ];
-      final midStay = pointAt(displayPts, 550)!;
-      expect(midStay.lat, closeTo(anchorLat, 1e-9));
-      expect(midStay.lng, closeTo(anchorLng, 1e-9));
-      final moving = pointAt(displayPts, 1150)!;
-      expect(moving.lat, closeTo((anchorLat + 31.2350) / 2, 1e-9));
+      final nodes = clusterFootprintPoints(pts, const []);
+      expect(nodes.length, 2);
+      // 倒序返回：最新「公司」在最前，orderIndex=2
+      expect(nodes.first.displayPlace, '公司');
+      expect(nodes.first.orderIndex, 2);
+      expect(triggerLabelZh(nodes.first.trigger), '到新地点');
+      expect(nodes.last.displayPlace, '家里');
+      expect(nodes.last.pointCount, 2);
+      expect(triggerLabelZh(nodes.last.trigger), '定时更新');
     });
   });
 

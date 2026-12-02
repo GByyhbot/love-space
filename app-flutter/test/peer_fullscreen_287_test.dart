@@ -119,8 +119,9 @@ void main() {
           reason: '全屏态停留列表必须隐藏');
       expect(find.byKey(const Key('track-side-toggle')), findsOneWidget,
           reason: 'TA/我 切换在全屏仍可达');
-      expect(find.byKey(const Key('track-replay')), findsWidgets,
-          reason: '回放条在全屏仍可用');
+      expect(find.byKey(const Key('track-fullscreen-hud')), findsOneWidget,
+          reason: '全屏顶部 HUD 仍可见');
+      expect(find.byKey(const Key('track-replay')), findsNothing);
     });
 
     testWidgets('收起按钮退全屏；地图 State 不重建（相机不被重置）', (tester) async {

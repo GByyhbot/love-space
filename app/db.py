@@ -253,6 +253,7 @@ def init():
           user TEXT NOT NULL REFERENCES users(id),
           ts REAL NOT NULL, lat REAL NOT NULL, lng REAL NOT NULL,
           acc REAL, speed REAL, backfill INTEGER NOT NULL DEFAULT 0,
+          trigger TEXT NOT NULL DEFAULT '',
           created REAL NOT NULL);
         CREATE INDEX IF NOT EXISTS peer_points_user_ts
           ON peer_location_points(user, ts DESC, created);
@@ -378,6 +379,9 @@ def init():
         # 存量行落 native —— 语义正确：它们本来就是原生采的。
         if 'src' not in _points_cols:
             c.execute("ALTER TABLE peer_location_points ADD COLUMN src TEXT NOT NULL DEFAULT 'native'")
+        # C2 点位采样：记录采样触发源（timer/unlock/net/motion/sos，旧连续点为空串）
+        if 'trigger' not in _points_cols:
+            c.execute("ALTER TABLE peer_location_points ADD COLUMN trigger TEXT NOT NULL DEFAULT ''")
 
         # 仅对携带 client_id 的手动报备做幂等防重（弱网重试不重复入流）
         c.execute(

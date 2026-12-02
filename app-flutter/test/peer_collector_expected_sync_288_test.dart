@@ -62,12 +62,12 @@ void main() {
       {
         'method': 'PUT',
         'path': '/api/peer/collector-state',
-        'data': {'expected': true},
+        'data': {'expected': true, 'sample_interval_min': 30},
       },
       {
         'method': 'PUT',
         'path': '/api/peer/collector-state',
-        'data': {'expected': false},
+        'data': {'expected': false, 'sample_interval_min': 30},
       },
     ]);
   });
@@ -103,8 +103,8 @@ void main() {
     expect(retryRes, isTrue);
     expect(await readPeerExpectedSyncPending(), isFalse);
     expect(sentPayloads, [
-      {'expected': true},
-      {'expected': true},
+      {'expected': true, 'sample_interval_min': 30},
+      {'expected': true, 'sample_interval_min': 30},
     ]);
   });
 

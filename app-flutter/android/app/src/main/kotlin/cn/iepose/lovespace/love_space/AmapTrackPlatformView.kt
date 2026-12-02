@@ -19,7 +19,6 @@ import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.Marker
 import com.amap.api.maps.model.MarkerOptions
-import com.amap.api.maps.model.PolylineOptions
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -293,14 +292,13 @@ class AmapTrackViewFactory(
 }
 
 /**
- * 轨迹页签高德 3D 地图 PlatformView（使用 TextureMapView 避免 SurfaceView 裁切/遮挡问题）。
+ * C2 足迹点位页高德 3D 地图 PlatformView（使用 TextureMapView 避免 SurfaceView 裁切/遮挡问题）。
  *
  * 能力清单：
  * - 初始化前强制执行高德隐私合规声明（updatePrivacyShow + updatePrivacyAgree）；
  * - 支持双指缩放、拖拽；手动拖拽触发 onUserDrag 进入自由浏览模式；
- * - 按当日轨迹自动缩放适配边界（recenter 一键回到轨迹）；
- * - 精确模式画折线 + 停留点可点气泡（停留时长与到达–离开时间）；仅街区模式只画停留点；
- * - 支持时间轴回放标记沿轨迹移动；
+ * - 按当日足迹自动缩放适配边界（recenter 一键回到全部足迹）；
+ * - 稀疏足迹点位 + 停留点可点气泡（已退役连续折线与逐秒回放光点）；
  * - 任何初始化异常通过 onMapError 通知 Flutter 自动回退自绘画布。
  */
 class AmapTrackPlatformView(
@@ -317,7 +315,6 @@ class AmapTrackPlatformView(
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mapView: TextureMapView? = null
     private var aMap: AMap? = null
-    private var replayMarker: Marker? = null
     private var lastBounds: LatLngBounds? = null
     private var lastSinglePoint: LatLng? = null
     private var mapLoaded = false
@@ -440,10 +437,14 @@ class AmapTrackPlatformView(
                 }
                 result.success(true)
             }
-            "setReplayPosition" -> {
+            "focusPoint" -> {
                 @Suppress("UNCHECKED_CAST")
                 val args = call.arguments as? Map<String, Any?>
-                updateReplayMarker(map, args)
+                val lat = (args?.get("lat") as? Number)?.toDouble()
+                val lng = (args?.get("lng") as? Number)?.toDouble()
+                if (lat != null && lng != null) {
+                    map.animateCamera(CameraUpdateFactory.newLatLngZoom(LatLng(lat, lng), 16f))
+                }
                 result.success(true)
             }
             "recenter" -> {
@@ -456,7 +457,6 @@ class AmapTrackPlatformView(
 
     private fun applyTrackData(map: AMap, data: Map<String, Any?>) {
         map.clear()
-        replayMarker = null
         lastBounds = null
         lastSinglePoint = null
 
@@ -464,75 +464,51 @@ class AmapTrackPlatformView(
         // 地图可读性优先于跟随主题：高德 3D 夜间样式底图极暗，深浅双模式统一采用标准日图。
         map.mapType = AMap.MAP_TYPE_NORMAL
 
-        val pathColor = (data["pathColor"] as? Number)?.toInt() ?: Color.parseColor("#E05A4F")
         val boundsBuilder = LatLngBounds.Builder()
         var coordCount = 0
         var firstCoord: LatLng? = null
-        var minLat = Double.POSITIVE_INFINITY
-        var maxLat = Double.NEGATIVE_INFINITY
-        var minLng = Double.POSITIVE_INFINITY
-        var maxLng = Double.NEGATIVE_INFINITY
 
         fun recordCoord(ll: LatLng) {
             boundsBuilder.include(ll)
             if (firstCoord == null) firstCoord = ll
+            if (ll.latitude < Double.POSITIVE_INFINITY) {
+                coordCount++
+            }
+        }
+
+        var minLat = Double.POSITIVE_INFINITY
+        var maxLat = Double.NEGATIVE_INFINITY
+        var minLng = Double.POSITIVE_INFINITY
+        var maxLng = Double.NEGATIVE_INFINITY
+        fun trackBound(ll: LatLng) {
+            recordCoord(ll)
             if (ll.latitude < minLat) minLat = ll.latitude
             if (ll.latitude > maxLat) maxLat = ll.latitude
             if (ll.longitude < minLng) minLng = ll.longitude
             if (ll.longitude > maxLng) maxLng = ll.longitude
-            coordCount++
         }
 
         @Suppress("UNCHECKED_CAST")
-        val rawPolylines = data["polylines"] as? List<Map<String, Any?>>
-        @Suppress("UNCHECKED_CAST")
-        val rawPoints = (data["points"] as? List<Map<String, Any?>>) ?: emptyList()
-        if (!isStreet) {
-            var drewSegments = false
-            if (!rawPolylines.isNullOrEmpty()) {
-                for (seg in rawPolylines) {
-                    val segColor = (seg["color"] as? Number)?.toInt() ?: pathColor
-                    @Suppress("UNCHECKED_CAST")
-                    val segPts = (seg["points"] as? List<Map<String, Any?>>) ?: emptyList()
-                    val segCoords = mutableListOf<LatLng>()
-                    for (pt in segPts) {
-                        val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
-                        val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
-                        val ll = LatLng(lat, lng)
-                        segCoords.add(ll)
-                        recordCoord(ll)
-                    }
-                    if (segCoords.size >= 2) {
-                        map.addPolyline(
-                            PolylineOptions()
-                                .addAll(segCoords)
-                                .width(12f)
-                                .color(segColor)
-                                .useGradient(false)
-                        )
-                        drewSegments = true
-                    }
-                }
-            }
-            if (!drewSegments) {
-                val polyCoords = mutableListOf<LatLng>()
-                for (pt in rawPoints) {
-                    val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
-                    val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
-                    val ll = LatLng(lat, lng)
-                    polyCoords.add(ll)
-                    recordCoord(ll)
-                }
-                if (polyCoords.size >= 2) {
-                    map.addPolyline(
-                        PolylineOptions()
-                            .addAll(polyCoords)
-                            .width(12f)
-                            .color(pathColor)
-                            .useGradient(false)
-                    )
-                }
-            }
+        val rawMarkers = (data["markers"] as? List<Map<String, Any?>>)
+            ?: (data["points"] as? List<Map<String, Any?>>)
+            ?: emptyList()
+        for ((idx, pt) in rawMarkers.withIndex()) {
+            val lat = (pt["lat"] as? Number)?.toDouble() ?: continue
+            val lng = (pt["lng"] as? Number)?.toDouble() ?: continue
+            val title = (pt["title"] as? String)?.takeIf { it.isNotBlank() } ?: "足迹 #${idx + 1}"
+            val snippet = (pt["snippet"] as? String) ?: ""
+            val ll = LatLng(lat, lng)
+            map.addMarker(
+                MarkerOptions()
+                    .position(ll)
+                    .title(title)
+                    .snippet(snippet)
+                    .icon(BitmapDescriptorFactory.defaultMarker(
+                        if (isStreet) BitmapDescriptorFactory.HUE_AZURE
+                        else BitmapDescriptorFactory.HUE_ORANGE
+                    ))
+            )
+            trackBound(ll)
         }
 
         @Suppress("UNCHECKED_CAST")
@@ -550,7 +526,7 @@ class AmapTrackPlatformView(
                     .snippet(snippet)
                     .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
             )
-            recordCoord(ll)
+            trackBound(ll)
         }
 
         val hasSpan = coordCount >= 2 &&
@@ -564,28 +540,6 @@ class AmapTrackPlatformView(
         }
         lastSinglePoint = firstCoord
         recenterCamera(map)
-    }
-
-    private fun updateReplayMarker(map: AMap, data: Map<String, Any?>?) {
-        val lat = (data?.get("lat") as? Number)?.toDouble()
-        val lng = (data?.get("lng") as? Number)?.toDouble()
-        if (lat == null || lng == null) {
-            replayMarker?.remove()
-            replayMarker = null
-            return
-        }
-        val pos = LatLng(lat, lng)
-        val existing = replayMarker
-        if (existing != null) {
-            existing.position = pos
-        } else {
-            replayMarker = map.addMarker(
-                MarkerOptions()
-                    .position(pos)
-                    .title("回放位置")
-                    .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_RED))
-            )
-        }
     }
 
     private fun recenterCamera(map: AMap) {
@@ -612,7 +566,6 @@ class AmapTrackPlatformView(
             mapView = null
             aMap = null
             mapLoadedListener = null
-            replayMarker = null
             lastBounds = null
             lastSinglePoint = null
 

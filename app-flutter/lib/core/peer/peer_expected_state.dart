@@ -24,6 +24,26 @@ const String kPeerExpectedKey = 'peer_verify_expected_on';
 /// 待补报标记 key（最近一次 PUT /api/peer/collector-state 失败时置 true，下次进壳/切换补报）。
 const String kPeerExpectedPendingKey = 'peer_verify_expected_sync_pending';
 
+/// C2 采样周期偏好（30 或 60 分钟，默认 30）。
+const String kPeerSampleIntervalMinKey = 'peer_sample_interval_min';
+
+Future<int> readPeerSampleIntervalMin() async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    final v = p.getInt(kPeerSampleIntervalMinKey);
+    return v == 60 ? 60 : 30;
+  } catch (_) {
+    return 30;
+  }
+}
+
+Future<void> writePeerSampleIntervalMin(int intervalMin) async {
+  try {
+    final p = await SharedPreferences.getInstance();
+    await p.setInt(kPeerSampleIntervalMinKey, intervalMin == 60 ? 60 : 30);
+  } catch (_) {}
+}
+
 /// 读期望态（缺失/异常一律按「关」，避免误报恢复提示）。
 Future<bool> readPeerExpectedOn() async {
   try {
@@ -90,6 +110,7 @@ Dio buildCollectorSyncDio(String baseUrl, String token) {
 /// 失败：置本地 [kPeerExpectedPendingKey] 待补报标记并静默返回 `false`，绝不阻塞或抛异常。
 Future<bool> syncPeerCollectorExpected({
   bool? expected,
+  int? sampleIntervalMin,
   Dio? dio,
   String? baseUrl,
   String? token,
@@ -100,6 +121,7 @@ Future<bool> syncPeerCollectorExpected({
   } else {
     target = await readPeerExpectedOn();
   }
+  final intervalMin = sampleIntervalMin ?? await readPeerSampleIntervalMin();
 
   Dio? client = dio;
   var ownsClient = false;
@@ -117,7 +139,10 @@ Future<bool> syncPeerCollectorExpected({
 
     final rsp = await client.put<Object?>(
       '/api/peer/collector-state',
-      data: <String, Object?>{'expected': target},
+      data: <String, Object?>{
+        'expected': target,
+        'sample_interval_min': intervalMin == 60 ? 60 : 30,
+      },
     );
     final code = rsp.statusCode ?? 0;
     if (code >= 200 && code < 300) {

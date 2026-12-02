@@ -131,6 +131,15 @@ class PeerDiagnosticsSnapshot {
     this.amapNewFixes = 0,
     this.amapDropped = 0,
     this.locBand = '',
+    this.samplingMode = 'point',
+    this.sampleIntervalMin = 30,
+    this.lastSampleAtMs,
+    this.lastSampleTrigger = '',
+    this.lastSampleAcc = -1.0,
+    this.lastSampleSrc = '',
+    this.nextSampleAtMs,
+    this.todayPointsCount = 0,
+    this.todayRefreshCount = 0,
     this.sigV1 = '',
     this.sigV2 = '',
     this.sigPkg = '',
@@ -185,8 +194,19 @@ class PeerDiagnosticsSnapshot {
   final int amapNewFixes;
   final int amapDropped;
 
-  /// 2.9.1 频率自适应：当前档位（慢/中/快）。
+  /// 2.9.1 频率自适应：当前档位（慢/中/快，旧版诊断兼容）。
   final String locBand;
+
+  /// C2 点位采样扩展字段。
+  final String samplingMode;
+  final int sampleIntervalMin;
+  final int? lastSampleAtMs;
+  final String lastSampleTrigger;
+  final double lastSampleAcc;
+  final String lastSampleSrc;
+  final int? nextSampleAtMs;
+  final int todayPointsCount;
+  final int todayRefreshCount;
 
   /// 分支 B 诊断：签名 SHA1 两版（v1 GET_SIGNATURES / v2 GET_SIGNING_CERTIFICATES）
   /// 与包内 Key 打码（长度 + 前4后4）。空串 = 旧包未提供。
@@ -289,6 +309,21 @@ class PeerDiagnosticsSnapshot {
       amapNewFixes: _asInt(m['amapNewFixes']),
       amapDropped: _asInt(m['amapDropped']),
       locBand: (m['locBand'] ?? '').toString(),
+      samplingMode: (m['samplingMode'] ?? loc['samplingMode'] ?? 'point').toString(),
+      sampleIntervalMin:
+          (_asPosInt(m['sampleIntervalMin']) ?? _asPosInt(loc['sampleIntervalMin'])) == 60
+              ? 60
+              : 30,
+      lastSampleAtMs: _asPosInt(m['lastSampleAtMs']) ?? _asPosInt(loc['lastSampleAtMs']),
+      lastSampleTrigger:
+          (m['lastSampleTrigger'] ?? loc['lastSampleTrigger'] ?? '').toString(),
+      lastSampleAcc: ((m['lastSampleAcc'] ?? loc['lastSampleAcc']) as num?)?.toDouble() ?? -1.0,
+      lastSampleSrc: (m['lastSampleSrc'] ?? loc['lastSampleSrc'] ?? '').toString(),
+      nextSampleAtMs: _asPosInt(m['nextSampleAtMs']) ?? _asPosInt(loc['nextSampleAtMs']),
+      todayPointsCount:
+          _asPosInt(m['todayPointsCount']) ?? _asInt(loc['todayPointsCount']),
+      todayRefreshCount:
+          _asPosInt(m['todayRefreshCount']) ?? _asInt(loc['todayRefreshCount']),
       sigV1: (sg['sigV1'] ?? '').toString(),
       sigV2: (sg['sigV2'] ?? '').toString(),
       sigPkg: (sg['package'] ?? '').toString(),

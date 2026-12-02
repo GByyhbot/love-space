@@ -1,61 +1,25 @@
-/// 轨迹页签高德真地图封装（Android 接入高德 3D SDK PlatformView，
-/// 缺 Key / 离线 / 加载失败 / 非 Android 自动优雅降级为既有自绘轨迹画布）。
-///
-/// 交互能力：
-/// · 支持双指缩放与拖拽浏览；
-/// · 手动拖拽进入自由浏览态，右下角浮出「回到轨迹」一键居中按钮；
-/// · 精确模式画当日折线 + 可点停留点气泡（停留时长与到达–离开时间）；
-/// · 仅街区模式只画停留点不画折线；
-/// · 回放标记随时间轴 [replayPoint] 沿轨迹实时移动。
+/// C2 足迹点位页高德 3D 地图封装：
+/// · 有高德 Key → 内嵌原生 `TextureMapView`（足迹序号 Marker + 停留点气泡 + 双指缩放/拖拽）；
+/// · 通道不可用/高德初始化失败/Web 端 → 自动降级为 `fallbackBuilder`（自绘足迹点位画布）；
+/// · 已退役连续折线与回放光点标记。
 library;
 
 import 'dart:convert';
 import 'dart:io' show Platform;
 
-import 'package:flutter/foundation.dart' show Factory, kIsWeb;
-import 'package:flutter/gestures.dart'
-    show EagerGestureRecognizer, OneSequenceGestureRecognizer;
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/peer/peer_track_data.dart';
 import '../../core/theme/tokens.dart';
 
-/// 交通方式三档配色（深浅主题均清晰可读，且零背景模糊滤镜）。
-Color transportModeColor(String mode, Brightness brightness) {
-  final dark = brightness == Brightness.dark;
-  return switch (mode) {
-    'car' => dark ? const Color(0xFFFF7875) : const Color(0xFFD94E4E),
-    'bike' => dark ? const Color(0xFFF0AD4E) : const Color(0xFFD98A1C),
-    _ => dark ? const Color(0xFF52C98F) : const Color(0xFF2E9E6B),
-  };
-}
-
-/// 按移动段索引或时间范围从展示线点列切片。
-List<PeerTrackPoint> sliceSegmentPoints(
-  List<PeerTrackPoint> pts,
-  PeerTransportSegment seg,
-) {
-  if (pts.isEmpty) return const <PeerTrackPoint>[];
-  final si = seg.pointStartIdx;
-  final ei = seg.pointEndIdx;
-  if (si != null && ei != null && pts.length >= 2) {
-    final a = si.clamp(0, pts.length - 1);
-    final b = ei.clamp(a, pts.length - 1);
-    if (b > a) return pts.sublist(a, b + 1);
-  }
-  return [
-    for (final p in pts)
-      if (p.ts >= seg.startTs - 1e-3 && p.ts <= seg.endTs + 1e-3) p,
-  ];
-}
-
 class AmapTrackMapWidget extends StatefulWidget {
   const AmapTrackMapWidget({
     super.key,
     required this.side,
-    this.replayLat,
-    this.replayLng,
+    this.focusedPoint,
     required this.pathColor,
     required this.fallbackBuilder,
     this.bottomOverlayInset = 8.0,
@@ -63,15 +27,12 @@ class AmapTrackMapWidget extends StatefulWidget {
   });
 
   final PeerTrackSide side;
-  final double? replayLat;
-  final double? replayLng;
+  final ({double lat, double lng})? focusedPoint;
   final Color pathColor;
   final WidgetBuilder fallbackBuilder;
 
-  /// 底部浮层占位（全屏态回放条在底下时，「回到轨迹」与图例要抬上去）。
   final double bottomOverlayInset;
 
-  /// 测试覆盖：仅在 `flutter test`（Windows/Linux）绕过 `Platform.isAndroid` 判断。
   @visibleForTesting
   final bool? forceAndroidForTest;
 
@@ -123,9 +84,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       if (ok && !_mapFailed) {
         setState(() => _useNativeMap = true);
       }
-    } catch (_) {
-      // 通道不可用时保持自绘回退
-    }
+    } catch (_) {}
   }
 
   @override
@@ -135,9 +94,9 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       if (oldWidget.side != widget.side) {
         _syncTrackData();
       }
-      if (oldWidget.replayLat != widget.replayLat ||
-          oldWidget.replayLng != widget.replayLng) {
-        _syncReplayPosition();
+      if (oldWidget.focusedPoint != widget.focusedPoint &&
+          widget.focusedPoint != null) {
+        _syncFocusPoint(widget.focusedPoint!);
       }
     }
   }
@@ -146,32 +105,28 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
     final brightness = Theme.of(context).brightness;
     final dark = brightness == Brightness.dark;
     final pts = widget.side.effectivePoints;
-    final segs = widget.side.transportSegments;
-    final polylines = <Map<String, Object?>>[];
-    if (!widget.side.isStreet && segs.isNotEmpty && pts.length >= 2) {
-      for (final s in segs) {
-        final slice = sliceSegmentPoints(pts, s);
-        if (slice.length < 2) continue;
-        polylines.add(<String, Object?>{
-          'color': transportModeColor(s.transport, brightness).toARGB32(),
-          'points': [
-            for (final p in slice)
-              <String, Object?>{'lat': p.lat, 'lng': p.lng},
-          ],
-        });
-      }
-    }
+    final nodes = clusterFootprintPoints(pts, widget.side.stays)
+        .reversed
+        .toList(growable: false);
     return <String, Object?>{
       'isStreet': widget.side.isStreet,
       'dark': dark,
       'pathColor': widget.pathColor.toARGB32(),
-      if (polylines.isNotEmpty) 'polylines': polylines,
+      'markers': [
+        for (final n in nodes)
+          <String, Object?>{
+            'lat': n.lat,
+            'lng': n.lng,
+            'title': '#${n.orderIndex} ${n.displayPlace}',
+            'snippet': '${_hhmm(n.startTs)} · ${triggerLabelZh(n.trigger)}',
+          },
+      ],
       'points': [
         for (final p in pts)
           <String, Object?>{
             'lat': p.lat,
             'lng': p.lng,
-            'speed': p.speed,
+            'trigger': p.trigger,
           },
       ],
       'stays': [
@@ -202,10 +157,6 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
         '${dt.minute.toString().padLeft(2, '0')}';
   }
 
-  /// 上次下发给原生的 payload 签名：内容没变就绝不再 setTrackData。
-  ///
-  /// 原生的 setTrackData 里带 recenterCamera，重复下发会把用户拖/缩的视角
-  /// 重置（进出全屏必踩的坑）。签名比对是治本的第一道闸。
   String? _lastSyncedPayloadJson;
 
   Future<void> _syncTrackData() async {
@@ -220,18 +171,11 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
     } catch (_) {}
   }
 
-  Future<void> _syncReplayPosition() async {
+  Future<void> _syncFocusPoint(({double lat, double lng}) pt) async {
     final ch = _viewChannel;
     if (ch == null) return;
-    final lat = widget.replayLat;
-    final lng = widget.replayLng;
     try {
-      await ch.invokeMethod(
-        'setReplayPosition',
-        (lat == null || lng == null)
-            ? null
-            : <String, Object?>{'lat': lat, 'lng': lng},
-      );
+      await ch.invokeMethod('focusPoint', {'lat': pt.lat, 'lng': pt.lng});
     } catch (_) {}
   }
 
@@ -247,7 +191,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
   }
 
   void _onPlatformViewCreated(int viewId) {
-    _lastSyncedPayloadJson = null;   // 视图重建：必须重新下发一次
+    _lastSyncedPayloadJson = null;
     final ch = MethodChannel('${_viewType}_$viewId');
     _viewChannel = ch;
     ch.setMethodCallHandler((call) async {
@@ -277,7 +221,9 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       }
     });
     _syncTrackData();
-    _syncReplayPosition();
+    if (widget.focusedPoint != null) {
+      _syncFocusPoint(widget.focusedPoint!);
+    }
   }
 
   @override
@@ -311,7 +257,6 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
                   child: widget.fallbackBuilder(context),
                 ),
         ),
-        // 自由浏览态：右下角浮出「回到轨迹」一键居中按钮
         if (_freeBrowse)
           Positioned(
             right: 8,
@@ -351,7 +296,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
                             size: 14, color: cs.primary),
                         const SizedBox(width: 4),
                         Text(
-                          '回到轨迹',
+                          '回到足迹',
                           style: theme.textTheme.labelSmall?.copyWith(
                             color: cs.primary,
                             fontWeight: FontWeight.w600,

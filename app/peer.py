@@ -1264,9 +1264,11 @@ def cleanup_expired(c, now):
     )
 
 
-# ── L2 定位断联检测（服务端巡检 + 武装锁 + 恢复销警）─────────────────
-COLLECTOR_STALE_DAY_SEC = 45 * 60
-COLLECTOR_STALE_NIGHT_SEC = 90 * 60
+# ── L2 定位断联检测（C2 点位采样重标定：30m 档 75/150、60m 档 135/240）──
+COLLECTOR_STALE_DAY_SEC = 75 * 60
+COLLECTOR_STALE_NIGHT_SEC = 150 * 60
+COLLECTOR_STALE_60M_DAY_SEC = 135 * 60
+COLLECTOR_STALE_60M_NIGHT_SEC = 240 * 60
 COLLECTOR_REMIND_AFTER_SEC = 12 * 3600
 COLLECTOR_RECOVER_FRESH_SEC = 300
 COLLECTOR_DAY_START_HOUR = 7
@@ -1282,7 +1284,7 @@ def collector_stale_state_key(user_id):
 
 
 def load_collector_expected(c, user_id):
-    """读取用户最后上报的采集期望态；从未上报过返回 None（巡检保持休眠）。"""
+    """读取用户最后上报的采集期望态与采样周期（默认 30 分钟）；从未上报过返回 None。"""
     row = c.execute('SELECT value FROM app_state WHERE key=?',
                     (collector_expected_key(user_id),)).fetchone()
     if not row:
@@ -1294,16 +1296,24 @@ def load_collector_expected(c, user_id):
     if not isinstance(val, dict) or not isinstance(val.get('expected'), bool):
         return None
     updated_at = val.get('updated_at')
+    interval_raw = val.get('sample_interval_min')
+    interval_min = 60 if interval_raw == 60 else 30
     return {
         'expected': val['expected'],
+        'sample_interval_min': interval_min,
         'updated_at': float(updated_at) if isinstance(updated_at, (int, float)) else 0.0,
     }
 
 
-def save_collector_expected(c, user_id, expected, now_ts=None):
-    """保存端侧上报的采集期望态；显式关闭时同步复原断联武装状态。"""
+def save_collector_expected(c, user_id, expected, now_ts=None, sample_interval_min=None):
+    """保存端侧上报的采集期望态（含可选 sample_interval_min=30|60）；显式关闭时复原武装状态。"""
     ts = float(now_ts if now_ts is not None else time.time())
-    payload = {'expected': bool(expected), 'updated_at': ts}
+    if sample_interval_min in (30, 60):
+        iv = int(sample_interval_min)
+    else:
+        prev = load_collector_expected(c, user_id)
+        iv = prev['sample_interval_min'] if prev else 30
+    payload = {'expected': bool(expected), 'sample_interval_min': iv, 'updated_at': ts}
     c.execute('INSERT INTO app_state(key,value) VALUES (?,?) '
               'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
               (collector_expected_key(user_id),
@@ -1348,11 +1358,7 @@ def check_collector_stale(c, now_ts=None):
     ts = float(now_ts if now_ts is not None else time.time())
     tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
     local_hour = dt.datetime.fromtimestamp(ts, tz).hour
-    threshold = (
-        COLLECTOR_STALE_DAY_SEC
-        if COLLECTOR_DAY_START_HOUR <= local_hour < COLLECTOR_DAY_END_HOUR
-        else COLLECTOR_STALE_NIGHT_SEC
-    )
+    is_day = COLLECTOR_DAY_START_HOUR <= local_hour < COLLECTOR_DAY_END_HOUR
 
     actions = []
     for user in c.execute('SELECT id FROM users').fetchall():
@@ -1365,6 +1371,11 @@ def check_collector_stale(c, now_ts=None):
         exp = load_collector_expected(c, uid)
         if exp is None or exp['expected'] is not True:
             continue
+        iv_min = exp.get('sample_interval_min', 30)
+        if iv_min == 60:
+            threshold = COLLECTOR_STALE_60M_DAY_SEC if is_day else COLLECTOR_STALE_60M_NIGHT_SEC
+        else:
+            threshold = COLLECTOR_STALE_DAY_SEC if is_day else COLLECTOR_STALE_NIGHT_SEC
         row = c.execute(
             'SELECT updated, state_updated FROM peer_location_latest WHERE user=?',
             (uid,),
