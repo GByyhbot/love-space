@@ -28,6 +28,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.UserManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -38,7 +39,10 @@ import java.io.OutputStreamWriter
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -327,6 +331,13 @@ object PeerLocNative {
                 "usageStatus" -> result.success(usageStatus(context))
                 "openUsageSettings" -> result.success(openUsageSettings(context))
                 "pullUsage" -> result.success(pullUsage(context))
+                "syncUsageDays" -> {
+                    val args = call.arguments() as? Map<*, *>
+                    val days = (args?.get("days") as? Number)?.toInt() ?: 7
+                    val tzId = (args?.get("tzId") as? String)?.takeIf { it.isNotBlank() }
+                        ?: "Asia/Shanghai"
+                    result.success(syncUsageDays(context, days, tzId))
+                }
                 "installedApps" -> result.success(installedApps(context))
                 "applyPolicy" -> {
                     val args = call.arguments() as? Map<*, *>
@@ -1092,6 +1103,11 @@ object PeerLocNative {
     private var lastNowPkg = ""
     private var lastNowEmitMs = 0L
     private var launcherPkg: String? = null
+    private var usageStateLoaded = false
+    private var drainAckInFlight = false
+    private val screenOffSyncRunnable = Runnable {
+        appContext?.let { ctx -> runCatching { syncUsageDays(ctx, days = 1) } }
+    }
 
     private fun prefs(ctx: Context) =
         ctx.getSharedPreferences("peer_usage", Context.MODE_PRIVATE)
@@ -1103,6 +1119,15 @@ object PeerLocNative {
         usageOpenStart = p.getLong("open_start", 0L)
         lastNowPkg = p.getString("now_pkg", "") ?: ""
         lastNowEmitMs = p.getLong("now_ms", 0L)
+        if (p.contains("policy_halted")) {
+            policyHalted = p.getBoolean("policy_halted", false)
+            usageFull = p.getBoolean("policy_usage_full", true)
+            appStream = p.getBoolean("policy_app_stream", true)
+            appOff = p.getBoolean("policy_app_off", false)
+            foldShort = p.getBoolean("policy_fold_short", true)
+            maskedPkgs = p.getStringSet("policy_masked_pkgs", emptySet())?.toSet() ?: emptySet()
+        }
+        usageStateLoaded = true
     }
 
     private fun saveUsageState(ctx: Context) {
@@ -1112,6 +1137,17 @@ object PeerLocNative {
             .putLong("open_start", usageOpenStart)
             .putString("now_pkg", lastNowPkg)
             .putLong("now_ms", lastNowEmitMs)
+            .apply()
+    }
+
+    private fun saveUsagePolicy(ctx: Context) {
+        prefs(ctx).edit()
+            .putBoolean("policy_halted", policyHalted)
+            .putBoolean("policy_usage_full", usageFull)
+            .putBoolean("policy_app_stream", appStream)
+            .putBoolean("policy_app_off", appOff)
+            .putBoolean("policy_fold_short", foldShort)
+            .putStringSet("policy_masked_pkgs", maskedPkgs)
             .apply()
     }
 
@@ -1239,6 +1275,7 @@ object PeerLocNative {
         gridStreet = locLevel == "street"
         lastPolicySummary =
             "halted=$policyHalted usage=${policy["usage_level"] ?: "full"} app=${policy["app_level"] ?: "stream"} loc=$locLevel net=$netLevel"
+        saveUsagePolicy(c)
 
         if (policyHalted) {
             stopStateCollection()
@@ -1262,21 +1299,20 @@ object PeerLocNative {
     private var gridStreet = false
 
     /**
-     * 拉一次增量使用事件并投递。
+     * 拉一次增量使用事件并批量投递（onUsageBatch）。
      *
-     * 只投**已闭合**的会话（`usage.session`）与「正在使用」（`usage.now`）。
-     * 进行中的会话不按「end=now」反复上报：服务端 client_id 幂等是「已存在即
-     * 忽略」，改不了数（反而可能双计），当前应用由 usage.now 表达。
+     * · 只投已闭合会话（`usage.session`）与「正在使用」（`usage.now`）；
+     * · ACK 保护：仅当 Dart 返回 true 确认落盘后才推进 `usageCursorMs`/`usageOpenPkg`，
+     *   避免队列写入前游标先行前进导致永久丢数。
      */
     private fun drainUsage(ctx: Context): Int {
-        if (!usageEnabled || policyHalted) return 0
+        val c = ctx.applicationContext ?: ctx
+        if (!usageStateLoaded) loadUsageState(c)
+        if (!usageEnabled || policyHalted || !usageFull || appOff || drainAckInFlight) return 0
         val now = System.currentTimeMillis()
         val from = if (usageCursorMs > 0) usageCursorMs else now - 6 * 3600_000L
-        val usm = ctx.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+        val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
             ?: return 0
-        // 注意写法：catch 分支给 null，再统一 `?: return 0`。
-        // 把 `return 0` 塞进 try 表达式后面接 elvis 会让 Kotlin 推断成非目标类型
-        // （CI 实测 Unresolved reference 'hasNext'）。
         val events = try {
             usm.queryEvents(from, now)
         } catch (e: Exception) {
@@ -1284,8 +1320,6 @@ object PeerLocNative {
             null
         } ?: return 0
 
-        // UsageEvents 的游标 API 是 hasNextEvent() / getNextEvent(out)——
-        // 不是 Cursor 的 hasNext()/nextEvent()（CI 实测 unresolved）。
         val raw = ArrayList<UsageGates.Raw>()
         val ev = UsageEvents.Event()
         while (events.hasNextEvent()) {
@@ -1293,9 +1327,8 @@ object PeerLocNative {
             val kind = ev.eventType
             if (kind != UsageGates.EVENT_RESUMED && kind != UsageGates.EVENT_PAUSED) continue
             val pkg = ev.packageName ?: continue
-            if (isExcluded(ctx, pkg)) continue
-            raw.add(UsageGates.Raw(pkg, ev.timeStamp,
-                kind == UsageGates.EVENT_RESUMED))
+            if (isExcluded(c, pkg)) continue
+            raw.add(UsageGates.Raw(pkg, ev.timeStamp, kind == UsageGates.EVENT_RESUMED))
         }
         raw.sortBy { it.ts }
         lastUsageRawCount = raw.size
@@ -1305,49 +1338,199 @@ object PeerLocNative {
                 UsageGates.Open(usageOpenPkg, usageOpenStart) else null, now)
         val paired = UsageGates.pairIncremental(open, raw)
 
-        var emitted = 0
+        val batch = ArrayList<Map<String, Any?>>()
         for (s in paired.sessions) {
             val sec = s.durSec
             if (sec <= 0) continue
             if (UsageGates.shouldDrop(sec, foldShort)) continue // 端侧折叠：不入队
             val (pkg, masked) = UsageGates.mask(s.pkg, maskedPkgs)
-            emitUsage("usage.session", mapOf(
-                "pkg" to pkg,
-                "app" to if (masked) UsageGates.MASK_APP else labelOf(ctx, s.pkg),
-                "masked" to masked,
-                "start" to s.start / 1000.0,
-                "end" to s.end / 1000.0,
-                "dur" to sec))
-            emitted += 1
+            batch.add(mapOf(
+                "kind" to "usage.session",
+                "payload" to mapOf(
+                    "pkg" to pkg,
+                    "app" to if (masked) UsageGates.MASK_APP else labelOf(c, s.pkg),
+                    "masked" to masked,
+                    "start" to s.start / 1000.0,
+                    "end" to s.end / 1000.0,
+                    "dur" to sec,
+                ),
+            ))
         }
 
+        var nextNowPkg = lastNowPkg
+        var nextNowEmitMs = lastNowEmitMs
         val running = paired.open
         if (running != null && appStream) {
             val (pkg, masked) = UsageGates.mask(running.pkg, maskedPkgs)
             if (UsageGates.shouldEmitNow(lastNowPkg, lastNowEmitMs, pkg, now)) {
-                emitUsage("usage.now", mapOf(
-                    "pkg" to pkg,
-                    "app" to if (masked) UsageGates.MASK_APP else labelOf(ctx, running.pkg),
-                    "masked" to masked,
-                    "since" to running.start / 1000.0))
-                lastNowPkg = pkg
-                lastNowEmitMs = now
-                emitted += 1
+                batch.add(mapOf(
+                    "kind" to "usage.now",
+                    "payload" to mapOf(
+                        "pkg" to pkg,
+                        "app" to if (masked) UsageGates.MASK_APP else labelOf(c, running.pkg),
+                        "masked" to masked,
+                        "since" to running.start / 1000.0,
+                    ),
+                ))
+                nextNowPkg = pkg
+                nextNowEmitMs = now
             }
         }
 
-        usageOpenPkg = paired.open?.pkg ?: ""
-        usageOpenStart = paired.open?.start ?: 0L
-        usageCursorMs = UsageGates.advanceCursor(usageCursorMs, paired.maxTs, now)
-        saveUsageState(ctx)
-        if (emitted > 0) log("usage drained: $emitted, cursor=$usageCursorMs")
-        return emitted
+        val nextOpenPkg = paired.open?.pkg ?: ""
+        val nextOpenStart = paired.open?.start ?: 0L
+        val nextCursorMs = UsageGates.advanceCursor(usageCursorMs, paired.maxTs, now)
+
+        if (batch.isEmpty()) {
+            usageOpenPkg = nextOpenPkg
+            usageOpenStart = nextOpenStart
+            usageCursorMs = nextCursorMs
+            saveUsageState(c)
+            return 0
+        }
+
+        val messenger = stateMessenger ?: return 0
+        drainAckInFlight = true
+        val invoke = Runnable {
+            try {
+                MethodChannel(messenger, CHANNEL).invokeMethod(
+                    "onUsageBatch",
+                    mapOf("items" to batch),
+                    object : MethodChannel.Result {
+                        override fun success(res: Any?) {
+                            drainAckInFlight = false
+                            if (res == true) {
+                                usageOpenPkg = nextOpenPkg
+                                usageOpenStart = nextOpenStart
+                                usageCursorMs = nextCursorMs
+                                lastNowPkg = nextNowPkg
+                                lastNowEmitMs = nextNowEmitMs
+                                usageEmitted += batch.size
+                                lastUsageEmitMs = nowMs()
+                                saveUsageState(c)
+                                log("usage batch acked: ${batch.size}, cursor=$usageCursorMs")
+                            }
+                        }
+
+                        override fun error(code: String, message: String?, details: Any?) {
+                            drainAckInFlight = false
+                            log("usage batch error: $code $message")
+                        }
+
+                        override fun notImplemented() {
+                            drainAckInFlight = false
+                        }
+                    },
+                )
+            } catch (e: Exception) {
+                drainAckInFlight = false
+                log("emitUsageBatch failed: ${e.message}")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            invoke.run()
+        } else {
+            handler.post(invoke)
+        }
+        return batch.size
     }
 
-    /** 自身 / 桌面 launcher / SystemUI 不记（照令文 §2.2 排除项）。 */
-    private fun isExcluded(ctx: Context, pkg: String): Boolean {
-        if (pkg == ctx.packageName) return true
-        if (pkg == "com.android.systemui") return true
+    /**
+     * C1 按日回溯快照同步（7 天回补窗口，按空间时区切日）。
+     * · 双守卫：`isUserUnlocked` 与 `hasUsageAccess`（及 policy 未停用）；
+     * · 不满足守卫或当日事件为空时静默跳过，绝不发空快照覆写服务端历史；
+     * · 带 `-6h` 预读交 `UsageGates.reconstructDay` 重构，经 `onUsageDaySnapshot` 投递 Dart。
+     */
+    fun syncUsageDays(
+        ctx: Context,
+        days: Int = 7,
+        tzId: String = "Asia/Shanghai",
+    ): Map<String, Any?> {
+        val c = ctx.applicationContext ?: ctx
+        if (!usageStateLoaded) loadUsageState(c)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            val um = c.getSystemService(Context.USER_SERVICE) as? UserManager
+            if (um != null && !um.isUserUnlocked) {
+                return mapOf("ok" to false, "reason" to "locked", "days" to 0)
+            }
+        }
+        if (policyHalted || !usageFull || appOff || !hasUsageAccess(c)) {
+            return mapOf("ok" to false, "reason" to "unavailable", "days" to 0)
+        }
+        val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
+            ?: return mapOf("ok" to false, "reason" to "no_usm", "days" to 0)
+
+        val tz = TimeZone.getTimeZone(tzId)
+        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
+        val cal = Calendar.getInstance(tz).apply {
+            set(Calendar.HOUR_OF_DAY, 0)
+            set(Calendar.MINUTE, 0)
+            set(Calendar.SECOND, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val now = System.currentTimeMillis()
+        val count = days.coerceIn(1, 14)
+        val excluded = excludedPkgSet(c)
+        var synced = 0
+
+        for (offset in (count - 1) downTo 0) {
+            val dayCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
+            val dayStartMs = dayCal.timeInMillis
+            val nextCal = (dayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
+            val dayEndMs = nextCal.timeInMillis
+            val queryTo = minOf(dayEndMs, now)
+            if (queryTo <= dayStartMs) continue
+
+            val queryFrom = dayStartMs - 6 * 3600_000L
+            val events = try {
+                usm.queryEvents(queryFrom, queryTo)
+            } catch (e: Exception) {
+                log("syncUsageDays queryEvents failed: ${e.message}")
+                null
+            } ?: continue
+
+            val collected = ArrayList<UsageGates.SystemEvent>()
+            val ev = UsageEvents.Event()
+            var hasInDay = false
+            while (events.hasNextEvent()) {
+                if (!events.getNextEvent(ev)) break
+                val t = ev.eventType
+                if (t == UsageGates.EVENT_RESUMED ||
+                    t == UsageGates.EVENT_PAUSED ||
+                    t == UsageGates.EVENT_STOPPED ||
+                    t == UsageGates.EVENT_SCREEN_INTERACTIVE ||
+                    t == UsageGates.EVENT_SCREEN_NON_INTERACTIVE ||
+                    t == UsageGates.EVENT_KEYGUARD_HIDDEN
+                ) {
+                    val pkg = ev.packageName ?: ""
+                    collected.add(UsageGates.SystemEvent(t, pkg, ev.timeStamp))
+                    if (ev.timeStamp >= dayStartMs) hasInDay = true
+                }
+            }
+            if (!hasInDay) continue
+
+            val dayStr = dayFmt.format(dayCal.time)
+            val snap = UsageGates.reconstructDay(
+                day = dayStr,
+                dayStartMs = dayStartMs,
+                dayEndMs = dayEndMs,
+                nowMs = now,
+                events = collected,
+                excludedPkgs = excluded,
+                sensitivePkgs = maskedPkgs,
+                foldShort = foldShort,
+                labelResolver = { p -> labelOf(c, p) },
+            )
+            if (snap.screenSec <= 0 && snap.unlocks <= 0 && snap.sessions.isEmpty()) {
+                continue // 绝不发空快照
+            }
+            emitUsageDaySnapshot(snap)
+            synced += 1
+        }
+        return mapOf("ok" to true, "days" to synced)
+    }
+
+    private fun excludedPkgSet(ctx: Context): Set<String> {
         val home = launcherPkg ?: try {
             val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
             val ri = ctx.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
@@ -1355,8 +1538,52 @@ object PeerLocNative {
         } catch (_: Exception) {
             null
         }?.also { launcherPkg = it }
-        return home != null && pkg == home
+        return buildSet {
+            add(ctx.packageName)
+            add("com.android.systemui")
+            if (!home.isNullOrEmpty()) add(home)
+        }
     }
+
+    private fun emitUsageDaySnapshot(snap: UsageGates.DaySnapshot) {
+        val messenger = stateMessenger ?: return
+        val payload = mapOf(
+            "day" to snap.day,
+            "snapshot_end" to snap.snapshotEndSec,
+            "screen_sec" to snap.screenSec,
+            "unlocks" to snap.unlocks,
+            "folded_count" to snap.foldedCount,
+            "screen_windows" to snap.screenWindows.map { listOf(it.startSec, it.endSec) },
+            "apps" to snap.apps.map {
+                mapOf("pkg" to it.pkg, "app" to it.app, "sec" to it.sec, "masked" to it.masked)
+            },
+            "sessions" to snap.sessions.map {
+                mapOf(
+                    "pkg" to it.pkg,
+                    "app" to it.app,
+                    "start" to it.startSec,
+                    "end" to it.endSec,
+                    "dur" to it.durSec,
+                    "masked" to it.masked,
+                )
+            },
+        )
+        val invoke = Runnable {
+            try {
+                MethodChannel(messenger, CHANNEL).invokeMethod("onUsageDaySnapshot", payload)
+            } catch (e: Exception) {
+                log("emitUsageDaySnapshot failed: ${e.message}")
+            }
+        }
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            invoke.run()
+        } else {
+            handler.post(invoke)
+        }
+    }
+
+    /** 自身 / 桌面 launcher / SystemUI 不记（照令文 §2.2 排除项）。 */
+    private fun isExcluded(ctx: Context, pkg: String): Boolean = pkg in excludedPkgSet(ctx)
 
     /** 应用名（解析不到就用包名，不编名字）。 */
     private fun labelOf(ctx: Context, pkg: String): String = try {
@@ -1365,25 +1592,6 @@ object PeerLocNative {
         pm.getApplicationLabel(info).toString()
     } catch (e: Exception) {
         pkg
-    }
-
-    private fun emitUsage(kind: String, payload: Map<String, Any?>) {
-        val messenger = stateMessenger ?: return
-        val invoke = Runnable {
-            try {
-                MethodChannel(messenger, CHANNEL)
-                    .invokeMethod("onUsageSample", mapOf("kind" to kind, "payload" to payload))
-                usageEmitted += 1
-                lastUsageEmitMs = nowMs()
-            } catch (e: Exception) {
-                log("emitUsage failed: ${e.message}")
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            invoke.run()
-        } else {
-            handler.post(invoke)
-        }
     }
 
     /** 电量：Δ≥2%（与**上次已报值**比）或充电翻转才报，60s 防抖。 */
@@ -1451,6 +1659,8 @@ object PeerLocNative {
         drainUnlockIfDue()
         // 使用会话的唤醒点之一（令文 §2.2：骑既有唤醒点，不新增定时器）
         appContext?.let { drainUsage(it) }
+        handler.removeCallbacks(screenOffSyncRunnable)
+        handler.postDelayed(screenOffSyncRunnable, 1500L)
     }
 
     /** 10 分钟窗口聚合：借解锁/熄屏事件自然触发，不新增定时器。 */

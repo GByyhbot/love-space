@@ -92,9 +92,236 @@ internal object UsageGates {
         val maxTs: Long,
     )
 
-    /** 事件值常量：RESUMED=1 / PAUSED=2（ACTIVITY_RESUMED 与旧 MOVE_TO_FOREGROUND 同值）。 */
+    /** 事件值常量：RESUMED=1 / PAUSED=2 / STOPPED=23 / 亮灭屏=15,16 / 解锁=18。 */
     const val EVENT_RESUMED = 1
     const val EVENT_PAUSED = 2
+    const val EVENT_SCREEN_INTERACTIVE = 15
+    const val EVENT_SCREEN_NON_INTERACTIVE = 16
+    const val EVENT_KEYGUARD_HIDDEN = 18
+    const val EVENT_STOPPED = 23
+
+    data class SystemEvent(val type: Int, val pkg: String, val ts: Long)
+
+    data class ScreenWindow(val startSec: Double, val endSec: Double)
+
+    data class DaySnapshotSession(
+        val pkg: String,
+        val app: String,
+        val startSec: Double,
+        val endSec: Double,
+        val durSec: Int,
+        val masked: Boolean,
+    )
+
+    data class AppDuration(
+        val pkg: String,
+        val app: String,
+        val sec: Int,
+        val masked: Boolean,
+    )
+
+    data class DaySnapshot(
+        val day: String,
+        val snapshotEndSec: Double,
+        val screenSec: Int,
+        val unlocks: Int,
+        val foldedCount: Int,
+        val screenWindows: List<ScreenWindow>,
+        val apps: List<AppDuration>,
+        val sessions: List<DaySnapshotSession>,
+    )
+
+    /**
+     * C1 按日重构快照（纯函数，JVM 单测直测）：
+     * 1. 用 `[dayStartMs - 6h, dayStartMs)` 预读推断 00:00 初始亮屏态与前台应用；
+     * 2. 回放 `[dayStartMs, min(dayEndMs, nowMs)]` 事件流，灭屏强制闭合应用会话，
+     *    自排除集合（自身/桌面/SystemUI）作为前台切换同样闭合前一个应用会话；
+     * 3. 合并亮屏窗口并将全部窗口与会话双裁剪到 `[dayStartMs, snapshotEndMs]`；
+     * 4. `KEYGUARD_HIDDEN` 计解锁，端侧按 `sensitivePkgs` 脱敏，`foldShort` 折叠 `<10s`。
+     */
+    fun reconstructDay(
+        day: String,
+        dayStartMs: Long,
+        dayEndMs: Long,
+        nowMs: Long,
+        events: List<SystemEvent>,
+        excludedPkgs: Set<String> = emptySet(),
+        sensitivePkgs: Set<String> = emptySet(),
+        foldShort: Boolean = true,
+        labelResolver: (String) -> String = { it },
+    ): DaySnapshot {
+        val snapshotEndMs = minOf(dayEndMs, nowMs)
+        if (snapshotEndMs <= dayStartMs) {
+            return DaySnapshot(
+                day = day,
+                snapshotEndSec = maxOf(dayStartMs, snapshotEndMs) / 1000.0,
+                screenSec = 0,
+                unlocks = 0,
+                foldedCount = 0,
+                screenWindows = emptyList(),
+                apps = emptyList(),
+                sessions = emptyList(),
+            )
+        }
+
+        val sorted = events.sortedBy { it.ts }
+        val preReadFrom = dayStartMs - 6 * 3600_000L
+
+        var preScreenOn: Boolean? = null
+        var preAppPkg: String? = null
+        for (e in sorted) {
+            if (e.ts < preReadFrom) continue
+            if (e.ts >= dayStartMs) break
+            when (e.type) {
+                EVENT_SCREEN_INTERACTIVE, EVENT_KEYGUARD_HIDDEN -> preScreenOn = true
+                EVENT_SCREEN_NON_INTERACTIVE -> {
+                    preScreenOn = false
+                    preAppPkg = null
+                }
+                EVENT_RESUMED -> {
+                    if (e.pkg in excludedPkgs) {
+                        preAppPkg = null
+                    } else if (e.pkg.isNotEmpty()) {
+                        preAppPkg = e.pkg
+                        if (preScreenOn == null) preScreenOn = true
+                    }
+                }
+                EVENT_PAUSED, EVENT_STOPPED -> {
+                    if (preAppPkg == e.pkg) preAppPkg = null
+                }
+            }
+        }
+
+        var screenStartMs: Long? = if (preScreenOn == true) dayStartMs else null
+        var openApp: Open? = if (preScreenOn != false && preAppPkg != null) {
+            Open(preAppPkg, dayStartMs)
+        } else {
+            null
+        }
+
+        val rawWindows = mutableListOf<Pair<Long, Long>>()
+        val rawSessions = mutableListOf<Session>()
+        var unlocks = 0
+
+        fun closeApp(atMs: Long) {
+            val cur = openApp ?: return
+            if (atMs > cur.start) {
+                rawSessions += Session(cur.pkg, cur.start, atMs)
+            }
+            openApp = null
+        }
+
+        fun closeScreen(atMs: Long) {
+            closeApp(atMs)
+            val s = screenStartMs
+            if (s != null && atMs > s) {
+                rawWindows += s to atMs
+            }
+            screenStartMs = null
+        }
+
+        for (e in sorted) {
+            if (e.ts < dayStartMs || e.ts > snapshotEndMs) continue
+            when (e.type) {
+                EVENT_SCREEN_INTERACTIVE -> {
+                    if (screenStartMs == null) screenStartMs = e.ts
+                }
+                EVENT_KEYGUARD_HIDDEN -> {
+                    unlocks += 1
+                    if (screenStartMs == null) screenStartMs = e.ts
+                }
+                EVENT_SCREEN_NON_INTERACTIVE -> closeScreen(e.ts)
+                EVENT_RESUMED -> {
+                    if (screenStartMs == null) screenStartMs = e.ts
+                    if (e.pkg.isEmpty() || e.pkg in excludedPkgs) {
+                        closeApp(e.ts)
+                    } else if (openApp?.pkg != e.pkg) {
+                        closeApp(e.ts)
+                        openApp = Open(e.pkg, e.ts)
+                    }
+                }
+                EVENT_PAUSED, EVENT_STOPPED -> {
+                    if (openApp?.pkg == e.pkg) closeApp(e.ts)
+                }
+            }
+        }
+        closeScreen(snapshotEndMs)
+
+        // 合并亮屏窗口并严格裁剪到 [dayStartMs, snapshotEndMs]
+        val clippedWin = rawWindows
+            .map { maxOf(dayStartMs, it.first) to minOf(snapshotEndMs, it.second) }
+            .filter { it.second > it.first }
+            .sortedBy { it.first }
+        val mergedWin = mutableListOf<Pair<Long, Long>>()
+        for ((s, e) in clippedWin) {
+            if (mergedWin.isNotEmpty() && s <= mergedWin.last().second + 1000L) {
+                val last = mergedWin.removeAt(mergedWin.lastIndex)
+                mergedWin += last.first to maxOf(last.second, e)
+            } else {
+                mergedWin += s to e
+            }
+        }
+
+        val screenWindows = mergedWin.map { ScreenWindow(it.first / 1000.0, it.second / 1000.0) }
+        val screenSec = mergedWin.sumOf { Math.round((it.second - it.first) / 1000.0).toInt() }
+
+        val sessionsOut = mutableListOf<DaySnapshotSession>()
+        var foldedCount = 0
+        val appAgg = linkedMapOf<String, Pair<String, Int>>() // pkg -> (appName, sec)
+        val appMasked = hashMapOf<String, Boolean>()
+
+        for (sess in rawSessions) {
+            val sClip = maxOf(dayStartMs, sess.start)
+            val eClip = minOf(snapshotEndMs, sess.end)
+            if (eClip <= sClip) continue
+            for ((ws, we) in mergedWin) {
+                val a = maxOf(sClip, ws)
+                val b = minOf(eClip, we)
+                if (b <= a) continue
+                val sec = Math.round((b - a) / 1000.0).toInt()
+                if (sec <= 0) continue
+                if (shouldDrop(sec.toLong(), foldShort)) {
+                    foldedCount += 1
+                    continue
+                }
+                val (mPkg, masked) = mask(sess.pkg, sensitivePkgs)
+                val mApp = if (masked) MASK_APP else labelResolver(sess.pkg).ifBlank { sess.pkg }
+                sessionsOut += DaySnapshotSession(
+                    pkg = mPkg,
+                    app = mApp,
+                    startSec = a / 1000.0,
+                    endSec = b / 1000.0,
+                    durSec = sec,
+                    masked = masked,
+                )
+                val cur = appAgg[mPkg]
+                appAgg[mPkg] = mApp to ((cur?.second ?: 0) + sec)
+                appMasked[mPkg] = (appMasked[mPkg] == true) || masked
+            }
+        }
+
+        val appsOut = appAgg.entries
+            .map { (pkg, pair) ->
+                AppDuration(
+                    pkg = pkg,
+                    app = pair.first,
+                    sec = pair.second,
+                    masked = appMasked[pkg] == true,
+                )
+            }
+            .sortedWith(compareByDescending<AppDuration> { it.sec }.thenBy { it.pkg })
+
+        return DaySnapshot(
+            day = day,
+            snapshotEndSec = snapshotEndMs / 1000.0,
+            screenSec = screenSec,
+            unlocks = unlocks,
+            foldedCount = foldedCount,
+            screenWindows = screenWindows,
+            apps = appsOut,
+            sessions = sessionsOut,
+        )
+    }
 
     /**
      * 增量配对：接着 [open] 继续把 [events] 折成会话。
