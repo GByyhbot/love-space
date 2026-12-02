@@ -795,6 +795,226 @@ def validate_telemetry(kind, payload):
     raise ValueError(f'未知事件类型：{kind}')
 
 
+def _hourly_for_snapshot(c, day, windows):
+    """按空间时区把亮屏窗口切分到当日 24 小时桶（秒）。"""
+    tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    start = dt.datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz).timestamp()
+    hourly = [0] * 24
+    for pair in windows:
+        s, e = float(pair[0]), float(pair[1])
+        cur = max(start, s)
+        cap = min(start + 86400.0, e)
+        while cur < cap:
+            idx = int((cur - start) // 3600)
+            if idx < 0 or idx > 23:
+                break
+            chunk_end = min(cap, start + (idx + 1) * 3600)
+            hourly[idx] += int(round(chunk_end - cur))
+            cur = chunk_end
+    return hourly
+
+
+def validate_usage_snapshot(payload):
+    """C1 按日快照载荷校验与二道脱敏复核（非法一律 ValueError -> 422）。"""
+    if not isinstance(payload, dict):
+        raise ValueError('payload 必须是对象')
+    day = str(payload.get('day') or '').strip()
+    try:
+        parsed_day = dt.datetime.strptime(day, '%Y-%m-%d')
+        if parsed_day.strftime('%Y-%m-%d') != day:
+            raise ValueError('day 格式必须是 YYYY-MM-DD')
+    except ValueError:
+        raise ValueError('day 格式必须是 YYYY-MM-DD')
+
+    snap_end = payload.get('snapshot_end')
+    if isinstance(snap_end, bool) or not isinstance(snap_end, (int, float)) or float(snap_end) <= 0:
+        raise ValueError('snapshot_end 必须是正数')
+    snapshot_end = float(snap_end)
+
+    def _nonneg_int(val, cap=86400):
+        if isinstance(val, bool) or not isinstance(val, (int, float)):
+            return 0
+        return int(max(0, min(float(val), cap)))
+
+    screen_sec = _nonneg_int(payload.get('screen_sec', 0), 86400)
+    unlocks = _nonneg_int(payload.get('unlocks', 0), 100000)
+    folded_count = _nonneg_int(payload.get('folded_count', 0), 100000)
+
+    windows = []
+    raw_windows = payload.get('screen_windows') or []
+    if not isinstance(raw_windows, list):
+        raise ValueError('screen_windows 必须是数组')
+    for w in raw_windows:
+        if not isinstance(w, (list, tuple)) or len(w) != 2:
+            raise ValueError('screen_windows 元素必须是 [start, end]')
+        s0, e0 = w[0], w[1]
+        if isinstance(s0, bool) or isinstance(e0, bool) or not isinstance(s0, (int, float)) or not isinstance(e0, (int, float)):
+            raise ValueError('screen_windows 坐标必须是数字')
+        if float(e0) > float(s0):
+            windows.append([float(s0), float(e0)])
+
+    hourly = None
+    raw_hourly = payload.get('hourly')
+    if isinstance(raw_hourly, list) and len(raw_hourly) == 24:
+        hourly = [_nonneg_int(x, 3600) for x in raw_hourly]
+
+    raw_apps = payload.get('apps')
+    if raw_apps is None:
+        raw_apps = payload.get('top_apps')
+    if raw_apps is None:
+        raw_apps = []
+    if not isinstance(raw_apps, list):
+        raise ValueError('apps 必须是数组')
+    apps_agg = {}
+    for item in raw_apps:
+        if not isinstance(item, dict):
+            continue
+        masked = item.get('masked') is True
+        pkg = str(item.get('pkg') or '').strip()[:128]
+        app = str(item.get('app') or '').strip()[:64]
+        if masked:
+            if pkg and pkg != SENSITIVE_MASK_PKG:
+                raise ValueError('已脱敏的事件不许携带真实包名')
+            pkg = SENSITIVE_MASK_PKG
+            app = SENSITIVE_MASK_NAME
+        sec = _nonneg_int(item.get('sec', 0), 86400)
+        if not app or sec <= 0:
+            continue
+        key = (app, SENSITIVE_MASK_PKG if masked else pkg, masked)
+        apps_agg[key] = apps_agg.get(key, 0) + sec
+    apps = [
+        {'pkg': k[1], 'app': k[0], 'sec': sec, 'masked': k[2]}
+        for k, sec in sorted(apps_agg.items(), key=lambda kv: (-kv[1], kv[0][0]))[:50]
+    ]
+
+    raw_sessions = payload.get('sessions') or []
+    if not isinstance(raw_sessions, list):
+        raise ValueError('sessions 必须是数组')
+    sessions = []
+    for item in raw_sessions:
+        if not isinstance(item, dict):
+            continue
+        masked = item.get('masked') is True
+        pkg = str(item.get('pkg') or '').strip()[:128]
+        app = str(item.get('app') or '').strip()[:64]
+        if masked:
+            if pkg and pkg != SENSITIVE_MASK_PKG:
+                raise ValueError('已脱敏的事件不许携带真实包名')
+            pkg = SENSITIVE_MASK_PKG
+            app = SENSITIVE_MASK_NAME
+        s0, e0 = item.get('start'), item.get('end')
+        if isinstance(s0, bool) or isinstance(e0, bool) or not isinstance(s0, (int, float)) or not isinstance(e0, (int, float)):
+            raise ValueError('session start/end 必须是数字')
+        if float(e0) < float(s0):
+            raise ValueError('end 不能早于 start')
+        if float(e0) == float(s0):
+            continue
+        dur = item.get('dur')
+        if isinstance(dur, bool) or not isinstance(dur, (int, float)):
+            dur = float(e0) - float(s0)
+        dur_int = int(max(1, min(round(float(dur)), 86400)))
+        if not app:
+            app = '某个应用'
+        sessions.append({
+            'pkg': pkg or app,
+            'app': app,
+            'start': float(s0),
+            'end': float(e0),
+            'dur': dur_int,
+            'masked': masked,
+        })
+
+    return {
+        'day': day,
+        'snapshot_end': snapshot_end,
+        'screen_sec': screen_sec,
+        'unlocks': unlocks,
+        'folded_count': folded_count,
+        'screen_windows': windows,
+        'hourly': hourly,
+        'apps': apps,
+        'sessions': sessions,
+    }
+
+
+def save_usage_snapshot(c, user_id, snap, policy, now=None):
+    """幂等保存按日使用快照，并覆写同步 peer_usage_daily（永不 +=）。
+
+    返回 (updated: bool, peer_revision: int | None)。
+    """
+    halt = halt_state(policy, now=now)
+    if halt['halted']:
+        raise ValueError('报备已关闭' if halt['reason'] == 'off' else '报备已暂停')
+    if policy.get('usage_level') == 'off':
+        raise ValueError('手机使用共享已关闭')
+
+    apps = snap['apps']
+    sessions = snap['sessions']
+    folded_count = snap['folded_count']
+    if policy.get('app_level') == 'off' or policy.get('usage_level') == 'screen_only':
+        apps = []
+        sessions = []
+        folded_count = 0
+
+    existing = c.execute(
+        'SELECT snapshot_end FROM peer_usage_snapshots WHERE user=? AND day=?',
+        (user_id, snap['day']),
+    ).fetchone()
+    if existing and float(existing['snapshot_end']) > float(snap['snapshot_end']):
+        return False, None
+
+    now_ts = time.time() if now is None else float(now)
+    hourly = snap['hourly'] if snap.get('hourly') is not None else _hourly_for_snapshot(
+        c, snap['day'], snap['screen_windows'])
+    top_apps_daily = json.dumps(
+        [{'app': a['app'], 'sec': a['sec']} for a in apps[:50]],
+        ensure_ascii=False, separators=(',', ':'),
+    )
+    c.execute(
+        """
+        INSERT INTO peer_usage_snapshots(
+            user, day, snapshot_end, screen_sec, unlocks,
+            hourly_json, top_apps_json, sessions_json, screen_windows_json,
+            folded_count, updated
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user, day) DO UPDATE SET
+            snapshot_end=excluded.snapshot_end,
+            screen_sec=excluded.screen_sec,
+            unlocks=excluded.unlocks,
+            hourly_json=excluded.hourly_json,
+            top_apps_json=excluded.top_apps_json,
+            sessions_json=excluded.sessions_json,
+            screen_windows_json=excluded.screen_windows_json,
+            folded_count=excluded.folded_count,
+            updated=excluded.updated
+        """,
+        (
+            user_id, snap['day'], snap['snapshot_end'],
+            snap['screen_sec'], snap['unlocks'],
+            json.dumps(hourly, separators=(',', ':')),
+            json.dumps(apps, ensure_ascii=False, separators=(',', ':')),
+            json.dumps(sessions, ensure_ascii=False, separators=(',', ':')),
+            json.dumps(snap['screen_windows'], separators=(',', ':')),
+            folded_count,
+            now_ts,
+        ),
+    )
+    c.execute(
+        """
+        INSERT INTO peer_usage_daily(user, day, screen_sec, unlocks, top_apps, updated)
+        VALUES (?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user, day) DO UPDATE SET
+            screen_sec=excluded.screen_sec,
+            unlocks=MAX(peer_usage_daily.unlocks, excluded.unlocks),
+            top_apps=excluded.top_apps,
+            updated=excluded.updated
+        """,
+        (user_id, snap['day'], snap['screen_sec'], snap['unlocks'], top_apps_daily, now_ts),
+    )
+    rev = bump_peer_revision(c)
+    return True, rev
+
+
 def telemetry_allowed(kind, payload, policy, now=None):
     """写侧闸门：属主 policy 是否允许这条遥测。返回 None=允许，否则返回拒收原因。
 

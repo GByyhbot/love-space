@@ -55,6 +55,19 @@ class PresetsIn(BaseModel):
     presets: list[dict]
 
 
+class UsageSnapshotIn(BaseModel):
+    day: str = Field(..., max_length=16)
+    snapshot_end: float
+    screen_sec: int = 0
+    unlocks: int = 0
+    folded_count: int = 0
+    screen_windows: list = Field(default_factory=list)
+    hourly: Optional[list] = None
+    apps: list = Field(default_factory=list)
+    top_apps: Optional[list] = None
+    sessions: list = Field(default_factory=list)
+
+
 def _format_report_notice_title(event: dict) -> str:
     extra = event['note'] or event['place_name']
     if extra:
@@ -167,3 +180,21 @@ def put_report_presets(body: PresetsIn, u=Depends(security.current_user)):
         saved = peer.save_report_presets(c, body.presets)
         rev = peer.bump_peer_revision(c)
     return {'ok': True, 'presets': saved, 'peer_revision': rev}
+
+
+@router.post('/usage-snapshot')
+def upload_usage_snapshot(body: UsageSnapshotIn, u=Depends(security.current_user)):
+    user_id = u['id']
+    with db.connect() as c:
+        if not peer.load_settings(c, user_id)['events']:
+            raise HTTPException(status_code=422, detail='报备事件共享已关闭')
+        policy = peer.load_policy(c, user_id)
+        raw = body.model_dump()
+        if not raw['apps'] and raw.get('top_apps'):
+            raw['apps'] = raw['top_apps']
+        try:
+            snap = peer.validate_usage_snapshot(raw)
+            updated, rev = peer.save_usage_snapshot(c, user_id, snap, policy)
+        except ValueError as e:
+            raise HTTPException(status_code=422, detail=str(e))
+    return {'ok': True, 'updated': updated, 'peer_revision': rev}

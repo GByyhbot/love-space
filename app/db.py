@@ -275,6 +275,20 @@ def init():
           top_apps TEXT NOT NULL DEFAULT '[]',
           updated REAL NOT NULL,
           PRIMARY KEY(user, day));
+        -- C1 使用数据按日确定性快照（与实时尾巴两层合并，不累加不重复）
+        CREATE TABLE IF NOT EXISTS peer_usage_snapshots(
+          user TEXT NOT NULL REFERENCES users(id),
+          day TEXT NOT NULL,
+          snapshot_end REAL NOT NULL,
+          screen_sec INTEGER NOT NULL DEFAULT 0,
+          unlocks INTEGER NOT NULL DEFAULT 0,
+          hourly_json TEXT NOT NULL DEFAULT '[]',
+          top_apps_json TEXT NOT NULL DEFAULT '[]',
+          sessions_json TEXT NOT NULL DEFAULT '[]',
+          screen_windows_json TEXT NOT NULL DEFAULT '[]',
+          folded_count INTEGER NOT NULL DEFAULT 0,
+          updated REAL NOT NULL,
+          PRIMARY KEY(user, day));
         -- 2.8.7 全量施工令：策略变更审计（只读不可删，双方可见）
         CREATE TABLE IF NOT EXISTS peer_policy_audit(
           id TEXT PRIMARY KEY,

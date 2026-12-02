@@ -619,19 +619,12 @@ def _hourly_from_windows(windows, start, end):
     return hourly
 
 
-def reconcile_usage_day(c, user_id, day, policy, now=None):
-    """当日使用「一套账」：唯一事实源，5 个口径全部由此派生。
+def _collect_usage_slice(c, user_id, start, end, day_cap, is_today, floor_ts=None):
+    """提取 [clip_start, day_cap] 范围内的 state.screen / usage.session / usage.now。"""
+    clip_start = max(float(start), float(floor_ts)) if floor_ts is not None else float(start)
+    lo = float(start) - 6 * 3600
+    hi = float(end) + 6 * 3600
 
-    只读；不写 peer_usage_daily；全无明细时才回退汇总列（且 top 合计 ≤ 总量）。
-    policy 的档位裁剪仍由 usage_daily_for 负责（这里出全量账本）。
-    """
-    start, end = day_bounds(c, day)
-    now_ts = float(now if now is not None else time.time())
-    day_cap = min(float(end), now_ts)
-    is_today = start <= now_ts < end
-    lo, hi = float(start) - 6 * 3600, float(end) + 6 * 3600
-
-    # ── 步骤 1：明细归一 ──
     closed_windows = []
     last_off = None
     for r in _kind_rows(c, user_id, 'state.screen', lo, hi):
@@ -640,21 +633,22 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
                               (isinstance(sec, (int, float)) and sec > 0)):
             last_off = max(last_off or 0.0, ts)
         if isinstance(sec, (int, float)) and sec > 0:
-            s0, e0 = max(float(start), ts - float(sec)), min(day_cap, ts)
+            s0, e0 = max(clip_start, ts - float(sec)), min(day_cap, ts)
             if e0 > s0:
                 closed_windows.append((s0, e0))
     closed_screen_windows = _merge_intervals(closed_windows)
 
     raw_sessions = []
-    for r in _kind_rows(c, user_id, 'usage.session', lo, hi):
+    sess_lo = (clip_start - 6 * 3600) if floor_ts is not None else lo
+    for r in _kind_rows(c, user_id, 'usage.session', sess_lo, hi):
         p, ts = r['p'], r['ts']
         if p.get('start') is not None:
             s0 = db.ts_to_sec(p['start'])
         else:
             s0 = ts - float(p.get('dur') or 0)
         e0 = db.ts_to_sec(p['end']) if p.get('end') is not None else ts
-        a, b = max(float(start), float(s0)), min(day_cap, float(e0))
-        if b <= a:
+        a, b = max(clip_start, float(s0)), min(day_cap, float(e0))
+        if b <= a or (floor_ts is not None and b - a < 1.0):
             continue
         raw_sessions.append({
             'app': str(p.get('app') or '').strip() or '某个应用',
@@ -662,8 +656,11 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
             'start': a, 'end': b, 'ts': ts,
         })
 
+    now_lo = clip_start if floor_ts is not None else lo
     now_events = []
-    for r in _kind_rows(c, user_id, 'usage.now', lo, day_cap):
+    for r in _kind_rows(c, user_id, 'usage.now', now_lo, day_cap):
+        if floor_ts is not None and r['ts'] <= floor_ts:
+            continue
         p, ts = r['p'], r['ts']
         app = str(p.get('app') or '').strip()
         if not app:
@@ -672,7 +669,6 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
         now_events.append({'app': app, 'masked': p.get('masked') is True,
                            'since': float(since), 'ts': ts})
 
-    # ── 步骤 2：正在使用（live_session）校验 ──
     live = None
     latest = now_events[-1] if now_events else None
     if is_today and latest:
@@ -688,27 +684,18 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
                         s_['end'] >= latest['ts'] - 2.0 or s_['start'] > latest['since']):
                     dead = True
                     break
-        if not dead and now_ts - latest['ts'] > 600:
+        if not dead and day_cap - latest['ts'] > 600:
             dead = True
         if not dead:
-            live_start = max(float(start), latest['since'], last_off or float(start))
+            live_start = max(clip_start, latest['since'], last_off or clip_start)
             if day_cap - live_start >= 1.0:
                 live = {'app': latest['app'], 'masked': latest['masked'],
                         'start': live_start, 'end': day_cap,
                         'ts': latest['ts'],
                         'sec': int(round(day_cap - live_start))}
 
-    # ── 步骤 3：权威亮屏窗口 ──
-    # 🔴 真库口径修正（2.8.7 傍晚批 1-2 施工中发现）：`state.screen` 并不总是
-    # 全天的（实测她 11-28 只有 22 条、集中在上午），若严格只用亮屏窗，下午
-    # 的 usage.session 会被整段裁掉（Top5 直接归零、与总量脱节）。
-    # 因此只把「整段落在所有亮屏窗之外」的孤立会话补进 active_windows
-    # （与窗相交的会话照旧被窗裁剪，跨灭屏切断语义不破）；恒等式仍由构造保证。
-    # 🔴 口径已定稿（Muse 2026-11-28 批准）：不许按原规格「只用亮屏窗」改回去。
     if closed_screen_windows:
         active = closed_screen_windows
-        # 只补「落在所有亮屏窗之外」的孤立会话（亮屏事件缺失造成的洞）；
-        # 与窗口相交的会话照旧被窗裁剪 —— 「跨灭屏必须切断」的语义不破。
         orphans = [(s_['start'], s_['end']) for s_ in raw_sessions
                    if not _intersect_intervals((s_['start'], s_['end']), active)]
         if orphans:
@@ -723,19 +710,11 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
     else:
         active = []
 
-    # ── 步骤 4：裁剪 + 去重 + 回收 usage.now 亮屏段 ──
-    claimed = []
-    canonical = []
-    for s_ in sorted(raw_sessions, key=lambda x: (x['ts'], x['end']), reverse=True):
-        for a, b in _intersect_intervals((s_['start'], s_['end']), active):
-            for a2, b2 in _subtract_intervals([(a, b)], claimed):
-                if b2 - a2 >= 1.0:
-                    canonical.append({'app': s_['app'], 'masked': s_['masked'],
-                                      'start': a2, 'end': b2, 'ts': s_['ts'],
-                                      'sec': int(round(b2 - a2))})
-                    claimed.append((a2, b2))
-        claimed = _merge_intervals(claimed)
+    return active, raw_sessions, now_events, live
 
+
+def _append_now_runs(now_events, raw_sessions, live, active, claimed, canonical):
+    """回收 usage.now 心跳片段进 canonical 会话流（互斥于 claimed）。"""
     runs = {}
     for ev in now_events:
         key = (ev['app'], int(round(ev['since'])))
@@ -753,6 +732,7 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
 
     other_starts = sorted({s_['start'] for s_ in raw_sessions} |
                           {ev['since'] for ev in now_events})
+    added = []
     for run in runs.values():
         run_end = run['end']
         later = [x for x in other_starts if x > run['start'] + 1.0]
@@ -761,12 +741,196 @@ def reconcile_usage_day(c, user_id, day, policy, now=None):
         for a, b in _intersect_intervals((run['start'], run_end), active):
             for a2, b2 in _subtract_intervals([(a, b)], claimed):
                 if b2 - a2 >= 1.0:
-                    canonical.append({'app': run['app'], 'masked': run['masked'],
-                                      'start': a2, 'end': b2,
-                                      'ts': run['last_ts'],
+                    item = {'app': run['app'], 'masked': run['masked'],
+                            'start': a2, 'end': b2,
+                            'ts': run['last_ts'],
+                            'sec': int(round(b2 - a2))}
+                    canonical.append(item)
+                    added.append(item)
+                    claimed.append((a2, b2))
+        claimed[:] = _merge_intervals(claimed)
+    return added
+
+
+def reconcile_usage_day(c, user_id, day, policy, now=None):
+    """当日使用「一套账」：唯一事实源，5 个口径全部由此派生。
+
+    两层架构（C1）：有 peer_usage_snapshots 时以 [start, snap_end] 快照为权威层，
+    仅拼接 (snap_end, day_cap] 的实时尾巴事件（绝不重复计算）；无快照时沿用
+    peer_events 全量对账。
+    """
+    start, end = day_bounds(c, day)
+    now_ts = float(now if now is not None else time.time())
+    day_cap = min(float(end), now_ts)
+    is_today = start <= now_ts < end
+
+    snap = c.execute(
+        'SELECT * FROM peer_usage_snapshots WHERE user=? AND day=?',
+        (user_id, day),
+    ).fetchone()
+
+    if snap is not None:
+        snap_end = max(float(start), min(day_cap, float(snap['snapshot_end'])))
+        raw_win = []
+        try:
+            for w in json.loads(snap['screen_windows_json'] or '[]'):
+                if isinstance(w, (list, tuple)) and len(w) == 2:
+                    s0 = max(float(start), float(w[0]))
+                    e0 = min(snap_end, float(w[1]))
+                    if e0 > s0:
+                        raw_win.append((s0, e0))
+        except (ValueError, TypeError):
+            raw_win = []
+        snap_windows = _merge_intervals(raw_win)
+
+        snap_sessions = []
+        try:
+            for s_ in json.loads(snap['sessions_json'] or '[]'):
+                if not isinstance(s_, dict):
+                    continue
+                s0 = max(float(start), float(s_.get('start') or 0))
+                e0 = min(snap_end, float(s_.get('end') or 0))
+                if e0 - s0 >= 1.0:
+                    snap_sessions.append({
+                        'app': str(s_.get('app') or '').strip() or '某个应用',
+                        'masked': s_.get('masked') is True,
+                        'start': s0,
+                        'end': e0,
+                        'ts': e0,
+                    })
+        except (ValueError, TypeError):
+            snap_sessions = []
+
+        tail_active, tail_raw_sessions, tail_now, live = _collect_usage_slice(
+            c, user_id, start, end, day_cap, is_today, floor_ts=snap_end)
+
+        claimed = []
+        canonical = []
+        for s_ in sorted(snap_sessions, key=lambda x: (x['ts'], x['end']), reverse=True):
+            win_set = snap_windows if snap_windows else [(float(start), snap_end)]
+            for a, b in _intersect_intervals((s_['start'], s_['end']), win_set):
+                for a2, b2 in _subtract_intervals([(a, b)], claimed):
+                    if b2 - a2 >= 1.0:
+                        canonical.append({
+                            'app': s_['app'], 'masked': s_['masked'],
+                            'start': a2, 'end': b2, 'ts': s_['ts'],
+                            'sec': int(round(b2 - a2)),
+                        })
+                        claimed.append((a2, b2))
+            claimed = _merge_intervals(claimed)
+
+        tail_canonical = []
+        for s_ in sorted(tail_raw_sessions, key=lambda x: (x['ts'], x['end']), reverse=True):
+            for a, b in _intersect_intervals((s_['start'], s_['end']), tail_active):
+                for a2, b2 in _subtract_intervals([(a, b)], claimed):
+                    if b2 - a2 >= 1.0:
+                        item = {
+                            'app': s_['app'], 'masked': s_['masked'],
+                            'start': a2, 'end': b2, 'ts': s_['ts'],
+                            'sec': int(round(b2 - a2)),
+                        }
+                        canonical.append(item)
+                        tail_canonical.append(item)
+                        claimed.append((a2, b2))
+            claimed = _merge_intervals(claimed)
+
+        tail_canonical.extend(
+            _append_now_runs(tail_now, tail_raw_sessions, live, tail_active, claimed, canonical))
+
+        active = _merge_intervals(list(snap_windows) + list(tail_active))
+        if snap_windows:
+            screen_sec = sum(int(round(e - s_)) for s_, e in active)
+            longest = max((int(round(e - s_)) for s_, e in active), default=0)
+            hourly = _hourly_from_windows(active, start, end)
+        else:
+            tail_sec = sum(int(round(e - s_)) for s_, e in tail_active)
+            screen_sec = int(snap['screen_sec'] or 0) + tail_sec
+            longest = max(
+                int(snap['screen_sec'] or 0) if screen_sec == int(snap['screen_sec'] or 0) else 0,
+                max((int(round(e - s_)) for s_, e in tail_active), default=0),
+            )
+            try:
+                base_hourly = [int(x) for x in json.loads(snap['hourly_json'] or '[]')]
+                if len(base_hourly) != 24:
+                    base_hourly = [0] * 24
+            except (ValueError, TypeError):
+                base_hourly = [0] * 24
+            tail_hourly = _hourly_from_windows(tail_active, start, end)
+            hourly = [base_hourly[i] + tail_hourly[i] for i in range(24)]
+
+        row = c.execute(
+            'SELECT unlocks FROM peer_usage_daily WHERE user=? AND day=?',
+            (user_id, day),
+        ).fetchone()
+        daily_unlocks = int(row['unlocks'] or 0) if row else 0
+        unlocks = max(int(snap['unlocks'] or 0), daily_unlocks)
+
+        folded = int(snap['folded_count'] or 0) + sum(
+            1 for s_ in tail_canonical if 0 < s_['sec'] < 10)
+
+        canonical.sort(key=lambda x: (x['end'], x['start']), reverse=True)
+        sessions = [{'app': s_['app'], 'sec': s_['sec'], 'start': s_['start'],
+                     'end': s_['end'], 'ts': s_['ts'], 'masked': s_['masked'],
+                     'folded': False} for s_ in canonical if s_['sec'] > 0]
+
+        agg = {}
+        for s_ in canonical:
+            if s_['sec'] > 0:
+                agg[s_['app']] = agg.get(s_['app'], 0) + s_['sec']
+        if not snap_sessions:
+            try:
+                for it in json.loads(snap['top_apps_json'] or '[]'):
+                    if isinstance(it, dict) and it.get('app'):
+                        a_name = str(it['app'])
+                        a_sec = int(it.get('sec') or 0)
+                        if a_sec > 0:
+                            agg[a_name] = agg.get(a_name, 0) + a_sec
+            except (ValueError, TypeError):
+                pass
+        all_apps_sec = sum(agg.values())
+        top5 = [{'app': a, 'sec': v}
+                for a, v in sorted(agg.items(), key=lambda kv: (-kv[1], kv[0]))[:5]]
+        if screen_sec > 0:
+            kept, acc = [], 0
+            for it in top5:
+                take = min(it['sec'], max(0, screen_sec - acc))
+                if take > 0:
+                    kept.append({'app': it['app'], 'sec': take})
+                    acc += take
+            top5 = kept
+            all_apps_sec = min(all_apps_sec, screen_sec)
+
+        return {
+            'screen_sec': screen_sec,
+            'unlocks': unlocks,
+            'longest_session_sec': longest,
+            'hourly': hourly,
+            'canonical_sessions': canonical,
+            'sessions': sessions,
+            'folded_count': folded,
+            'top_apps': top5,
+            'all_apps_sec': all_apps_sec,
+            'current_app': live,
+            'active_windows': active,
+        }
+
+    # ── 无快照：沿用 peer_events 全量对账 ──
+    active, raw_sessions, now_events, live = _collect_usage_slice(
+        c, user_id, start, end, day_cap, is_today, floor_ts=None)
+
+    claimed = []
+    canonical = []
+    for s_ in sorted(raw_sessions, key=lambda x: (x['ts'], x['end']), reverse=True):
+        for a, b in _intersect_intervals((s_['start'], s_['end']), active):
+            for a2, b2 in _subtract_intervals([(a, b)], claimed):
+                if b2 - a2 >= 1.0:
+                    canonical.append({'app': s_['app'], 'masked': s_['masked'],
+                                      'start': a2, 'end': b2, 'ts': s_['ts'],
                                       'sec': int(round(b2 - a2))})
                     claimed.append((a2, b2))
         claimed = _merge_intervals(claimed)
+
+    _append_now_runs(now_events, raw_sessions, live, active, claimed, canonical)
 
     # ── 步骤 5：派生 5 个口径 ──
     fallback = None
