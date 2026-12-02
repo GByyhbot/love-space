@@ -173,4 +173,63 @@ class UsageGatesTest {
         // 3 小时前开的：保留
         assertEquals("com.a", UsageGates.sanitizeOpen(UsageGates.Open("com.a", now - 3 * 3600_000L), now)?.pkg)
     }
+
+    @Test
+    fun `reconstructDay handles cross-midnight pre-read, pairing, unlocks, masking, folding, and exclusions`() {
+        val dayStart = 1_796_054_400_000L // exact boundary ms
+        val dayEnd = dayStart + 86_400_000L
+        val nowMs = dayStart + 3600_000L // +1h
+
+        val events = listOf(
+            // Pre-read (< dayStart): screen interactive & com.chat open 10s before midnight
+            UsageGates.SystemEvent(UsageGates.EVENT_SCREEN_INTERACTIVE, "android", dayStart - 10_000L),
+            UsageGates.SystemEvent(UsageGates.EVENT_RESUMED, "com.chat", dayStart - 10_000L),
+            // Midnight passes -> at +60s user switches to launcher (excluded, closes com.chat)
+            UsageGates.SystemEvent(UsageGates.EVENT_RESUMED, "com.miui.home", dayStart + 60_000L),
+            // +90s unlock + switch to sensitive app for 30s, closed by EVENT_STOPPED
+            UsageGates.SystemEvent(UsageGates.EVENT_KEYGUARD_HIDDEN, "android", dayStart + 90_000L),
+            UsageGates.SystemEvent(UsageGates.EVENT_RESUMED, "com.secret.bank", dayStart + 90_000L),
+            UsageGates.SystemEvent(UsageGates.EVENT_STOPPED, "com.secret.bank", dayStart + 120_000L),
+            // +130s brief <10s switch (5s) -> folded when foldShort=true
+            UsageGates.SystemEvent(UsageGates.EVENT_RESUMED, "com.short.app", dayStart + 130_000L),
+            UsageGates.SystemEvent(UsageGates.EVENT_PAUSED, "com.short.app", dayStart + 135_000L),
+            // Screen turns off at +180s
+            UsageGates.SystemEvent(UsageGates.EVENT_SCREEN_NON_INTERACTIVE, "android", dayStart + 180_000L),
+        )
+
+        val snap = UsageGates.reconstructDay(
+            day = "2026-12-01",
+            dayStartMs = dayStart,
+            dayEndMs = dayEnd,
+            nowMs = nowMs,
+            events = events,
+            excludedPkgs = setOf("cn.iepose.lovespace", "com.miui.home", "com.android.systemui"),
+            sensitivePkgs = setOf("com.secret.bank"),
+            foldShort = true,
+            labelResolver = { pkg ->
+                when (pkg) {
+                    "com.chat" -> "微信"
+                    "com.secret.bank" -> "银行"
+                    else -> pkg
+                }
+            },
+        )
+
+        assertEquals("2026-12-01", snap.day)
+        assertEquals(nowMs / 1000.0, snap.snapshotEndSec, 1e-6)
+        // [dayStart, dayStart + 180s] clipped at midnight (pre-read 10s not included)
+        assertEquals(180, snap.screenSec)
+        assertEquals(1, snap.unlocks)
+        assertEquals(1, snap.foldedCount)
+        assertEquals(1, snap.screenWindows.size)
+        assertEquals(2, snap.sessions.size)
+        assertEquals("com.chat", snap.sessions[0].pkg)
+        assertEquals("微信", snap.sessions[0].app)
+        assertEquals(60, snap.sessions[0].durSec)
+        assertEquals(UsageGates.MASK_PKG, snap.sessions[1].pkg)
+        assertEquals(UsageGates.MASK_APP, snap.sessions[1].app)
+        assertTrue(snap.sessions[1].masked)
+        assertEquals(30, snap.sessions[1].durSec)
+        assertFalse(snap.apps.any { it.pkg == "com.miui.home" })
+    }
 }
