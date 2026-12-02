@@ -1,45 +1,51 @@
-/// 相册页（条目 5 · 段 A 页与网格 + 段 B 查看器联动 + 段 C 增删改封面 + 段 D 视频专项）：
-/// heading + 两视图 + 分类封面卡 + 3 列网格（preview=true + Cookie 头 +
-/// 占位色渐显）+ 空态两套 + 骨架 + SSE other 重拉。
-/// 段 B：缩略图 Hero tag ↔ 查看器双向；查看器翻页时通过 albumViewerIndexProvider
-/// 通知本页**预滚动**到当前查看那张，保证返回时 Hero 落点正确（不闪黑/不跳图）。
-/// 段 D：视频瓦片（?poster=true 首帧 + ▶ 角标）与照片同网格统一日期排序；
-/// 视频点击走 VideoPlayerPage 全屏播放（不进照片查看器数据集，翻页仍只走照片）；
-/// 选图态设封面（相册卡「⋯」→ 设为封面 → 点一张即设；返回/取消/换相册不误设）。
-/// 顶部通知由 App 根部全局 ChatToastHost 统一承载（本页不再单独挂宿主）。
+/// 相册页（2.9.8 统一 CustomScrollView + Sliver 虚拟化布局重构）：
+/// · PageHeading(embedded: true) 随页滚出，配合 ShellPage 滚动渐显顶栏标题；
+/// · 吸顶控制条（52dp，纯高不透明底色）：视图分段器 + 3/4 列密度切换 + 地图胶囊入口；
+/// · 按相册分类：横滑封面卡（112dp）+ 精选副栏 + SliverGrid + 触底 loadMore 解 60 张截断；
+/// · 按时间：无排序开关、固定按拍摄时间分月（SliverMainAxisGroup + 吸顶月头 + 底部快跳选择单）；
+/// · 2.9.6 直传照片长按软删进回收站 + 2.9.8 首访提示条 + 长按微缩高亮与触觉反馈。
 library;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/album/album_data.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/sse/sse_client.dart';
-import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
-import '../settings/settings_state.dart' show spaceAppearanceProvider;
-import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
-import '../../core/ui/stagger_in.dart' show StaggerIn;
-import '../chat/video_player_page.dart';
-import 'album_controller.dart';
-import '../../core/ui/apple_ui.dart';
-import '../../core/ui/page_heading.dart';
-import '../settings/settings_widgets.dart'
-    show SettingsSegmented, filledFieldDecoration, showFormSheet;
-import 'album_cover_tile.dart';
-import '../timeline/composer_sheet.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/ui/apple_ui.dart';
+import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
+import '../../core/ui/page_heading.dart';
+import '../../core/ui/selection_sheet.dart';
+import '../../core/ui/stagger_in.dart' show StaggerIn;
+import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
+import '../chat/video_player_page.dart';
+import '../settings/settings_state.dart' show spaceAppearanceProvider;
+import '../settings/settings_widgets.dart'
+    show SettingsSegmented, filledFieldDecoration, showFormSheet;
+import '../timeline/composer_sheet.dart';
+import 'album_controller.dart';
+import 'album_cover_tile.dart';
 
-/// 网格缩略图尺寸（3 列）：cell = (屏宽 - 左右 32 - 两道 8) / 3
-double albumCellSize(double screenWidth) => (screenWidth - 32 - 16) / 3;
+const String _kLongPressHintPrefKey = 'album_longpress_hint_dismissed';
+const double _kControlsHeaderHeight = 52;
+const double _kMonthHeaderHeight = 38;
+const double _kHintBarHeight = 36;
+const double _kPickBannerHeight = 48;
+
+/// 网格缩略图边长（兼容旧签名，委托至 albumGridCellSize）。
+double albumCellSize(double screenWidth) => albumGridCellSize(screenWidth);
 
 class AlbumPage extends ConsumerStatefulWidget {
   const AlbumPage({super.key, required this.active});
-  final bool active; // 当前 tab 是否为相册（SSE other 只在激活时重拉）
+  final bool active;
 
   @override
   ConsumerState<AlbumPage> createState() => _AlbumPageState();
@@ -47,25 +53,67 @@ class AlbumPage extends ConsumerStatefulWidget {
 
 class _AlbumPageState extends ConsumerState<AlbumPage> {
   final ScrollController _gridScroll = ScrollController();
+  final GlobalKey _headingKey = GlobalKey();
+  bool _hintDismissed = true;
+  String? _activeLongPressId;
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(() =>
-        ref.read(albumControllerProvider.notifier).bootstrap());
+    _gridScroll.addListener(_onGridScroll);
+    Future.microtask(() {
+      final ctrl = ref.read(albumControllerProvider.notifier);
+      ctrl.bootstrap();
+      ctrl.initGridColumns();
+    });
+    _loadHintPref();
   }
 
   @override
   void dispose() {
+    _gridScroll.removeListener(_onGridScroll);
     _gridScroll.dispose();
     super.dispose();
   }
 
-  /// 段 B：查看器翻页 → 网格在后台预滚动到该照片（无动画，避免与 Hero 打架）。
-  /// 只在 3 列网格视图且滚动控制器已挂载时生效；按时间视图用 ensureVisible 的
-  /// 等价偏移（列表分组高度不固定，采用行偏移近似，误差 ≤ 一行）。
-  /// D 段：查看器索引按**仅照片**列表计（视频不进查看器数据集），先映射回
-  /// 网格展示列表（items，含视频）里的位置再算行偏移。
+  Future<void> _loadHintPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final dismissed = prefs.getBool(_kLongPressHintPrefKey) ?? false;
+      if (mounted && !dismissed) {
+        setState(() => _hintDismissed = false);
+      }
+    } catch (_) {
+      // 持久化不可用时保持隐藏
+    }
+  }
+
+  Future<void> _dismissHint() async {
+    if (!_hintDismissed && mounted) {
+      setState(() => _hintDismissed = true);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_kLongPressHintPrefKey, true);
+    } catch (_) {
+      // 写入失败不影响当前会话关闭
+    }
+  }
+
+  void _onGridScroll() {
+    if (!_gridScroll.hasClients) return;
+    final pos = _gridScroll.position;
+    if (pos.extentAfter > 300) return;
+    final st = ref.read(albumControllerProvider);
+    if (st.hasMore &&
+        (st.nextCursor?.isNotEmpty ?? false) &&
+        !st.loadingMore &&
+        st.loadMoreError == null) {
+      ref.read(albumControllerProvider.notifier).loadMore();
+    }
+  }
+
+  /// 查看器翻页 → 网格在后台预滚动到该照片，保证返回时 Hero 落点在视口内。
   void _scrollToViewerIndex(int viewerIndex) {
     if (!_gridScroll.hasClients) return;
     final st = ref.read(albumControllerProvider);
@@ -74,28 +122,40 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     }
     final gridIndex = st.items.indexOf(st.photos[viewerIndex]);
     if (gridIndex < 0) return;
-    final cell = albumCellSize(MediaQuery.sizeOf(context).width);
+    final cols = st.gridColumns;
+    final spacing = cols == 4 ? 3.0 : 4.0;
+    final cell = albumGridCellSize(
+      MediaQuery.sizeOf(context).width,
+      columns: cols,
+      spacing: spacing,
+    );
     final offset = albumGridScrollOffset(
       gridIndex,
+      columns: cols,
       cellSize: cell,
-      spacing: 8,
+      spacing: spacing,
       viewportHeight: _gridScroll.position.viewportDimension,
       maxScrollExtent: _gridScroll.position.maxScrollExtent,
     );
     _gridScroll.jumpTo(offset);
   }
 
+  double _measureHeadingHeight() {
+    final ctx = _headingKey.currentContext;
+    final box = ctx?.findRenderObject() as RenderBox?;
+    if (box != null && box.hasSize) return box.size.height;
+    return 74.0;
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(albumControllerProvider);
-    // SSE other 且相册 tab 激活 → reset 重拉（对方上传/删除照片后刷出）
     ref.listen(sseEventsProvider, (prev, next) {
       final ev = next.value;
       if (widget.active && (ev?.other == true || ev?.refresh == true)) {
         ref.read(albumControllerProvider.notifier).resetOnSseOther();
       }
     });
-    // 查看器翻页索引 → 预滚动（查看器仍打开时就对齐，pop 时 Hero 目标已在视口）
     ref.listen(albumViewerIndexProvider, (prev, next) {
       if (widget.active && st.view == AlbumView.byAlbum) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -105,11 +165,17 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     });
 
     final topInset = ShellChromeScope.topInsetOf(context);
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final picking = st.coverPickAlbum.isNotEmpty;
+    final showHint = !_hintDismissed && !picking && st.items.isNotEmpty && !st.skeleton;
+
     return SafeArea(
       top: topInset == 0,
-      // D 段选图态：系统返回手势/返回键 = 取消选图（不误设封面），再按才退出 App
+      bottom: false,
       child: PopScope(
-        canPop: st.coverPickAlbum.isEmpty,
+        canPop: !picking,
         onPopInvokedWithResult: (didPop, result) {
           if (!didPop) {
             ref.read(albumControllerProvider.notifier).cancelCoverPick();
@@ -117,81 +183,154 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         },
         child: Scaffold(
           backgroundColor: Colors.transparent,
-          floatingActionButton: FloatingActionButton(
-            tooltip: '上传照片',
-            onPressed: () => _openUpload(context, st.selectedAlbum),
-            child: const Icon(Icons.add_a_photo_rounded),
-          ),
           body: Padding(
             padding: EdgeInsets.only(top: topInset),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              _heading(context),
-              _viewTabs(context, st),
-              if (st.view == AlbumView.byAlbum) _albumCoverRow(context, st),
-              Expanded(child: _body(context, st)),
-            ]),
+            child: st.skeleton
+                ? _skeleton(context, st, bottomPad)
+                : RefreshIndicator(
+                    color: cs.primary,
+                    backgroundColor: theme.brightness == Brightness.dark
+                        ? cs.surfaceContainerHigh
+                        : cs.surface,
+                    onRefresh: () =>
+                        ref.read(albumControllerProvider.notifier).load(),
+                    child: CustomScrollView(
+                      controller: _gridScroll,
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      slivers: [
+                        SliverToBoxAdapter(
+                          child: Padding(
+                            key: _headingKey,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: PageHeading(
+                              title: '把喜欢的瞬间，装进口袋',
+                              subtitle: '每一张照片，都是我们走过的日子。',
+                              embedded: true,
+                              trailing: _uploadAction(context, st),
+                            ),
+                          ),
+                        ),
+                        SliverPersistentHeader(
+                          pinned: true,
+                          delegate: _PinnedControlsDelegate(
+                            view: st.view,
+                            gridColumns: st.gridColumns,
+                            selectedAlbum: st.selectedAlbum,
+                            surfaceColor: cs.surface.withValues(alpha: 0.96),
+                            dividerColor:
+                                cs.outlineVariant.withValues(alpha: 0.5),
+                            onViewChanged: (v) => ref
+                                .read(albumControllerProvider.notifier)
+                                .setView(v),
+                            onToggleDensity: () => ref
+                                .read(albumControllerProvider.notifier)
+                                .toggleGridColumns(),
+                            onOpenMap: () => context.push('/album/map',
+                                extra: {'album': st.selectedAlbum}),
+                          ),
+                        ),
+                        if (st.loading && !st.skeleton)
+                          SliverToBoxAdapter(
+                            child: LinearProgressIndicator(
+                              minHeight: 2,
+                              color: cs.primary,
+                              backgroundColor:
+                                  cs.primary.withValues(alpha: 0.12),
+                            ),
+                          ),
+                        if (picking)
+                          SliverToBoxAdapter(
+                            child: _pickBanner(context, st),
+                          ),
+                        if (showHint)
+                          SliverToBoxAdapter(
+                            child: _longPressHint(context),
+                          ),
+                        if (st.view == AlbumView.byAlbum)
+                          ..._byAlbumSlivers(context, st, bottomPad)
+                        else
+                          ..._byTimeSlivers(
+                            context,
+                            st,
+                            bottomPad,
+                            showHint: showHint,
+                            picking: picking,
+                          ),
+                      ],
+                    ),
+                  ),
           ),
         ),
       ),
     );
   }
 
-  /// 上传照片：FAB 打开官方 composer，预填当前相册（全部照片视图不预填）。
-  /// 复用时光段二 composer 全链路：本地暂存 / client_id 幂等 / 顶部通知。
+  Widget _uploadAction(BuildContext context, AlbumState st) {
+    final cs = Theme.of(context).colorScheme;
+    return IconButton(
+      key: const Key('album-upload-entry'),
+      tooltip: '上传照片',
+      constraints: const BoxConstraints(
+        minWidth: AppTouch.minTarget,
+        minHeight: AppTouch.minTarget,
+      ),
+      icon: Icon(Icons.add_a_photo_rounded, color: cs.primary),
+      onPressed: () => _openUpload(context, st.selectedAlbum),
+    );
+  }
+
   void _openUpload(BuildContext context, String selectedAlbum) {
     showComposerSheet(context, initialAlbum: selectedAlbum);
   }
 
-  Widget _heading(BuildContext context) {
-    // 2.4.1 第 8 项①：删除标题行右侧「新建相册」按钮——新建入口转移到
-    // 横滑相册条末尾「+ 新建」卡（原 _createCard，流程不变）。
-    // 2.4.1 第 9 项：标题行统一引用共享 PageHeading 组件（393 宽一行放下）。
-    return PageHeading(
-      title: '把喜欢的瞬间，装进口袋',
-      subtitle: '每一张照片，都是我们走过的日子。',
-    );
-  }
-
-  Widget _viewTabs(BuildContext context, AlbumState st) {
-    // 2.4.1 第 8 项③：分段器整行拉满（两选项各占 50%），样式同第 2 项
-    // 分段器（SettingsSegmented 共用组件）。
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+  Widget _longPressHint(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      key: const Key('album-longpress-hint'),
+      height: _kHintBarHeight,
+      padding: const EdgeInsets.only(left: 16, right: 8),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+        border: Border(
+          bottom: BorderSide(
+              color: cs.outlineVariant.withValues(alpha: 0.35), width: 0.5),
+        ),
+      ),
       child: Row(children: [
+        Icon(Icons.touch_app_outlined, size: 15, color: cs.primary),
+        const SizedBox(width: 6),
         Expanded(
-          child: SettingsSegmented<AlbumView>(
-            segments: const [
-              (AlbumView.byAlbum, '按相册分类'),
-              (AlbumView.byTime, '按时间'),
-            ],
-            selected: st.view,
-            onChanged: (v) =>
-                ref.read(albumControllerProvider.notifier).setView(v),
+          child: Text(
+            '长按照片可删除，点开大图也可管理',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall
+                ?.copyWith(color: cs.onSurfaceVariant),
           ),
         ),
-        const SizedBox(width: 8),
-        // 2.9.2 图片地图入口（规格 §3.2：二级页 push，系统返回回相册）
-        IconButton(
-          key: const Key('album-map-entry'),
-          tooltip: '照片地图',
-          icon: const Icon(Icons.map_outlined, size: 20),
-          onPressed: () => context.push('/album/map',
-              extra: {'album': st.selectedAlbum}),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(AppTouch.minTarget, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: _dismissHint,
+          child: const Text('知道了'),
         ),
       ]),
     );
   }
 
-  /// 相册入口（段 C）：横向滚动的封面卡网格——「全部照片」卡 + 各相册封面卡
-  /// （LowFreqCache 单槽位显示封面，无封面走占位回退）+「+ 新建相册」卡。
-  /// 每张相册卡带 ⋯ 菜单（改名/删除）；点卡进入该相册；点「全部照片」回到全部。
+  /// 相册入口：横向滚动封面卡（112dp 高，82dp 宽）+ 新建相册卡。
   Widget _albumCoverRow(BuildContext context, AlbumState st) {
     final theme = Theme.of(context);
     final base = ref.watch(chatBaseProvider).value ?? '';
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     final controller = ref.read(albumControllerProvider.notifier);
     final cards = <Widget>[
-      _allPhotosCard(theme, st.selectedAlbum.isEmpty, () => controller.selectAlbum('')),
+      _allPhotosCard(
+          theme, st.selectedAlbum.isEmpty, () => controller.selectAlbum('')),
     ];
     for (final a in st.albums) {
       cards.add(_albumCoverCard(
@@ -208,9 +347,9 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     }
     cards.add(_createCard(theme, () => _showCreateAlbumDialog(context)));
     return SizedBox(
-      height: 132,
+      height: 112,
       child: ListView.separated(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+        padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
         scrollDirection: Axis.horizontal,
         itemCount: cards.length,
         separatorBuilder: (_, _) => const SizedBox(width: 10),
@@ -223,12 +362,11 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final cs = theme.colorScheme;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.card),
+      borderRadius: BorderRadius.circular(14),
       child: Container(
-        width: 88,
-        padding: const EdgeInsets.all(6),
+        width: 82,
+        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
-          // 2.4.1 第 8 项④：选中态 = 主题色描边 + 淡紫底，禁止整卡实心紫。
           color: selected
               ? cs.primaryContainer.withValues(alpha: 0.35)
               : (theme.brightness == Brightness.dark
@@ -249,23 +387,45 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 color: selected
                     ? cs.primary.withValues(alpha: 0.08)
                     : cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(13) /* 2.4.1 网格圆角 13 */,
+                borderRadius: BorderRadius.circular(11),
               ),
               child: Center(
                 child: Icon(AppIcons.photo,
-                    size: 28, color: selected ? cs.primary : cs.outline),
+                    size: 24, color: selected ? cs.primary : cs.outline),
               ),
             ),
           ),
-          const SizedBox(height: Spacing.gap),
+          const SizedBox(height: Spacing.xs),
           Text('全部照片',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(
-                  color: selected ? cs.primary : cs.outline)),
+              style: theme.textTheme.labelSmall
+                  ?.copyWith(color: selected ? cs.primary : cs.outline)),
         ]),
       ),
     );
+  }
+
+  void _openAlbumMenu(BuildContext context, AlbumInfo album) async {
+    final chosen = await showSelectionSheet<String>(
+      context: context,
+      title: album.title,
+      selected: '',
+      options: const [
+        SelectionOption(value: 'cover', label: '设为封面'),
+        SelectionOption(value: 'rename', label: '改名'),
+        SelectionOption(value: 'delete', label: '删除'),
+      ],
+    );
+    if (!context.mounted || chosen == null) return;
+    final ctrl = ref.read(albumControllerProvider.notifier);
+    if (chosen == 'cover') {
+      await ctrl.startCoverPick(album.id);
+    } else if (chosen == 'rename') {
+      await _showRenameDialog(context, album);
+    } else if (chosen == 'delete') {
+      await _showDeleteConfirm(context, album);
+    }
   }
 
   Widget _albumCoverCard(
@@ -283,14 +443,15 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final coverPlaceholder = Container(
       color: cs.surfaceContainerHighest,
       alignment: Alignment.center,
-      child: Icon(Icons.photo_album_rounded, size: 28, color: cs.outline),
+      child: Icon(Icons.photo_album_rounded, size: 24, color: cs.outline),
     );
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.card),
+      onLongPress: () => _openAlbumMenu(context, album),
+      borderRadius: BorderRadius.circular(14),
       child: Container(
-        width: 88,
-        padding: const EdgeInsets.all(6),
+        width: 82,
+        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           color: selected
               ? cs.primaryContainer.withValues(alpha: 0.35)
@@ -309,43 +470,51 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                 coverMid: album.cover,
                 slot: 'album_cover_${album.id}',
                 placeholder: coverPlaceholder,
-                // 2.4.1 第 8 项④：封面圆角 14。
                 borderRadius: 14,
               ),
               Positioned(
-                top: -4,
-                right: -4,
-                child: PopupMenuButton<String>(
-                  tooltip: '更多',
-                  icon: Icon(Icons.more_horiz_rounded, size: 18,
-                      color: cs.onSurface.withValues(alpha: 0.7)),
-                  padding: EdgeInsets.zero,
-                  itemBuilder: (_) => const [
-                    PopupMenuItem(value: 'cover', child: Text('设为封面')),
-                    PopupMenuItem(value: 'rename', child: Text('改名')),
-                    PopupMenuItem(value: 'delete', child: Text('删除')),
-                  ],
-                  onSelected: (v) {
-                    if (v == 'cover') {
-                      onSetCover();
-                    } else if (v == 'rename') {
-                      onRename();
-                    } else if (v == 'delete') {
-                      onDelete();
-                    }
-                  },
+                top: 4,
+                right: 4,
+                child: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    shape: BoxShape.circle,
+                  ),
+                  child: PopupMenuButton<String>(
+                    tooltip: '更多',
+                    padding: EdgeInsets.zero,
+                    iconSize: 16,
+                    constraints: const BoxConstraints(),
+                    icon: const Icon(Icons.more_horiz_rounded,
+                        size: 15, color: Colors.white),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'cover', child: Text('设为封面')),
+                      PopupMenuItem(value: 'rename', child: Text('改名')),
+                      PopupMenuItem(value: 'delete', child: Text('删除')),
+                    ],
+                    onSelected: (v) {
+                      if (v == 'cover') {
+                        onSetCover();
+                      } else if (v == 'rename') {
+                        onRename();
+                      } else if (v == 'delete') {
+                        onDelete();
+                      }
+                    },
+                  ),
                 ),
               ),
             ]),
           ),
-          const SizedBox(height: Spacing.gap),
-          // 名称在封面下方居中（2.4.1 第 8 项④）。
+          const SizedBox(height: Spacing.xs),
           Text(album.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall?.copyWith(
-                  color: selected ? cs.primary : cs.outline)),
+              style: theme.textTheme.labelSmall
+                  ?.copyWith(color: selected ? cs.primary : cs.outline)),
         ]),
       ),
     );
@@ -355,31 +524,28 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final cs = theme.colorScheme;
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(AppRadius.card),
+      borderRadius: BorderRadius.circular(14),
       child: Container(
-        width: 88,
-        padding: const EdgeInsets.all(6),
+        width: 82,
+        padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
           borderRadius: BorderRadius.circular(14),
-          // 2.4.1 第 8 项②：虚线描边（与相册卡同尺寸同圆角）。
-          border: Border.all(
-              color: cs.outlineVariant,
-              style: BorderStyle.solid),
+          border: Border.all(color: cs.outlineVariant, style: BorderStyle.solid),
         ),
         child: Column(children: [
           Expanded(
             child: Container(
               decoration: BoxDecoration(
                 color: cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(13) /* 2.4.1 网格圆角 13 */,
+                borderRadius: BorderRadius.circular(11),
               ),
               child: Center(
-                child: Icon(AppIcons.add, size: 28, color: cs.primary),
+                child: Icon(AppIcons.add, size: 24, color: cs.primary),
               ),
             ),
           ),
-          const SizedBox(height: Spacing.gap),
+          const SizedBox(height: Spacing.xs),
           Text('新建相册',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
@@ -390,8 +556,366 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     );
   }
 
+  Widget _selectedAlbumBar(BuildContext context, AlbumState st) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final ctrl = ref.read(albumControllerProvider.notifier);
+    final title = ctrl.albumTitle(st.selectedAlbum);
+    final count = st.total > 0 ? st.total : st.items.length;
+    AlbumInfo? current;
+    for (final a in st.albums) {
+      if (a.id == st.selectedAlbum) {
+        current = a;
+        break;
+      }
+    }
+    return SizedBox(
+      height: 28,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(children: [
+          Text(title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.labelMedium
+                  ?.copyWith(fontWeight: FontWeight.w600)),
+          const SizedBox(width: 6),
+          Text('$count 项',
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          const Spacer(),
+          if (current != null)
+            InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => _openAlbumMenu(context, current!),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                child: Text('管理',
+                    style: theme.textTheme.labelSmall
+                        ?.copyWith(color: cs.primary)),
+              ),
+            ),
+        ]),
+      ),
+    );
+  }
+
+  List<Widget> _byAlbumSlivers(
+      BuildContext context, AlbumState st, double bottomPad) {
+    final cols = st.gridColumns;
+    final spacing = cols == 4 ? 3.0 : 4.0;
+    final radius = cols == 4 ? 6.0 : 8.0;
+    final picking = st.coverPickAlbum.isNotEmpty;
+    final items = st.items;
+    final photoIndex = <PhotoItem, int>{
+      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
+    };
+    final motion = ref.watch(spaceAppearanceProvider).motion;
+
+    return [
+      SliverToBoxAdapter(child: _albumCoverRow(context, st)),
+      if (st.selectedAlbum.isNotEmpty)
+        SliverToBoxAdapter(child: _selectedAlbumBar(context, st)),
+      if (items.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _empty(
+            context,
+            filtered: st.selectedAlbum.isNotEmpty,
+            error: st.error,
+          ),
+        )
+      else ...[
+        SliverPadding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+          sliver: SliverGrid(
+            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: cols,
+              mainAxisSpacing: spacing,
+              crossAxisSpacing: spacing,
+            ),
+            delegate: SliverChildBuilderDelegate(
+              (_, i) => RepaintBoundary(
+                child: StaggerIn(
+                  index: i,
+                  enable: motion,
+                  child: _Thumb(
+                    item: items[i],
+                    photoIndexOf: photoIndex[items[i]] ?? -1,
+                    photosOnly: st.photos,
+                    coverPicking: picking,
+                    radius: radius,
+                    activeLongPress: _activeLongPressId == items[i].id,
+                    onLongPress: (ctx, it) => _handlePhotoLongPress(ctx, it),
+                  ),
+                ),
+              ),
+              childCount: items.length,
+            ),
+          ),
+        ),
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (ctx, _) => _paginationFooter(ctx, st),
+            childCount: 1,
+          ),
+        ),
+      ],
+      SliverToBoxAdapter(
+        child: SizedBox(height: Spacing.pageBottom + bottomPad),
+      ),
+    ];
+  }
+
+  List<Widget> _byTimeSlivers(
+    BuildContext context,
+    AlbumState st,
+    double bottomPad, {
+    required bool showHint,
+    required bool picking,
+  }) {
+    final items = st.items;
+    final cols = st.gridColumns;
+    final spacing = cols == 4 ? 3.0 : 4.0;
+    final radius = cols == 4 ? 6.0 : 8.0;
+    final groups = groupPhotosByMonth(items, sort: st.sort);
+    final photoIndex = <PhotoItem, int>{
+      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
+    };
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final headerBg = cs.surface.withValues(alpha: 0.96);
+    final screenWidth = MediaQuery.sizeOf(context).width;
+
+    Future<void> jumpMonth(int currentIndex) async {
+      final picked = await showSelectionSheet<int>(
+        context: context,
+        title: '跳到月份',
+        selected: currentIndex,
+        options: [
+          for (var i = 0; i < groups.length; i++)
+            SelectionOption(
+              value: i,
+              label: '${groups[i].label}（${groups[i].photos.length} 张）',
+            ),
+        ],
+      );
+      if (picked == null || !mounted || !_gridScroll.hasClients) return;
+      final cell = albumGridCellSize(
+        screenWidth,
+        columns: cols,
+        spacing: spacing,
+      );
+      final headerOffset = _measureHeadingHeight() +
+          (picking ? _kPickBannerHeight : 0.0) +
+          (showHint ? _kHintBarHeight : 0.0);
+      final raw = monthGroupJumpOffset(
+        groups,
+        picked,
+        columns: cols,
+        cellSize: cell,
+        spacing: spacing,
+        headerHeight: _kMonthHeaderHeight,
+        headerOffset: headerOffset,
+      );
+      final target = raw.clamp(0.0, _gridScroll.position.maxScrollExtent);
+      await _gridScroll.animateTo(
+        target,
+        duration: Motion.base,
+        curve: Motion.springCurve,
+      );
+    }
+
+    return [
+      if (items.isEmpty)
+        SliverFillRemaining(
+          hasScrollBody: false,
+          child: _empty(
+            context,
+            filtered: st.selectedAlbum.isNotEmpty,
+            error: st.error,
+          ),
+        )
+      else ...[
+        for (var gi = 0; gi < groups.length; gi++)
+          SliverMainAxisGroup(
+            slivers: [
+              SliverPersistentHeader(
+                pinned: true,
+                delegate: _MonthHeaderDelegate(
+                  group: groups[gi],
+                  backgroundColor: headerBg,
+                  primaryColor: cs.primary,
+                  outlineColor: cs.outline,
+                  showJumpHint: groups.length >= 3,
+                  onTap: groups.length >= 2 ? () => jumpMonth(gi) : null,
+                ),
+              ),
+              SliverPadding(
+                padding: EdgeInsets.fromLTRB(12, 0, 12, spacing),
+                sliver: SliverGrid(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: cols,
+                    mainAxisSpacing: spacing,
+                    crossAxisSpacing: spacing,
+                  ),
+                  delegate: SliverChildBuilderDelegate(
+                    (_, i) {
+                      final p = groups[gi].photos[i];
+                      return RepaintBoundary(
+                        child: _Thumb(
+                          item: p,
+                          photoIndexOf: photoIndex[p] ?? -1,
+                          photosOnly: st.photos,
+                          coverPicking: picking,
+                          radius: radius,
+                          activeLongPress: _activeLongPressId == p.id,
+                          onLongPress: (ctx, it) =>
+                              _handlePhotoLongPress(ctx, it),
+                        ),
+                      );
+                    },
+                    childCount: groups[gi].photos.length,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        SliverList(
+          delegate: SliverChildBuilderDelegate(
+            (ctx, _) => _paginationFooter(ctx, st),
+            childCount: 1,
+          ),
+        ),
+      ],
+      SliverToBoxAdapter(
+        child: SizedBox(height: Spacing.pageBottom + bottomPad),
+      ),
+    ];
+  }
+
+  Widget _paginationFooter(BuildContext context, AlbumState st) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    if (st.hasMore &&
+        (st.nextCursor?.isNotEmpty ?? false) &&
+        !st.loadingMore &&
+        st.loadMoreError == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_gridScroll.hasClients) return;
+        final pos = _gridScroll.position;
+        if (pos.hasContentDimensions &&
+            (pos.maxScrollExtent <= 0 || pos.extentAfter <= 300)) {
+          ref.read(albumControllerProvider.notifier).loadMore();
+        }
+      });
+    }
+    if (st.loadMoreError != null) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Flexible(
+            child: Text(
+              st.loadMoreError!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.error),
+            ),
+          ),
+          const SizedBox(width: 8),
+          TextButton(
+            onPressed: () =>
+                ref.read(albumControllerProvider.notifier).loadMore(),
+            child: const Text('重试'),
+          ),
+        ]),
+      );
+    }
+    if (st.loadingMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 16),
+        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
+          ),
+          const SizedBox(width: 8),
+          Text('加载更多照片…',
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+        ]),
+      );
+    }
+    if (st.hasMore) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Center(
+          child: TextButton(
+            onPressed: () =>
+                ref.read(albumControllerProvider.notifier).loadMore(),
+            child: const Text('加载更多照片'),
+          ),
+        ),
+      );
+    }
+    final total = st.total > 0 ? st.total : st.items.length;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 16),
+      child: Center(
+        child: Text('共 $total 张照片',
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+      ),
+    );
+  }
+
+  Future<void> _handlePhotoLongPress(
+      BuildContext context, PhotoItem item) async {
+    final st = ref.read(albumControllerProvider);
+    if (st.coverPickAlbum.isNotEmpty ||
+        item.isVideo ||
+        item.recordId.isEmpty) {
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    _dismissHint();
+    if (mounted) setState(() => _activeLongPressId = item.id);
+    try {
+      final myUserId = ref.read(albumCurrentUserIdProvider);
+      final meta = await ref
+          .read(albumControllerProvider.notifier)
+          .ensureRecordMeta(item.recordId);
+      if (!context.mounted) return;
+      if (!canDeleteAlbumPhoto(meta, myUserId)) return;
+      final msg = meta!.mediaCount > 1
+          ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
+          : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+      final confirmed = await showDialog<bool>(
+        context: context,
+        builder: (dctx) => AlertDialog(
+          title: const Text('删除照片'),
+          content: Text(msg),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dctx).pop(false),
+              child: const Text('取消'),
+            ),
+            HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
+          ],
+        ),
+      );
+      if (confirmed != true || !context.mounted) return;
+      final err = await ref
+          .read(albumControllerProvider.notifier)
+          .deleteAlbumOnlyPhoto(item.recordId);
+      if (!context.mounted) return;
+      ref.read(chatToastProvider.notifier).show(
+          err ?? '已移入回收站（可在回收站随时恢复）',
+          tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+    } finally {
+      if (mounted) setState(() => _activeLongPressId = null);
+    }
+  }
+
   /// 新建相册弹层（可取消）：标题必填，确认走 createAlbum。
-  /// 2.4.1 通则 A：底部表单 sheet。
   Future<void> _showCreateAlbumDialog(BuildContext context) async {
     final ctrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
@@ -416,7 +940,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         ]),
       ),
       onSave: (closeOk, _) {},
-      // 2.4.10：保存走三连变。
       asyncSave: () async {
         if (!(formKey.currentState?.validate() ?? false)) return false;
         final title = ctrl.text.trim();
@@ -431,11 +954,10 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         return err == null;
       },
     );
-    if (submitted != true) return; // 取消/关闭：不动
+    if (submitted != true) return;
   }
 
   /// 相册改名弹层（可取消）：预填原标题，确认走 renameAlbum（回填铁律）。
-  /// 2.4.1 通则 A：底部表单 sheet。
   Future<void> _showRenameDialog(BuildContext context, AlbumInfo album) async {
     final ctrl = TextEditingController(text: album.title);
     final formKey = GlobalKey<FormState>();
@@ -460,7 +982,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         ]),
       ),
       onSave: (closeOk, _) {},
-      // 2.4.10：保存走三连变。
       asyncSave: () async {
         if (!(formKey.currentState?.validate() ?? false)) return false;
         final title = ctrl.text.trim();
@@ -478,7 +999,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     if (submitted != true) return;
   }
 
-  /// 删除相册确认弹层（可取消，含 G5 口径）：软删，服务端自动清归属。
+  /// 删除相册确认弹层（可取消，软删，服务端自动清归属）。
   Future<void> _showDeleteConfirm(BuildContext context, AlbumInfo album) async {
     final confirmed = await showDialog<bool>(
       context: context,
@@ -488,15 +1009,14 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             '确定删除「${album.title}」吗？\n\n照片会保留在全部照片里，但恢复相册不会自动还原照片的归类。'),
         actions: [
           TextButton(
-            onPressed: () => Navigator.of(dctx).pop(false), // 取消
+            onPressed: () => Navigator.of(dctx).pop(false),
             child: const Text('取消'),
           ),
-          // 2.4.10 第 04 项：删除确认改长按确认。
           HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
         ],
       ),
     );
-    if (confirmed != true) return; // 取消/关闭：不删
+    if (confirmed != true) return;
     final err = await ref
         .read(albumControllerProvider.notifier)
         .deleteAlbum(album.id);
@@ -506,161 +1026,28 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         tone: err == null ? ChatToastTone.success : ChatToastTone.error);
   }
 
-  Widget _body(BuildContext context, AlbumState st) {
-    if (st.skeleton) return _skeleton(context);
-    final picking = st.coverPickAlbum.isNotEmpty;
-    if (st.items.isEmpty) {
-      return _empty(context, filtered: st.selectedAlbum.isNotEmpty, error: st.error);
-    }
-    final grid = st.view == AlbumView.byAlbum
-        ? _albumGrid(context, st)
-        : _timeList(context, st);
-    if (!picking) return grid;
-    return Column(children: [
-      _pickBanner(context, st),
-      Expanded(child: grid),
-    ]);
-  }
-
-  /// D 段选图态横幅：明示「点一张设为封面」，取消即退出（返回手势同效）。
+  /// 选图态横幅：明示「点一张设为封面」，取消即退出（返回手势同效）。
   Widget _pickBanner(BuildContext context, AlbumState st) {
     final theme = Theme.of(context);
     return Material(
       color: theme.colorScheme.primaryContainer,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 8, 8),
-        child: Row(children: [
-          Expanded(
-            child: Text('点一张设为封面',
-                style: theme.textTheme.labelLarge
-                    ?.copyWith(color: theme.colorScheme.onPrimaryContainer)),
-          ),
-          TextButton(
-            onPressed: () =>
-                ref.read(albumControllerProvider.notifier).cancelCoverPick(),
-            child: const Text('取消'),
-          ),
-        ]),
-      ),
-    );
-  }
-
-  Widget _albumGrid(BuildContext context, AlbumState st) {
-    final items = st.items;
-    // 照片在「仅照片」列表里的位置（查看器数据集索引）；视频为 -1 不进查看器
-    final photoIndex = <PhotoItem, int>{
-      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
-    };
-    final picking = st.coverPickAlbum.isNotEmpty;
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return RefreshIndicator(
-      color: cs.primary,
-      backgroundColor:
-          theme.brightness == Brightness.dark ? cs.surfaceContainerHigh : cs.surface,
-      onRefresh: () => ref.read(albumControllerProvider.notifier).load(),
-      child: GridView.builder(
-        controller: _gridScroll, // 段 B：查看器翻页后预滚动，保证 Hero 落点
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, Spacing.pageBottom),
-        itemCount: items.length,
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 3, mainAxisSpacing: 8, crossAxisSpacing: 8),
-        itemBuilder: (_, i) => StaggerIn(
-          // 2.4.10 附录 B ①：首屏错峰入场（步进 40ms 封顶 600ms）。
-          index: i,
-          enable: ref.watch(spaceAppearanceProvider).motion,
-          child: _Thumb(
-            item: items[i],
-            photoIndexOf: photoIndex[items[i]] ?? -1,
-            photosOnly: st.photos,
-            coverPicking: picking,
-          ),
-        ),
-      ),
-    );
-  }
-
-  Widget _timeList(BuildContext context, AlbumState st) {
-    final items = st.items;
-    final groups = groupPhotosByMonth(items, sort: st.sort);
-    final photoIndex = <PhotoItem, int>{
-      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
-    };
-    final picking = st.coverPickAlbum.isNotEmpty;
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return RefreshIndicator(
-      color: cs.primary,
-      backgroundColor:
-          theme.brightness == Brightness.dark ? cs.surfaceContainerHigh : cs.surface,
-      onRefresh: () => ref.read(albumControllerProvider.notifier).load(),
-      child: ListView.builder(
-        padding: const EdgeInsets.fromLTRB(16, 4, 16, Spacing.pageBottom),
-        // 2.9.2：末尾多一行——有下一页时显示加载态并触发 loadMore
-        itemCount: groups.length + (st.hasMore || st.loadingMore ? 1 : 0),
-        itemBuilder: (_, gi) {
-          if (gi >= groups.length) {
-            // 触底加载：构建到这一行即请求下一页（游标分页，服务端全序切片）
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              ref.read(albumControllerProvider.notifier).loadMore();
-            });
-            return Padding(
-              padding: const EdgeInsets.symmetric(vertical: 18),
-              child: Center(
-                child: SizedBox(
-                  width: 18, height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2, color: cs.primary),
-                ),
-              ),
-            );
-          }
-          final g = groups[gi];
-          return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            // 2.3.4（推广段一重做）：分组头补 3px primary 竖线 + primary-dark
-            // 标题（style.css:626 分组头形态；primary-dark = primary 加深映射）。
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 10),
-              child: Row(children: [
-                Container(
-                    width: 3,
-                    height: 16,
-                    color: Theme.of(context).colorScheme.primary),
-                const SizedBox(width: 8),
-                Text(g.label,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
-                      fontWeight: FontWeight.w600,
-                    )),
-              ]),
+      child: SizedBox(
+        height: _kPickBannerHeight,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 8, 0),
+          child: Row(children: [
+            Expanded(
+              child: Text('点一张设为封面',
+                  style: theme.textTheme.labelLarge
+                      ?.copyWith(color: theme.colorScheme.onPrimaryContainer)),
             ),
-            for (final row in chunkPhotosForGrid(g.photos))
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(children: [
-                  for (final p in row)
-                    Expanded(
-                      child: Padding(
-                        padding: const EdgeInsets.only(right: 8),
-                        child: AspectRatio(
-                          aspectRatio: 1,
-                          child: _Thumb(
-                              item: p,
-                              photoIndexOf: photoIndex[p] ?? -1,
-                              photosOnly: st.photos,
-                              coverPicking: picking),
-                        ),
-                      ),
-                    ),
-                  // 不足 3 张时补齐占位，保证行内等比
-                  for (var k = row.length; k < 3; k++)
-                    const Expanded(
-                        child: Padding(
-                            padding: EdgeInsets.only(right: 8),
-                            child: SizedBox())),
-                ]),
-              ),
-          ]);
-        },
+            TextButton(
+              onPressed: () =>
+                  ref.read(albumControllerProvider.notifier).cancelCoverPick(),
+              child: const Text('取消'),
+            ),
+          ]),
+        ),
       ),
     );
   }
@@ -668,93 +1055,396 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   Widget _empty(BuildContext context,
       {required bool filtered, String? error}) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final st = ref.read(albumControllerProvider);
     return Center(
-      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-        Icon(Icons.photo_library_outlined, size: 44,
-            color: theme.colorScheme.outline),
-        const SizedBox(height: Spacing.md),
-        Text(filtered ? '这个相册还没有照片' : '还没有照片，先去记录第一刻吧',
-            style: AppType.title(theme)),
-        const SizedBox(height: Spacing.gap),
-        Text(filtered ? '换个相册，或看看全部照片。' : '在时光里发一张图，就会收进这里。',
-            style: AppType.caption(theme)),
-        if (error != null) ...[
-          const SizedBox(height: 10),
-          Text(error,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.error)),
-        ],
-      ]),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+        child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+          Icon(
+            error != null
+                ? Icons.cloud_off_rounded
+                : Icons.photo_library_outlined,
+            size: 44,
+            color: cs.outline,
+          ),
+          const SizedBox(height: Spacing.md),
+          Text(
+            error != null
+                ? '照片暂时没拉下来'
+                : (filtered ? '这个相册还没有照片' : '还没有照片，先去记录第一刻吧'),
+            style: AppType.title(theme),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: Spacing.gap),
+          Text(
+            error ??
+                (filtered ? '可以上传照片进来，或先看看全部照片。' : '传几张照片，把喜欢的瞬间存进这里。'),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: error != null ? cs.error : cs.outline,
+            ),
+            textAlign: TextAlign.center,
+          ),
+          const SizedBox(height: Spacing.lg),
+          if (error != null)
+            FilledButton.tonal(
+              onPressed: () =>
+                  ref.read(albumControllerProvider.notifier).load(),
+              child: const Text('重新加载'),
+            )
+          else if (filtered)
+            Wrap(spacing: 10, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              FilledButton.tonal(
+                onPressed: () => _openUpload(context, st.selectedAlbum),
+                child: const Text('上传到本相册'),
+              ),
+              OutlinedButton(
+                onPressed: () => ref
+                    .read(albumControllerProvider.notifier)
+                    .selectAlbum(''),
+                child: const Text('查看全部照片'),
+              ),
+            ])
+          else
+            FilledButton.tonal(
+              onPressed: () => _openUpload(context, ''),
+              child: const Text('上传照片'),
+            ),
+        ]),
+      ),
     );
   }
 
-  Widget _skeleton(BuildContext context) {
-    final c = Theme.of(context).colorScheme.surfaceContainerHighest;
-    return GridView.builder(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, Spacing.pageBottom),
-      itemCount: 9,
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 3, mainAxisSpacing: 8, crossAxisSpacing: 8),
-      itemBuilder: (_, i) => Container(
-        decoration: BoxDecoration(
-            color: c, borderRadius: BorderRadius.circular(12) /* 2.3.4 照片块圆角 12 */),
-      ),
+  Widget _skeleton(BuildContext context, AlbumState st, double bottomPad) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final fill = cs.surfaceContainerHighest;
+    final cols = st.gridColumns;
+    final spacing = cols == 4 ? 3.0 : 4.0;
+    final radius = cols == 4 ? 6.0 : 8.0;
+    return CustomScrollView(
+      physics: const NeverScrollableScrollPhysics(),
+      slivers: [
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: PageHeading(
+              title: '把喜欢的瞬间，装进口袋',
+              subtitle: '每一张照片，都是我们走过的日子。',
+              embedded: true,
+              trailing: _uploadAction(context, st),
+            ),
+          ),
+        ),
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: _PinnedControlsDelegate(
+            view: st.view,
+            gridColumns: cols,
+            selectedAlbum: st.selectedAlbum,
+            surfaceColor: cs.surface.withValues(alpha: 0.96),
+            dividerColor: cs.outlineVariant.withValues(alpha: 0.5),
+            onViewChanged: (v) =>
+                ref.read(albumControllerProvider.notifier).setView(v),
+            onToggleDensity: () =>
+                ref.read(albumControllerProvider.notifier).toggleGridColumns(),
+            onOpenMap: () => context.push('/album/map',
+                extra: {'album': st.selectedAlbum}),
+          ),
+        ),
+        if (st.view == AlbumView.byAlbum) ...[
+          SliverToBoxAdapter(
+            child: SizedBox(
+              height: 112,
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
+                scrollDirection: Axis.horizontal,
+                itemCount: 3,
+                separatorBuilder: (_, _) => const SizedBox(width: 10),
+                itemBuilder: (_, _) => Container(
+                  width: 82,
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            sliver: SliverGrid(
+              gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: cols,
+                mainAxisSpacing: spacing,
+                crossAxisSpacing: spacing,
+              ),
+              delegate: SliverChildBuilderDelegate(
+                (_, _) => Container(
+                  decoration: BoxDecoration(
+                    color: fill,
+                    borderRadius: BorderRadius.circular(radius),
+                  ),
+                ),
+                childCount: 9,
+              ),
+            ),
+          ),
+        ] else
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                for (var g = 0; g < 2; g++) ...[
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    child: Container(
+                      width: 110,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: fill,
+                        borderRadius: BorderRadius.circular(6),
+                      ),
+                    ),
+                  ),
+                  GridView.builder(
+                    shrinkWrap: true,
+                    physics: const NeverScrollableScrollPhysics(),
+                    itemCount: 6,
+                    gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: cols,
+                      mainAxisSpacing: spacing,
+                      crossAxisSpacing: spacing,
+                    ),
+                    itemBuilder: (_, _) => Container(
+                      decoration: BoxDecoration(
+                        color: fill,
+                        borderRadius: BorderRadius.circular(radius),
+                      ),
+                    ),
+                  ),
+                ],
+              ]),
+            ),
+          ),
+        SliverToBoxAdapter(
+          child: SizedBox(height: Spacing.pageBottom + bottomPad),
+        ),
+      ],
     );
   }
 }
 
-/// 网格瓦片（段 D 重构）：照片 = Hero + CachedNetworkImage + context.push
-/// 打开甲档查看器；视频 = ?poster=true 首帧 + ▶ 角标，点击 Navigator.push
-/// 全屏 VideoPlayerPage（不进查看器数据集、无 Hero）。
-/// 选图态（段 D 搭载项）：照片点中即设为封面；视频不可当封面（点按禁用）。
+class _PinnedControlsDelegate extends SliverPersistentHeaderDelegate {
+  const _PinnedControlsDelegate({
+    required this.view,
+    required this.gridColumns,
+    required this.selectedAlbum,
+    required this.surfaceColor,
+    required this.dividerColor,
+    required this.onViewChanged,
+    required this.onToggleDensity,
+    required this.onOpenMap,
+  });
+
+  final AlbumView view;
+  final int gridColumns;
+  final String selectedAlbum;
+  final Color surfaceColor;
+  final Color dividerColor;
+  final ValueChanged<AlbumView> onViewChanged;
+  final VoidCallback onToggleDensity;
+  final VoidCallback onOpenMap;
+
+  @override
+  double get minExtent => _kControlsHeaderHeight;
+
+  @override
+  double get maxExtent => _kControlsHeaderHeight;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      height: _kControlsHeaderHeight,
+      decoration: BoxDecoration(
+        color: surfaceColor,
+        border: overlapsContent
+            ? Border(bottom: BorderSide(color: dividerColor, width: 0.5))
+            : null,
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+      child: Row(children: [
+        Expanded(
+          child: SettingsSegmented<AlbumView>(
+            segments: const [
+              (AlbumView.byAlbum, '按相册分类'),
+              (AlbumView.byTime, '按时间'),
+            ],
+            selected: view,
+            onChanged: onViewChanged,
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          key: const Key('album-grid-density'),
+          constraints: const BoxConstraints(
+            minWidth: AppTouch.minTarget,
+            minHeight: AppTouch.minTarget,
+          ),
+          padding: EdgeInsets.zero,
+          visualDensity: VisualDensity.compact,
+          tooltip: gridColumns == 3 ? '切到 4 列' : '切到 3 列',
+          icon: Icon(
+            gridColumns == 3
+                ? Icons.grid_view_rounded
+                : Icons.apps_rounded,
+            size: 20,
+          ),
+          onPressed: onToggleDensity,
+        ),
+        const SizedBox(width: 4),
+        Semantics(
+          button: true,
+          label: '照片地图',
+          child: InkWell(
+            key: const Key('album-map-entry'),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            onTap: onOpenMap,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppTouch.minTarget,
+                minHeight: AppTouch.minTarget,
+              ),
+              child: Center(
+                child: Container(
+                  height: 36,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(Icons.map_outlined, size: 18, color: cs.primary),
+                    const SizedBox(width: 4),
+                    Text(
+                      '地图',
+                      style: theme.textTheme.labelMedium?.copyWith(
+                        color: cs.primary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ]),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_PinnedControlsDelegate oldDelegate) =>
+      oldDelegate.view != view ||
+      oldDelegate.gridColumns != gridColumns ||
+      oldDelegate.selectedAlbum != selectedAlbum ||
+      oldDelegate.surfaceColor != surfaceColor;
+}
+
+class _MonthHeaderDelegate extends SliverPersistentHeaderDelegate {
+  const _MonthHeaderDelegate({
+    required this.group,
+    required this.backgroundColor,
+    required this.primaryColor,
+    required this.outlineColor,
+    required this.showJumpHint,
+    this.onTap,
+  });
+
+  final PhotoMonthGroup group;
+  final Color backgroundColor;
+  final Color primaryColor;
+  final Color outlineColor;
+  final bool showJumpHint;
+  final VoidCallback? onTap;
+
+  @override
+  double get minExtent => _kMonthHeaderHeight;
+
+  @override
+  double get maxExtent => _kMonthHeaderHeight;
+
+  @override
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
+    final theme = Theme.of(context);
+    return Material(
+      color: backgroundColor,
+      child: InkWell(
+        onTap: onTap,
+        child: Container(
+          height: _kMonthHeaderHeight,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          child: Row(children: [
+            Container(width: 3, height: 14, color: primaryColor),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                group.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: primaryColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+            Text(
+              '${group.photos.length} 张',
+              style:
+                  theme.textTheme.labelSmall?.copyWith(color: outlineColor),
+            ),
+            if (showJumpHint)
+              Padding(
+                padding: const EdgeInsets.only(left: 2),
+                child: Icon(Icons.unfold_more_rounded,
+                    size: 14, color: primaryColor),
+              ),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(_MonthHeaderDelegate oldDelegate) =>
+      oldDelegate.group.key != group.key ||
+      oldDelegate.group.photos.length != group.photos.length ||
+      oldDelegate.showJumpHint != showJumpHint ||
+      oldDelegate.backgroundColor != backgroundColor;
+}
+
 class _Thumb extends ConsumerWidget {
   const _Thumb({
     required this.item,
     required this.photoIndexOf,
     required this.photosOnly,
     required this.coverPicking,
+    required this.radius,
+    required this.activeLongPress,
+    required this.onLongPress,
   });
+
   final PhotoItem item;
-  /// 照片在 photosOnly（查看器数据集，仅照片）中的位置；视频为 -1。
   final int photoIndexOf;
   final List<PhotoItem> photosOnly;
   final bool coverPicking;
-
-  Future<void> _handlePhotoLongPress(
-      BuildContext context, WidgetRef ref, PhotoItem item) async {
-    if (coverPicking || item.isVideo || item.recordId.isEmpty) return;
-    final myUserId = ref.read(albumCurrentUserIdProvider);
-    final meta = await ref
-        .read(albumControllerProvider.notifier)
-        .ensureRecordMeta(item.recordId);
-    if (!context.mounted) return;
-    if (!canDeleteAlbumPhoto(meta, myUserId)) return;
-    final msg = meta!.mediaCount > 1
-        ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
-        : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dctx) => AlertDialog(
-        title: const Text('删除照片'),
-        content: Text(msg),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(dctx).pop(false),
-            child: const Text('取消'),
-          ),
-          HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
-        ],
-      ),
-    );
-    if (confirmed != true || !context.mounted) return;
-    final err = await ref
-        .read(albumControllerProvider.notifier)
-        .deleteAlbumOnlyPhoto(item.recordId);
-    if (!context.mounted) return;
-    ref.read(chatToastProvider.notifier).show(
-        err ?? '已移入回收站（可在回收站随时恢复）',
-        tone: err == null ? ChatToastTone.success : ChatToastTone.error);
-  }
+  final double radius;
+  final bool activeLongPress;
+  final void Function(BuildContext context, PhotoItem item) onLongPress;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -762,55 +1452,75 @@ class _Thumb extends ConsumerWidget {
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     if (item.isVideo) {
       return _VideoThumb(
-          item: item, base: base, headers: headers, coverPicking: coverPicking);
+        item: item,
+        base: base,
+        headers: headers,
+        coverPicking: coverPicking,
+        radius: radius,
+      );
     }
-    return Hero(
-      tag: albumHeroTag(item.id),
-      child: GestureDetector(
-        onLongPress: coverPicking
-            ? null
-            : () => _handlePhotoLongPress(context, ref, item),
-        onTap: () async {
-          if (coverPicking) {
-            // 选图态：点中即设为封面（选图态只在该相册内出现，照片必属该相册）
-            final toast = ref.read(chatToastProvider.notifier);
-            final err = await ref
-                .read(albumControllerProvider.notifier)
-                .pickCover(item.id);
-            if (!context.mounted) return;
-            toast.show(err == null ? '已设为封面' : '设置失败：$err',
-                tone: err == null ? ChatToastTone.success : ChatToastTone.error);
-            return;
-          }
-          // 打开前先把索引对齐到点开的这张（查看器 initState 会再写一次）
-          ref.read(albumViewerIndexProvider.notifier).state =
-              photoIndexOf.clamp(0, photosOnly.length - 1);
-          // albumId 仅当正处于某个相册内才带上（全部照片视图不预填封面归属）
-          final albumId = ref.read(albumControllerProvider).selectedAlbum;
-          await context.push('/album/viewer',
-              extra: {
-                'photos': photosOnly,
-                'index': photoIndexOf.clamp(0, photosOnly.length - 1),
-                'albumId': albumId,
-              });
-        },
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(12) /* 2.3.4 照片块圆角 12 */,
-          child: CachedNetworkImage(
-            imageUrl: mediaUrl(base, item.id),
-            httpHeaders: headers,
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-            fadeInDuration: Motion.base,
-            placeholder: (_, _) => Container(
-                color: Theme.of(context).colorScheme.surfaceContainerHighest),
-            errorWidget: (_, _, _) => Container(
-              color: Theme.of(context).colorScheme.surfaceContainerHighest,
-              alignment: Alignment.center,
-              child: Icon(Icons.broken_image_outlined,
-                  size: 22, color: Theme.of(context).colorScheme.outline),
-            ),
+    final cs = Theme.of(context).colorScheme;
+    return AnimatedScale(
+      scale: activeLongPress ? 0.94 : 1.0,
+      duration: Motion.fast,
+      child: Hero(
+        tag: albumHeroTag(item.id),
+        child: GestureDetector(
+          onLongPress: coverPicking ? null : () => onLongPress(context, item),
+          onTap: () async {
+            if (coverPicking) {
+              final toast = ref.read(chatToastProvider.notifier);
+              final err = await ref
+                  .read(albumControllerProvider.notifier)
+                  .pickCover(item.id);
+              if (!context.mounted) return;
+              toast.show(err == null ? '已设为封面' : '设置失败：$err',
+                  tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+              return;
+            }
+            ref.read(albumViewerIndexProvider.notifier).state =
+                photoIndexOf.clamp(0, photosOnly.length - 1);
+            final albumId = ref.read(albumControllerProvider).selectedAlbum;
+            await context.push('/album/viewer', extra: {
+              'photos': photosOnly,
+              'index': photoIndexOf.clamp(0, photosOnly.length - 1),
+              'albumId': albumId,
+            });
+          },
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(radius),
+            child: Stack(fit: StackFit.expand, children: [
+              CachedNetworkImage(
+                imageUrl: mediaUrl(base, item.id),
+                httpHeaders: headers,
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                fadeInDuration: Motion.base,
+                placeholder: (_, _) =>
+                    Container(color: cs.surfaceContainerHighest),
+                errorWidget: (_, _, _) => Container(
+                  color: cs.surfaceContainerHighest,
+                  alignment: Alignment.center,
+                  child: Icon(Icons.broken_image_outlined,
+                      size: 22, color: cs.outline),
+                ),
+              ),
+              if (activeLongPress) ...[
+                DecoratedBox(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(radius),
+                    border: Border.all(color: cs.primary, width: 2),
+                  ),
+                ),
+                Positioned(
+                  top: 6,
+                  right: 6,
+                  child: Icon(Icons.check_circle_rounded,
+                      size: 20, color: cs.primary),
+                ),
+              ],
+            ]),
           ),
         ),
       ),
@@ -818,33 +1528,31 @@ class _Thumb extends ConsumerWidget {
   }
 }
 
-/// 视频瓦片（段 D）：?poster=true 首帧（Cookie 头）+ ▶ 角标。
-/// poster 加载失败（旧视频无首帧 404 等）→ 兜底占位（影片图标），不留黑瓦片。
-/// 时长：服务端序列化 media 无 duration 字段（契约核实），本期不显示时长——
-/// 「有时长则显示」的条件分支预留，时长来源接入后直接在此渲染。
 class _VideoThumb extends ConsumerWidget {
   const _VideoThumb({
     required this.item,
     required this.base,
     required this.headers,
     required this.coverPicking,
+    required this.radius,
   });
+
   final PhotoItem item;
   final String base;
   final Map<String, String>? headers;
   final bool coverPicking;
+  final double radius;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return GestureDetector(
-      // 选图态封面须为照片：视频点按禁用，不误设
       onTap: coverPicking
           ? null
           : () => Navigator.of(context).push(MaterialPageRoute<void>(
               builder: (_) => VideoPlayerPage(mid: item.id))),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(12) /* 2.3.4 照片块圆角 12 */,
+        borderRadius: BorderRadius.circular(radius),
         child: Stack(fit: StackFit.expand, children: [
           CachedNetworkImage(
             imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
@@ -862,12 +1570,11 @@ class _VideoThumb extends ConsumerWidget {
                   size: 24, color: theme.colorScheme.outline),
             ),
           ),
-          // ▶ 播放角标（对齐聊天侧 VideoCardView 样式）
           Center(
             child: Container(
               padding: const EdgeInsets.all(6),
-              decoration:
-                  const BoxDecoration(color: Colors.black45, shape: BoxShape.circle),
+              decoration: const BoxDecoration(
+                  color: Colors.black45, shape: BoxShape.circle),
               child: const Icon(Icons.play_arrow_rounded,
                   color: Colors.white, size: 24),
             ),

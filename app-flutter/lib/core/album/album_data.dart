@@ -285,20 +285,52 @@ List<List<PhotoItem>> chunkPhotosForGrid(List<PhotoItem> photos,
 /// 相册缩略图 ↔ 查看器的 Hero tag（网格与查看器共用，保证双向转场）
 String albumHeroTag(String mid) => 'album-photo-$mid';
 
-/// 3 列网格：给定 index 的滚动目标偏移（用于翻页后返回网格时把落点
-/// 滚到「当前查看的那张」而不是最初点开的）。行高 = cell + 行间距。
+/// 网格单格边长（2.9.8 支持 3 / 4 列，左右 12dp 对称内边距）。
+double albumGridCellSize(double screenWidth,
+    {int columns = 3, double hPad = 12, double spacing = 4}) {
+  final cols = columns < 1 ? 1 : columns;
+  return (screenWidth - hPad * 2 - spacing * (cols - 1)) / cols;
+}
+
+/// 给定 index 的滚动目标偏移（用于翻页后返回网格时把落点滚到当前查看的那张）。
 double albumGridScrollOffset(
   int index, {
+  int columns = 3,
   required double cellSize,
   required double spacing,
   required double viewportHeight,
   required double maxScrollExtent,
 }) {
-  final row = index ~/ 3;
+  final cols = columns < 1 ? 1 : columns;
+  final row = index ~/ cols;
   final rowStride = cellSize + spacing;
   // 目标：让该行居中（不足一屏时归零），并夹在可滚动范围内
   final raw = row * rowStride - (viewportHeight - cellSize) / 2;
   return raw.clamp(0.0, maxScrollExtent < 0 ? 0.0 : maxScrollExtent);
+}
+
+/// 2.9.8「按时间」视图月份快跳偏移量：累计前序月份组头 + 网格高度，落在目标月组吸顶位置。
+double monthGroupJumpOffset(
+  List<PhotoMonthGroup> groups,
+  int targetGroupIndex, {
+  required int columns,
+  required double cellSize,
+  required double spacing,
+  required double headerHeight,
+  required double headerOffset,
+}) {
+  final base = headerOffset < 0 ? 0.0 : headerOffset;
+  if (targetGroupIndex <= 0) return base;
+  final cols = columns < 1 ? 1 : columns;
+  var y = base;
+  final limit = targetGroupIndex.clamp(0, groups.length);
+  for (var i = 0; i < limit; i++) {
+    final count = groups[i].photos.length;
+    final rows = (count + cols - 1) ~/ cols;
+    final gridH = rows > 0 ? rows * cellSize + (rows - 1) * spacing : 0.0;
+    y += headerHeight + gridH + spacing;
+  }
+  return y;
 }
 
 /// 双击缩放围绕视口中心的变换矩阵（供 InteractiveViewer 用，纯函数可单测）：

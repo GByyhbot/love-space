@@ -9,6 +9,7 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateProvider 移到 legacy 入口（官方保留兼容，行为不变）
 import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/album/album_data.dart';
@@ -41,6 +42,8 @@ class AlbumState {
     this.hasMore = false,
     this.total = 0,
     this.loadingMore = false,
+    this.loadMoreError,
+    this.gridColumns = 3,
     this.recordMeta = const {},
   });
   /// 仅照片（当前筛选下，服务端 /api/photos?album= 已筛）——查看器数据集
@@ -67,6 +70,10 @@ class AlbumState {
   final bool hasMore;
   final int total;
   final bool loadingMore;
+  /// 2.9.8 触底分页失败信息（独立于首屏 error，供尾行就地重试）。
+  final String? loadMoreError;
+  /// 2.9.8 网格列数（仅允许 3 或 4）。
+  final int gridColumns;
   /// 2.9.6 记录级权限元数据缓存（recordId → author / albumOnly）。
   final Map<String, AlbumRecordMeta> recordMeta;
 
@@ -85,6 +92,8 @@ class AlbumState {
     bool? hasMore,
     int? total,
     bool? loadingMore,
+    String? loadMoreError,
+    int? gridColumns,
     Map<String, AlbumRecordMeta>? recordMeta,
   }) =>
       AlbumState(
@@ -102,11 +111,15 @@ class AlbumState {
         hasMore: hasMore ?? this.hasMore,
         total: total ?? this.total,
         loadingMore: loadingMore ?? this.loadingMore,
+        loadMoreError: loadMoreError,
+        gridColumns: gridColumns ?? this.gridColumns,
         recordMeta: recordMeta ?? this.recordMeta,
       );
 }
 
 class AlbumController extends Notifier<AlbumState> {
+  static const String gridColsPrefKey = 'album_grid_cols';
+
   bool _disposed = false;
   bool _loaded = false;
   bool _skeletonSeen = false;
@@ -118,6 +131,42 @@ class AlbumController extends Notifier<AlbumState> {
   AlbumState build() {
     ref.onDispose(() => _disposed = true);
     return const AlbumState();
+  }
+
+  /// 2.9.8 读取并恢复网格列数（3 ↔ 4，异常静默回落 3）。
+  Future<void> initGridColumns() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getInt(gridColsPrefKey);
+      if (!_disposed && (saved == 3 || saved == 4) && state.gridColumns != saved) {
+        state = state.copyWith(
+          gridColumns: saved,
+          error: state.error,
+          nextCursor: state.nextCursor,
+          loadMoreError: state.loadMoreError,
+        );
+      }
+    } catch (_) {
+      // 持久化不可用时保持默认 3 列
+    }
+  }
+
+  /// 2.9.8 切换 3 / 4 列密度并持久化。
+  Future<void> toggleGridColumns() async {
+    if (_disposed) return;
+    final next = state.gridColumns == 3 ? 4 : 3;
+    state = state.copyWith(
+      gridColumns: next,
+      error: state.error,
+      nextCursor: state.nextCursor,
+      loadMoreError: state.loadMoreError,
+    );
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(gridColsPrefKey, next);
+    } catch (_) {
+      // 写入失败不影响当前内存态切换
+    }
   }
 
   /// 进入页面初始化（换号/首次进页拉首屏）
@@ -134,7 +183,10 @@ class AlbumController extends Notifier<AlbumState> {
     final seq = ++_reqSeq;
     final album = state.selectedAlbum; // 捕获本次筛选，防 await 期间被改
     final sort = state.sort;
-    state = state.copyWith(loading: true, error: null,
+    state = state.copyWith(
+        loading: true,
+        error: null,
+        loadMoreError: null,
         skeleton: !_skeletonSeen);
     try {
       final dio = await ref.read(api.dioProvider.future);
@@ -154,6 +206,7 @@ class AlbumController extends Notifier<AlbumState> {
       final page = parsePhotoPage(photosR.data);
       final photos = page.items;
       final videos = parseVideos(videosR.data);
+      _skeletonSeen = true;
       state = state.copyWith(
         photos: photos,
         videos: videos,
@@ -162,10 +215,10 @@ class AlbumController extends Notifier<AlbumState> {
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         total: page.total,
+        loading: false,
+        skeleton: false,
         loadingMore: false,
       );
-      _skeletonSeen = true;
-      state = state.copyWith(loading: false, skeleton: false);
     } catch (e) {
       _skeletonSeen = true;
       if (!_disposed && seq == _reqSeq) {
@@ -176,7 +229,7 @@ class AlbumController extends Notifier<AlbumState> {
     _loaded = true;
   }
 
-  /// 2.9.7 触底加载下一页：按视图固定口径追加照片（视频不参与分页，已在首屏取全）。
+  /// 2.9.7/2.9.8 触底加载下一页：按视图固定口径追加照片（失败只写 loadMoreError，不盖首屏）。
   Future<void> loadMore() async {
     if (_disposed || state.loadingMore || !state.hasMore) return;
     final cursor = state.nextCursor;
@@ -185,7 +238,12 @@ class AlbumController extends Notifier<AlbumState> {
     final album = state.selectedAlbum;
     final sort = state.sort;
     final existing = state.photos;
-    state = state.copyWith(loadingMore: true);
+    state = state.copyWith(
+      loadingMore: true,
+      error: state.error,
+      nextCursor: state.nextCursor,
+      loadMoreError: null,
+    );
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.get('/api/photos', queryParameters: {
@@ -209,10 +267,16 @@ class AlbumController extends Notifier<AlbumState> {
         hasMore: page.hasMore,
         total: page.total,
         loadingMore: false,
+        loadMoreError: null,
       );
     } catch (e) {
       if (!_disposed && seq == _reqSeq) {
-        state = state.copyWith(loadingMore: false, error: api.errorDetail(e));
+        state = state.copyWith(
+          loadingMore: false,
+          error: state.error,
+          nextCursor: state.nextCursor,
+          loadMoreError: api.errorDetail(e),
+        );
       }
     }
   }
@@ -395,7 +459,12 @@ class AlbumController extends Notifier<AlbumState> {
   /// 退出选图态（返回/取消/设完即退）：不改封面。
   void cancelCoverPick() {
     if (_disposed || state.coverPickAlbum.isEmpty) return;
-    state = state.copyWith(coverPickAlbum: '');
+    state = state.copyWith(
+      coverPickAlbum: '',
+      error: state.error,
+      nextCursor: state.nextCursor,
+      loadMoreError: state.loadMoreError,
+    );
   }
 
   /// 选图态点中一张照片：设为该相册封面并退出选图态（复用 setCover 回填铁律）。
@@ -416,7 +485,12 @@ class AlbumController extends Notifier<AlbumState> {
       final r = await dio.get('/api/records',
           queryParameters: {'kind': 'album', 'limit': 200});
       if (!_disposed) {
-        state = state.copyWith(albums: parseAlbumRecords(r.data));
+        state = state.copyWith(
+          albums: parseAlbumRecords(r.data),
+          error: state.error,
+          nextCursor: state.nextCursor,
+          loadMoreError: state.loadMoreError,
+        );
       }
     } catch (_) {
       // 分类刷新失败不阻断主流程：下次 load 自然会重拉
@@ -441,6 +515,9 @@ class AlbumController extends Notifier<AlbumState> {
               (r.data as Map).cast<String, dynamic>());
           if (!_disposed && meta.recordId.isNotEmpty) {
             state = state.copyWith(
+              error: state.error,
+              nextCursor: state.nextCursor,
+              loadMoreError: state.loadMoreError,
               recordMeta: {...state.recordMeta, recordId: meta},
             );
             return meta;
