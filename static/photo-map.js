@@ -1,10 +1,10 @@
-/* 2.9.2 照片地图（规格 §3.3，W1 定案：同源托管 Leaflet + 高德 GCJ-02 栅格瓦片，零新 Key、不改 CSP）。
+/* B1 照片地图（并入补令一 · 小米相册式缩略图标记 + 封面真实坐标锚定 + 安全空态容器）。
  *
  * 约定：
  * · 坐标一律 GCJ-02——服务端 /api/photos/map 已转好（响应带 coord_sys），前端**零二次转换**；
  * · 无 GPS 的照片永不上图（服务端已过滤），前端不做任何「用轨迹/上传位置补点」的动作；
- * · 视野变化 moveend/zoomend 防抖 250ms 再请求；
- * · 点簇开照片抽屉，点图复用现有 photoModal 查看器，关闭回地图不丢视野。
+ * · 视野变化 moveend/zoomend 防抖 250ms 再请求，首次打开按 bounds 自动 fitBounds 聚焦；
+ * · 不破坏 #photo-map DOM，空态/错误改挂外层 .photo-map-wrap 兄弟遮罩。
  */
 (function () {
   'use strict';
@@ -19,6 +19,7 @@
     album: '',
     lastKey: '',
     total: 0,
+    fitted: false,
   };
 
   function el(id) { return document.getElementById(id); }
@@ -26,6 +27,32 @@
   function debounce(fn) {
     clearTimeout(S.timer);
     S.timer = setTimeout(fn, DEBOUNCE_MS);
+  }
+
+  function ensureOverlay() {
+    let box = el('photo-map-empty');
+    if (box) return box;
+    const host = el('photo-map');
+    const wrap = host ? host.parentElement : null;
+    if (!wrap) return null;
+    box = document.createElement('div');
+    box.id = 'photo-map-empty';
+    box.className = 'photo-map-empty';
+    box.hidden = true;
+    wrap.appendChild(box);
+    return box;
+  }
+
+  function showOverlay(html) {
+    const box = ensureOverlay();
+    if (!box) return;
+    box.innerHTML = html;
+    box.hidden = false;
+  }
+
+  function hideOverlay() {
+    const box = el('photo-map-empty');
+    if (box) box.hidden = true;
   }
 
   /** 当前视野（GCJ-02 bbox + zoom）。 */
@@ -38,7 +65,48 @@
     };
   }
 
+  function applyBounds(b) {
+    if (!b || !S.map) return;
+    const dLat = Math.abs((b.max_lat || 0) - (b.min_lat || 0));
+    const dLng = Math.abs((b.max_lng || 0) - (b.min_lng || 0));
+    if (dLat < 1e-4 && dLng < 1e-4) {
+      S.map.setView([b.min_lat, b.min_lng], 15, { animate: false });
+    } else {
+      S.map.fitBounds([[b.min_lat, b.min_lng], [b.max_lat, b.max_lng]], {
+        padding: [48, 48],
+        maxZoom: 15,
+        animate: false,
+      });
+    }
+  }
+
+  async function loadInitialOverview() {
+    const params = new URLSearchParams({ zoom: '4' });
+    if (S.album) params.set('album', S.album);
+    try {
+      const data = await api('/photos/map?' + params.toString());
+      S.total = data.total_with_gps || 0;
+      const cnt = el('photo-map-count');
+      if (cnt) cnt.textContent = S.total ? `${S.total} 张带位置的照片` : '';
+      if (!S.total) {
+        render([]);
+        showOverlay('<strong>还没有带拍摄位置的照片</strong>'
+          + '<span>拍摄带位置信息的相机照片并从手机原相册上传，就会出现在地图上（不用定位轨迹代替）。</span>');
+        return;
+      }
+      hideOverlay();
+      render(data.clusters || []);
+      if (data.bounds && !S.fitted) {
+        S.fitted = true;
+        applyBounds(data.bounds);
+      }
+    } catch (e) {
+      showOverlay(`照片位置没拉下来：${esc(e.message || '请稍后重试')}`);
+    }
+  }
+
   async function fetchClusters() {
+    if (!S.map) return;
     const vp = viewport();
     const params = new URLSearchParams({
       min_lat: vp.min_lat, max_lat: vp.max_lat,
@@ -52,33 +120,34 @@
     try {
       const data = await api('/photos/map?' + key);
       S.total = data.total_with_gps || 0;
-      render(data.clusters || []);
       const cnt = el('photo-map-count');
       if (cnt) cnt.textContent = S.total ? `${S.total} 张带位置的照片` : '';
+      hideOverlay();
+      render(data.clusters || []);
     } catch (e) {
-      const box = el('photo-map');
-      if (box) box.innerHTML = `<div class="photo-map-empty">照片位置没拉下来：${esc(e.message || '请稍后重试')}</div>`;
+      showOverlay(`照片位置没拉下来：${esc(e.message || '请稍后重试')}`);
     }
   }
 
   function render(clusters) {
     if (!S.layer) S.layer = L.layerGroup().addTo(S.map);
     S.layer.clearLayers();
-    if (!clusters.length) {
-      if (!S.total) {
-        const box = el('photo-map');
-        if (box) {
-          box.innerHTML = '<div class="photo-map-empty"><strong>还没有带拍摄位置的照片</strong>'
-            + '<span>这里只用照片自身 EXIF 里的位置，不用定位轨迹代替。用「原图（保留位置）」上传相机照片，就会出现在地图上。</span></div>';
-        }
-      }
-      return;
-    }
+    if (!clusters.length) return;
     clusters.forEach((c) => {
+      const cover = c.cover_id || (c.photo_ids && c.photo_ids[0]) || '';
+      const imgUrl = cover ? `/media/${encodeURIComponent(cover)}?preview=true` : '';
+      const badge = c.count > 1
+        ? `<span class="photo-pin-badge">${c.count > 99 ? '99+' : c.count}</span>`
+        : '';
       const icon = L.divIcon({
         className: 'photo-cluster',
-        html: `<span class="photo-cluster-badge">${c.count > 99 ? '99+' : c.count}</span>`,
-        iconSize: [40, 40], iconAnchor: [20, 20],
+        html: `<div class="photo-pin">
+          <div class="photo-pin-frame">${imgUrl ? `<img src="${imgUrl}" loading="lazy" alt="" onerror="this.classList.add('is-err')">` : ''}</div>
+          ${badge}
+          <span class="photo-pin-tip"></span>
+        </div>`,
+        iconSize: [54, 62],
+        iconAnchor: [27, 62],
       });
       L.marker([c.lat, c.lng], { icon })
         .addTo(S.layer)
@@ -120,10 +189,12 @@
   /** 打开地图视图（相册顶栏「地图」入口调用）。 */
   async function open(album) {
     S.album = album || '';
+    S.fitted = false;
+    hideOverlay();
     const host = el('photo-map');
     if (!host) return;
-    host.innerHTML = '';
     if (!S.map) {
+      host.innerHTML = '';
       S.map = L.map(host, {
         center: [34.5, 108.9], zoom: 4,
         zoomControl: true, attributionControl: false,
@@ -131,17 +202,17 @@
       L.tileLayer(TILE, { subdomains: '1234', maxZoom: 18 }).addTo(S.map);
       S.map.on('moveend zoomend', () => debounce(fetchClusters));
     }
-    // 容器从 hidden 变可见后 Leaflet 必须重算尺寸，否则瓦片错位
     requestAnimationFrame(() => {
       S.map.invalidateSize();
       S.lastKey = '';
-      fetchClusters();
+      loadInitialOverview();
     });
   }
 
   function close() {
     closeDrawer();
     S.lastKey = '';
+    S.fitted = false;
   }
 
   window.PhotoMap = { open, close, closeDrawer, openDrawer };
