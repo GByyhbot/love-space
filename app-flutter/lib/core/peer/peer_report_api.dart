@@ -602,3 +602,22 @@ Future<PeerEventsDay> fetchPeerEvents(Dio dio, {String date = ''}) async {
     peerClosedOff: peerBlock['closed_off'] == true,
   );
 }
+
+/// C1 使用数据按日快照上行（POST /api/peer/usage-snapshot）。
+/// 与 [sendReport] 共用同一套 4xx 错误分类语义（422 关闭抛 [ReportShareClosed]，
+/// 其余 4xx 抛 [PeerApiException] 供离线队列剔除，5xx/网络异常保留重传）。
+Future<Map<String, dynamic>> sendUsageSnapshot(
+  Dio dio,
+  Map<String, Object?> snapshot,
+) async {
+  final r = await dio.post('/api/peer/usage-snapshot', data: snapshot);
+  final status = r.statusCode ?? 0;
+  final err = writeResponseError(r);
+  if (err != null) {
+    if (status == 422 && err.contains('关闭')) throw ReportShareClosed(err);
+    throw PeerApiException(err);
+  }
+  final raw = r.data;
+  if (raw is! Map) throw const PeerApiException(genericErrorText);
+  return raw.cast<String, dynamic>();
+}

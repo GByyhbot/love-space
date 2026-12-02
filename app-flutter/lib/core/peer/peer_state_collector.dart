@@ -10,6 +10,8 @@
 /// 不碰网络，避免在 Kotlin 里再造一个带鉴权/重试的 HTTP 栈。
 library;
 
+import 'dart:async';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 
@@ -28,20 +30,176 @@ bool _installed = false;
 /// 最近一次下发给原生的 policy（避免重复下发；null = 还没下发过）。
 PeerPolicy? _appliedPolicy;
 
+/// 生成使用会话的确定性 client_id：day(Asia/Shanghai) + 包名哈希 + startSec + endSec。
+/// 补发/跨日重构绝不因时间戳改用 now() 而绕过服务端幂等。
+String usageSessionClientId(Map<String, Object?> payload) {
+  final startSec = ((payload['start'] as num?)?.toDouble() ?? 0).round();
+  final endSec = ((payload['end'] as num?)?.toDouble() ?? 0).round();
+  final pkg = (payload['pkg'] ?? '').toString();
+  final shanghai = DateTime.fromMillisecondsSinceEpoch(
+    endSec > 0 ? endSec * 1000 : startSec * 1000,
+    isUtc: true,
+  ).add(const Duration(hours: 8));
+  final day = '${shanghai.year.toString().padLeft(4, '0')}-'
+      '${shanghai.month.toString().padLeft(2, '0')}-'
+      '${shanghai.day.toString().padLeft(2, '0')}';
+  // FNV-1a 32-bit hex digest keeps client_id <= 64 chars without raw package leak
+  var hash = 0x811c9dc5;
+  for (final code in pkg.codeUnits) {
+    hash ^= code;
+    hash = (hash * 0x01000193) & 0xffffffff;
+  }
+  final hashHex = hash.toRadixString(16).padLeft(8, '0');
+  return 'usage-sess-$day-$hashHex-$startSec-$endSec';
+}
+
+PendingReport? _buildPendingTelemetry(
+  String kind,
+  Map<String, Object?> rawPayload,
+) {
+  final payload = sanitizeTelemetryPayload(kind, rawPayload);
+  if (payload == null) return null; // 脱敏失败/载荷非法：宁可丢一条，也不出设备
+  if (kind == 'usage.session') {
+    final endSec = (payload['end'] as num?)?.toDouble() ?? 0;
+    final cid = usageSessionClientId(payload);
+    final created =
+        endSec > 0 ? endSec : DateTime.now().millisecondsSinceEpoch / 1000;
+    return PendingReport(
+      scene: '',
+      clientId: cid,
+      createdAt: created,
+      kind: kind,
+      payload: payload,
+      push: false,
+    );
+  }
+  final now = DateTime.now();
+  return PendingReport(
+    // 遥测事件没有 scene（后端 scene 语义只属主动报备）
+    scene: '',
+    clientId: '${kind.replaceAll('.', '-')}-'
+        '${now.microsecondsSinceEpoch}-${_seq++}',
+    createdAt: now.millisecondsSinceEpoch / 1000,
+    kind: kind,
+    payload: payload,
+    push: false,
+  );
+}
+
+/// 按日快照载荷端侧二道脱敏复核：apps 与 sessions 中凡命中敏感清单或已标 masked
+/// 一律强制改写为哨兵，确保真实包名绝不出设备。
+Map<String, Object?>? sanitizeDaySnapshotPayload(
+  Map<String, Object?> raw, {
+  PeerPolicy? policy,
+}) {
+  final day = (raw['day'] ?? '').toString().trim();
+  final snapshotEnd = (raw['snapshot_end'] as num?)?.toDouble() ?? 0;
+  if (day.isEmpty || snapshotEnd <= 0) return null;
+  final pol = policy ?? _appliedPolicy ?? PeerPolicy.defaults;
+
+  List<Map<String, Object?>>? cleanEntries(Object? listRaw) {
+    if (listRaw is! List) return const [];
+    final out = <Map<String, Object?>>[];
+    for (final item in listRaw) {
+      if (item is! Map) continue;
+      final m = item.cast<String, Object?>();
+      final masked = m['masked'] == true;
+      var pkg = (m['pkg'] ?? '').toString();
+      var app = (m['app'] ?? '').toString();
+      var isMasked = masked;
+      if (masked) {
+        if (pkg.isNotEmpty && pkg != kMaskedPkg) return null;
+        pkg = kMaskedPkg;
+        app = kMaskedAppName;
+      } else if (pkg.isNotEmpty && pol.sensitivePkgs.contains(pkg)) {
+        pkg = kMaskedPkg;
+        app = kMaskedAppName;
+        isMasked = true;
+      }
+      if (app.isEmpty) continue;
+      out.add({...m, 'pkg': pkg, 'app': app, 'masked': isMasked});
+    }
+    return out;
+  }
+
+  final cleanApps = cleanEntries(raw['apps']);
+  final cleanSessions = cleanEntries(raw['sessions']);
+  if (cleanApps == null || cleanSessions == null) return null;
+
+  return {
+    ...raw,
+    'day': day,
+    'snapshot_end': snapshotEnd,
+    'apps': cleanApps,
+    'sessions': cleanSessions,
+  };
+}
+
 /// 安装样本 handler（App 启动时调用一次）。
 ///
-/// 两类样本走同一条通道、同一个队列：
-/// · `onStateSample` —— 电量/网络/解锁/亮屏；
-/// · `onUsageSample` —— 应用会话 / 正在使用（2.8.7 全量，`usage.*`）。
-///
-/// 收到样本 → 脱敏复核 → 入队 → 立刻冲一次。冲刷失败不抛（队列会保留），
-/// 这样原生投递永远不会因为网络问题而「看起来失败」。
+/// 通道消息统一入 [reportOutbox] 并触发冲刷：
+/// · `onStateSample` / `onUsageSample` —— 单条样本（保留兼容）；
+/// · `onUsageBatch` —— 原生批量投递，单次 `enqueueAll` 写盘后返回 `true` ACK；
+/// · `onUsageDaySnapshot` —— 按日回溯快照，端侧二道脱敏后入队并返回 `true` ACK。
 void installStateSampleHandler({
   required Future<Dio> Function() dio,
 }) {
   if (_installed) return;
   _installed = true;
   _stateChannel.setMethodCallHandler((MethodCall call) async {
+    if (call.method == 'onUsageBatch') {
+      final args = (call.arguments as Map?)?.cast<Object?, Object?>();
+      final rawItems = (args?['items'] as List?) ?? const [];
+      final batch = <PendingReport>[];
+      for (final rawItem in rawItems) {
+        if (rawItem is! Map) continue;
+        final map = rawItem.cast<Object?, Object?>();
+        final kind = (map['kind'] ?? '').toString();
+        final rawPayload = map['payload'];
+        if (kind.isEmpty || rawPayload is! Map) continue;
+        final report = _buildPendingTelemetry(
+            kind, rawPayload.cast<String, Object?>());
+        if (report != null) batch.add(report);
+      }
+      if (batch.isNotEmpty) {
+        try {
+          await reportOutbox.enqueueAll(batch);
+          unawaited(
+            dio().then(reportOutbox.flush).catchError((_) => const FlushResult()),
+          );
+        } catch (_) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    if (call.method == 'onUsageDaySnapshot') {
+      final args = (call.arguments as Map?)?.cast<Object?, Object?>();
+      if (args == null) return false;
+      final sanitized =
+          sanitizeDaySnapshotPayload(args.cast<String, Object?>());
+      if (sanitized == null) return false;
+      final day = (sanitized['day'] ?? '').toString();
+      final snapEnd = (sanitized['snapshot_end'] as num).toDouble();
+      try {
+        await reportOutbox.enqueue(PendingReport(
+          scene: '',
+          clientId: 'usage-snap-$day-${snapEnd.round()}',
+          createdAt: snapEnd,
+          kind: 'usage.snapshot',
+          payload: sanitized,
+          push: false,
+        ));
+        unawaited(
+          dio().then(reportOutbox.flush).catchError((_) => const FlushResult()),
+        );
+        return true;
+      } catch (_) {
+        return false;
+      }
+    }
+
     if (call.method != 'onStateSample' && call.method != 'onUsageSample') {
       return null;
     }
@@ -50,25 +208,16 @@ void installStateSampleHandler({
     final rawPayload = args?['payload'];
     if (kind.isEmpty || rawPayload is! Map) return null;
 
-    final payload = sanitizeTelemetryPayload(kind, rawPayload.cast<String, Object?>());
-    if (payload == null) return null; // 脱敏失败/载荷非法：宁可丢一条，也不出设备
-    final now = DateTime.now();
+    final report =
+        _buildPendingTelemetry(kind, rawPayload.cast<String, Object?>());
+    if (report == null) return null; // 脱敏失败/载荷非法：宁可丢一条，也不出设备
     try {
-      await reportOutbox.enqueue(PendingReport(
-        // 遥测事件没有 scene（后端 scene 语义只属主动报备）
-        scene: '',
-        clientId: '${kind.replaceAll('.', '-')}-'
-            '${now.microsecondsSinceEpoch}-${_seq++}',
-        createdAt: now.millisecondsSinceEpoch / 1000,
-        kind: kind,
-        payload: payload,
-        push: false,
-      ));
+      await reportOutbox.enqueue(report);
       await reportOutbox.flush(await dio());
     } catch (_) {
       // 入队/冲刷失败都不回抛：队列里留着，下次样本或页面刷新会再冲
     }
-    return null;
+    return true;
   });
 }
 
@@ -165,6 +314,23 @@ Future<int> pullUsageSamples() async {
   }
 }
 
+/// 按空间时区同步最近 [days] 天的按日使用快照（7 天回补窗口内自愈漏采）。
+Future<int> syncUsageDays({
+  int days = 7,
+  String tzId = 'Asia/Shanghai',
+}) async {
+  try {
+    final r = await _stateChannel.invokeMethod<Map<Object?, Object?>>(
+      'syncUsageDays',
+      {'days': days, 'tzId': tzId},
+    );
+    final n = r?['days'];
+    return n is int ? n : 0;
+  } catch (_) {
+    return 0;
+  }
+}
+
 /// 应用使用授权状态（`PACKAGE_USAGE_STATS`，AppOps 检测）。
 ///
 /// 返回 `{granted, enabled, supported}`；通道不可用一律按「未授权」处理。
@@ -225,6 +391,7 @@ Future<void> peerStateCollectionAutoStart({
     final settings = await fetchPeerSettings(await dio());
     await syncStateCollection(eventsOn: settings.events);
     await applyPeerPolicy(settings.policy);
+    await syncUsageDays(days: 7);
     await pullUsageSamples();
   } catch (_) {
     // 未登录 / 网络不可用：保持原生默认（未开），下次进页面再同步

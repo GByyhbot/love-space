@@ -18,6 +18,7 @@
 /// · `created=false` = 服务端幂等命中（已达）→ 出队，不提示用户。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -151,9 +152,32 @@ class ReportOutbox {
 
   final OutboxDirProvider _dirProvider;
   bool _flushing = false;
+  Future<void>? _opTail;
 
   /// 单飞锁状态（测试与调试用）。
   bool get isFlushing => _flushing;
+
+  /// 进程内串行操作锁：enqueue / enqueueAll / remove / clearTelemetry / load /
+  /// flush 的读盘与裁剪写盘全串行，杜绝异步交叉造成的丢失覆盖；空闲时尾指针归 null，
+  /// 不保留跨测试/跨 Zone 的陈旧 Future。
+  Future<T> _serialized<T>(Future<T> Function() fn) async {
+    final prev = _opTail;
+    final done = Completer<void>();
+    _opTail = done.future;
+    if (prev != null) {
+      try {
+        await prev;
+      } catch (_) {}
+    }
+    try {
+      return await fn();
+    } finally {
+      if (identical(_opTail, done.future)) {
+        _opTail = null;
+      }
+      if (!done.isCompleted) done.complete();
+    }
+  }
 
   Future<File?> _file() async {
     try {
@@ -165,8 +189,7 @@ class ReportOutbox {
     }
   }
 
-  /// 读队列（文件不存在 / 损坏 → 空表，绝不抛）。
-  Future<List<PendingReport>> load() async {
+  Future<List<PendingReport>> _loadUnlocked() async {
     try {
       final f = await _file();
       if (f == null || !f.existsSync()) return const [];
@@ -184,8 +207,7 @@ class ReportOutbox {
     }
   }
 
-  /// 原子重写整表（临时文件 + rename，避免半截文件）。
-  Future<void> save(List<PendingReport> items) async {
+  Future<void> _saveUnlocked(List<PendingReport> items) async {
     try {
       final f = await _file();
       if (f == null) return;
@@ -201,33 +223,54 @@ class ReportOutbox {
     }
   }
 
+  /// 读队列（文件不存在 / 损坏 → 空表，绝不抛）。
+  Future<List<PendingReport>> load() => _serialized(_loadUnlocked);
+
+  /// 原子重写整表（临时文件 + rename，避免半截文件）。
+  Future<void> save(List<PendingReport> items) =>
+      _serialized(() => _saveUnlocked(items));
+
   /// 入队（同 client_id 去重；超上限丢最旧）。
-  Future<void> enqueue(PendingReport item) async {
-    final items = [...await load()];
-    if (!items.any((e) => e.clientId == item.clientId)) items.add(item);
-    while (items.length > reportOutboxCap) {
-      items.removeAt(0);
-    }
-    await save(items);
-  }
+  Future<void> enqueue(PendingReport item) => enqueueAll([item]);
+
+  /// 批量入队（单次读盘合并写盘，避免高频回调逐条读写竞争）。
+  Future<void> enqueueAll(Iterable<PendingReport> batch) =>
+      _serialized(() async {
+        final items = [...await _loadUnlocked()];
+        var changed = false;
+        for (final item in batch) {
+          if (!items.any((e) => e.clientId == item.clientId)) {
+            items.add(item);
+            changed = true;
+          }
+        }
+        while (items.length > reportOutboxCap) {
+          items.removeAt(0);
+          changed = true;
+        }
+        if (changed) {
+          await _saveUnlocked(items);
+        }
+      });
 
   /// 按 client_id 出队。
-  Future<void> remove(String clientId) async {
-    final items = (await load()).where((e) => e.clientId != clientId).toList();
-    await save(items);
-  }
+  Future<void> remove(String clientId) => _serialized(() async {
+        final items =
+            (await _loadUnlocked()).where((e) => e.clientId != clientId).toList();
+        await _saveUnlocked(items);
+      });
 
   /// 清掉全部**遥测类**待发条目（`state.*` / `usage.*`），保留手动报备。
   ///
   /// 用途：暂停/完全关闭报备生效时，队列里还没发出去的遥测不许补报——
   /// 恢复后也不补（方案册 §4.1 隐私暂停原则）。返回清掉的条数。
-  Future<int> clearTelemetry() async {
-    final items = await load();
-    final kept = items.where((e) => !e.isTelemetry).toList(growable: false);
-    final removed = items.length - kept.length;
-    if (removed > 0) await save(kept);
-    return removed;
-  }
+  Future<int> clearTelemetry() => _serialized(() async {
+        final items = await _loadUnlocked();
+        final kept = items.where((e) => !e.isTelemetry).toList(growable: false);
+        final removed = items.length - kept.length;
+        if (removed > 0) await _saveUnlocked(kept);
+        return removed;
+      });
 
   /// 队列里的遥测条数（暂停态展示 / 测试断言用）。
   Future<int> telemetryCount() async =>
@@ -236,53 +279,79 @@ class ReportOutbox {
   DateTime? lastFlushedAt;
 
   /// 串行补发。**进锁即返回 skipped 的那一批什么都不做**（防三路并发重入）。
+  /// 在途期间的新入队绝不丢失：每轮结束按已确认送达/丢弃的 id 集从最新盘面剔除，
+  /// 有新入队且网络正常时自动续下一轮。
   Future<FlushResult> flush(Dio dio) async {
     if (_flushing) return const FlushResult(skipped: true);
     _flushing = true;
-    var sent = 0;
-    var dropped = 0;
+    var totalSent = 0;
+    var totalDropped = 0;
     var closedOff = false;
+    var finalKept = 0;
     try {
-      final items = await load();
-      if (items.isEmpty) return const FlushResult();
-      final kept = <PendingReport>[];
-      for (var i = 0; i < items.length; i++) {
-        final item = items[i];
-        try {
-          await sendReport(
-            dio,
-            scene: item.scene,
-            clientId: item.clientId,
-            summary: item.summary,
-            note: item.note,
-            placeName: item.placeName,
-            push: item.push,
-            ts: item.createdAt > 0 ? item.createdAt : null,
-            kind: item.kind,
-            payload: item.payload,
-          );
-          sent++; // created=false 也走这里：已达即出队，不提示用户
-        } on ReportShareClosed {
-          dropped++;
-          closedOff = true;
-        } on PeerApiException {
-          dropped++; // 其他 4xx 业务错误：毒丸出队，别卡死后续
-        } catch (_) {
-          // 网络类 / 5xx：整批保留（含本条与后续），等下一次触发
-          kept
-            ..add(item)
-            ..addAll(items.skip(i + 1));
+      while (true) {
+        final items = await _serialized(_loadUnlocked);
+        if (items.isEmpty) {
+          finalKept = 0;
+          break;
+        }
+        final resolvedIds = <String>{};
+        var hadNetworkError = false;
+        for (final item in items) {
+          try {
+            if (item.kind == 'usage.snapshot' && item.payload != null) {
+              await sendUsageSnapshot(dio, item.payload!);
+            } else {
+              await sendReport(
+                dio,
+                scene: item.scene,
+                clientId: item.clientId,
+                summary: item.summary,
+                note: item.note,
+                placeName: item.placeName,
+                push: item.push,
+                ts: item.createdAt > 0 ? item.createdAt : null,
+                kind: item.kind,
+                payload: item.payload,
+              );
+            }
+            resolvedIds.add(item.clientId);
+            totalSent++; // created=false 也走这里：已达即出队，不提示用户
+          } on ReportShareClosed {
+            resolvedIds.add(item.clientId);
+            totalDropped++;
+            closedOff = true;
+          } on PeerApiException {
+            resolvedIds.add(item.clientId);
+            totalDropped++; // 其他 4xx 业务错误：毒丸出队，别卡死后续
+          } catch (_) {
+            // 网络类 / 5xx：保留未发与后续，留待下次重传
+            hadNetworkError = true;
+            break;
+          }
+        }
+        final remainingCount = await _serialized(() async {
+          final latest = await _loadUnlocked();
+          final remaining = latest
+              .where((e) => !resolvedIds.contains(e.clientId))
+              .toList(growable: false);
+          if (resolvedIds.isNotEmpty) {
+            await _saveUnlocked(remaining);
+          }
+          return remaining.length;
+        });
+        finalKept = remainingCount;
+        if (totalSent > 0) {
+          lastFlushedAt = DateTime.now();
+        }
+        if (hadNetworkError || resolvedIds.isEmpty || remainingCount == 0) {
           break;
         }
       }
-      await save(kept);
-      if (sent > 0) {
-        lastFlushedAt = DateTime.now();
-      }
       return FlushResult(
-        sent: sent,
-        dropped: dropped,
-        kept: kept.length,
+        sent: totalSent,
+        dropped: totalDropped,
+        kept: finalKept,
         closedOff: closedOff,
       );
     } finally {
