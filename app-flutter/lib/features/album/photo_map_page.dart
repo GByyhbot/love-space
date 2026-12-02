@@ -8,6 +8,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/album/album_data.dart';
 import '../../core/api/api_client.dart' as api;
+import 'album_controller.dart' show albumPhotoRevisionProvider;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 
@@ -199,6 +200,12 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
 
   @override
   Widget build(BuildContext context) {
+    // 2.9.6 删除相册直传照片后即时重载地图点位（删了不许留点）
+    ref.listen(albumPhotoRevisionProvider, (prev, next) {
+      if (prev != null && prev != next && mounted) {
+        _load();
+      }
+    });
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final total = _data?.totalWithGps ?? 0;

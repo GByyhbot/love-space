@@ -746,6 +746,42 @@ class _Thumb extends ConsumerWidget {
   final List<PhotoItem> photosOnly;
   final bool coverPicking;
 
+  Future<void> _handlePhotoLongPress(
+      BuildContext context, WidgetRef ref, PhotoItem item) async {
+    if (coverPicking || item.isVideo || item.recordId.isEmpty) return;
+    final myUserId = ref.read(albumCurrentUserIdProvider);
+    final meta = await ref
+        .read(albumControllerProvider.notifier)
+        .ensureRecordMeta(item.recordId);
+    if (!context.mounted) return;
+    if (!canDeleteAlbumPhoto(meta, myUserId)) return;
+    final msg = meta!.mediaCount > 1
+        ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
+        : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('删除照片'),
+        content: Text(msg),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: const Text('取消'),
+          ),
+          HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return;
+    final err = await ref
+        .read(albumControllerProvider.notifier)
+        .deleteAlbumOnlyPhoto(item.recordId);
+    if (!context.mounted) return;
+    ref.read(chatToastProvider.notifier).show(
+        err ?? '已移入回收站（可在回收站随时恢复）',
+        tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final base = ref.watch(chatBaseProvider).value ?? '';
@@ -757,6 +793,9 @@ class _Thumb extends ConsumerWidget {
     return Hero(
       tag: albumHeroTag(item.id),
       child: GestureDetector(
+        onLongPress: coverPicking
+            ? null
+            : () => _handlePhotoLongPress(context, ref, item),
         onTap: () async {
           if (coverPicking) {
             // 选图态：点中即设为封面（选图态只在该相册内出现，照片必属该相册）

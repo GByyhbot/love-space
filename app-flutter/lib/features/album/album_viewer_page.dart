@@ -35,6 +35,7 @@ import 'package:path_provider/path_provider.dart';
 import '../../core/album/album_data.dart';
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
+import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../timeline/image_viewer.dart' show mediaFileExtension;
 import 'album_controller.dart';
@@ -59,7 +60,8 @@ class AlbumViewerPage extends ConsumerStatefulWidget {
 }
 
 class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
-  late int _index = widget.initialIndex.clamp(0, widget.photos.length - 1);
+  late final List<PhotoItem> _photos = List<PhotoItem>.from(widget.photos);
+  late int _index = widget.initialIndex.clamp(0, _photos.length - 1);
   late final PageController _page = PageController(initialPage: _index);
   final TransformationController _zoom = TransformationController();
   double _dragDy = 0;
@@ -91,7 +93,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   /// 让 InteractiveViewer 完整接管手势）。
   bool get _allowSingleDrag => _pointers == 1 && !_zoomed;
 
-  PhotoItem get _current => widget.photos[_index];
+  PhotoItem get _current => _photos[_index];
 
   @override
   void initState() {
@@ -100,6 +102,9 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       ref.read(albumViewerIndexProvider.notifier).state = _index;
       _preloadNeighbors();
+      ref
+          .read(albumControllerProvider.notifier)
+          .ensureRecordMeta(_current.recordId);
     });
   }
 
@@ -115,8 +120,8 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   void _preloadNeighbors() {
     if (!mounted || _base.isEmpty) return;
     for (final i in [_index - 1, _index + 1]) {
-      if (i < 0 || i >= widget.photos.length) continue;
-      final p = widget.photos[i];
+      if (i < 0 || i >= _photos.length) continue;
+      final p = _photos[i];
       precacheImage(
         CachedNetworkImageProvider(mediaUrl(_base, p.id), headers: _headers),
         context,
@@ -133,6 +138,9 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     // 翻页即通知网格预滚动：pop 时 Hero 落回「当前查看那张」而非最初点开那张
     ref.read(albumViewerIndexProvider.notifier).state = i;
     _preloadNeighbors();
+    ref
+        .read(albumControllerProvider.notifier)
+        .ensureRecordMeta(_current.recordId);
   }
 
   /// 缩放/平移手势开始：占位回调。翻页/下拉的锁已由 _allowSingleDrag
@@ -206,7 +214,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
       // 单指手势结束：判定横滑翻页 or 下拉关闭
       if (dx.abs() > dy.abs() && dx.abs() > _swipeThreshold) {
         final target = (_index + (dx < 0 ? 1 : -1))
-            .clamp(0, widget.photos.length - 1);
+            .clamp(0, _photos.length - 1);
         if (target != _index) {
           _page.animateToPage(target,
               duration: Motion.base,
@@ -265,6 +273,70 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     }
   }
 
+  /// 2.9.6 删除当前直传照片（限 album_only=true 且作者本人；软删进回收站，可恢复）。
+  Future<void> _deleteCurrent(AlbumRecordMeta meta) async {
+    if (_saving) return;
+    final msg = meta.mediaCount > 1
+        ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
+        : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: const Text('删除照片'),
+        content: Text(msg),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: const Text('取消'),
+          ),
+          HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _saving = true);
+    try {
+      final err = await ref
+          .read(albumControllerProvider.notifier)
+          .deleteAlbumOnlyPhoto(meta.recordId);
+      if (!mounted) return;
+      if (err != null) {
+        ref.read(chatToastProvider.notifier).show(
+            err, tone: ChatToastTone.error);
+        return;
+      }
+      ref.read(chatToastProvider.notifier).show(
+          '已移入回收站（可在回收站随时恢复）', tone: ChatToastTone.success);
+      final remaining =
+          _photos.where((p) => p.recordId != meta.recordId).toList();
+      if (remaining.isEmpty) {
+        Navigator.of(context).pop();
+        return;
+      }
+      _photos
+        ..clear()
+        ..addAll(remaining);
+      final nextIdx = _index.clamp(0, _photos.length - 1);
+      setState(() {
+        _index = nextIdx;
+        _zoom.value = Matrix4.identity();
+        _scale = 1.0;
+      });
+      _page.jumpToPage(nextIdx);
+      ref.read(albumViewerIndexProvider.notifier).state = nextIdx;
+      _preloadNeighbors();
+      Future.microtask(() {
+        if (mounted) {
+          ref
+              .read(albumControllerProvider.notifier)
+              .ensureRecordMeta(_current.recordId);
+        }
+      });
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
   /// 下载原文件 → downloads/，结果走顶部通知
   Future<void> _download() async {
     if (_saving) return;
@@ -299,6 +371,13 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (_photos.isEmpty) return const SizedBox.shrink();
+    final meta = ref.watch(
+        albumControllerProvider.select((s) => s.recordMeta[_current.recordId]));
+    // 仅在确认为相册直传记录时再读当前用户 id，避免未鉴权单元测试拉起 authProvider 定时器
+    final myUserId =
+        (meta != null && meta.albumOnly) ? ref.watch(albumCurrentUserIdProvider) : '';
+    final canDelete = canDeleteAlbumPhoto(meta, myUserId);
     final size = MediaQuery.sizeOf(context);
     final dragProgress = (_dragDy / (size.height * 0.5)).clamp(0.0, 0.6);
     // 下拉过程中禁用 Hero 参与：返回时由 HeroMode 统一控制，
@@ -329,12 +408,12 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
                   // 翻页改由 Listener 单指横滑 animateToPage 实现
                   child: PageView.builder(
                     controller: _page,
-                    itemCount: widget.photos.length,
+                    itemCount: _photos.length,
                     physics: const NeverScrollableScrollPhysics(),
                     onPageChanged: _onPageChanged,
                     itemBuilder: (_, i) => _PhotoPage(
-                      key: ValueKey(widget.photos[i].id),
-                      photo: widget.photos[i],
+                      key: ValueKey(_photos[i].id),
+                      photo: _photos[i],
                       base: _base,
                       headers: _headers,
                       zoom: _zoom,
@@ -367,13 +446,25 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
                 ),
                 // 段 C 字阶收编：页码 15px → bodyLarge（±1px 收敛固有）；
                 // Colors.white 为图上覆盖层白名单口径，不动。
-                Text('${_index + 1} / ${widget.photos.length}',
+                Text('${_index + 1} / ${_photos.length}',
                     style: AppType.numeric(
                       Theme.of(context),
                       base: Theme.of(context).textTheme.bodyLarge,
                       color: Colors.white,
                     )),
                 const Spacer(),
+                if (canDelete)
+                  IconButton(
+                    key: const Key('album-viewer-delete'),
+                    tooltip: '删除照片',
+                    onPressed: _saving ? null : () => _deleteCurrent(meta!),
+                    icon: _saving
+                        ? const SizedBox(
+                            width: 16, height: 16,
+                            child: CircularProgressIndicator(
+                                strokeWidth: 2, color: Colors.white))
+                        : const Icon(Icons.delete_outline_rounded, color: Colors.white),
+                  ),
                 if (widget.albumId.isNotEmpty)
                   IconButton(
                     tooltip: '设为封面',

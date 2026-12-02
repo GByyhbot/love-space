@@ -12,6 +12,16 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/album/album_data.dart';
+import '../auth/auth_state.dart';
+
+/// 2.9.6 当前登录用户 id（供直传照片删除权限判定，测试可独立 override）。
+final albumCurrentUserIdProvider = Provider<String>((ref) {
+  ref.watch(authProvider);
+  return ref.watch(authProvider.notifier).me?.user.id ?? '';
+});
+
+/// 2.9.6 照片删除版本号：删除成功后递增，通知照片地图页等订阅方即时刷新。
+final albumPhotoRevisionProvider = StateProvider<int>((ref) => 0);
 
 enum AlbumView { byAlbum, byTime }
 
@@ -32,6 +42,7 @@ class AlbumState {
     this.hasMore = false,
     this.total = 0,
     this.loadingMore = false,
+    this.recordMeta = const {},
   });
   /// 仅照片（当前筛选下，服务端 /api/photos?album= 已筛）——查看器数据集
   /// （口径：视频不进照片查看器，翻页只走照片）。
@@ -56,6 +67,8 @@ class AlbumState {
   final bool hasMore;
   final int total;
   final bool loadingMore;
+  /// 2.9.6 记录级权限元数据缓存（recordId → author / albumOnly）。
+  final Map<String, AlbumRecordMeta> recordMeta;
 
   AlbumState copyWith({
     List<PhotoItem>? photos,
@@ -73,6 +86,7 @@ class AlbumState {
     bool? hasMore,
     int? total,
     bool? loadingMore,
+    Map<String, AlbumRecordMeta>? recordMeta,
   }) =>
       AlbumState(
         photos: photos ?? this.photos,
@@ -90,6 +104,7 @@ class AlbumState {
         hasMore: hasMore ?? this.hasMore,
         total: total ?? this.total,
         loadingMore: loadingMore ?? this.loadingMore,
+        recordMeta: recordMeta ?? this.recordMeta,
       );
 }
 
@@ -99,6 +114,7 @@ class AlbumController extends Notifier<AlbumState> {
   bool _skeletonSeen = false;
   /// 请求代次：快速连点分类 chips 时旧响应不得写 state（时光页 QA4 同款坑）
   int _reqSeq = 0;
+  final Map<String, Future<AlbumRecordMeta?>> _metaInflight = {};
 
   @override
   AlbumState build() {
@@ -413,6 +429,75 @@ class AlbumController extends Notifier<AlbumState> {
       }
     } catch (_) {
       // 分类刷新失败不阻断主流程：下次 load 自然会重拉
+    }
+  }
+
+  // ── 2.9.6 · 相册直传照片软删（复用记录 DELETE 与回收站链路）──────────────
+
+  /// 懒加载并缓存单张照片所属记录的元数据（判断 album_only 与作者）。
+  Future<AlbumRecordMeta?> ensureRecordMeta(String recordId) {
+    if (_disposed || recordId.isEmpty) return Future.value(null);
+    final cached = state.recordMeta[recordId];
+    if (cached != null) return Future.value(cached);
+    final inflight = _metaInflight[recordId];
+    if (inflight != null) return inflight;
+    final fut = () async {
+      try {
+        final dio = await ref.read(api.dioProvider.future);
+        final r = await dio.get('/api/records/$recordId');
+        if (r.statusCode == 200 && r.data is Map) {
+          final meta = AlbumRecordMeta.fromRecordJson(
+              (r.data as Map).cast<String, dynamic>());
+          if (!_disposed && meta.recordId.isNotEmpty) {
+            state = state.copyWith(
+              recordMeta: {...state.recordMeta, recordId: meta},
+            );
+            return meta;
+          }
+        }
+      } catch (_) {
+        // 不可见 / 已删 / 网络异常：不暴露删除入口
+      } finally {
+        _metaInflight.remove(recordId);
+      }
+      return null;
+    }();
+    _metaInflight[recordId] = fut;
+    return fut;
+  }
+
+  /// 软删相册直传照片所属记录（DELETE /api/records/{rid} → 进回收站，可恢复）。
+  /// 仅允许删除 album_only=true 且作者本人的记录（服务端亦校验 403）。
+  /// 删除后立即从列表/计数剔除并递增 albumPhotoRevisionProvider（同步照片地图），再重拉。
+  Future<String?> deleteAlbumOnlyPhoto(String recordId) async {
+    if (_disposed || recordId.isEmpty) return null;
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.delete('/api/records/$recordId');
+      final err = api.writeResponseError(r);
+      if (err != null) return err;
+      if (_disposed) return null;
+      final nextPhotos =
+          state.photos.where((p) => p.recordId != recordId).toList();
+      final nextVideos =
+          state.videos.where((p) => p.recordId != recordId).toList();
+      final removedCount = state.photos.length - nextPhotos.length;
+      final nextMeta = Map<String, AlbumRecordMeta>.from(state.recordMeta)
+        ..remove(recordId);
+      state = state.copyWith(
+        photos: nextPhotos,
+        videos: nextVideos,
+        items: mergePhotoVideo(
+            nextPhotos, videosForAlbum(nextVideos, state.selectedAlbum),
+            sort: state.sort),
+        total: (state.total - removedCount).clamp(0, 1 << 30),
+        recordMeta: nextMeta,
+      );
+      ref.read(albumPhotoRevisionProvider.notifier).state++;
+      await load();
+      return null;
+    } catch (e) {
+      return api.errorDetail(e);
     }
   }
 }

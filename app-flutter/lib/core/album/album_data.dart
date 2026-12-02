@@ -8,6 +8,40 @@
 ///   key 倒序、组内 date 倒序；无 date 归「还没有填日期」）。
 library;
 
+/// 所属记录权限/直传元数据（2.9.6 相册直传长按删除用，GET /api/records/{rid} 懒加载）。
+class AlbumRecordMeta {
+  const AlbumRecordMeta({
+    required this.recordId,
+    required this.author,
+    required this.albumOnly,
+    this.mediaCount = 1,
+  });
+
+  final String recordId;
+  final String author;
+  final bool albumOnly;
+  final int mediaCount;
+
+  bool canDeleteBy(String myUserId) =>
+      albumOnly && myUserId.isNotEmpty && author == myUserId;
+
+  factory AlbumRecordMeta.fromRecordJson(Map<String, dynamic> j) {
+    final body = j['body'] is Map ? j['body'] as Map : const <String, dynamic>{};
+    final media = body['media'] is List ? body['media'] as List : const <dynamic>[];
+    return AlbumRecordMeta(
+      recordId: (j['id'] ?? '').toString(),
+      author: (j['author'] ?? '').toString(),
+      albumOnly: body['album_only'] == true,
+      mediaCount: media.length,
+    );
+  }
+}
+
+/// 纯逻辑裁定：仅「相册直传（album_only=true）且作者本人」在相册内暴露删除入口；
+/// 正式动态照片与对方直传照片一律不暴露删除入口。
+bool canDeleteAlbumPhoto(AlbumRecordMeta? meta, String myUserId) =>
+    meta != null && meta.canDeleteBy(myUserId);
+
 /// 一张照片（/api/photos 返回项）。
 /// D 段起本模型也承载视频条目（mime=video/*，网格同一瓦片槽位渲染）：
 /// · [album] 仅视频条目有值（来自记录 body.album，客户端按它筛相册）；
