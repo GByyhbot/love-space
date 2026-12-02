@@ -24,8 +24,10 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/glass_button.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../shell/web_chrome.dart' show WebSemanticColors;
 import '../update/update_service.dart' show manualCheck;
@@ -117,19 +119,21 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
+    final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
     return Scaffold(
+      extendBodyBehindAppBar: true,
       backgroundColor: appleCanvasColor(theme),
-      appBar: AppBar(
-        title: const Text('设置'),
-        backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
+      appBar: AppleGlassAppBar(
+        collapsedTitle: '设置',
+        collapseProgress: 1.0,
+        leading: Navigator.canPop(context) ? const BackButton() : null,
       ),
       body: ApplePageBackground(
         child: RefreshIndicator(
+          edgeOffset: topInset,
           onRefresh: _checkUpdate,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+            padding: EdgeInsets.fromLTRB(16, topInset + 8, 16, Spacing.pageBottom),
             children: [
               // 页头副题（沿用原全量页逐字；标题在 AppBar）
               Padding(
@@ -367,23 +371,24 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               ),
             Wrap(
               spacing: 10,
+              runSpacing: 8,
               children: [
                 // 2.4.3 提交三：检查更新改接 GitHub Releases 新数据源
                 // （手动检查不受节流、有明确反馈；iOS 不显示不检查）。
                 // /api/status 的服务端版本展示（ initState 的 _checkUpdate）
                 // 原样保留不动，仅不再驱动更新提示。
                 if (!Platform.isIOS)
-                  OutlinedButton(
+                  GlassButton(
                     key: const Key('settings-check-update'),
-                    onPressed: _checking
-                        ? null
-                        : () => _manualUpdateCheck(),
-                    child: Text(_checking ? '检查中…' : '检查更新'),
+                    label: _checking ? '检查中…' : '检查更新',
+                    tier: GlassTier.thin,
+                    onPressed: _checking ? null : () => _manualUpdateCheck(),
                   ),
-                OutlinedButton(
+                GlassButton(
                   key: const Key('settings-copy-apk'),
+                  label: '复制 App 下载链接',
+                  tier: GlassTier.thin,
                   onPressed: link.isEmpty ? null : () => _copyLink(link),
-                  child: const Text('复制 App 下载链接'),
                 ),
               ],
             ),

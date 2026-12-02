@@ -49,30 +49,79 @@ class GlassSearchBar extends StatelessWidget {
   final double radius;
   final EdgeInsetsGeometry padding;
 
-  @override
-  Widget build(BuildContext context) {
+  /// 构建与 [GlassSearchBar] 同源的胶囊装饰（供需要直接持有 [Container] 节点的历史测试链复用）。
+  static BoxDecoration capsuleDecoration({
+    required BuildContext context,
+    required bool immersive,
+    GlassTier tier = GlassTier.thin,
+    Color? backgroundColor,
+    bool enableBlur = false,
+    double radius = 26,
+  }) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final onDark = dark || immersive;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final spec = GlassTierSpec.of(tier);
-    final br = BorderRadius.circular(radius);
-
     final Color bg = reduceTransparency
         ? (immersive
             ? cs.surfaceContainerHighest
             : glass.fallbackColor(cs, tier))
         : (backgroundColor ??
-            (enableBlur ? glass.tintColor(cs, tier) : glass.fallbackColor(cs, tier)));
+            (enableBlur
+                ? glass.tintColor(cs, tier)
+                : glass.fallbackColor(cs, tier)));
     final Color borderColor = immersive
         ? Colors.white.withValues(alpha: GlassStrokeTokens.darkBorderAlpha)
         : glass.borderColor(cs);
+    return BoxDecoration(
+      color: bg,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: borderColor,
+        width: GlassStrokeTokens.borderWidth,
+      ),
+      boxShadow: onDark
+          ? null
+          : <BoxShadow>[
+              BoxShadow(
+                color: cs.shadow.withValues(alpha: 0.06),
+                offset: const Offset(0, 2),
+                blurRadius: 10,
+              ),
+            ],
+    );
+  }
 
-    final VoidCallback? trailingAction = onClose ?? onClear;
+  /// 构建对角线镜面高光前景装饰。
+  static BoxDecoration capsuleForeground(
+    BuildContext context, {
+    double radius = 26,
+  }) =>
+      BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: GlassThemeExtension.of(context).specularGradient(),
+      );
 
-    final row = Padding(
+  /// 共享搜索栏内容行（输入域 + 右端 44dp 触控热区关闭圆钮）。
+  static Widget buildInnerRow({
+    required BuildContext context,
+    required TextEditingController controller,
+    required String hintText,
+    required bool autofocus,
+    required bool onDark,
+    required IconData prefixIcon,
+    required String closeTooltip,
+    EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+    ValueChanged<String>? onChanged,
+    ValueChanged<String>? onSubmitted,
+    VoidCallback? trailingAction,
+    Key? closeButtonKey,
+  }) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Padding(
       padding: padding,
       child: Row(
         children: <Widget>[
@@ -139,6 +188,42 @@ class GlassSearchBar extends StatelessWidget {
         ],
       ),
     );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final onDark = dark || immersive;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final spec = GlassTierSpec.of(tier);
+    final br = BorderRadius.circular(radius);
+
+    final Color bg = reduceTransparency
+        ? (immersive
+            ? cs.surfaceContainerHighest
+            : glass.fallbackColor(cs, tier))
+        : (backgroundColor ??
+            (enableBlur
+                ? glass.tintColor(cs, tier)
+                : glass.fallbackColor(cs, tier)));
+
+    final row = buildInnerRow(
+      context: context,
+      controller: controller,
+      hintText: hintText,
+      autofocus: autofocus,
+      onDark: onDark,
+      prefixIcon: prefixIcon,
+      closeTooltip: closeTooltip,
+      padding: padding,
+      onChanged: onChanged,
+      onSubmitted: onSubmitted,
+      trailingAction: onClose ?? onClear,
+      closeButtonKey: closeButtonKey,
+    );
 
     if (enableBlur) {
       return LiquidGlassSurface(
@@ -153,27 +238,15 @@ class GlassSearchBar extends StatelessWidget {
 
     return Container(
       key: capsuleKey,
-      decoration: BoxDecoration(
-        color: bg,
-        borderRadius: br,
-        border: Border.all(
-          color: borderColor,
-          width: GlassStrokeTokens.borderWidth,
-        ),
-        boxShadow: onDark
-            ? null
-            : <BoxShadow>[
-                BoxShadow(
-                  color: cs.shadow.withValues(alpha: 0.06),
-                  offset: const Offset(0, 2),
-                  blurRadius: 10,
-                ),
-              ],
+      decoration: capsuleDecoration(
+        context: context,
+        immersive: immersive,
+        tier: tier,
+        backgroundColor: backgroundColor,
+        enableBlur: enableBlur,
+        radius: radius,
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: br,
-        gradient: glass.specularGradient(),
-      ),
+      foregroundDecoration: capsuleForeground(context, radius: radius),
       child: row,
     );
   }

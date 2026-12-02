@@ -30,6 +30,8 @@ import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_report_data.dart' show relativeTimeZh;
 import '../../core/peer/peer_report_queue.dart';
 import '../../core/sse/sse_client.dart' show SsePhase, sseEventsProvider, sseProvider;
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -281,6 +283,7 @@ class _Capsule extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
     final fg = enabled
         ? cs.onSurface
         : cs.onSurface.withValues(alpha: dark ? 0.45 : 0.48);
@@ -290,20 +293,22 @@ class _Capsule extends StatelessWidget {
             ? (dark
                 ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
                 : cs.surfaceContainerHighest.withValues(alpha: 0.65))
-            : (dark
-                ? cs.surfaceContainerHigh.withValues(alpha: 0.88)
-                : cs.surface),
+            : glass.fallbackColor(cs, GlassTier.regular),
         borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(
           color: !enabled
               ? cs.outline.withValues(alpha: dark ? 0.22 : 0.28)
-              : (dark
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : cs.outline.withValues(alpha: 0.34)),
-          width: 0.9,
+              : glass.borderColor(cs),
+          width: GlassStrokeTokens.borderWidth,
         ),
         boxShadow: enabled ? appleCardShadows(dark) : null,
       ),
+      foregroundDecoration: enabled
+          ? BoxDecoration(
+              borderRadius: BorderRadius.circular(AppRadius.pill),
+              gradient: glass.specularGradient(),
+            )
+          : null,
       child: Material(
         type: MaterialType.transparency,
         borderRadius: BorderRadius.circular(AppRadius.pill),

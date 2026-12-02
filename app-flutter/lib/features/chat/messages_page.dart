@@ -19,6 +19,9 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/glass_button.dart';
+import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/glass_search_bar.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/cache/low_freq_cache.dart';
 import '../../core/chat/chat_bubbles.dart';
@@ -40,6 +43,8 @@ import 'skin_bubble.dart';
 import 'voice_playback.dart';
 import 'wallpaper_sheet.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 
@@ -300,13 +305,16 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
 
   /// 撤回确认（对齐 Web confirmAction：'撤回这条悄悄话？'/'撤回后双方都不会再看到这条消息。'）
   Future<void> _confirmRecall(ChatRecord record) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('撤回这条悄悄话？'),
         content: const Text('撤回后双方都不会再看到这条消息。'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('再想想')),
+          GlassButton(
+            label: '再想想',
+            onPressed: () => Navigator.pop(ctx, false),
+          ),
           // 2.4.10 第 04 项：撤回（不可恢复删除类）确认改长按确认。
           HoldToConfirmButton(onConfirm: () => Navigator.pop(ctx, true)),
         ],
@@ -388,6 +396,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     // 若背景用 Positioned.fill 会跟着收缩并被 BoxFit.cover 重新裁剪，
     // 视觉上就是「点输入框背景往上跑、点工具栏又落回来」。
     final fullHeight = MediaQuery.sizeOf(context).height;
+    final glass = GlassThemeExtension.of(context);
+    final animDuration =
+        glass.effectiveReduceMotion(context) ? Duration.zero : Motion.base;
     return Scaffold(
       backgroundColor: immersive ? Colors.black : appleCanvasColor(Theme.of(context)),
       appBar: AppBar(
@@ -398,15 +409,12 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(0.6),
+          preferredSize: const Size.fromHeight(GlassStrokeTokens.borderWidth),
           child: Container(
-            height: 0.6,
+            height: GlassStrokeTokens.borderWidth,
             color: immersive
-                ? Colors.white.withValues(alpha: 0.14)
-                : Theme.of(context)
-                    .colorScheme
-                    .outlineVariant
-                    .withValues(alpha: 0.45),
+                ? Colors.white.withValues(alpha: GlassStrokeTokens.darkBorderAlpha)
+                : glass.borderColor(Theme.of(context).colorScheme),
           ),
         ),
         systemOverlayStyle:
@@ -451,7 +459,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                 // 2.4.10 第 08 项：正在输入胶囊滑入覆盖副标题区（标题行
                 // 完整露出，裁定口径）；三点依次错峰跳动，滑入/带回弹滑出。
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 220),
+                  duration: animDuration,
                   switchInCurve: Curves.easeOut,
                   switchOutCurve: Curves.easeIn,
                   transitionBuilder: (child, anim) => SlideTransition(
@@ -529,11 +537,11 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             offset: ref.watch(chatRecordProvider) != null
                 ? const Offset(0, 1.2)
                 : Offset.zero,
-            duration: Motion.base,
+            duration: animDuration,
             curve: Curves.easeOutCubic,
             child: AnimatedOpacity(
               opacity: ref.watch(chatRecordProvider) != null ? 0 : 1,
-              duration: Motion.base,
+              duration: animDuration,
               // 直接挂载 ChatCompose（由内部悬浮胶囊与 _PanelSurface 自带单层描边与投影，
               // 避免外层再套 ClipRRect+border 导致底部「+」面板出现双层描边感）。
               child: ChatCompose(
@@ -591,78 +599,34 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   /// （直径 34，底色为胶囊内浅一档的圆）。搜索逻辑/输入处理/关闭语义原样。
   Widget _buildSearchBar(bool immersive) {
     final theme = Theme.of(context);
-    final onDark = immersive;
+    final onDark = theme.brightness == Brightness.dark || immersive;
     return Container(
       color: Colors.transparent, // 底板去掉，直接透出聊天背景
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       child: Container(
         key: const Key('search-bar-capsule'),
-        decoration: BoxDecoration(
-          color: chatChromeColor(theme, immersive: immersive),
-          borderRadius: BorderRadius.circular(26),
-          // 浅色 = 白色悬浮 + 柔和阴影（对齐 PostCard 家族双影口径）；
-          // 深色（immersive 压黑）不加阴影
-          boxShadow: onDark
-              ? null
-              : <BoxShadow>[
-                  BoxShadow(
-                    color: theme.colorScheme.shadow.withValues(alpha: 0.06),
-                    offset: const Offset(0, 2),
-                    blurRadius: 10,
-                  ),
-                ],
+        decoration: GlassSearchBar.capsuleDecoration(
+          context: context,
+          immersive: immersive,
+          backgroundColor: chatChromeColor(theme, immersive: immersive),
         ),
-        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-        child: Row(children: [
-          Expanded(
-            child: TextField(
-              controller: _searchCtrl,
-              autofocus: true,
-              onChanged: (_) => setState(() {}),
-              decoration: const InputDecoration(
-                hintText: '搜索最近的消息…',
-                prefixIcon: Icon(AppIcons.search),
-                isDense: true,
-                filled: false,
-                border: InputBorder.none,
-                enabledBorder: InputBorder.none,
-                focusedBorder: InputBorder.none,
-              ),
-            ),
-          ),
-          // ✕ 收进胶囊右端的小圆钮（外圈保证 AppTouch.minTarget 热区）
-          Tooltip(
-            message: '关闭搜索',
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(
-                minWidth: AppTouch.minTarget,
-                minHeight: AppTouch.minTarget,
-              ),
-              child: InkWell(
-                onTap: () => setState(() {
-                  // 清空搜索词并收起搜索栏，恢复完整列表（真机缺陷 3：此前只清文本）
-                  _searchOpen = false;
-                  _searchCtrl.clear();
-                }),
-                customBorder: const CircleBorder(),
-                child: Center(
-                  child: Container(
-                    key: const Key('search-close-dot'),
-                    width: 34,
-                    height: 34,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: onDark
-                          ? Colors.white.withValues(alpha: 0.14)
-                          : theme.colorScheme.surfaceContainerHighest,
-                    ),
-                    child: const Icon(Icons.close_rounded, size: 18),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ]),
+        foregroundDecoration: GlassSearchBar.capsuleForeground(context),
+        child: GlassSearchBar.buildInnerRow(
+          context: context,
+          controller: _searchCtrl,
+          hintText: '搜索最近的消息…',
+          autofocus: true,
+          onDark: onDark,
+          prefixIcon: AppIcons.search,
+          closeTooltip: '关闭搜索',
+          closeButtonKey: const Key('search-close-dot'),
+          onChanged: (_) => setState(() {}),
+          trailingAction: () => setState(() {
+            // 清空搜索词并收起搜索栏，恢复完整列表（真机缺陷 3：此前只清文本）
+            _searchOpen = false;
+            _searchCtrl.clear();
+          }),
+        ),
       ),
     );
   }
@@ -674,13 +638,26 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final pinned = pinnedBarInfo(records);
     if (pinned == null) return const SizedBox();
     final theme = Theme.of(context);
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
     return SafeArea(
       bottom: false,
       child: InkWell(
         onTap: () => _jumpTo(pinned.latest.id),
         child: Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: immersive ? 0.8 : 0.6),
+          decoration: BoxDecoration(
+            color: reduceTransparency
+                ? glass.fallbackColor(theme.colorScheme, GlassTier.thin)
+                : theme.colorScheme.surfaceContainerHighest
+                    .withValues(alpha: immersive ? 0.8 : 0.6),
+            border: Border(
+              bottom: BorderSide(
+                color: glass.borderColor(theme.colorScheme),
+                width: GlassStrokeTokens.borderWidth,
+              ),
+            ),
+          ),
           child: Row(children: [
             Text('📌 置顶', style: theme.textTheme.labelMedium),
             const SizedBox(width: 8),

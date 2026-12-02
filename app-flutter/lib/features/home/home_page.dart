@@ -24,6 +24,8 @@ import '../../core/sse/sse_client.dart';
 import '../../core/together/together_data.dart' show anniversaryDue;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_button.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
@@ -32,6 +34,8 @@ import '../../core/ui/avatar_media.dart';
 import '../shell/web_chrome.dart';
 import '../settings/settings_widgets.dart' show GlassActionBar;
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import 'home_cards.dart' show OnThisDayCard, YearbookCard, onThisDayProvider, yearbookProvider;
@@ -741,10 +745,10 @@ Future<void> showSpaceEditDialog(
   DateTime? picked = me.spaceSince.isNotEmpty
       ? DateTime.tryParse(me.spaceSince)
       : null;
-  final ok = await showDialog<bool>(
+  final ok = await showGlassDialog<bool>(
     context: context,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => AlertDialog(
+      builder: (ctx, setState) => GlassDialog(
         title: const Text('空间信息'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -793,13 +797,14 @@ Future<void> showSpaceEditDialog(
           ],
         ),
         actions: [
-          TextButton(
+          GlassButton(
+            label: '取消',
             onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
           ),
-          FilledButton(
+          GlassButton(
+            label: '保存',
+            variant: GlassButtonVariant.primary,
             onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('保存'),
           ),
         ],
       ),
@@ -882,10 +887,13 @@ class _TodayCells extends StatelessWidget {
     // IntrinsicHeight + stretch：双格等高（对齐 Web grid 拉伸语义），
     // ListView 无界高度下 IntrinsicHeight 给 Row 提供有界约束。
     final dark = theme.brightness == Brightness.dark;
-    final cellSurface = dark ? cs.surfaceContainerHigh : cs.surface;
-    final cellBorder = dark
-        ? Colors.white.withValues(alpha: 0.08)
-        : cs.outlineVariant.withValues(alpha: 0.45);
+    final glass = GlassThemeExtension.of(context);
+    final cellSurface = glass.fallbackColor(cs, GlassTier.regular);
+    final cellBorder = glass.borderColor(cs);
+    final cellSpecular = BoxDecoration(
+      borderRadius: BorderRadius.circular(AppRadius.large),
+      gradient: glass.specularGradient(),
+    );
     return IntrinsicHeight(
       child: Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -896,9 +904,13 @@ class _TodayCells extends StatelessWidget {
             decoration: BoxDecoration(
               color: cellSurface,
               borderRadius: BorderRadius.circular(AppRadius.large),
-              border: Border.all(color: cellBorder, width: 0.8),
+              border: Border.all(
+                color: cellBorder,
+                width: GlassStrokeTokens.borderWidth,
+              ),
               boxShadow: appleCardShadows(dark),
             ),
+            foregroundDecoration: cellSpecular,
             // Material 透明层：原单卡结构由 Card 提供 ink 介质，拆格后自补
             child: Material(
               color: Colors.transparent,
@@ -952,9 +964,13 @@ class _TodayCells extends StatelessWidget {
             decoration: BoxDecoration(
               color: cellSurface,
               borderRadius: BorderRadius.circular(AppRadius.large),
-              border: Border.all(color: cellBorder, width: 0.8),
+              border: Border.all(
+                color: cellBorder,
+                width: GlassStrokeTokens.borderWidth,
+              ),
               boxShadow: appleCardShadows(dark),
             ),
+            foregroundDecoration: cellSpecular,
             child: Material(
               color: Colors.transparent,
               child: InkWell(
@@ -1321,11 +1337,20 @@ class _DailyQuote extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = theme.colorScheme;
+    final glass = GlassThemeExtension.of(context);
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
         color: cs.primaryContainer,
         borderRadius: BorderRadius.circular(AppRadius.small), // --radius-s（:1906）
+        border: Border.all(
+          color: glass.borderColor(cs),
+          width: GlassStrokeTokens.borderWidth,
+        ),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        gradient: glass.specularGradient(),
       ),
       child: Row(
         children: [

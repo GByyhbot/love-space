@@ -16,6 +16,8 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart' show dioProvider, Record;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/together/together_data.dart' show kindLabel;
@@ -165,18 +167,21 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
   final theme = Theme.of(context);
   final cs = theme.colorScheme;
   final dark = theme.brightness == Brightness.dark;
+  final glass = GlassThemeExtension.of(context);
   const cardRadius = AppRadius.large;
   return Container(
     decoration: BoxDecoration(
-      color: dark ? cs.surfaceContainerHigh : cs.surface,
+      color: glass.fallbackColor(cs, GlassTier.regular),
       borderRadius: BorderRadius.circular(cardRadius),
       border: Border.all(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.08)
-            : cs.outlineVariant.withValues(alpha: 0.45),
-        width: 0.8,
+        color: glass.borderColor(cs),
+        width: GlassStrokeTokens.borderWidth,
       ),
       boxShadow: appleCardShadows(dark),
+    ),
+    foregroundDecoration: BoxDecoration(
+      borderRadius: BorderRadius.circular(cardRadius),
+      gradient: glass.specularGradient(),
     ),
     child: Material(
       type: MaterialType.transparency,

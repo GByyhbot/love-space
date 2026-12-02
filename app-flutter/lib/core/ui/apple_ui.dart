@@ -217,10 +217,9 @@ class AppleGroupedSection extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    final surface = dark ? cs.surfaceContainerHigh : cs.surface;
-    final border = dark
-        ? Colors.white.withValues(alpha: 0.08)
-        : cs.outlineVariant.withValues(alpha: 0.45);
+    final glass = GlassThemeExtension.of(context);
+    final surface = glass.fallbackColor(cs, GlassTier.regular);
+    final border = glass.borderColor(cs);
     final dividerColor = cs.outlineVariant.withValues(alpha: dark ? 0.35 : 0.45);
 
     final rows = <Widget>[];
@@ -266,8 +265,15 @@ class AppleGroupedSection extends StatelessWidget {
             decoration: BoxDecoration(
               color: surface,
               borderRadius: BorderRadius.circular(radius),
-              border: Border.all(color: border, width: 0.8),
+              border: Border.all(
+                color: border,
+                width: GlassStrokeTokens.borderWidth,
+              ),
               boxShadow: appleCardShadows(dark),
+            ),
+            foregroundDecoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(radius),
+              gradient: glass.specularGradient(),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(radius),
