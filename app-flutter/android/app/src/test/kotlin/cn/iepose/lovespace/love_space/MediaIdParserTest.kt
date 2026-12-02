@@ -66,7 +66,7 @@ class MediaIdParserTest {
     }
 
     @Test
-    fun `falls back to numeric filename only for >=5 digits and rejects camera IMG names`() {
+    fun `falls back to numeric filename only for five or more digits and rejects camera IMG names`() {
         assertEquals(1000215561L, MediaIdParser.extractCandidateId(null, "1000215561.jpg"))
         assertEquals(12345L, MediaIdParser.extractCandidateId("", "12345.heic"))
         assertNull(MediaIdParser.extractCandidateId(null, "1234.jpg"))
