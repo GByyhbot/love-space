@@ -90,23 +90,33 @@ def run_backfill_exif(batch: int = 50, retry_failed: bool = False,
                     'reason': 'missing_file',
                 })
                 # 缺原图也标 2，避免每次重跑都刷同一条（--retry-failed 可再试）
-                updates.append((None, None, None, 2, row['id']))
+                # 2.9.4：若已有 mediastore 坐标则保留坐标与来源，不抹空
+                updates.append((None, None, None, row['id']))
                 continue
             meta = exif_meta.extract_image_exif(original)
-            got_any = meta.get('taken_at') is not None or meta.get('gps_lat') is not None
+            taken_at = meta.get('taken_at')
+            ex_lat = meta.get('gps_lat')
+            ex_lng = meta.get('gps_lng')
+            got_any = taken_at is not None or ex_lat is not None
             if not got_any:
                 report['parse_failed'] += 1
                 report['failed_items'].append({
                     'id': row['id'], 'zone': row['zone'], 'mime': row['mime'],
                     'reason': 'no_exif',
                 })
-            updates.append((meta.get('taken_at'), meta.get('gps_lat'),
-                            meta.get('gps_lng'), 1 if got_any else 2, row['id']))
+            updates.append((taken_at, ex_lat, ex_lng, row['id']))
         if not dry_run:
             with db.connect() as c:
-                for u in updates:
-                    c.execute('UPDATE media SET taken_at=?, gps_lat=?, gps_lng=?, exif_scanned=? '
-                              'WHERE id=?', u)
+                for taken_at, ex_lat, ex_lng, mid in updates:
+                    c.execute(
+                        "UPDATE media SET "
+                        "taken_at=?, "
+                        "gps_lat=CASE WHEN ? IS NOT NULL THEN ? WHEN gps_source='mediastore' THEN gps_lat ELSE NULL END, "
+                        "gps_lng=CASE WHEN ? IS NOT NULL THEN ? WHEN gps_source='mediastore' THEN gps_lng ELSE NULL END, "
+                        "gps_source=CASE WHEN ? IS NOT NULL THEN 'exif' WHEN gps_source='mediastore' THEN 'mediastore' ELSE NULL END, "
+                        "exif_scanned=CASE WHEN ? IS NOT NULL OR ? IS NOT NULL OR gps_source='mediastore' THEN 1 ELSE 2 END "
+                        "WHERE id=?",
+                        (taken_at, ex_lat, ex_lat, ex_lng, ex_lng, ex_lat, taken_at, ex_lat, mid))
         processed += len(rows)
         report['processed'] += len(rows)
         if dry_run:

@@ -82,15 +82,30 @@ String mimeOfName(String filename) {
 /// 服务端 detail 原文，直通 UI；调用方现有 catch 均能接住，且不会把
 /// `"null"` mid 带进任何后续请求 / 本地状态）。真正抛出的异常（5xx /
 /// 网络层）照常向上传播。
+bool _isValidGpsPair(double? lat, double? lng) {
+  if (lat == null || lng == null) return false;
+  if (lat.isNaN || lng.isNaN || lat.isInfinite || lng.isInfinite) return false;
+  if (lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) return false;
+  if (lat.abs() < 1e-6 && lng.abs() < 1e-6) return false;
+  return true;
+}
+
 Future<String> uploadChatMedia(
   Dio dio,
   String filename,
   List<int> bytes, {
   void Function(double progress)? onProgress,
+  double? gpsLat,
+  double? gpsLng,
 }) async {
-  final form = FormData.fromMap({
+  final fields = <String, dynamic>{
     'file': MultipartFile.fromBytes(bytes, filename: filename),
-  });
+  };
+  if (_isValidGpsPair(gpsLat, gpsLng)) {
+    fields['gps_lat'] = gpsLat.toString();
+    fields['gps_lng'] = gpsLng.toString();
+  }
+  final form = FormData.fromMap(fields);
   final r = await dio.post('/api/media', data: form,
       onSendProgress: (sent, total) {
     if (onProgress != null && total > 0) onProgress(sent / total);

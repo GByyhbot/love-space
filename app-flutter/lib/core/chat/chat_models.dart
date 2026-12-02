@@ -305,15 +305,31 @@ class ChatRecord {
 
 /// 待发媒体的本机文件引用（pending 队列里媒体先传后发：上传失败可重试重传）
 class ChatLocalFile {
-  const ChatLocalFile({required this.path, required this.name});
+  const ChatLocalFile({
+    required this.path,
+    required this.name,
+    this.gpsLat,
+    this.gpsLng,
+  });
   final String path; // 本机绝对路径（重试时重新读取上传）
   final String name;
+  final double? gpsLat; // 2.9.4 原图入口 MediaStore 解析的 WGS-84 纬度（可选）
+  final double? gpsLng; // 2.9.4 原图入口 MediaStore 解析的 WGS-84 经度（可选）
 
-  Map<String, dynamic> toJson() => {'path': path, 'name': name};
+  Map<String, dynamic> toJson() => {
+        'path': path,
+        'name': name,
+        if (gpsLat != null && gpsLng != null) ...{
+          'gps_lat': gpsLat,
+          'gps_lng': gpsLng,
+        },
+      };
 
   factory ChatLocalFile.fromJson(Map<String, dynamic> j) => ChatLocalFile(
         path: (j['path'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
+        gpsLat: (j['gps_lat'] as num?)?.toDouble(),
+        gpsLng: (j['gps_lng'] as num?)?.toDouble(),
       );
 }
 

@@ -832,9 +832,18 @@ def _backfill_one_exif(row):
         if not original.is_file():
             return
         meta = exif_meta.extract_image_exif(original)
-        scanned = 1 if (meta.get('taken_at') is not None or meta.get('gps_lat') is not None) else 2
+        taken_at = meta.get('taken_at')
+        ex_lat = meta.get('gps_lat')
+        ex_lng = meta.get('gps_lng')
         with _db.connect() as c:
-            c.execute('UPDATE media SET taken_at=?, gps_lat=?, gps_lng=?, exif_scanned=? WHERE id=?',
-                      (meta.get('taken_at'), meta.get('gps_lat'), meta.get('gps_lng'), scanned, row['id']))
+            c.execute(
+                "UPDATE media SET "
+                "taken_at=?, "
+                "gps_lat=CASE WHEN ? IS NOT NULL THEN ? WHEN gps_source='mediastore' THEN gps_lat ELSE NULL END, "
+                "gps_lng=CASE WHEN ? IS NOT NULL THEN ? WHEN gps_source='mediastore' THEN gps_lng ELSE NULL END, "
+                "gps_source=CASE WHEN ? IS NOT NULL THEN 'exif' WHEN gps_source='mediastore' THEN 'mediastore' ELSE NULL END, "
+                "exif_scanned=CASE WHEN ? IS NOT NULL OR ? IS NOT NULL OR gps_source='mediastore' THEN 1 ELSE 2 END "
+                "WHERE id=?",
+                (taken_at, ex_lat, ex_lat, ex_lng, ex_lng, ex_lat, taken_at, ex_lat, row['id']))
     except Exception:
         pass

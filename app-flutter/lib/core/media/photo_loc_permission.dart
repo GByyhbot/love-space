@@ -61,6 +61,40 @@ class PhotoLocPermissionGate {
   /// 标记「本次已问过」，避免同一进程反复申请。
   static void markAsked() => _askedThisSession = true;
 
+  /// 2.9.4：按选中条目的 URI / 本地副本指纹从系统 MediaStore 解析原图 WGS-84 坐标。
+  ///
+  /// 任何异常、非 Android 平台、权限未授或无有效坐标均静默返回 null，绝不阻断上传。
+  static Future<({double lat, double lng})?> resolveGps({
+    String? uri,
+    required String path,
+    required String name,
+    required int size,
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<Map<Object?, Object?>>(
+        'resolveGps',
+        {
+          'uri': uri,
+          'path': path,
+          'name': name,
+          'size': size,
+        },
+      );
+      if (res == null) return null;
+      final lat = (res['lat'] as num?)?.toDouble();
+      final lng = (res['lng'] as num?)?.toDouble();
+      if (lat == null || lng == null || lat.isNaN || lng.isNaN || lat.isInfinite || lng.isInfinite) {
+        return null;
+      }
+      if (lat < -90.0 || lat > 90.0 || lng < -180.0 || lng > 180.0) return null;
+      if (lat.abs() < 1e-6 && lng.abs() < 1e-6) return null;
+      return (lat: lat, lng: lng);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// 测试用：重置会话标记。
   static void resetForTest() => _askedThisSession = false;
 }

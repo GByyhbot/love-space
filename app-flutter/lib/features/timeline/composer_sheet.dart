@@ -19,6 +19,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
+import '../../core/media/photo_loc_permission.dart';
 import 'photo_loc_gate.dart';
 import '../../core/chat/chat_models.dart' show ChatLocalFile, ChatMedia;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -86,21 +87,38 @@ class ComposerMedia {
   double progress = 0; // 0..1（上传中）
 }
 
-/// 2.9.2 原图入口（裁定 1：加原图入口、保住定位）：
-/// 走系统文件选择（Android = ACTION_OPEN_DOCUMENT / SAF），多选、仅图片，
-/// **不经 Photo Picker 的坐标剥离**，字节不重编码——这样 EXIF 的 GPS/拍摄时间
-/// 才能到服务端。与既有 pickImageVideoFiles 并存，走同一上传链路。
-Future<List<XFile>> pickOriginalImageFiles() async {
+/// 2.9.2/2.9.4 原图入口：
+/// `file_picker 9.2.3` 对 `FileType.image` 实际走 Android `ACTION_PICK`（非 SAF），
+/// 这里显式关压缩（`allowCompression: false, compressionQuality: 0`），并保留
+/// `PlatformFile.identifier` 经 `PhotoLocPermissionGate.resolveGps` 从 MediaStore
+/// 按原图条目查出 WGS-84 坐标随上传并发（文件 EXIF 优先，无 EXIF 时兜底）。
+Future<List<ChatLocalFile>> pickOriginalImageFiles() async {
   final result = await FilePicker.platform.pickFiles(
     type: FileType.image,
     allowMultiple: true,
     withData: false,
+    allowCompression: false,
+    compressionQuality: 0,
   );
-  if (result == null) return const <XFile>[];
-  return [
-    for (final f in result.files)
-      if ((f.path ?? '').isNotEmpty) XFile(f.path!),
-  ];
+  if (result == null) return const <ChatLocalFile>[];
+  final out = <ChatLocalFile>[];
+  for (final f in result.files) {
+    final path = f.path ?? '';
+    if (path.isEmpty) continue;
+    final gps = await PhotoLocPermissionGate.resolveGps(
+      uri: f.identifier,
+      path: path,
+      name: f.name,
+      size: f.size,
+    );
+    out.add(ChatLocalFile(
+      path: path,
+      name: f.name,
+      gpsLat: gps?.lat,
+      gpsLng: gps?.lng,
+    ));
+  }
+  return out;
 }
 
 /// 选图/视频共用入口（2.4.1 第 16 项抽共用：行为等价 composer 原实现——
@@ -396,15 +414,14 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     await _addMedia(picked);
   }
 
-  /// 2.9.2 原图入口（裁定 1）：系统文件选择取原文件，保留 EXIF 位置。
-  /// 2.9.3：缺 ACCESS_MEDIA_LOCATION 时系统会抹掉 EXIF 定位——先确认权限；
-  /// 拒绝也照常打开选图，不阻断、不反复弹。
+  /// 2.9.2/2.9.4 原图入口（裁定 1）：系统选图 + MediaStore 补查原图定位。
+  /// 拒绝权限也照常打开选图，不阻断、不反复弹。
   Future<void> _pickOriginal() async {
     await ensurePhotoLocationPermission(ref, context);
     if (!mounted) return;
     final picked = await pickOriginalImageFiles();
     if (picked.isEmpty) return;
-    await _addMedia(picked);
+    await _addLocalFiles(picked);
   }
 
   /// 2.4.12：选歌（库音乐/在线两页签），选中写草稿态 _song。
@@ -468,16 +485,19 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     }
   }
 
-  Future<void> _addMedia(List<XFile> files) async {
-    for (final x in files) {
-      final bytes = await File(x.path).length();
-      final err = validateUploadFile(x.name, bytes);
+  Future<void> _addMedia(List<XFile> files) async => _addLocalFiles([
+        for (final x in files) ChatLocalFile(path: x.path, name: x.name),
+      ]);
+
+  Future<void> _addLocalFiles(List<ChatLocalFile> files) async {
+    for (final f in files) {
+      final bytes = await File(f.path).length();
+      final err = validateUploadFile(f.name, bytes);
       if (err != null) {
-        _toast('${x.name}：$err', tone: ChatToastTone.warning);
+        _toast('${f.name}：$err', tone: ChatToastTone.warning);
         continue;
       }
-      setState(() =>
-          _media.add(ComposerMedia(localFile: ChatLocalFile(path: x.path, name: x.name))));
+      setState(() => _media.add(ComposerMedia(localFile: f)));
     }
     if (_media.length > maxMediaPerRecord) {
       _toast('一条记录最多 $maxMediaPerRecord 个附件，多出的已忽略',
@@ -604,6 +624,8 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
       final bytes = await File(m.localFile.path).readAsBytes();
       final dio = await ref.read(dioProvider.future);
       final id = await uploadChatMedia(dio, m.localFile.name, bytes,
+          gpsLat: m.localFile.gpsLat,
+          gpsLng: m.localFile.gpsLng,
           onProgress: (p) {
         if (!mounted) return;
         setState(() => m.progress = p);

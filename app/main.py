@@ -2391,7 +2391,13 @@ async def api_asr(request: Request, user=Depends(current_user)):
 
 
 @app.post('/api/media')
-def upload(request: Request, file: UploadFile = File(...), user=Depends(current_user)):
+def upload(
+    request: Request,
+    file: UploadFile = File(...),
+    gps_lat: str | None = Form(default=None),
+    gps_lng: str | None = Form(default=None),
+    user=Depends(current_user),
+):
     # 上传是最容易误触循环、也最容易撑爆磁盘的操作，单独一个宽松的桶（不防人，防手滑）
     rate_limit(request, 'upload', 30, 300)
     mime = (file.content_type or '').split(';')[0].lower()
@@ -2425,22 +2431,28 @@ def upload(request: Request, file: UploadFile = File(...), user=Depends(current_
             # video/mp4 就能入库回显。按图片 verify 的先例，嗅探魔数。
             if not sniff_media(path, mime):
                 raise HTTPException(422, '文件内容与声明的类型不符，请重新选择')
-        # 2.9.2 图片地图：服务端统一提取 EXIF（唯一事实源，不依赖客户端提交）。
-        # 只读文件头；异常一律降级 None 且不阻断上传，扫描失败记 exif_scanned=2。
-        taken_at = gps_lat = gps_lng = None
+        # 2.9.2/2.9.4 图片地图：EXIF 优先，无 EXIF GPS 时按 parse_client_gps 采信端侧 MediaStore 坐标；
+        # 只读文件头；坐标非法或提取失败一律降级 None 且不阻断上传。
+        taken_at = final_lat = final_lng = gps_source = None
         scanned = 0
         if mime.startswith('image/'):
             meta = exif_meta.extract_image_exif(path)
             taken_at = meta.get('taken_at')
-            gps_lat = meta.get('gps_lat')
-            gps_lng = meta.get('gps_lng')
-            scanned = 1 if (taken_at is not None or gps_lat is not None) else 2
+            exif_lat = meta.get('gps_lat')
+            exif_lng = meta.get('gps_lng')
+            if exif_lat is not None and exif_lng is not None:
+                final_lat, final_lng, gps_source = exif_lat, exif_lng, 'exif'
+            else:
+                c_lat, c_lng = exif_meta.parse_client_gps(gps_lat, gps_lng)
+                if c_lat is not None and c_lng is not None:
+                    final_lat, final_lng, gps_source = c_lat, c_lng, 'mediastore'
+            scanned = 1 if (taken_at is not None or final_lat is not None) else 2
         with connect() as c:
             c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,'
-                      'taken_at,gps_lat,gps_lng,exif_scanned) '
-                      'VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                      'taken_at,gps_lat,gps_lng,gps_source,exif_scanned) '
+                      'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                       (mid, user['id'], Path(file.filename or '记录').name[:200], mime, size, ext,
-                       now(), taken_at, gps_lat, gps_lng, scanned))
+                       now(), taken_at, final_lat, final_lng, gps_source, scanned))
     except Exception as e:
         path.unlink(missing_ok=True)
         if isinstance(e, HTTPException):

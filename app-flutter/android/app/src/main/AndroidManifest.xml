@@ -12,7 +12,11 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION"/>
     <!-- 2.8.0 第 0 步：后台定位（「始终允许」单独引导授予，提示词 FGS 合规项） -->
     <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION"/>
-    <!-- 2.9.3 原图入口：缺此权限时安卓经系统选图通道交付媒体会抹除 EXIF 定位 -->
+    <!-- 2.9.3/2.9.4 原图入口：读取原图文件与 MediaStore 原始未抹除定位所需权限
+         （Android 13+ 须 READ_MEDIA_IMAGES + ACCESS_MEDIA_LOCATION 配合；
+         12 及以下为 READ_EXTERNAL_STORAGE + ACCESS_MEDIA_LOCATION）。 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES"/>
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>
     <uses-permission android:name="android.permission.ACCESS_MEDIA_LOCATION"/>
     <!-- 2.4.3 提交三（第 4 项第 10 点）：在线更新的安装包调起系统安装器 -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>

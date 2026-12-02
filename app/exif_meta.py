@@ -162,6 +162,39 @@ def _dms_to_deg(dms) -> float | None:
     return deg + minute / 60.0 + sec / 3600.0
 
 
+def validate_wgs84(lat: float | None, lng: float | None) -> tuple[float | None, float | None]:
+    """WGS-84 成对校验：有限数、纬 [-90,90]、经 [-180,180]、非 (0,0)。"""
+    if lat is None or lng is None or isinstance(lat, bool) or isinstance(lng, bool):
+        return None, None
+    try:
+        flat, flng = float(lat), float(lng)
+    except (TypeError, ValueError):
+        return None, None
+    if math.isnan(flat) or math.isinf(flat) or math.isnan(flng) or math.isinf(flng):
+        return None, None
+    if not (-90.0 <= flat <= 90.0) or not (-180.0 <= flng <= 180.0):
+        return None, None
+    if abs(flat) < 1e-6 and abs(flng) < 1e-6:  # (0,0) 是「无定位」的哨兵值
+        return None, None
+    return flat, flng
+
+
+def parse_client_gps(raw_lat, raw_lng) -> tuple[float | None, float | None]:
+    """解析并校验端侧附带的 WGS-84 坐标；任一缺失/非法返回 (None, None)。"""
+    if raw_lat is None or raw_lng is None:
+        return None, None
+    if isinstance(raw_lat, bool) or isinstance(raw_lng, bool):
+        return None, None
+    if isinstance(raw_lat, str) and not raw_lat.strip():
+        return None, None
+    if isinstance(raw_lng, str) and not raw_lng.strip():
+        return None, None
+    try:
+        return validate_wgs84(float(raw_lat), float(raw_lng))
+    except (TypeError, ValueError):
+        return None, None
+
+
 def parse_gps_ifd(gps) -> tuple[float | None, float | None]:
     """GPS IFD（dict）→ (lat, lng)；成对校验，任一非法返回 (None, None)。
 
@@ -183,11 +216,7 @@ def parse_gps_ifd(gps) -> tuple[float | None, float | None]:
         lat = -lat
     if isinstance(lng_ref, str) and lng_ref.strip().upper() == 'W':
         lng = -lng
-    if not (-90.0 <= lat <= 90.0) or not (-180.0 <= lng <= 180.0):
-        return None, None
-    if abs(lat) < 1e-6 and abs(lng) < 1e-6:  # (0,0) 是「无定位」的哨兵值
-        return None, None
-    return lat, lng
+    return validate_wgs84(lat, lng)
 
 
 def _gps(exif) -> tuple[float | None, float | None]:

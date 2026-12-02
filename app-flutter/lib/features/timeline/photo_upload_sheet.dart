@@ -81,23 +81,21 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     }
   }
 
-  /// 2.9.2 原图入口（裁定 1）：走系统文件选择取原文件，保留 EXIF 位置。
+  /// 2.9.2/2.9.4 原图入口（裁定 1）：系统选图 + MediaStore 补查原图定位。
   Future<void> _pickOriginal() async {
-    // 2.9.3：缺 ACCESS_MEDIA_LOCATION 时系统会抹掉 EXIF 定位——先确认权限。
     // 拒绝也照常打开选图（只是这次可能没定位），不阻断、不反复弹。
     await ensurePhotoLocationPermission(ref, context);
     if (!mounted) return;
     final picked = await pickOriginalImageFiles();
     if (picked.isEmpty || !mounted) return;
-    for (final x in picked) {
-      final bytes = await File(x.path).length();
-      final err = validateUploadFile(x.name, bytes);
+    for (final f in picked) {
+      final bytes = await File(f.path).length();
+      final err = validateUploadFile(f.name, bytes);
       if (err != null) {
-        _toast('${x.name}：$err', tone: ChatToastTone.warning);
+        _toast('${f.name}：$err', tone: ChatToastTone.warning);
         continue;
       }
-      setState(() => _media
-          .add(ComposerMedia(localFile: ChatLocalFile(path: x.path, name: x.name))));
+      setState(() => _media.add(ComposerMedia(localFile: f)));
     }
     if (_media.length > maxMediaPerRecord) {
       setState(() {
@@ -159,6 +157,8 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         }
         final bytes = await File(m.localFile.path).readAsBytes();
         final id = await uploadChatMedia(dio, m.localFile.name, bytes,
+            gpsLat: m.localFile.gpsLat,
+            gpsLng: m.localFile.gpsLng,
             onProgress: (p) {
           if (!mounted) return;
           setState(() => m.progress = p);

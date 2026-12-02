@@ -126,4 +126,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.11.2")
     // 2.8.0 fix7：静止心跳判定（HeartbeatGate）走 JVM 单测，不依赖真机
     testImplementation("junit:junit:4.13.2")
+    // 2.9.4 原图定位 MediaStore 路线：流式解析 EXIF（支持 HEIC / WebP / JPEG）
+    implementation("androidx.exifinterface:exifinterface:1.4.1")
 }

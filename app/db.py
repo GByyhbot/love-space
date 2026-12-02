@@ -181,6 +181,7 @@ def init():
           taken_at REAL,
           gps_lat REAL,   -- WGS-84 十进制度，原始值；GCJ-02 只在 API 出口转一次
           gps_lng REAL,
+          gps_source TEXT,  -- 2.9.4：坐标来源标记 ('exif' / 'mediastore' / NULL)
           exif_scanned INTEGER NOT NULL DEFAULT 0);  -- 0 未扫 / 1 已扫 / 2 失败
         -- 2.6.0 性能段 P6：media 此前除主键外零索引——转码认领（worker 每 2s
         -- 全表扫+排序）与选图/选片（mime 前缀 LIKE + created 排序）全靠 SCAN。
@@ -549,6 +550,10 @@ MIGRATIONS = {
     # 2.9.2 图片地图：media 四列 EXIF 派生字段 + 两条索引（幂等，存量行走 exif_scanned=0 待回填）
     5: ('media 加 taken_at/gps_lat/gps_lng/exif_scanned 与索引（图片地图）',
         lambda c: migrate_media_exif(c)),
+    # 2.9.4 原图定位 MediaStore 路线：坐标来源标记（exif / mediastore，可空）
+    6: ('media 加 gps_source 列（坐标来源标记 exif/mediastore，可空）',
+        lambda c: None if 'gps_source' in {r[1] for r in c.execute('PRAGMA table_info(media)')}
+        else c.execute('ALTER TABLE media ADD COLUMN gps_source TEXT')),
 }
 
 
