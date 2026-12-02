@@ -2,12 +2,16 @@ package cn.iepose.lovespace.love_space
 
 import android.content.Context
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.os.Handler
 import android.os.Looper
+import android.util.LruCache
 import android.view.MotionEvent
 import android.view.View
 import android.widget.FrameLayout
@@ -26,22 +30,32 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Collections
+import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
- * 2.9.2 照片地图 PlatformView（规格 §3.2）。
+ * 纯 Kotlin 照片地图标记口径（供 JVM 单测直测）：
+ * · 裁定 1：小米相册式仅多图（count > 1）显示角标，单张无角标；
+ * · 单点/极近簇防退化：经纬度跨度 < 1e-4 时使用 newLatLngZoom 替代零面积 bounds。
+ */
+object PhotoMapMarkerLogic {
+    fun shouldShowBadge(count: Int): Boolean = count > 1
+
+    fun badgeLabel(count: Int): String = if (count > 99) "99+" else count.toString()
+
+    fun isSinglePointBounds(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double): Boolean =
+        abs(maxLat - minLat) < 1e-4 && abs(maxLng - minLng) < 1e-4
+}
+
+/**
+ * B1 照片地图 PlatformView（合并补令一裁定：小米相册式缩略图标记 + 相机缩放联动）。
  *
- * 独立视图类型 `cn.iepose.lovespace/amap_photo_map_view`，**不改轨迹页既有类**
- * （只复用了它的 AmapPreload / AmapConfigChannel / AmapDiagnostics / 触摸容器）。
- *
- * 能力：
- * · `setClusters(clusters, fitBounds)` —— 画数量徽标气泡 Marker；
- * · 相机空闲 `onCameraIdle{minLat,maxLat,minLng,maxLng,zoom}`（防抖 250ms）；
- * · 点簇 `onClusterTap{clusterId, photoIds}`；
- * · 无 Key / 致命异常 → `onMapError`，Flutter 侧显示友好提示态，不白屏。
- *
- * 坐标约定：服务端已转 GCJ-02（响应带 coord_sys），端上**零二次转换**——
- * 直接把 lat/lng 喂给高德即可。
+ * 独立视图类型 `cn.iepose.lovespace/amap_photo_map_view`，**不改轨迹页既有类**。
+ * 坐标约定：服务端已转 GCJ-02（响应带 coord_sys），端上**零二次转换**。
  */
 class AmapPhotoMapPlatformView(
     context: Context,
@@ -50,13 +64,24 @@ class AmapPhotoMapPlatformView(
     initialParams: Map<String, Any?>?,
 ) : PlatformView, MethodChannel.MethodCallHandler {
 
+    private data class ClusterMarkerRef(
+        val coverId: String,
+        val count: Int,
+        val marker: Marker,
+    )
+
     private val container = MapTouchFrameLayout(context)
     private val channel = MethodChannel(messenger, "${AmapPhotoMapConfig.VIEW_TYPE}_$viewId")
     private val disposed = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val fetchPool = Executors.newFixedThreadPool(3)
+    private val thumbCache = LruCache<String, Bitmap>(48)
+    private val inFlight = Collections.synchronizedSet(mutableSetOf<String>())
     private var mapView: TextureMapView? = null
     private var aMap: AMap? = null
     private val markers = mutableListOf<Marker>()
+    private val activeRefs = mutableListOf<ClusterMarkerRef>()
+    private val clusterIndex = mutableMapOf<String, List<String>>()
     private var mapLoaded = false
     private var idlePosted = false
 
@@ -110,6 +135,9 @@ class AmapPhotoMapPlatformView(
                 }
                 map.addOnMapLoadedListener {
                     mapLoaded = true
+                    if (!disposed.get() && markers.isNotEmpty()) {
+                        scheduleIdle()
+                    }
                 }
                 map.setOnMapTouchListener { ev ->
                     container.parent?.requestDisallowInterceptTouchEvent(
@@ -120,10 +148,7 @@ class AmapPhotoMapPlatformView(
                 map.setOnCameraChangeListener(object : AMap.OnCameraChangeListener {
                     override fun onCameraChange(position: com.amap.api.maps.model.CameraPosition?) = Unit
                     override fun onCameraChangeFinish(position: com.amap.api.maps.model.CameraPosition?) {
-                        if (disposed.get()) return
-                        if (idlePosted) mainHandler.removeCallbacks(idleRunnable)
-                        idlePosted = true
-                        mainHandler.postDelayed(idleRunnable, 250L)
+                        if (!disposed.get()) scheduleIdle()
                     }
                 })
                 if (initialParams != null) applyClusters(initialParams)
@@ -136,6 +161,12 @@ class AmapPhotoMapPlatformView(
                 "message" to (t.message ?: "AMap init failed"),
             ))
         }
+    }
+
+    private fun scheduleIdle() {
+        if (idlePosted) mainHandler.removeCallbacks(idleRunnable)
+        idlePosted = true
+        mainHandler.postDelayed(idleRunnable, 250L)
     }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -165,10 +196,21 @@ class AmapPhotoMapPlatformView(
 
     private fun applyClusters(params: Map<String, Any?>) {
         val map = aMap ?: return
+        val headersRaw = params["headers"] as? Map<*, *>
+        val headers = buildMap<String, String> {
+            headersRaw?.forEach { (k, v) ->
+                val ks = k?.toString()?.trim().orEmpty()
+                val vs = v?.toString().orEmpty()
+                if (ks.isNotEmpty() && vs.isNotEmpty()) put(ks, vs)
+            }
+        }
         mainHandler.post {
             if (disposed.get()) return@post
             markers.forEach { it.remove() }
             markers.clear()
+            activeRefs.clear()
+            clusterIndex.clear()
+
             val raw = params["clusters"] as? List<*>
             raw?.forEach { entry ->
                 val m = entry as? Map<*, *> ?: return@forEach
@@ -177,63 +219,197 @@ class AmapPhotoMapPlatformView(
                 val count = (m["count"] as? Number)?.toInt() ?: 1
                 val cid = (m["id"] ?: "").toString()
                 val ids = (m["photo_ids"] as? List<*>)?.map { it.toString() } ?: emptyList()
+                val coverId = (m["cover_id"]?.toString()?.takeIf { it.isNotBlank() })
+                    ?: ids.firstOrNull().orEmpty()
+                val thumbUrl = (m["thumb_url"] as? String).orEmpty()
+
+                val cached = if (coverId.isNotEmpty()) thumbCache.get(coverId) else null
                 val marker = map.addMarker(
                     MarkerOptions()
                         .position(LatLng(lat, lng))
-                        .icon(BitmapDescriptorFactory.fromBitmap(badgeIcon(count)))
-                        .anchor(0.5f, 0.5f),
+                        .icon(BitmapDescriptorFactory.fromBitmap(photoPinBitmap(cached, count)))
+                        .anchor(0.5f, 0.94f),
                 )
                 marker?.let {
                     markers.add(it)
-                    // 点簇回调：把 clusterId + photoIds 交回 Flutter（单点直进查看器由 Dart 判）
+                    activeRefs.add(ClusterMarkerRef(coverId, count, it))
                     it.setObject(cid)
                     clusterIndex[cid] = ids
                 }
+                if (cached == null && coverId.isNotEmpty() && thumbUrl.isNotEmpty()) {
+                    fetchThumbnail(coverId, thumbUrl, headers)
+                }
             }
+
             map.setOnMarkerClickListener { mk ->
                 val cid = (mk.`object` as? String) ?: ""
-                val ids = clusterIndex[cid] ?: emptyList<String>()
+                val ids = clusterIndex[cid] ?: emptyList()
                 channel.invokeMethod("onClusterTap", mapOf(
                     "clusterId" to cid,
                     "photoIds" to ids,
                 ))
                 true
             }
+
             val fit = params["fitBounds"] as? Map<*, *>
             if (fit != null) {
-                val bounds = boundsOf(fit)
-                if (bounds != null) {
-                    map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 80))
-                }
+                moveToBounds(map, fit)
             }
         }
     }
 
-    private val clusterIndex = mutableMapOf<String, List<String>>()
-
-    private fun boundsOf(fit: Map<*, *>): LatLngBounds? {
-        val minLat = (fit["min_lat"] as? Number)?.toDouble() ?: return null
-        val maxLat = (fit["max_lat"] as? Number)?.toDouble() ?: return null
-        val minLng = (fit["min_lng"] as? Number)?.toDouble() ?: return null
-        val maxLng = (fit["max_lng"] as? Number)?.toDouble() ?: return null
-        return LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng))
+    private fun fetchThumbnail(coverId: String, thumbUrl: String, headers: Map<String, String>) {
+        if (!inFlight.add(coverId) || disposed.get()) return
+        fetchPool.execute {
+            try {
+                val conn = (URL(thumbUrl).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 6_000
+                    readTimeout = 6_000
+                    instanceFollowRedirects = true
+                    headers.forEach { (k, v) -> setRequestProperty(k, v) }
+                }
+                try {
+                    if (conn.responseCode in 200..299) {
+                        val decoded = conn.inputStream.use { BitmapFactory.decodeStream(it) }
+                        if (decoded != null) {
+                            val square = centerCropSquare(decoded, 124)
+                            if (square != decoded) decoded.recycle()
+                            if (!disposed.get()) {
+                                thumbCache.put(coverId, square)
+                                mainHandler.post {
+                                    if (disposed.get()) return@post
+                                    activeRefs.forEach { ref ->
+                                        if (ref.coverId == coverId) {
+                                            ref.marker.setIcon(
+                                                BitmapDescriptorFactory.fromBitmap(
+                                                    photoPinBitmap(square, ref.count),
+                                                ),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } finally {
+                    conn.disconnect()
+                }
+            } catch (_: Throwable) {
+                // 失败保持中性占位，不抛不卡主线程
+            } finally {
+                inFlight.remove(coverId)
+            }
+        }
     }
 
-    /** 数量徽标气泡：圆形 + 计数文字（1 时只画圆点）。 */
-    private fun badgeIcon(count: Int): Bitmap {
-        val size = 96
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    private fun centerCropSquare(src: Bitmap, targetPx: Int): Bitmap {
+        val side = minOf(src.width, src.height)
+        if (side <= 0) return src
+        val x = (src.width - side) / 2
+        val y = (src.height - side) / 2
+        val cropped = Bitmap.createBitmap(src, x, y, side, side)
+        if (side == targetPx) return cropped
+        val scaled = Bitmap.createScaledBitmap(cropped, targetPx, targetPx, true)
+        if (scaled != cropped) cropped.recycle()
+        return scaled
+    }
+
+    private fun moveToBounds(map: AMap, fit: Map<*, *>) {
+        val minLat = (fit["min_lat"] as? Number)?.toDouble() ?: return
+        val maxLat = (fit["max_lat"] as? Number)?.toDouble() ?: return
+        val minLng = (fit["min_lng"] as? Number)?.toDouble() ?: return
+        val maxLng = (fit["max_lng"] as? Number)?.toDouble() ?: return
+        if (PhotoMapMarkerLogic.isSinglePointBounds(minLat, maxLat, minLng, maxLng)) {
+            map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(minLat, minLng), 15f))
+        } else {
+            val bounds = LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng))
+            map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120))
+        }
+    }
+
+    /**
+     * 小米相册式照片缩略图标记：
+     * · 白色圆角相框 + 底部指向尖角 + 阴影；
+     * · 主体绘制 .preview.jpg 缩略图（仅未加载/失败时留中性浅灰占位）；
+     * · 仅当 count > 1 时右上角叠加玫瑰粉计数角标（单张无角标）。
+     */
+    private fun photoPinBitmap(thumb: Bitmap?, count: Int): Bitmap {
+        val w = 160
+        val h = 176
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bmp)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = Color.parseColor("#E05A7A")
-        canvas.drawCircle(size / 2f, size / 2f, size / 2f - 6f, paint)
-        paint.color = Color.WHITE
-        paint.textAlign = Paint.Align.CENTER
-        paint.typeface = Typeface.DEFAULT_BOLD
-        paint.textSize = if (count > 99) 34f else 42f
-        val label = if (count > 99) "99+" else count.toString()
-        val cy = size / 2f - (paint.descent() + paint.ascent()) / 2f
-        canvas.drawText(label, size / 2f, cy, paint)
+
+        val cardLeft = 12f
+        val cardTop = 18f
+        val cardRight = 148f
+        val cardBottom = 154f
+        val radius = 24f
+
+        // 投影 + 白色相框底部
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(46, 0, 0, 0)
+        }
+        canvas.drawRoundRect(
+            RectF(cardLeft, cardTop + 4f, cardRight, cardBottom + 4f),
+            radius, radius, shadowPaint,
+        )
+
+        val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        canvas.drawRoundRect(RectF(cardLeft, cardTop, cardRight, cardBottom), radius, radius, framePaint)
+
+        // 底部小白尖角
+        val tipPath = Path().apply {
+            moveTo(68f, cardBottom - 2f)
+            lineTo(92f, cardBottom - 2f)
+            lineTo(80f, 168f)
+            close()
+        }
+        canvas.drawPath(tipPath, framePaint)
+
+        // 内层缩略图裁剪区
+        val inner = RectF(cardLeft + 6f, cardTop + 6f, cardRight - 6f, cardBottom - 6f)
+        val clipPath = Path().apply { addRoundRect(inner, 18f, 18f, Path.Direction.CW) }
+        canvas.save()
+        canvas.clipPath(clipPath)
+        if (thumb != null && !thumb.isRecycled) {
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(thumb, null, inner, imgPaint)
+        } else {
+            val phPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E6E8EE") }
+            canvas.drawRect(inner, phPaint)
+        }
+        canvas.restore()
+
+        // 仅多张簇在右上角绘制计数角标（单张无角标）
+        if (PhotoMapMarkerLogic.shouldShowBadge(count)) {
+            val label = PhotoMapMarkerLogic.badgeLabel(count)
+            val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = 28f
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            val textW = textPaint.measureText(label)
+            val badgeH = 40f
+            val badgeW = maxOf(badgeH, textW + 22f)
+            val bx2 = 154f
+            val bx1 = bx2 - badgeW
+            val by1 = 4f
+            val by2 = by1 + badgeH
+            val badgeRect = RectF(bx1, by1, bx2, by2)
+
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+            canvas.drawRoundRect(
+                RectF(bx1 - 3f, by1 - 3f, bx2 + 3f, by2 + 3f),
+                (badgeH + 6f) / 2f, (badgeH + 6f) / 2f, strokePaint,
+            )
+            val badgeBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E05A7A") }
+            canvas.drawRoundRect(badgeRect, badgeH / 2f, badgeH / 2f, badgeBg)
+
+            val ty = badgeRect.centerY() - (textPaint.descent() + textPaint.ascent()) / 2f
+            canvas.drawText(label, badgeRect.centerX(), ty, textPaint)
+        }
+
         return bmp
     }
 
@@ -243,7 +419,11 @@ class AmapPhotoMapPlatformView(
         if (!disposed.compareAndSet(false, true)) return
         mainHandler.removeCallbacks(idleRunnable)
         channel.setMethodCallHandler(null)
+        fetchPool.shutdownNow()
+        inFlight.clear()
+        thumbCache.evictAll()
         markers.clear()
+        activeRefs.clear()
         clusterIndex.clear()
         mapView?.apply {
             onPause()

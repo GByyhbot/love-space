@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,17 +9,20 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/album/album_data.dart';
 import '../../core/api/api_client.dart' as api;
-import 'album_controller.dart' show albumPhotoRevisionProvider;
+import '../../core/chat/chat_media.dart'
+    show chatBaseProvider, mediaCookieHeadersProvider, mediaUrl;
+import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import 'album_controller.dart' show albumPhotoRevisionProvider;
 
-/// 2.9.2 照片地图（规格 §3.2）。
+/// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
 ///
 /// · 入口：相册顶栏「地图」→ `context.push('/album/map')`（二级页，系统返回回相册）；
 /// · 数据：`GET /api/photos/map` 服务端网格聚合（坐标已在服务端转 GCJ-02，端上零转换）；
-/// · 空态文案照规格原句：「还没有带拍摄位置的照片」+ 说明只读 EXIF、不用轨迹代替；
-/// · 点簇（count>1）→ 底部半屏网格（拍摄时间新→旧）→ 点图进现有查看器；
-///   单点（count==1）→ 直进查看器；返回链 查看器 → 地图（簇列表保持）→ 相册。
+/// · 缩放：监听原生 `onCameraIdle` 按实时视野与 `zoom` 重载聚合，告别固定 `zoom=4`；
+/// · 簇弹层：`PhotoClusterSheet` 展示真实 `.preview.jpg` 缩略图，点图直接 `context.push`
+///   打开查看器并保留弹层上下文（返回链：查看器 → 簇弹层 → 地图 → 相册）。
 const kPhotoMapViewType = 'cn.iepose.lovespace/amap_photo_map_view';
 
 /// 簇模型（服务端返回结构的 Dart 侧投影）。
@@ -92,11 +96,14 @@ class PhotoMapPage extends ConsumerStatefulWidget {
 
 class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
   PhotoMapData? _data;
+  int _overviewTotal = 0;
   String? _error;
   bool _loading = true;
   bool _nativeReady = false;
   String? _nativeError;
   MethodChannel? _channel;
+  String _lastViewportKey = '';
+  int _vpSeq = 0;
 
   @override
   void initState() {
@@ -104,7 +111,21 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     _load();
   }
 
+  Future<({String base, Map<String, String> headers})> _mediaContext() async {
+    var base = '';
+    var headers = const <String, String>{};
+    try {
+      base = await ref.read(chatBaseProvider.future);
+    } catch (_) {}
+    try {
+      headers = await ref.read(mediaCookieHeadersProvider.future);
+    } catch (_) {}
+    return (base: base, headers: headers);
+  }
+
+  /// 首次加载 / 点击重整按钮：拉取全貌并自动 fitBounds 聚焦。
   Future<void> _load() async {
+    _lastViewportKey = '';
     setState(() {
       _loading = true;
       _error = null;
@@ -115,13 +136,15 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
         if (widget.album.isNotEmpty) 'album': widget.album,
         'zoom': 4,
       });
-      final data = r.data is Map ? PhotoMapData.fromJson(r.data as Map) : const PhotoMapData();
+      final data =
+          r.data is Map ? PhotoMapData.fromJson(r.data as Map) : const PhotoMapData();
       if (!mounted) return;
       setState(() {
         _data = data;
+        _overviewTotal = data.totalWithGps;
         _loading = false;
       });
-      _pushClusters(data);
+      await _pushClusters(data, fitCamera: true);
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -131,10 +154,57 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     }
   }
 
-  void _pushClusters(PhotoMapData data) {
+  /// 响应高德相机缩放/平移空闲回调，按实时视口与 zoom 重新请求聚类（不动相机）。
+  Future<void> _onCameraIdle(Map args) async {
+    final zoom = (args['zoom'] as num?)?.toDouble();
+    final minLat = (args['minLat'] as num?)?.toDouble();
+    final maxLat = (args['maxLat'] as num?)?.toDouble();
+    final minLng = (args['minLng'] as num?)?.toDouble();
+    final maxLng = (args['maxLng'] as num?)?.toDouble();
+    if (zoom == null ||
+        minLat == null ||
+        maxLat == null ||
+        minLng == null ||
+        maxLng == null) {
+      return;
+    }
+    final z = (zoom * 100).round() / 100;
+    final key = '${z.toStringAsFixed(1)}:'
+        '${minLat.toStringAsFixed(3)}:${maxLat.toStringAsFixed(3)}:'
+        '${minLng.toStringAsFixed(3)}:${maxLng.toStringAsFixed(3)}';
+    if (key == _lastViewportKey) return;
+    _lastViewportKey = key;
+    final seq = ++_vpSeq;
+
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.get('/api/photos/map', queryParameters: {
+        if (widget.album.isNotEmpty) 'album': widget.album,
+        'zoom': z,
+        'min_lat': minLat,
+        'max_lat': maxLat,
+        'min_lng': minLng,
+        'max_lng': maxLng,
+      });
+      if (!mounted || seq != _vpSeq) return;
+      final data =
+          r.data is Map ? PhotoMapData.fromJson(r.data as Map) : const PhotoMapData();
+      setState(() {
+        _data = data;
+      });
+      await _pushClusters(data, fitCamera: false);
+    } catch (_) {
+      // 视野刷新瞬断保留当前地图已有标记，不把整页推回错误态
+    }
+  }
+
+  Future<void> _pushClusters(PhotoMapData data, {required bool fitCamera}) async {
     final ch = _channel;
-    if (ch == null || !_nativeReady || data.clusters.isEmpty) return;
-    ch.invokeMethod('setClusters', {
+    if (ch == null || !_nativeReady) return;
+    final ctx = await _mediaContext();
+    if (!mounted) return;
+    await ch.invokeMethod('setClusters', {
+      'headers': ctx.headers,
       'clusters': [
         for (final c in data.clusters)
           {
@@ -143,18 +213,18 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
             'lng': c.lng,
             'count': c.count,
             'cover_id': c.coverId,
+            'thumb_url': c.coverId.isNotEmpty ? mediaUrl(ctx.base, c.coverId) : '',
             'photo_ids': c.photoIds,
           },
       ],
-      'fitBounds': data.bounds,
+      if (fitCamera && data.bounds != null) 'fitBounds': data.bounds,
     });
   }
 
-  /// 簇点击：单点直进查看器；多点先开底部网格。
+  /// 簇点击：单点直进查看器；多点开底部缩略图网格并保持弹层不消失。
   Future<void> _onClusterTap(String clusterId, List<String> photoIds) async {
     final photos = await _fetchPhotos(photoIds);
-    if (!mounted) return;
-    if (photos.isEmpty) return;
+    if (!mounted || photos.isEmpty) return;
     if (photos.length == 1) {
       await _openViewer(photos, 0);
       return;
@@ -163,12 +233,9 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
-      builder: (_) => _ClusterSheet(
+      builder: (_) => PhotoClusterSheet(
         photos: photos,
-        onTap: (i) {
-          Navigator.of(context).pop();
-          _openViewer(photos, i);
-        },
+        onTap: (i) => _openViewer(photos, i),
       ),
     );
   }
@@ -208,26 +275,22 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     });
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final total = _data?.totalWithGps ?? 0;
+    final shownTotal = _overviewTotal > 0 ? _overviewTotal : (_data?.totalWithGps ?? 0);
     return Scaffold(
       appBar: AppBar(
-        title: Text('照片地图${total > 0 ? ' · $total 张' : ''}'),
+        title: Text('照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}'),
         leading: const BackButton(),
       ),
       body: _loading
           ? Center(child: CircularProgressIndicator(color: cs.primary))
           : (_error != null && _data == null)
               ? _errorState(cs, theme)
-              : (total == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
+              : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
     );
   }
 
   Widget _mapBody(ColorScheme cs) {
-    // 无 Key / 原生不可用 → 友好提示，不白屏（规格 §3.2）
-    if (_nativeError != null) {
-      return _fallbackNote(cs);
-    }
-    if (!Platform.isAndroid) {
+    if (_nativeError != null || !Platform.isAndroid) {
       return _fallbackNote(cs);
     }
     return Stack(children: [
@@ -241,15 +304,19 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
             if (call.method == 'onMapReady') {
               setState(() => _nativeReady = true);
               final d = _data;
-              if (d != null) _pushClusters(d);
+              if (d != null) await _pushClusters(d, fitCamera: true);
+            } else if (call.method == 'onCameraIdle') {
+              final args = (call.arguments as Map?) ?? const {};
+              unawaited(_onCameraIdle(args));
             } else if (call.method == 'onClusterTap') {
               final args = (call.arguments as Map?) ?? const {};
               final cid = (args['clusterId'] ?? '').toString();
               final ids = (args['photoIds'] as List?)?.map((e) => e.toString()).toList() ??
                   const <String>[];
-              _onClusterTap(cid, ids);
+              unawaited(_onClusterTap(cid, ids));
             } else if (call.method == 'onMapError') {
-              setState(() => _nativeError = (call.arguments as Map?)?['code']?.toString() ?? 'error');
+              setState(() => _nativeError =
+                  (call.arguments as Map?)?['code']?.toString() ?? 'error');
             }
             return null;
           });
@@ -261,9 +328,9 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
         bottom: 12,
         child: FloatingActionButton.small(
           heroTag: 'photo-map-reload',
-          tooltip: '重新加载',
+          tooltip: '全景并刷新',
           onPressed: _load,
-          child: const Icon(Icons.refresh_rounded, size: 18),
+          child: const Icon(Icons.my_location_rounded, size: 18),
         ),
       ),
     ]);
@@ -307,18 +374,24 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
   }
 }
 
-/// 簇内照片半屏网格（拍摄时间新→旧，服务端已排序）。
-class _ClusterSheet extends StatelessWidget {
-  const _ClusterSheet({required this.photos, required this.onTap});
+/// 簇内照片半屏网格（拍摄时间新→旧，服务端已排序；渲染真实 .preview.jpg 缩略图）。
+class PhotoClusterSheet extends ConsumerWidget {
+  const PhotoClusterSheet({
+    super.key,
+    required this.photos,
+    required this.onTap,
+  });
 
   final List<PhotoItem> photos;
   final void Function(int index) onTap;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final h = MediaQuery.of(context).size.height;
+    final base = ref.watch(chatBaseProvider).value ?? '';
+    final headers = ref.watch(mediaCookieHeadersProvider).value ?? const <String, String>{};
     return Container(
       height: h * 0.5,
       decoration: BoxDecoration(
@@ -328,7 +401,8 @@ class _ClusterSheet extends StatelessWidget {
       child: Column(children: [
         const SizedBox(height: 10),
         Container(
-          width: 36, height: 4,
+          width: 36,
+          height: 4,
           decoration: BoxDecoration(
               color: cs.outlineVariant, borderRadius: BorderRadius.circular(2)),
         ),
@@ -338,8 +412,8 @@ class _ClusterSheet extends StatelessWidget {
             Text('这个位置有 ${photos.length} 张',
                 style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
             const Spacer(),
-            Text('按拍摄时间', style: theme.textTheme.labelSmall
-                ?.copyWith(color: cs.outline)),
+            Text('按拍摄时间',
+                style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
           ]),
         ),
         Expanded(
@@ -348,18 +422,30 @@ class _ClusterSheet extends StatelessWidget {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
                 crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
             itemCount: photos.length,
-            itemBuilder: (_, i) => GestureDetector(
-              onTap: () => onTap(i),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(8),
-                child: Container(
-                  color: cs.surfaceContainerHighest,
-                  child: Center(
-                    child: Icon(Icons.image_outlined, size: 22, color: cs.outline),
+            itemBuilder: (_, i) {
+              final item = photos[i];
+              return GestureDetector(
+                onTap: () => onTap(i),
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: CachedNetworkImage(
+                    imageUrl: mediaUrl(base, item.id),
+                    httpHeaders: headers,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    fadeInDuration: Motion.base,
+                    placeholder: (_, _) => Container(color: cs.surfaceContainerHighest),
+                    errorWidget: (_, _, _) => Container(
+                      color: cs.surfaceContainerHighest,
+                      alignment: Alignment.center,
+                      child: Icon(Icons.broken_image_outlined,
+                          size: 22, color: cs.outline),
+                    ),
                   ),
                 ),
-              ),
-            ),
+              );
+            },
           ),
         ),
       ]),
@@ -367,13 +453,13 @@ class _ClusterSheet extends StatelessWidget {
   }
 }
 
-/// 无位置照片空态（规格原句，不许改写；抽成独立 widget 便于 widget 测试）。
+/// 无位置照片空态（保留既有 title / hint 前缀，同步 2.9.4+ MediaStore 口径）。
 class PhotoMapEmptyState extends StatelessWidget {
   const PhotoMapEmptyState({super.key});
 
   static const title = '还没有带拍摄位置的照片';
   static const hint = '这里只用照片自身 EXIF 里的位置，不用定位轨迹代替。'
-      '用「原图（保留位置）」上传相机照片，就会出现在地图上。';
+      '拍摄带位置信息的照片并从手机原相册上传，就会出现在地图上。';
 
   @override
   Widget build(BuildContext context) {

@@ -10,6 +10,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -183,6 +184,39 @@ void main() {
       expect(d.totalWithGps, 42);
       expect(d.bounds!['max_lat'], 31.3);
       expect(d.clusters.single.count, 2);
+    });
+
+    testWidgets('B1 簇弹层渲染真实 preview 缩略图并点击不自销毁弹层', (tester) async {
+      var tappedIdx = -1;
+      final photos = [
+        _p('m1', created: 2000, takenAt: 2000),
+        _p('m2', created: 1000, takenAt: 1000),
+      ];
+      await tester.pumpWidget(ProviderScope(
+        overrides: [
+          chatBaseProvider.overrideWith((ref) async => 'https://example.local'),
+          mediaCookieHeadersProvider.overrideWith((ref) async => const <String, String>{}),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: PhotoClusterSheet(
+              photos: photos,
+              onTap: (i) => tappedIdx = i,
+            ),
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.text('这个位置有 2 张'), findsOneWidget);
+      final imgs = tester.widgetList<CachedNetworkImage>(find.byType(CachedNetworkImage)).toList();
+      expect(imgs.length, 2);
+      expect(imgs[0].imageUrl, 'https://example.local/media/m1?preview=true');
+      expect(imgs[1].imageUrl, 'https://example.local/media/m2?preview=true');
+
+      await tester.tap(find.byType(CachedNetworkImage).first);
+      expect(tappedIdx, 0);
+      expect(find.text('这个位置有 2 张'), findsOneWidget);
     });
   });
 
