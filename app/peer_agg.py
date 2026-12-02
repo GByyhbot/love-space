@@ -897,58 +897,6 @@ def current_network_for(c, user_id, policy, fallback_events=None):
 
 # ── 应用使用 ────────────────────────────────────────────────────────
 
-def _screen_events(c, user_id, start, end):
-    rows = c.execute(
-        "SELECT ts,payload FROM peer_events WHERE user=? AND type='state.screen' "
-        'AND ts>=? AND ts<? ORDER BY ts', (user_id, start, end)).fetchall()
-    out = []
-    for r in rows:
-        p = _payload(r)
-        sec = p.get('session_sec')
-        if not isinstance(sec, (int, float)):
-            continue
-        out.append({'ts': float(r['ts']), 'sec': int(sec)})
-    return out
-
-
-def hourly_screen(events, start, end):
-    """亮屏秒数按小时切分：会话区间 [ts-sec, ts]，跨小时/跨天都在 00:00 切。"""
-    hourly = [0] * 24
-    for ev in events:
-        s = max(start, ev['ts'] - ev['sec'])
-        e = min(end, ev['ts'])
-        while s < e:
-            idx = int((s - start) // 3600)
-            if idx < 0 or idx > 23:
-                break
-            hour_end = start + (idx + 1) * 3600
-            chunk_end = min(e, hour_end)
-            hourly[idx] += int(round(chunk_end - s))
-            s = chunk_end
-    return hourly
-
-
-def usage_sessions(c, user_id, start, end, policy):
-    """当日应用会话流（stream 档才返回；其余档由调用方裁掉）。"""
-    rows = c.execute(
-        "SELECT ts,payload FROM peer_events WHERE user=? AND type='usage.session' "
-        'AND ts>=? AND ts<? ORDER BY ts DESC', (user_id, start, end)).fetchall()
-    fold = policy.get('fold_short', True)
-    out = []
-    for r in rows:
-        p = _payload(r)
-        dur = int(p.get('dur') or 0)
-        app = str(p.get('app') or '').strip() or '某个应用'
-        masked = p.get('masked') is True
-        folded = bool(fold and dur < 10)
-        if folded:
-            continue  # 端侧已丢；历史数据在这里也不给（fold_short 开 = 折叠）
-        out.append({'app': app, 'sec': dur, 'start': p.get('start'),
-                    'end': p.get('end'), 'ts': r['ts'],
-                    'masked': masked, 'folded': False})
-    return out
-
-
 def folded_count(c, user_id, start, end, policy):
     """被折叠的 <10 秒切换次数（关档时才有意义；端上报了就数得到）。"""
     rows = c.execute(

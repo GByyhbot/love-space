@@ -231,13 +231,6 @@ def restore(rid):
         c.execute('UPDATE period SET deleted=NULL,updated=? WHERE id=?', (db.now(), rid))
 
 
-def purge_deleted(cutoff):
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        return c.execute('DELETE FROM period WHERE deleted IS NOT NULL AND deleted<?',
-                         (cutoff,)).rowcount
-
-
 def purge_one(rid, author):
     """手动彻底删除单条回收站记录（2.4.11）：仅作者本人、必须已在回收站。
 
@@ -272,22 +265,6 @@ def copy_file(destination):
     finally:
         source.close()
     return destination
-
-
-def integrity_ok():
-    with connect() as c:
-        return c.execute('PRAGMA integrity_check').fetchone()[0] == 'ok'
-
-
-def remove_file():
-    """删库（连同 -wal/-shm），返回删掉的文件数。"""
-    removed = 0
-    for suffix in ('', '-wal', '-shm'):
-        candidate = db_path().with_name(db_path().name + suffix)
-        if candidate.is_file():
-            candidate.unlink()
-            removed += 1
-    return removed
 
 
 # ── 周期统计与提醒 ───────────────────────────────────────────────────

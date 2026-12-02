@@ -822,10 +822,6 @@ def media_zone_evidence(c, mid):
     return 'inbox'
 
 
-def media_zone_counts(c):
-    return {z: c.execute('SELECT count(*) FROM media WHERE zone=?', (z,)).fetchone()[0] for z in ZONES}
-
-
 def migrate_media_zones():
     """启动时把 zone='' 的存量行定区并搬家（幂等可重入，中断可续跑）。
 
@@ -899,16 +895,6 @@ def media_ids(body):
 def bump_shared(c):
     """推进共享 revision：让双方的 SSE 都收到 refresh。"""
     c.execute("UPDATE app_state SET value=value+1 WHERE key='content_revision'")
-
-
-def bump_user(c, user_id):
-    """只推进某个人自己的 revision。
-
-    用于「不该让对方知道有变化」的写入——比如生理期记录设成了仅自己可见，
-    那时推进共享 revision 等于告诉 TA「她刚记了点什么」。表里没有该用户的行时先插入。
-    """
-    c.execute('INSERT INTO user_revisions(user_id,value) VALUES (?,1)'
-              ' ON CONFLICT(user_id) DO UPDATE SET value=value+1', (user_id,))
 
 
 def media_shared_visible(c, mid):

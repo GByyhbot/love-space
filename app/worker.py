@@ -524,8 +524,8 @@ def remove_media(c, media):
 def cleanup():
     """定时清理。
 
-    2.4.11 裁定：回收站永不自动删除——records 的 30 天硬删与 period.purge_deleted
-    调用均已移除。彻底删除只能由作者本人走 purge 接口手动触发。
+    2.4.11 裁定：回收站永不自动删除——records 与 period 表的自动批删
+    逻辑均已移除。彻底删除只能由作者本人走 purge 接口手动触发。
     """
     with storage_lock, connect() as c:
         # 已读通知保留 90 天后回收；三张投递队列表对 notice 外键级联删除，一并清理
