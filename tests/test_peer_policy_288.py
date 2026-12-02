@@ -327,11 +327,17 @@ def test_hourly_split_across_hours(client_a, client_b):
 
 
 def test_cross_midnight_clipped(client_a, client_b):
-    start = _day_start()
-    # 今天 00:30 结束、时长 1 小时 → 昨天 23:30 那段不算今天
+    # 🔴 场景日锚定「昨天」而非「今天」：若用今天，凌晨 00:00–00:30 之间跑本用例时
+    # 场景时刻（当天 00:30）落在未来，服务端按 now 截断窗口 → hourly[0] 变成
+    # 「now 距 00:00 的秒数」而不是 1800（CI 实测 1369，2026-12-01 00:22 那轮）。
+    # 锚昨天后「场景日已完整过去」恒成立，断言数值与口径不变。
+    day = (dt.datetime.now(TZ) - dt.timedelta(days=1)).strftime('%Y-%m-%d')
+    start = _day_start(day)
+    # 当天 00:30 结束、时长 1 小时 → 前一天 23:30 那段不算当天
     _telemetry(client_a, 'state.screen',
                {'session_sec': 3600, 'on': False}, ts=start + 1800)
-    j = client_b.get('/api/peer/usage-daily', headers=HEADERS).json()['peer']
+    j = client_b.get(f'/api/peer/usage-daily?date={day}',
+                     headers=HEADERS).json()['peer']
     assert j['hourly'][0] == 1800, '00:00 之前的部分必须切掉'
 
 
