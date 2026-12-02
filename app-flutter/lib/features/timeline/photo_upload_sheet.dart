@@ -18,6 +18,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart' show ChatLocalFile;
+import 'photo_loc_gate.dart';
 import '../../core/chat/chat_repository.dart' show newChatClientId;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -82,6 +83,10 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
 
   /// 2.9.2 原图入口（裁定 1）：走系统文件选择取原文件，保留 EXIF 位置。
   Future<void> _pickOriginal() async {
+    // 2.9.3：缺 ACCESS_MEDIA_LOCATION 时系统会抹掉 EXIF 定位——先确认权限。
+    // 拒绝也照常打开选图（只是这次可能没定位），不阻断、不反复弹。
+    await ensurePhotoLocationPermission(ref, context);
+    if (!mounted) return;
     final picked = await pickOriginalImageFiles();
     if (picked.isEmpty || !mounted) return;
     for (final x in picked) {

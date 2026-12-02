@@ -19,6 +19,7 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
+import 'photo_loc_gate.dart';
 import '../../core/chat/chat_models.dart' show ChatLocalFile, ChatMedia;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/media_bubble_widgets.dart' show MediaImageView, VideoCardView;
@@ -396,7 +397,11 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   }
 
   /// 2.9.2 原图入口（裁定 1）：系统文件选择取原文件，保留 EXIF 位置。
+  /// 2.9.3：缺 ACCESS_MEDIA_LOCATION 时系统会抹掉 EXIF 定位——先确认权限；
+  /// 拒绝也照常打开选图，不阻断、不反复弹。
   Future<void> _pickOriginal() async {
+    await ensurePhotoLocationPermission(ref, context);
+    if (!mounted) return;
     final picked = await pickOriginalImageFiles();
     if (picked.isEmpty) return;
     await _addMedia(picked);

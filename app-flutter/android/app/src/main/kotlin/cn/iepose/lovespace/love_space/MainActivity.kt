@@ -27,6 +27,8 @@ class MainActivity : AudioServiceActivity() {
         // 2.8.0 第 0 步 · 路线 B：原生 LocationManager 采集桥
         //（MethodChannel peer_loc/native：toggle/status/exportFatal 一口价）
         PeerLocNative.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        // 2.9.3 原图入口定位权限（ACCESS_MEDIA_LOCATION，缺它系统会抹 EXIF 定位）
+        PhotoLocPermission.register(flutterEngine.dartExecutor.binaryMessenger, this)
         DeviceStateChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         // 高德 3D 地图配置与轨迹大图 PlatformView（仅轨迹页签大图使用）
         AmapConfigChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
@@ -39,5 +41,15 @@ class MainActivity : AudioServiceActivity() {
             AmapPhotoMapConfig.VIEW_TYPE,
             AmapPhotoMapViewFactory(flutterEngine.dartExecutor.binaryMessenger)
         )
+    }
+
+    /** 2.9.3：ACCESS_MEDIA_LOCATION 的申请结果回给 PhotoLocPermission 通道。 */
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray,
+    ) {
+        if (PhotoLocPermission.onRequestResult(requestCode, grantResults)) return
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
 }
