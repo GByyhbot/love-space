@@ -6,10 +6,76 @@
 /// · 切主题相册保持口径；点「地图」走 /album/map；空态文案照规格原句。
 library;
 
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/album/album_data.dart';
+import 'package:love_space/core/api/api_client.dart' as api;
+import 'package:love_space/core/chat/chat_media.dart'
+    show chatBaseProvider, mediaCookieHeadersProvider;
+import 'package:love_space/features/album/album_controller.dart';
+import 'package:love_space/features/album/album_page.dart';
 import 'package:love_space/features/album/photo_map_page.dart';
+
+class _StubAdapter implements HttpClientAdapter {
+  final List<RequestOptions> requests = [];
+
+  @override
+  void close({bool force = false}) {}
+
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
+    requests.add(options);
+    if (options.uri.path == '/api/photos') {
+      return ResponseBody.fromString(
+        jsonEncode([
+          {
+            'id': 'p-taken',
+            'name': 'p-taken.jpg',
+            'mime': 'image/jpeg',
+            'owner': 'u1',
+            'status': 'ready',
+            'preview': '',
+            'record_id': 'r1',
+            'date': '',
+            'caption': '',
+            'created': 1735689600.0,
+            'taken_at': 1704067200.0, // 2024-01-01
+          },
+          {
+            'id': 'p-notaken',
+            'name': 'p-notaken.jpg',
+            'mime': 'image/jpeg',
+            'owner': 'u1',
+            'status': 'ready',
+            'preview': '',
+            'record_id': 'r2',
+            'date': '',
+            'caption': '',
+            'created': 1764547200.0, // 2025-12-01
+            'taken_at': null,
+          },
+        ]),
+        200,
+        headers: {Headers.contentTypeHeader: const ['application/json']},
+      );
+    }
+    return ResponseBody.fromString(
+      jsonEncode(<Object>[]),
+      200,
+      headers: {Headers.contentTypeHeader: const ['application/json']},
+    );
+  }
+}
 
 PhotoItem _p(String id, {double created = 0, double? takenAt, String mime = 'image/jpeg',
     String date = '', String album = ''}) =>
@@ -117,6 +183,65 @@ void main() {
       expect(d.totalWithGps, 42);
       expect(d.bounds!['max_lat'], 31.3);
       expect(d.clusters.single.count, 2);
+    });
+  });
+
+  group('2.9.7 按时间去排序开关与口径固定', () {
+    testWidgets('按时间视图无排序开关，请求口径固定 taken，无拍摄时间沉底；按相册分类保持 upload',
+        (tester) async {
+      final adapter = _StubAdapter();
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = adapter;
+      final container = ProviderContainer(overrides: [
+        api.dioProvider.overrideWith((ref) async => dio),
+        chatBaseProvider.overrideWith((ref) async => ''),
+        mediaCookieHeadersProvider
+            .overrideWith((ref) async => const <String, String>{}),
+      ]);
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: const MaterialApp(home: AlbumPage(active: true)),
+      ));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // 按相册分类视图保持 upload 口径
+      final initialReqs = adapter.requests
+          .where((r) => r.uri.path == '/api/photos')
+          .toList();
+      expect(initialReqs.last.queryParameters['sort'], 'upload');
+      expect(container.read(albumControllerProvider).sort, AlbumSort.upload);
+
+      // 切到「按时间」视图
+      await tester.tap(find.text('按时间'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('按上传'), findsNothing, reason: '2.9.7 按时间视图不得渲染排序开关');
+      expect(find.text('按拍摄'), findsNothing, reason: '2.9.7 按时间视图不得渲染排序开关');
+      expect(find.text('无拍摄时间'), findsOneWidget, reason: '无拍摄时间照片仍沉底');
+
+      final timeReqs = adapter.requests
+          .where((r) => r.uri.path == '/api/photos')
+          .toList();
+      expect(timeReqs.last.queryParameters['sort'], 'taken',
+          reason: '按时间视图请求口径固定 taken');
+    });
+
+    test('源码与 Web 端守卫：_sortBar / album-sortbar 清零，taken 锁定', () {
+      final pageSrc = File('lib/features/album/album_page.dart').readAsStringSync();
+      final ctrlSrc = File('lib/features/album/album_controller.dart').readAsStringSync();
+      expect(pageSrc.contains('_sortBar'), isFalse);
+      expect(pageSrc.contains('AlbumSort'), isFalse);
+      expect(ctrlSrc.contains('setSort'), isFalse);
+
+      final webApp = File('../static/app.js').readAsStringSync();
+      expect(webApp.contains('album-sortbar'), isFalse);
+      expect(webApp.contains('data-action="album-sort"'), isFalse);
+      expect(webApp.contains('albumSort'), isFalse);
+      expect(webApp.contains("state.albumView==='date')?'taken':'upload'"), isTrue);
     });
   });
 }

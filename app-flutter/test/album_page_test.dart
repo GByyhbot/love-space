@@ -177,11 +177,9 @@ void main() {
       expect(reqs.last.queryParameters['album'], 'a1');
     });
 
-    test('切视图不重拉、不丢筛选', () async {
-      var photosCalls = 0;
+    test('切到按时间视图不丢筛选、按 taken 口径重拉；切回按相册分类恢复 upload 口径', () async {
       final adapter = _FakeAdapter((options, i) {
         if (options.uri.path == '/api/photos') {
-          photosCalls++;
           return _json([_photo('m1')]);
         }
         return _json([_albumRecord('a1', '旅行')]);
@@ -190,13 +188,31 @@ void main() {
       await container
           .read(albumControllerProvider.notifier)
           .selectAlbum('a1');
-      final before = photosCalls;
-      container.read(albumControllerProvider.notifier).setView(AlbumView.byTime);
-      expect(photosCalls, before, reason: '切视图共用 photos，不重拉');
-      final st = container.read(albumControllerProvider);
+      await container
+          .read(albumControllerProvider.notifier)
+          .setView(AlbumView.byTime);
+      var st = container.read(albumControllerProvider);
       expect(st.view, AlbumView.byTime);
+      expect(st.sort, AlbumSort.taken);
       expect(st.selectedAlbum, 'a1');
       expect(st.photos.length, 1);
+      final reqs = adapter.requests
+          .where((r) => r.uri.path == '/api/photos')
+          .toList();
+      expect(reqs.last.queryParameters['sort'], 'taken');
+      expect(reqs.last.queryParameters['album'], 'a1');
+
+      await container
+          .read(albumControllerProvider.notifier)
+          .setView(AlbumView.byAlbum);
+      st = container.read(albumControllerProvider);
+      expect(st.view, AlbumView.byAlbum);
+      expect(st.sort, AlbumSort.upload);
+      final reqsAfter = adapter.requests
+          .where((r) => r.uri.path == '/api/photos')
+          .toList();
+      expect(reqsAfter.last.queryParameters['sort'], 'upload');
+      expect(reqsAfter.last.queryParameters['album'], 'a1');
     });
 
     test('请求代次：切换筛选后 state 只保留最新一次响应', () async {

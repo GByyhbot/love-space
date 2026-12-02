@@ -127,7 +127,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               _heading(context),
               _viewTabs(context, st),
-              if (st.view == AlbumView.byTime) _sortBar(context, st),
               if (st.view == AlbumView.byAlbum) _albumCoverRow(context, st),
               Expanded(child: _body(context, st)),
             ]),
@@ -178,31 +177,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
           icon: const Icon(Icons.map_outlined, size: 20),
           onPressed: () => context.push('/album/map',
               extra: {'album': st.selectedAlbum}),
-        ),
-      ]),
-    );
-  }
-
-  /// 2.9.2 排序切换条（「按时间」视图内）：上传时间 / 拍摄时间。
-  /// 默认 upload 严格按 media.created；taken 按 EXIF 拍摄时间、无时间沉底。
-  Widget _sortBar(BuildContext context, AlbumState st) {
-    final cs = Theme.of(context).colorScheme;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
-      child: Row(children: [
-        Text('排序', style: Theme.of(context).textTheme.bodySmall
-            ?.copyWith(color: cs.onSurfaceVariant)),
-        const SizedBox(width: 8),
-        Expanded(
-          child: SettingsSegmented<AlbumSort>(
-            segments: const [
-              (AlbumSort.upload, '按上传'),
-              (AlbumSort.taken, '按拍摄'),
-            ],
-            selected: st.sort,
-            onChanged: (v) =>
-                ref.read(albumControllerProvider.notifier).setSort(v),
-          ),
         ),
       ]),
     );

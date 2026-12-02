@@ -37,7 +37,6 @@ class AlbumState {
     this.loading = false,
     this.skeleton = false,
     this.error,
-    this.sort = AlbumSort.upload,
     this.nextCursor,
     this.hasMore = false,
     this.total = 0,
@@ -59,8 +58,9 @@ class AlbumState {
   final bool skeleton; // 首屏骨架（仅首次拉取）
   final String? error;
 
-  /// 2.9.2 排序口径（默认严格按上传时间，规格裁定 3）。
-  final AlbumSort sort;
+  /// 2.9.7 视图绑定排序口径：按时间视图固定拍摄时间（taken），按相册分类保持上传时间（upload）。
+  AlbumSort get sort =>
+      view == AlbumView.byTime ? AlbumSort.taken : AlbumSort.upload;
 
   /// 2.9.2 分页游标（服务端不透明串）；null = 没有下一页。
   final String? nextCursor;
@@ -81,7 +81,6 @@ class AlbumState {
     bool? loading,
     bool? skeleton,
     String? error,
-    AlbumSort? sort,
     String? nextCursor,
     bool? hasMore,
     int? total,
@@ -99,7 +98,6 @@ class AlbumState {
         loading: loading ?? this.loading,
         skeleton: skeleton ?? this.skeleton,
         error: error,
-        sort: sort ?? this.sort,
         nextCursor: nextCursor,
         hasMore: hasMore ?? this.hasMore,
         total: total ?? this.total,
@@ -161,7 +159,6 @@ class AlbumController extends Notifier<AlbumState> {
         videos: videos,
         albums: parseAlbumRecords(albumsR.data),
         items: mergePhotoVideo(photos, videosForAlbum(videos, album), sort: sort),
-        sort: sort,
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         total: page.total,
@@ -179,14 +176,7 @@ class AlbumController extends Notifier<AlbumState> {
     _loaded = true;
   }
 
-  /// 2.9.2 切换排序口径（upload / taken）→ reset 重拉。
-  Future<void> setSort(AlbumSort sort) async {
-    if (_disposed || state.sort == sort) return;
-    state = state.copyWith(sort: sort);
-    await load();
-  }
-
-  /// 2.9.2 触底加载下一页：按游标追加照片（视频不参与分页，已在首屏取全）。
+  /// 2.9.7 触底加载下一页：按视图固定口径追加照片（视频不参与分页，已在首屏取全）。
   Future<void> loadMore() async {
     if (_disposed || state.loadingMore || !state.hasMore) return;
     final cursor = state.nextCursor;
@@ -236,11 +226,12 @@ class AlbumController extends Notifier<AlbumState> {
     await load();
   }
 
-  /// 切换视图（按相册分类 / 按时间）：共用 photos，不重拉、不丢筛选；
+  /// 切换视图（按相册分类 / 按时间）：保持相册筛选、按视图固定排序口径重拉；
   /// 退出选图态（换视图即取消，不误设）。
-  void setView(AlbumView view) {
+  Future<void> setView(AlbumView view) async {
     if (_disposed || state.view == view) return;
     state = state.copyWith(view: view, coverPickAlbum: '');
+    await load();
   }
 
   /// SSE other（相册 tab 激活时由页面调用）：reset 重拉
