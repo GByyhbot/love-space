@@ -142,7 +142,7 @@ void main() {
       expect(find.byKey(const Key('composer-add-video')), findsOneWidget);
       expect(find.text('图片'), findsOneWidget);
       expect(find.text('视频'), findsOneWidget);
-      expect(find.text('音频'), findsOneWidget);
+      expect(find.text('音频'), findsNothing);
       expect(find.text('录音'), findsOneWidget);
       expect(find.text('音乐'), findsOneWidget);
       expect(find.text('图/视频'), findsNothing);

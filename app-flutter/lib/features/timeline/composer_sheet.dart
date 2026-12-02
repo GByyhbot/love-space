@@ -418,65 +418,10 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     await _addLocalFiles(picked);
   }
 
-  /// 2.4.12：选歌（库音乐/在线两页签），选中写草稿态 _song。
+  /// 2.4.12：选歌（库音乐/在线/本地上传），选中写草稿态 _song。
   Future<void> _pickSong() async {
     final picked = await showComposerSongSheet(context);
     if (picked != null && mounted) setState(() => _song = picked);
-  }
-
-  Future<void> _pickFromLibrary() async {
-    try {
-      final dio = await ref.read(dioProvider.future);
-      final list = await fetchMediaLibrary(dio, limit: 60);
-      if (!mounted) return;
-      final picked = await showModalBottomSheet<String>(
-        context: context,
-        showDragHandle: false,
-        backgroundColor: Colors.transparent,
-        builder: (ctx) => AppleSheetContainer(
-          title: '从媒体库选',
-          onClose: () => Navigator.pop(ctx),
-          maxHeightFactor: 0.55,
-          child: GridView.builder(
-            padding: const EdgeInsets.only(bottom: 8),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
-            itemCount: list.length,
-            itemBuilder: (ctx, i) {
-              final cs = Theme.of(ctx).colorScheme;
-              return Material(
-                color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                borderRadius: BorderRadius.circular(AppRadius.small),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(AppRadius.small),
-                  onTap: () => Navigator.pop(ctx, list[i].id),
-                  child: Padding(
-                    padding: const EdgeInsets.all(6),
-                    child: Center(
-                      child: Text(
-                        list[i].name,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        textAlign: TextAlign.center,
-                        style: Theme.of(ctx).textTheme.labelSmall,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-      );
-      if (picked != null && picked.isNotEmpty) {
-        setState(() => _media.add(ComposerMedia(
-            localFile: ChatLocalFile(path: '', name: '附件'))
-          ..uploadedId = picked));
-        _persistStore();
-      }
-    } catch (e) {
-      _toast(errorDetail(e), tone: ChatToastTone.error);
-    }
   }
 
   Future<void> _addMedia(List<XFile> files) async => _addLocalFiles([
@@ -862,11 +807,11 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             ),
           ),
           const SizedBox(height: 8),
-          // 2.9.5 媒体入口（5 项一屏排布：图片/视频/音频/录音/音乐；图片默认原图带定位）。
+          // 2.9.9 媒体入口（4 项等分一排：图片/视频/录音/音乐；「音频」误开图库已下线）。
           LayoutBuilder(
             builder: (context, constraints) {
               const spacing = 8.0;
-              final tileW = (constraints.maxWidth - spacing * 4) / 5;
+              final tileW = (constraints.maxWidth - spacing * 3) / 4;
               return Wrap(spacing: spacing, runSpacing: spacing, children: [
                 SizedBox(
                   width: tileW,
@@ -879,11 +824,6 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                   child: _mediaTile(theme, Icons.videocam_rounded, '视频',
                       key: const Key('composer-add-video'),
                       onTap: _pickVideo),
-                ),
-                SizedBox(
-                  width: tileW,
-                  child: _mediaTile(theme, Icons.audiotrack_rounded, '音频',
-                      onTap: _pickFromLibrary),
                 ),
                 SizedBox(
                   width: tileW,
