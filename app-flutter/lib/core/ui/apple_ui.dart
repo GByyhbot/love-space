@@ -14,10 +14,10 @@
 /// 滚动列表组件 [AppleGroupedSection] 零 `BackdropFilter`。
 library;
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
+import 'package:love_space/core/theme/glass_theme.dart';
+import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 
@@ -467,66 +467,85 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final spec = GlassTierSpec.of(GlassTier.regular);
     final t = collapseProgress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // 滚下后玻璃不透明度略增，增强前景可读性。
-    final bgAlpha = dark ? (0.58 + 0.18 * t) : (0.68 + 0.16 * t);
+    // 滚下后玻璃不透明度略增，增强前景可读性；降透明模式直接使用高不透明兜底。
+    final bgAlpha = reduceTransparency
+        ? spec.fallbackAlpha
+        : (dark ? (0.58 + 0.18 * t) : (0.68 + 0.16 * t));
     final bgColor = (dark ? cs.surfaceContainerHigh : cs.surface)
         .withValues(alpha: bgAlpha);
     final rimColor = (dark ? Colors.white : cs.outlineVariant)
-        .withValues(alpha: (dark ? 0.10 : 0.40) * (0.35 + 0.65 * t));
+        .withValues(alpha: (dark ? 0.12 : 0.44) * (0.35 + 0.65 * t));
+    final filter = buildGlassImageFilter(
+      sigma: sigma,
+      saturation: spec.saturation,
+      reduceTransparency: reduceTransparency,
+    );
+    final animDuration = reduceMotion ? Duration.zero : Motion.fast;
 
-    return ClipRect(
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-        child: AnimatedContainer(
-          duration: Motion.fast,
-          height: topPad + toolbarHeight,
-          padding: EdgeInsets.only(top: topPad),
-          decoration: BoxDecoration(
-            color: bgColor,
-            border: Border(
-              bottom: BorderSide(color: rimColor, width: 0.6),
-            ),
-          ),
-          child: Row(
-            children: <Widget>[
-              if (leading != null)
-                Padding(
-                  padding: const EdgeInsets.only(left: Spacing.sm),
-                  child: leading!,
-                )
-              else
-                const SizedBox(width: Spacing.lg),
-              Expanded(
-                child: collapsedTitle == null
-                    ? const SizedBox.shrink()
-                    : AnimatedOpacity(
-                        duration: Motion.fast,
-                        opacity: t,
-                        child: AnimatedSlide(
-                          duration: Motion.fast,
-                          curve: Curves.easeOutCubic,
-                          offset: Offset(0, (1 - t) * 0.25),
-                          child: Text(
-                            collapsedTitle!,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: theme.textTheme.titleMedium?.copyWith(
-                              fontWeight: FontWeight.w700,
-                              letterSpacing: -0.2,
-                              color: cs.onSurface,
-                            ),
-                          ),
-                        ),
-                      ),
-              ),
-              ...actions,
-            ],
+    final bar = AnimatedContainer(
+      duration: animDuration,
+      height: topPad + toolbarHeight,
+      padding: EdgeInsets.only(top: topPad),
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(
+          bottom: BorderSide(
+            color: rimColor,
+            width: GlassStrokeTokens.borderWidth,
           ),
         ),
       ),
+      child: Row(
+        children: <Widget>[
+          if (leading != null)
+            Padding(
+              padding: const EdgeInsets.only(left: Spacing.sm),
+              child: leading!,
+            )
+          else
+            const SizedBox(width: Spacing.lg),
+          Expanded(
+            child: collapsedTitle == null
+                ? const SizedBox.shrink()
+                : AnimatedOpacity(
+                    duration: animDuration,
+                    opacity: t,
+                    child: AnimatedSlide(
+                      duration: animDuration,
+                      curve: Motion.springCurve,
+                      offset: Offset(0, (1 - t) * 0.25),
+                      child: Text(
+                        collapsedTitle!,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: -0.2,
+                          color: cs.onSurface,
+                        ),
+                      ),
+                    ),
+                  ),
+          ),
+          ...actions,
+        ],
+      ),
+    );
+
+    return ClipRect(
+      child: filter == null
+          ? bar
+          : BackdropFilter(
+              filter: filter,
+              child: bar,
+            ),
     );
   }
 }
@@ -566,8 +585,9 @@ class AppleSheetContainer extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final surface = dark ? cs.surfaceContainerHigh : cs.surface;
     final rim = dark
-        ? Colors.white.withValues(alpha: 0.12)
-        : cs.outlineVariant.withValues(alpha: 0.55);
+        ? Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderDarkAlpha)
+        : cs.outlineVariant
+            .withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
     final handleColor = dark
         ? Colors.white.withValues(alpha: 0.28)
         : cs.onSurface.withValues(alpha: 0.22);

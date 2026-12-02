@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateProvider 移到 legacy 入口（官方保留兼容，行为不变）
 import 'package:flutter_riverpod/legacy.dart';
+import '../../core/theme/glass_theme.dart';
 import '../../core/theme/motion.dart';
 
 // ── 录音手势意图（纯函数，可单测）──────────────────────────────────────
@@ -27,9 +28,6 @@ enum RecordIntent {
   /// 滑到右上角 → 转文字
   toText,
 }
-
-/// 上滑判定阈值（历史保留；现行判定按胶囊行横带 x 比例，见 recordIntentFor）
-const double recordSlideThreshold = 64.0;
 
 /// 录音手势中手指的全局坐标（真圆环跟随用；松手/取消时置空）
 final recordFingerProvider = StateProvider<Offset?>((_) => null);
@@ -289,12 +287,13 @@ class _ToastPill extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final scheme = Theme.of(context).colorScheme;
+    final glass = GlassThemeExtension.of(context);
     final accent = _toneAccent(message.tone, scheme);
     return Container(
       margin: const EdgeInsets.symmetric(horizontal: 24, vertical: 10),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
       decoration: BoxDecoration(
-        color: scheme.inverseSurface.withValues(alpha: 0.94),
+        color: scheme.inverseSurface.withValues(alpha: glass.toastFallbackAlpha),
         borderRadius: BorderRadius.circular(18),
         boxShadow: [
           BoxShadow(

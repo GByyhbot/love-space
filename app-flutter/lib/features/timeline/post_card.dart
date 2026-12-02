@@ -5,8 +5,6 @@
 /// （本人评论带删除入口）。段二 B 本卡原地更新：只替换列表里这一条 Record。
 library;
 
-import 'dart:ui' as ui;
-
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -29,6 +27,8 @@ import 'composer_sheet.dart';
 import 'image_viewer.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -91,22 +91,39 @@ class PostCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(cardRadius),
         child: Stack(
           children: [
-            // 2.4.9 半透明磨砂背景层（取代 kind tint 渐变）：
-            // BackdropFilter 按卡片自身圆角裁剪（外层 ClipRRect），
-            // blur 14 对齐效果图。⚠️ 效果图另有 saturate(1.3)，本 SDK
-            // （3.47.9 stable）ImageFilter 仅有 blur/dilate/erode/matrix
-            // 四工厂、无 color/compose，饱和度无法挂进 backdrop 链——
-            // 填充 62% 白本就弱化饱和差异，观感以主人截图判定（回执报备）。
+            // 半透明磨砂背景层：复用 GlassTier.thin（sigma=14 + 轻量饱和度 compose 链）；
+            // 当用户或系统开启透明降级时直接退化为高不透明纯色，免去 BackdropFilter 开销。
             Positioned.fill(
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: light
-                        ? Colors.white.withValues(alpha: 0.62)
-                        : theme.colorScheme.surface.withValues(alpha: 0.60),
-                  ),
-                ),
+              child: Builder(
+                builder: (context) {
+                  final glass = GlassThemeExtension.of(context);
+                  final reduceTransparency =
+                      glass.effectiveReduceTransparency(context);
+                  final spec = GlassTierSpec.of(GlassTier.thin);
+                  final filter = buildGlassImageFilter(
+                    sigma: spec.sigma,
+                    saturation: spec.saturation,
+                    reduceTransparency: reduceTransparency,
+                  );
+                  final surface = DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: reduceTransparency
+                          ? glass.fallbackColor(
+                              theme.colorScheme,
+                              GlassTier.thin,
+                            )
+                          : (light
+                              ? Colors.white.withValues(alpha: 0.62)
+                              : theme.colorScheme.surface
+                                  .withValues(alpha: 0.60)),
+                    ),
+                  );
+                  if (filter == null) return surface;
+                  return BackdropFilter(
+                    filter: filter,
+                    child: surface,
+                  );
+                },
               ),
             ),
             // 顶部 1px 内高光（--hairline，浅 .72 / 夜 .05）

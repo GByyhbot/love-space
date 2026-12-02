@@ -11,10 +11,10 @@
 ///    本组件是页面布局的组成部分（widget 本体），不是悬浮 overlay。
 library;
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart' show AppRadius;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/submit_morph.dart';
@@ -232,35 +232,51 @@ class GlassActionBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final dark = Theme.of(context).brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final spec = GlassTierSpec.of(GlassTier.regular);
     final inSheet = !safeAreaBottom;
     // 总纲：直接改造旧操作条背景为单层 iOS 磨砂玻璃，禁止与底框双层叠加。
     final radius = inSheet
         ? BorderRadius.circular(AppRadius.medium)
         : const BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
-    final glassColor = dark
-        ? Colors.white.withValues(alpha: inSheet ? 0.08 : 0.10)
-        : cs.surface.withValues(alpha: inSheet ? 0.78 : 0.84);
-    final rimColor = dark
-        ? Colors.white.withValues(alpha: 0.16)
-        : cs.outlineVariant.withValues(alpha: 0.55);
+    final glassColor = reduceTransparency
+        ? glass.fallbackColor(cs, GlassTier.regular)
+        : (dark
+            ? Colors.white.withValues(alpha: inSheet ? 0.08 : 0.10)
+            : cs.surface.withValues(alpha: inSheet ? 0.78 : 0.84));
+    final rimColor = glass.borderColor(cs);
+    final filter = buildGlassImageFilter(
+      sigma: spec.sigma,
+      saturation: spec.saturation,
+      reduceTransparency: reduceTransparency,
+    );
+    final content = Container(
+      decoration: BoxDecoration(
+        color: glassColor,
+        borderRadius: radius,
+        border: inSheet
+            ? Border.all(color: rimColor, width: GlassStrokeTokens.borderWidth)
+            : Border(
+                top: BorderSide(
+                  color: rimColor,
+                  width: GlassStrokeTokens.borderWidth,
+                ),
+              ),
+      ),
+      child: safeAreaBottom
+          ? SafeArea(top: false, child: _buttons(cs))
+          : _buttons(cs),
+    );
     return ClipRRect(
       key: const Key('glass-action-bar'),
       borderRadius: radius,
-      child: BackdropFilter(
-        filter: ImageFilter.blur(sigmaX: 18, sigmaY: 18),
-        child: Container(
-          decoration: BoxDecoration(
-            color: glassColor,
-            borderRadius: radius,
-            border: inSheet
-                ? Border.all(color: rimColor, width: 0.8)
-                : Border(top: BorderSide(color: rimColor, width: 0.8)),
-          ),
-          child: safeAreaBottom
-              ? SafeArea(top: false, child: _buttons(cs))
-              : _buttons(cs),
-        ),
-      ),
+      child: filter == null
+          ? content
+          : BackdropFilter(
+              filter: filter,
+              child: content,
+            ),
     );
   }
 

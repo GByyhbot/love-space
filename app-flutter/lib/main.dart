@@ -10,6 +10,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import 'core/album/album_data.dart' show PhotoItem;
+import 'core/theme/glass_theme.dart';
+import 'core/theme/glass_tokens.dart';
 import 'core/theme/tokens.dart';
 import 'core/together/together_data.dart' show TogetherRecord;
 import 'features/account/profile_page.dart';
@@ -351,11 +353,17 @@ ThemeData buildAppTheme(
   final dark = brightness == Brightness.dark;
   final sheetSurface = dark ? cs.surfaceContainerHigh : cs.surface;
   final sheetBorder = dark
-      ? Colors.white.withValues(alpha: 0.12)
-      : cs.outlineVariant.withValues(alpha: 0.55);
+      ? Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderDarkAlpha)
+      : cs.outlineVariant.withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
   return ThemeData(
     useMaterial3: true,
     colorScheme: cs,
+    extensions: <ThemeExtension<dynamic>>[
+      GlassThemeExtension.fromBrightness(
+        brightness,
+        reduceMotion: !motion,
+      ),
+    ],
     // 圆角 token 化（段 B G3）：Card 落 12 事实标准（2.1 基线），单源主题。
     cardTheme: CardThemeData(
       shape: RoundedRectangleBorder(

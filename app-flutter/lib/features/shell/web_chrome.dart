@@ -14,10 +14,10 @@
 /// · 不改 tokens.dart 既有常量语义；tab 结构 / IndexedStack / 手势 / 路由零变化。
 library;
 
-import 'dart:ui' show ImageFilter;
-
 import 'package:flutter/material.dart';
 
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -228,14 +228,7 @@ TextStyle webSerifStyle(
       fontWeight: fontWeight,
     );
 
-/// 饱和度 color matrix（本 SDK dart:ui 无 `ColorFilter.saturate` 工厂，
-/// 手写等价矩阵；amount=1 不变，>1 增饱和——Web `saturate(1.25)` 同口径）。
-ColorFilter _saturateFilter(double amount) => ColorFilter.matrix(<double>[
-      0.213 + 0.787 * amount, 0.715 - 0.715 * amount, 0.072 - 0.072 * amount, 0, 0,
-      0.213 - 0.213 * amount, 0.715 + 0.285 * amount, 0.072 - 0.072 * amount, 0, 0,
-      0.213 - 0.213 * amount, 0.715 - 0.715 * amount, 0.072 + 0.928 * amount, 0, 0,
-      0, 0, 0, 1, 0,
-    ]);
+// 饱和度滤镜已抽至 core/theme/glass_tokens.dart（glassSaturationFilter / buildGlassImageFilter）供白名单共享。
 
 /// ── 悬浮底栏 Dock（方案 A 浮层）──────────────────────────────────
 ///
@@ -297,6 +290,83 @@ class _WebDockState extends State<WebDock> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ChromeColors.of(theme);
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final filter = buildGlassImageFilter(
+      sigma: ChromeMetrics.dockBlurSigma,
+      saturation: ChromeMetrics.dockSaturation,
+      reduceTransparency: reduceTransparency,
+    );
+    final dockSurface = Container(
+      padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
+      decoration: BoxDecoration(
+        color: reduceTransparency
+            ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
+            : colors.dockBg,
+        borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
+        border: Border.all(
+          color: colors.dockLine,
+          width: GlassStrokeTokens.borderWidth,
+        ),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[
+            Colors.white.withValues(
+              alpha: glass.isDark
+                  ? GlassStrokeTokens.specularStartDarkAlpha * 0.8
+                  : GlassStrokeTokens.specularStartLightAlpha * 0.6,
+            ),
+            Colors.white.withValues(alpha: 0),
+          ],
+          stops: const <double>[0.0, 0.28],
+        ),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // 把手行：38×4.5 短横线居中，点击即开抽屉（热区=整行，
+          // 行属 Dock 容器内部，不越界）。抽屉打开时淡出，仅留一条横条。
+          IgnorePointer(
+            ignoring: widget.hideHandle,
+            child: AnimatedOpacity(
+              opacity: widget.hideHandle ? 0.0 : 1.0,
+              duration: reduceMotion ? Duration.zero : Motion.fast,
+              child: SizedBox(
+                key: const Key('shell-dock-handle'),
+                height: ChromeMetrics.dockHandleRow,
+                width: double.infinity,
+                child: Center(
+                  child: InkWell(
+                    onTap: widget.onOpenDrawer,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      width: ChromeMetrics.dockHandleWidth,
+                      height: ChromeMetrics.dockHandleHeight,
+                      decoration: BoxDecoration(
+                        color: colors.dockHandle,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 2),
+          Row(
+            children: <Widget>[
+              for (final tab in WebDock._tabs)
+                Expanded(child: _navItem(context, tab, colors)),
+            ],
+          ),
+        ],
+      ),
+    );
     // 2.3.6：+ 钮移除，五 tab 严格等宽（Expanded ×5）；顶部把手行 +
     // Dock 整体上滑手势（ GestureDetector 挂 Dock 容器内——冻结事故红线：
     // 手势热区严格限于 Dock 边界内，不做覆盖正文的独立浮层）。
@@ -317,64 +387,13 @@ class _WebDockState extends State<WebDock> {
         ),
         child: ClipRRect(
           borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-          // 毛玻璃只静态区纪律：BackdropFilter 全 lib 仅此一处（试点定案）。
-          child: BackdropFilter(
-            filter: ImageFilter.compose(
-              outer: ImageFilter.blur(
-                sigmaX: ChromeMetrics.dockBlurSigma,
-                sigmaY: ChromeMetrics.dockBlurSigma,
-              ),
-              inner: _saturateFilter(ChromeMetrics.dockSaturation),
-            ),
-            child: Container(
-              padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
-              decoration: BoxDecoration(
-                color: colors.dockBg,
-                borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-                border: Border.all(color: colors.dockLine),
-              ),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: <Widget>[
-                  // 把手行：38×4.5 短横线居中，点击即开抽屉（热区=整行，
-                  // 行属 Dock 容器内部，不越界）。抽屉打开时淡出，仅留一条横条。
-                  IgnorePointer(
-                    ignoring: widget.hideHandle,
-                    child: AnimatedOpacity(
-                      opacity: widget.hideHandle ? 0.0 : 1.0,
-                      duration: Motion.fast,
-                      child: SizedBox(
-                        key: const Key('shell-dock-handle'),
-                        height: ChromeMetrics.dockHandleRow,
-                        width: double.infinity,
-                        child: Center(
-                          child: InkWell(
-                            onTap: widget.onOpenDrawer,
-                            borderRadius: BorderRadius.circular(99),
-                            child: Container(
-                              width: ChromeMetrics.dockHandleWidth,
-                              height: ChromeMetrics.dockHandleHeight,
-                              decoration: BoxDecoration(
-                                color: colors.dockHandle,
-                                borderRadius: BorderRadius.circular(99),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 2),
-                  Row(
-                    children: <Widget>[
-                      for (final tab in WebDock._tabs)
-                        Expanded(child: _navItem(context, tab, colors)),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-          ),
+          // 毛玻璃只静态区纪律：BackdropFilter 通过 buildGlassImageFilter 构建（降透明自动关闭）。
+          child: filter == null
+              ? dockSurface
+              : BackdropFilter(
+                  filter: filter,
+                  child: dockSurface,
+                ),
         ),
       ),
     );

@@ -7,10 +7,10 @@
 ///   半透明底色 + 同心圆角 + 1px 高光描边 + 轻阴影，保证低端机滚动流畅。
 library;
 
-import 'dart:ui' show FontFeature, ImageFilter;
-
 import 'package:flutter/material.dart';
 
+import 'package:love_space/core/theme/glass_theme.dart';
+import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'apple_ui.dart';
@@ -58,17 +58,10 @@ class LiquidGlassCard extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
 
-    final baseSurface = tint ??
-        (dark
-            ? cs.surfaceContainerHigh.withValues(alpha: 0.78)
-            : cs.surface.withValues(alpha: 0.90));
-    final rimColor = borderColor ??
-        (dark
-            ? Colors.white.withValues(alpha: 0.12)
-            : Colors.white.withValues(alpha: 0.72));
-    final strokeFallback =
-        cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60);
+    final baseSurface = tint ?? glass.fallbackColor(cs, GlassTier.regular);
+    final border = borderColor ?? glass.borderColor(cs);
 
     final box = Container(
       width: double.infinity,
@@ -76,10 +69,14 @@ class LiquidGlassCard extends StatelessWidget {
         color: baseSurface,
         borderRadius: BorderRadius.circular(radius),
         border: Border.all(
-          color: Color.alphaBlend(rimColor, strokeFallback),
-          width: 1,
+          color: border,
+          width: GlassStrokeTokens.borderWidth,
         ),
         boxShadow: appleCardShadows(dark),
+      ),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(radius),
+        gradient: glass.specularGradient(),
       ),
       child: Material(
         type: MaterialType.transparency,
@@ -108,6 +105,8 @@ class LiquidGlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.sigma = 16.0,
     this.tint,
+    this.tier = GlassTier.thin,
+    this.enableSpecular = true,
   });
 
   final Widget child;
@@ -115,23 +114,46 @@ class LiquidGlassSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double sigma;
   final Color? tint;
+  final GlassTier tier;
+  final bool enableSpecular;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final spec = GlassTierSpec.of(tier);
     final br = borderRadius ?? BorderRadius.circular(kGlassSheetRadius);
     final fill = tint ??
-        (dark
-            ? cs.surfaceContainerHigh.withValues(alpha: 0.74)
-            : cs.surface.withValues(alpha: 0.84));
-    final rim = dark
-        ? Colors.white.withValues(alpha: 0.16)
-        : Colors.white.withValues(alpha: 0.55);
-    final stroke = dark
-        ? cs.outlineVariant.withValues(alpha: 0.45)
-        : cs.outline.withValues(alpha: 0.32);
+        (reduceTransparency
+            ? glass.fallbackColor(cs, tier)
+            : glass.tintColor(cs, tier));
+    final filter = buildGlassImageFilter(
+      sigma: sigma,
+      saturation: spec.saturation,
+      reduceTransparency: reduceTransparency,
+    );
+
+    final inner = Container(
+      padding: padding,
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: br,
+        border: Border.all(
+          color: glass.borderColor(cs),
+          width: GlassStrokeTokens.borderWidth,
+        ),
+      ),
+      foregroundDecoration: enableSpecular
+          ? BoxDecoration(
+              borderRadius: br,
+              gradient: glass.specularGradient(),
+            )
+          : null,
+      child: child,
+    );
 
     return Container(
       decoration: BoxDecoration(
@@ -146,21 +168,12 @@ class LiquidGlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: br,
-        child: BackdropFilter(
-          filter: ImageFilter.blur(sigmaX: sigma, sigmaY: sigma),
-          child: Container(
-            padding: padding,
-            decoration: BoxDecoration(
-              color: fill,
-              borderRadius: br,
-              border: Border.all(
-                color: Color.alphaBlend(rim, stroke),
-                width: 1,
+        child: filter == null
+            ? inner
+            : BackdropFilter(
+                filter: filter,
+                child: inner,
               ),
-            ),
-            child: child,
-          ),
-        ),
       ),
     );
   }

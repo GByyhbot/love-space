@@ -7,6 +7,9 @@ library;
 
 import 'package:flutter/material.dart';
 
+import 'package:love_space/core/theme/glass_theme.dart';
+import 'package:love_space/core/theme/motion.dart';
+
 class PressableScale extends StatefulWidget {
   const PressableScale({
     super.key,
@@ -26,16 +29,21 @@ class _PressableScaleState extends State<PressableScale> {
 
   @override
   Widget build(BuildContext context) {
+    final reduceMotion = GlassThemeExtension.of(context).effectiveReduceMotion(context);
     return GestureDetector(
       onTapDown: widget.onTap == null ? null : (_) => setState(() => _down = true),
       onTapUp: (_) => setState(() => _down = false),
       onTapCancel: () => setState(() => _down = false),
       onTap: widget.onTap,
-      child: AnimatedScale(
-        scale: _down ? 0.97 : 1.0,
-        duration: const Duration(milliseconds: 120),
-        curve: _down ? Curves.easeOut : Curves.easeOutBack,
-        child: widget.child,
+      child: AnimatedOpacity(
+        opacity: (reduceMotion && _down) ? 0.72 : 1.0,
+        duration: reduceMotion ? Duration.zero : Motion.fast,
+        child: AnimatedScale(
+          scale: reduceMotion ? 1.0 : (_down ? 0.97 : 1.0),
+          duration: reduceMotion ? Duration.zero : Motion.fast,
+          curve: _down ? Curves.easeOut : Curves.easeOutBack,
+          child: widget.child,
+        ),
       ),
     );
   }
