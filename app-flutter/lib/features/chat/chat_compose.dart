@@ -785,18 +785,20 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
         top: false,
         child: Container(
           margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
-          decoration: BoxDecoration(
-            color: chatChromeColor(theme,
-                immersive: widget.immersive, dark: widget.dark),
-            borderRadius: BorderRadius.circular(26),
-            border: Border.all(
-              color: onDark
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-              width: 0.8,
-            ),
-            boxShadow: appleCardShadows(onDark),
-          ),
+          decoration: widget.immersive
+              ? chatMediaSurfaceDecoration(context, radius: 26)
+              : BoxDecoration(
+                  color: chatChromeColor(theme,
+                      immersive: widget.immersive, dark: widget.dark),
+                  borderRadius: BorderRadius.circular(26),
+                  border: Border.all(
+                    color: onDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
+                    width: 0.8,
+                  ),
+                  boxShadow: appleCardShadows(onDark),
+                ),
           padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
           // 🔴 07 打回真根因（第三层）：ChatCompose 顶层 Column 交叉轴
           // loose → 本 Row 收缩到内容宽 → Expanded 没有 flex 剩余空间
@@ -835,8 +837,13 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                     cursorColor: onDark ? Colors.white70 : null,
                     decoration: InputDecoration(
                       hintText: '发消息或按住说话…',
-                      hintStyle:
-                          TextStyle(color: onDark ? Colors.white60 : null),
+                      hintStyle: widget.immersive
+                          ? TextStyle(
+                              color: Colors.white,
+                              background: Paint()
+                                ..color = chatMediaSurfaceColor(context),
+                            )
+                          : TextStyle(color: onDark ? Colors.white60 : null),
                       isDense: true,
                       filled: true,
                       fillColor: onDark
@@ -1008,17 +1015,19 @@ class _PanelSurface extends StatelessWidget {
         child: Container(
           key: surfaceKey,
           width: double.infinity,
-          decoration: BoxDecoration(
-            color: chatChromeColor(theme, immersive: immersive, dark: dark),
-            borderRadius: BorderRadius.circular(kChatPanelRadius),
-            border: Border.all(
-              color: onDark
-                  ? Colors.white.withValues(alpha: 0.14)
-                  : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-              width: 0.8,
-            ),
-            boxShadow: appleCardShadows(onDark),
-          ),
+          decoration: immersive
+              ? chatMediaSurfaceDecoration(context, radius: kChatPanelRadius)
+              : BoxDecoration(
+                  color: chatChromeColor(theme, immersive: immersive, dark: dark),
+                  borderRadius: BorderRadius.circular(kChatPanelRadius),
+                  border: Border.all(
+                    color: onDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
+                    width: 0.8,
+                  ),
+                  boxShadow: appleCardShadows(onDark),
+                ),
           padding: contentPadding,
           child: child,
         ),

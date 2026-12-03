@@ -151,7 +151,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   // ── 长按操作菜单（附录 B：气泡 1.02 微放大 + 就近展开）────────────────
 
   Future<void> _showActions(
-      BuildContext rowContext, ChatRecord record, bool mine) async {
+      BuildContext rowContext, ChatRecord record, bool mine,
+      {required bool immersive}) async {
     final me = ref.read(authProvider.notifier).me;
     if (me == null) return;
     final ro = rowContext.findRenderObject();
@@ -164,11 +165,12 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     setState(() => _pressedId = record.id);
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    // 菜单配色与聊天页同体系（表面容器圆角卡片 + 边框 + 主题色图标）
-    final menuColor = dark
-        ? theme.colorScheme.surfaceContainerHigh
-        : theme.colorScheme.surface;
-    final itemIconColor = theme.colorScheme.primary;
+    final cs = theme.colorScheme;
+    final menuColor = immersive
+        ? chatMediaSurfaceColor(context, menu: true)
+        : (dark ? cs.surfaceContainerHigh : cs.surface);
+    final itemIconColor = immersive ? Colors.white : cs.primary;
+    final itemTextColor = immersive ? Colors.white : cs.onSurface;
     PopupMenuItem<String> item(String value, IconData icon, String label,
             {Color? danger}) =>
         PopupMenuItem(
@@ -179,7 +181,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             const SizedBox(width: 10),
             Text(label,
                 style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: danger ?? theme.colorScheme.onSurface)),
+                    ?.copyWith(color: danger ?? itemTextColor)),
           ]),
         );
     final action = await showMenu<String>(
@@ -191,6 +193,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           (overlay.size.width - pos.dx - size.width).clamp(0.0, overlay.size.width - 8),
           0),
       color: menuColor,
+      surfaceTintColor: immersive ? Colors.transparent : null,
       elevation: 6,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg)),
       items: [
@@ -204,7 +207,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         // 撤回仅本人且 2 分钟窗口内显示（对齐 Web ops；服务端同口径校验）
         if (canRecallChat(record, me.user.id))
           item('recall', Icons.undo_rounded, '撤回',
-              danger: theme.colorScheme.error),
+              danger: immersive ? const Color(0xFFFFB4AB) : cs.error),
       ],
     );
     if (mounted) setState(() => _pressedId = null);
@@ -607,12 +610,15 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       child: Container(
         key: const Key('search-bar-capsule'),
-        decoration: GlassSearchBar.capsuleDecoration(
-          context: context,
-          immersive: immersive,
-          backgroundColor: chatChromeColor(theme, immersive: immersive),
-        ),
-        foregroundDecoration: GlassSearchBar.capsuleForeground(context),
+        decoration: immersive
+            ? chatMediaSurfaceDecoration(context, radius: 26)
+            : GlassSearchBar.capsuleDecoration(
+                context: context,
+                immersive: false,
+                backgroundColor: chatChromeColor(theme, immersive: false),
+              ),
+        foregroundDecoration:
+            immersive ? null : GlassSearchBar.capsuleForeground(context),
         child: GlassSearchBar.buildInnerRow(
           context: context,
           controller: _searchCtrl,
@@ -755,9 +761,22 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           _DividerItem(:final label) => Padding(
               padding: const EdgeInsets.symmetric(vertical: 8),
               child: Center(
-                  child: Text(label,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                          color: immersive ? Colors.white60 : theme.colorScheme.outline))),
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: immersive ? chatMediaSurfaceColor(context) : null,
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Padding(
+                    padding: immersive
+                        ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
+                        : EdgeInsets.zero,
+                    child: Text(label,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: immersive ? Colors.white : theme.colorScheme.outline,
+                        )),
+                  ),
+                ),
+              ),
             ),
           _RecordItem(:final record, :final mine) => KeyedSubtree(
               key: _keyFor(record.id),
@@ -777,7 +796,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                         // 直接 as RenderBox 会 TypeError 炸掉整个长按链路
                         // （菜单不弹/缩放不动/撤回入口全失效——复验缺陷 2/3 共同根因）
                         final rowCtx = _keyFor(record.id).currentContext;
-                        if (rowCtx != null) _showActions(rowCtx, record, mine);
+                        if (rowCtx != null) {
+                          _showActions(rowCtx, record, mine, immersive: immersive);
+                        }
                       },
                       onJump: _jumpTo,
                       onDoubleTapAt: (pos) => _onBubbleDoubleTap(record, pos),

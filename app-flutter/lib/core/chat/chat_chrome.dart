@@ -14,6 +14,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 
+import '../theme/glass_theme.dart';
+
 /// 五处外壳唯一透明度（immersive 与否**同一个 α**，不许一块实一块透）。
 const double chatChromeAlpha = 0.72;
 
@@ -55,6 +57,27 @@ SystemUiOverlayStyle chatChromeOverlayStyle(ThemeData theme,
     systemNavigationBarColor: bg,
     systemNavigationBarIconBrightness:
         onDark ? Brightness.light : Brightness.dark,
+  );
+}
+
+/// Static surfaces for controls drawn over a chat photo.
+Color chatMediaSurfaceColor(BuildContext context, {bool menu = false}) {
+  final reduceTransparency =
+      GlassThemeExtension.of(context).effectiveReduceTransparency(context);
+  return chatChromeDarkBase.withValues(
+    alpha: menu || reduceTransparency ? 1.0 : 0.90,
+  );
+}
+
+BoxDecoration chatMediaSurfaceDecoration(BuildContext context,
+    {required double radius}) {
+  return BoxDecoration(
+    color: chatMediaSurfaceColor(context),
+    borderRadius: BorderRadius.circular(radius),
+    border: Border.all(
+      color: Colors.white.withValues(alpha: 0.14),
+      width: 0.8,
+    ),
   );
 }
 
