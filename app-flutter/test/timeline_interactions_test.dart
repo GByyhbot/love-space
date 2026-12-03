@@ -7,11 +7,15 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/timeline/timeline_data.dart';
+import 'package:love_space/core/ui/apple_ui.dart' show AppleSheetCloseButton;
+import 'package:love_space/features/auth/auth_state.dart' show MeData, SpaceUser;
 import 'package:love_space/features/chat/chat_toast.dart' show chatToastProvider;
+import 'package:love_space/features/timeline/comment_sheet.dart';
 import 'package:love_space/features/timeline/timeline_controller.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
@@ -63,6 +67,70 @@ Future<(ProviderContainer, List<ResponseBody> Function())> _setup(
 }
 
 void main() {
+  testWidgets('comment sheet scrolls and keeps the composer above the keyboard',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 800);
+    addTearDown(tester.view.reset);
+    const user = SpaceUser(id: 'u1', name: 'Me', username: 'u1');
+    const me = MeData(
+      user: user,
+      users: [user],
+      spaceName: '',
+      spaceRaw: {},
+      spaceSince: '',
+    );
+    final fixture = await tester.runAsync(() => _setup(_FakeAdapter(
+          (_, _) => _json([
+            _recJson('r1', comments: [
+              for (var i = 0; i < 24; i++) _comment('c$i', 'r1', 'u1'),
+            ]),
+          ]),
+        )));
+    final (container, _) = fixture!;
+    final open = find.text('Open comments');
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        home: Scaffold(
+          body: Builder(builder: (context) {
+            return TextButton(
+              onPressed: () => showCommentSheet(context, rid: 'r1', me: me),
+              child: const Text('Open comments'),
+            );
+          }),
+        ),
+      ),
+    ));
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    final input = find.byType(TextField);
+    final list = find.byType(ListView);
+    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+    await tester.drag(list, const Offset(0, -180));
+    await tester.pumpAndSettle();
+    expect(tester.state<ScrollableState>(scroll).position.pixels, greaterThan(0));
+
+    await tester.enterText(input, 'Draft');
+    final before = tester.getBottomLeft(input).dy;
+    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(input).dy, lessThan(before));
+    expect(tester.getBottomLeft(input).dy, lessThanOrEqualTo(550));
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(input).dy, closeTo(before, 0.01));
+    expect(find.text('Draft'), findsOneWidget);
+    await tester.tap(find.byType(AppleSheetCloseButton));
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+    await tester.tap(open);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(input, findsNothing);
+  });
+
   // ── ① 纯函数 ────────────────────────────────────────────────
   group('① 互动纯函数', () {
     test('toggleLocalLikes：无我→加我、有我→移除，其余不变', () {

@@ -359,6 +359,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('跳到月份'), findsOneWidget);
       expect(find.text('2026 年 11 月（1 张）'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('跳到月份'), findsNothing);
+
+      await tester.tap(find.text('2026 年 12 月'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('2026 年 11 月（1 张）'));
+      await tester.pumpAndSettle();
+      expect(find.text('跳到月份'), findsNothing);
     });
 
     testWidgets('首访显示长按提示条，点「知道了」消失并持久化', (tester) async {
