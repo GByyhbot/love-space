@@ -425,7 +425,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
           if (showDrawerContent)
             SizeTransition(
               sizeFactor: _drawerAnim,
-              axisAlignment: -1,
+              alignment: Alignment.topCenter,
               child: IgnorePointer(
                 ignoring: !widget.drawerExpanded,
                 child: FadeTransition(
