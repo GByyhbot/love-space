@@ -284,12 +284,17 @@ class WebDock extends StatefulWidget {
   State<WebDock> createState() => _WebDockState();
 }
 
-class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
+class _WebDockState extends State<WebDock> with TickerProviderStateMixin {
   // 滑动累计位移（开/收抽屉阈值见 ChromeMetrics.drawerDragDistance）。
   double _dragDy = 0;
 
   late final AnimationController _drawerAnim;
   late final Animation<double> _drawerFade;
+
+  /// 玻璃层与静态基底的交叉淡化进度：1.0=停稳真玻璃，0.0=运动纯静态。
+  /// 初值 1.0（Dock 初始即停稳态）；运动起始 100ms 淡出、停稳后 220ms easeOut 淡入，
+  /// 消除停稳瞬间静态材质硬切真玻璃的视觉跳变。
+  late final AnimationController _glassMix;
 
   /// 展开/收起动画停稳标记：运动中为 false，表面切静态材质（防重影红线，
   /// 同 A3 返工二结论：运动表面不做实时背景采样）；停稳后恢复真玻璃。
@@ -309,6 +314,10 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       curve: const Interval(0.45, 1.0, curve: Curves.easeOut),
       reverseCurve: const Interval(0.0, 0.55, curve: Curves.easeIn),
     );
+    _glassMix = AnimationController(
+      vsync: this,
+      value: 1.0,
+    );
     _drawerAnim.addStatusListener(_onDrawerAnimStatus);
   }
 
@@ -317,6 +326,29 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         status == AnimationStatus.dismissed;
     if (settled != _settled && mounted) {
       setState(() => _settled = settled);
+    }
+    if (!mounted) return;
+    final reduceMotion =
+        GlassThemeExtension.of(context).effectiveReduceMotion(context);
+    if (settled) {
+      if (reduceMotion) {
+        _glassMix.value = 1.0;
+      } else {
+        _glassMix.animateTo(
+          1.0,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    } else {
+      if (reduceMotion) {
+        _glassMix.value = 0.0;
+      } else {
+        _glassMix.animateTo(
+          0.0,
+          duration: const Duration(milliseconds: 100),
+        );
+      }
     }
   }
 
@@ -342,6 +374,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
   void dispose() {
     _drawerAnim.removeStatusListener(_onDrawerAnimStatus);
     _drawerAnim.dispose();
+    _glassMix.dispose();
     super.dispose();
   }
 
@@ -393,12 +426,15 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
           .withValues(alpha: glass.isDark ? 0.94 : 0.96),
     );
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
+    final useLayeredGlass = !reduceTransparency && filter != null;
     final dockSurface = Container(
       padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
       decoration: BoxDecoration(
-        color: reduceTransparency
-            ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
-            : (_settled ? liquidBg : staticBg),
+        color: useLayeredGlass
+            ? null
+            : (reduceTransparency
+                ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
+                : staticBg),
         borderRadius: dockBr,
         border: Border.all(
           color: reduceTransparency
@@ -503,13 +539,45 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
           ],
         ),
         child: ClipRRect(
-          borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-          // 毛玻璃只静态区纪律：BackdropFilter 通过 buildGlassImageFilter 构建（降透明自动关闭）。
-          child: filter == null || !_settled
+          borderRadius: dockBr,
+          // 毛玻璃只静态区纪律：reduceTransparency 保持单层 fallbackColor；
+          // 正常路径分三层（静态基底 / _glassMix 驱动的玻璃层 / 透明内容层）交叉淡化，
+          // 运动淡出完成后不挂载 BackdropFilter，不包 RepaintBoundary，玻璃面总数不变。
+          child: !useLayeredGlass
               ? dockSurface
-              : BackdropFilter(
-                  filter: filter,
+              : AnimatedBuilder(
+                  animation: _glassMix,
                   child: dockSurface,
+                  builder: (context, child) {
+                    final mix = _glassMix.value;
+                    return Stack(
+                      fit: StackFit.passthrough,
+                      children: <Widget>[
+                        if (mix < 1.0)
+                          Positioned.fill(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: staticBg.withValues(
+                                  alpha: staticBg.a * (1.0 - mix),
+                                ),
+                                borderRadius: dockBr,
+                              ),
+                            ),
+                          ),
+                        if (mix > 0.0)
+                          Positioned.fill(
+                            child: Opacity(
+                              opacity: mix,
+                              child: BackdropFilter(
+                                filter: filter,
+                                child: Container(color: liquidBg),
+                              ),
+                            ),
+                          ),
+                        child!,
+                      ],
+                    );
+                  },
                 ),
         ),
       ),
