@@ -1288,22 +1288,40 @@ class _PinnedControlsDelegate extends SliverPersistentHeaderDelegate {
           ),
         ),
         const SizedBox(width: 8),
-        IconButton(
-          key: const Key('album-grid-density'),
-          constraints: const BoxConstraints(
-            minWidth: AppTouch.minTarget,
-            minHeight: AppTouch.minTarget,
+        // 3.1 第一轮（相册①）：辅操作统一控件尺寸——列数切换钮与右侧地图
+        // 胶囊同构（36dp 高 pill + 44dp 最小触控约束），主操作留给视图分段器。
+        Semantics(
+          button: true,
+          label: gridColumns == 3 ? '切到 4 列' : '切到 3 列',
+          child: InkWell(
+            key: const Key('album-grid-density'),
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            onTap: onToggleDensity,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(
+                minWidth: AppTouch.minTarget,
+                minHeight: AppTouch.minTarget,
+              ),
+              child: Center(
+                child: Container(
+                  height: 36,
+                  width: 36,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    borderRadius: BorderRadius.circular(AppRadius.pill),
+                  ),
+                  child: Icon(
+                    gridColumns == 3
+                        ? Icons.grid_view_rounded
+                        : Icons.apps_rounded,
+                    size: 18,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ),
           ),
-          padding: EdgeInsets.zero,
-          visualDensity: VisualDensity.compact,
-          tooltip: gridColumns == 3 ? '切到 4 列' : '切到 3 列',
-          icon: Icon(
-            gridColumns == 3
-                ? Icons.grid_view_rounded
-                : Icons.apps_rounded,
-            size: 20,
-          ),
-          onPressed: onToggleDensity,
         ),
         const SizedBox(width: 4),
         Semantics(

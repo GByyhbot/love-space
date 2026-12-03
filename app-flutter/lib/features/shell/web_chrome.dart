@@ -298,10 +298,13 @@ class _WebDockState extends State<WebDock> {
       saturation: spec.saturation,
       reduceTransparency: reduceTransparency,
     );
+    // 3.1 第一轮（相册②/P1 悬浮层规格）：高纹理背景（相册照片滚过 Dock）
+    // 下提高衬底强度——liquidBg 底色 alpha 暗 0.52→0.62 / 浅 0.56→0.64，
+    // 纯色背景下轮廓与层次区分不变；BackdropFilter 预算与规格零变化。
     final liquidBg = Color.alphaBlend(
       theme.colorScheme.primary.withValues(alpha: glass.isDark ? 0.06 : 0.04),
       (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
-          .withValues(alpha: glass.isDark ? 0.52 : 0.56),
+          .withValues(alpha: glass.isDark ? 0.62 : 0.64),
     );
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockSurface = Container(
