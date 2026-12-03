@@ -392,10 +392,6 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
           .withValues(alpha: glass.isDark ? 0.94 : 0.96),
     );
-    // 展开内容只在展开态/收起动画进行中留在树内；完全收起后移出，
-    // 避免零高裁剪内容被 find/语义误检（与原弹层「关后不在树」一致）。
-    final showDrawerContent = widget.drawerContent != null &&
-        (widget.drawerExpanded || !_drawerAnim.isDismissed);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockSurface = Container(
       padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
@@ -422,17 +418,31 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         children: <Widget>[
           // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
           // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
-          if (showDrawerContent)
-            SizeTransition(
-              sizeFactor: _drawerAnim,
-              alignment: Alignment.topCenter,
-              child: IgnorePointer(
-                ignoring: !widget.drawerExpanded,
-                child: FadeTransition(
-                  opacity: _drawerFade,
-                  child: widget.drawerContent,
-                ),
-              ),
+          // 内容在树与否由 AnimatedBuilder 逐帧按动画状态裁决：展开态
+          // 或收起动画未走完才在树内，动画归零的同一帧即移出——不经
+          // 状态监听 setState 的隔帧重建（与原弹层「关后不在树」一致）。
+          if (widget.drawerContent != null)
+            AnimatedBuilder(
+              animation: _drawerAnim,
+              child: widget.drawerContent,
+              builder: (context, child) {
+                // 注意：关闭走 animateTo，其完成态是 completed 而非
+                // dismissed——在树与否只能按动画值裁决，不能按 isDismissed。
+                if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
+                  return const SizedBox.shrink();
+                }
+                return SizeTransition(
+                  sizeFactor: _drawerAnim,
+                  alignment: Alignment.topCenter,
+                  child: IgnorePointer(
+                    ignoring: !widget.drawerExpanded,
+                    child: FadeTransition(
+                      opacity: _drawerFade,
+                      child: child,
+                    ),
+                  ),
+                );
+              },
             ),
           // 把手行：38×4.5 短横线居中，点击即开抽屉（热区=整行，
           // 行属 Dock 容器内部，不越界）。抽屉打开时淡出，仅留一条横条。
