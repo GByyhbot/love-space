@@ -153,6 +153,16 @@ void main() {
 
     final capsule =
         tester.getRect(find.byKey(const Key('search-bar-capsule')));
+    final hint = tester.getRect(find.text('搜索最近的消息…'));
+    final icon = tester.getRect(find.descendant(
+      of: find.byKey(const Key('search-bar-capsule')),
+      matching: find.byIcon(Icons.search_rounded),
+    ));
+    final clear = tester.getRect(find.byKey(const Key('search-close-dot')));
+    expect(capsule.height, closeTo(47.6, 0.1));
+    expect(hint.center.dy, closeTo(capsule.center.dy, 1));
+    expect(icon.center.dy, closeTo(capsule.center.dy, 0.01));
+    expect(clear.center.dy, closeTo(capsule.center.dy, 0.01));
     expect(capsule.left, 10, reason: '左右边距 10 与面板/输入栏同源');
     expect(capsule.width, tester.view.physicalSize.width /
         tester.view.devicePixelRatio - 20,

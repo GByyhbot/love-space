@@ -113,6 +113,7 @@ class GlassSearchBar extends StatelessWidget {
     required bool onDark,
     required IconData prefixIcon,
     required String closeTooltip,
+    bool compact = false,
     EdgeInsetsGeometry padding = const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
     ValueChanged<String>? onChanged,
     ValueChanged<String>? onSubmitted,
@@ -122,7 +123,7 @@ class GlassSearchBar extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     return Padding(
-      padding: padding,
+      padding: compact ? const EdgeInsets.symmetric(horizontal: 6) : padding,
       child: Row(
         children: <Widget>[
           Expanded(
@@ -131,6 +132,7 @@ class GlassSearchBar extends StatelessWidget {
               autofocus: autofocus,
               onChanged: onChanged,
               onSubmitted: onSubmitted,
+              textAlignVertical: compact ? TextAlignVertical.center : null,
               style: onDark
                   ? theme.textTheme.bodyMedium?.copyWith(color: Colors.white)
                   : theme.textTheme.bodyMedium,
@@ -145,6 +147,10 @@ class GlassSearchBar extends StatelessWidget {
                   prefixIcon,
                   color: onDark ? Colors.white.withValues(alpha: 0.85) : null,
                 ),
+                prefixIconConstraints: compact
+                    ? const BoxConstraints(minWidth: 48, minHeight: 46)
+                    : null,
+                contentPadding: compact ? EdgeInsets.zero : null,
                 isDense: true,
                 filled: false,
                 border: InputBorder.none,

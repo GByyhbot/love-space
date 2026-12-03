@@ -623,6 +623,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           context: context,
           controller: _searchCtrl,
           hintText: '搜索最近的消息…',
+          compact: true,
           autofocus: true,
           onDark: onDark,
           prefixIcon: AppIcons.search,
