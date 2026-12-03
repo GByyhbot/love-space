@@ -4,6 +4,7 @@
    ② 顶栏精简：聊天气泡/聊天背景/搜索三 icon 不存在（widget + 源码护栏）；
    ③ 面板「聊天气泡」位于原语音位（第一行第三格）且点击打开 BubbleSkinSheet；
    ④ 源码护栏：面板 voice 入口清零、_PanelSurface 共用、顶栏三 tooltip 清零。 */
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
@@ -13,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart';
+import 'package:love_space/core/chat/chat_chrome.dart';
 import 'package:love_space/core/chat/chat_media.dart';
 import 'package:love_space/core/chat/chat_models.dart';
 import 'package:love_space/core/chat/chat_state.dart';
@@ -68,7 +70,8 @@ class _MemStore implements ChatPersistence {
   Future<List<(String, String)>> loadMyStickers(String userId) async => const [];
 }
 
-Future<ProviderContainer?> _pumpChat(WidgetTester tester) async {
+Future<ProviderContainer?> _pumpChat(WidgetTester tester,
+    {bool photo = false}) async {
   final created = DateTime.now().millisecondsSinceEpoch / 1000;
   final adapter = _FakeAdapter((options, callIndex) {
     if (options.uri.path == '/api/me') {
@@ -78,7 +81,9 @@ Future<ProviderContainer?> _pumpChat(WidgetTester tester) async {
           {'id': 'u1', 'name': '我', 'username': 'u1'},
           {'id': 'u2', 'name': 'TA', 'username': 'u2'},
         ],
-        'space': {},
+        'space': photo
+            ? {'chat_bg': 'photo', 'chat_bg_media': 'test-photo'}
+            : {},
         'unread': 0,
         'chat_unread': 0,
       });
@@ -101,7 +106,8 @@ Future<ProviderContainer?> _pumpChat(WidgetTester tester) async {
     overrides: [
       dioProvider.overrideWith((ref) async => dio),
       chatPersistenceProvider.overrideWith((ref) async => _MemStore()),
-      chatBaseProvider.overrideWith((ref) async => 'https://test.local'),
+      chatBaseProvider.overrideWith((ref) =>
+          photo ? Completer<String>().future : Future.value('https://test.local')),
       mediaCookieHeadersProvider.overrideWith((ref) async => {'Cookie': 'k=v'}),
     ],
     child: const MaterialApp(home: MessagesPage()),
@@ -186,6 +192,120 @@ void main() {
     // 内容原样：标签行、提示行仍在（标签文案带 emoji 前缀）
     expect(find.textContaining('日常'), findsOneWidget);
     expect(find.textContaining('点一下，就能打进输入框'), findsOneWidget);
+  });
+
+  testWidgets('photo chat uses the same static surface across its tools',
+      (tester) async {
+    await _pumpChat(tester, photo: true);
+    final input = tester.widget<TextField>(find.byType(TextField));
+    final context = tester.element(find.byType(MessagesPage));
+    final expected = chatMediaSurfaceDecoration(context, radius: 26);
+    expect(input.decoration?.hintStyle?.background?.color,
+        isSameColorAs(expected.color!));
+    expect(input.decoration?.hintStyle?.color, Colors.white);
+
+    // The brightest possible photo pixel bounds the contrast of white text.
+    for (final background in [Colors.white, Colors.black, Colors.orange]) {
+      final composite = Color.alphaBlend(expected.color!, background);
+      expect(1.05 / (composite.computeLuminance() + 0.05), greaterThan(4.5));
+    }
+
+    await tester.longPress(find.text('你好呀'));
+    await tester.pumpAndSettle();
+    expect(tester.widget<Text>(find.text('复制')).style?.color, Colors.white);
+    final menuColor = chatMediaSurfaceColor(context, menu: true);
+    final menu = find.ancestor(
+      of: find.text('复制'),
+      matching: find.byWidgetPredicate((w) => w is Material && w.color == menuColor),
+    );
+    expect(menu, findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('复制'), findsNothing);
+
+    await _openFnPanel(tester);
+    final panel = tester.widget<Container>(
+        find.byKey(const Key('fn-panel-surface')));
+    expect(panel.decoration, expected);
+    await tester.tap(find.text('搜消息'));
+    await tester.pumpAndSettle();
+    final search = tester.widget<Container>(
+        find.byKey(const Key('search-bar-capsule')));
+    expect(search.decoration, expected);
+    expect(find.byType(BackdropFilter), findsNothing);
+    await tester.tap(find.byTooltip('关闭搜索'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('search-bar-capsule')), findsNothing);
+  });
+
+  testWidgets('composer controls share a vertical center and one slot',
+      (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(393, 800);
+    addTearDown(tester.view.reset);
+    await _pumpChat(tester);
+    final input = find.byType(TextField);
+    final more = find.byTooltip('更多');
+    final voice = find.byIcon(Icons.mic_rounded);
+    final emoji = find.byTooltip('表情');
+    double inputY() => tester.getCenter(input).dy;
+    for (final control in [voice, emoji, more]) {
+      expect(tester.getCenter(control).dy, closeTo(inputY(), 0.01));
+    }
+    final closedY = inputY();
+
+    Future<void> samplePanelAnimation({required bool opening}) async {
+      await tester.tap(more);
+      await tester.pump();
+      final startY = inputY();
+      final samples = <double>[startY];
+      for (var frame = 0; frame < 13; frame++) {
+        await tester.pump(const Duration(milliseconds: 16));
+        samples.add(inputY());
+      }
+      for (var i = 1; i < samples.length; i++) {
+        expect(
+          samples[i],
+          opening
+              ? lessThanOrEqualTo(samples[i - 1])
+              : greaterThanOrEqualTo(samples[i - 1]),
+        );
+      }
+      expect(samples[6], isNot(startY));
+      expect(samples[6], isNot(samples.last));
+      expect(samples.last, opening ? lessThan(closedY) : closeTo(closedY, 0.01));
+    }
+
+    await samplePanelAnimation(opening: true);
+    await samplePanelAnimation(opening: false);
+
+    await tester.tap(input);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 299.75);
+    await tester.pump();
+    tester.view.viewInsets = const FakeViewPadding(bottom: 300);
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    final keyboardY = inputY();
+    await tester.tap(more);
+    await tester.pump();
+    for (final inset in [225.0, 150.0, 75.0, 0.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(inputY(), closeTo(keyboardY, 0.01));
+    }
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(inputY(), closeTo(keyboardY, 0.01));
+    expect(find.byKey(const Key('fn-panel-surface')), findsOneWidget);
+
+    await tester.tap(input);
+    await tester.pump();
+    for (final inset in [75.0, 150.0, 225.0, 300.0]) {
+      tester.view.viewInsets = FakeViewPadding(bottom: inset);
+      await tester.pump(const Duration(milliseconds: 16));
+      expect(inputY(), closeTo(keyboardY, 0.01));
+    }
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle(const Duration(milliseconds: 100));
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('② 顶栏三入口不存在（真挂载）', (tester) async {
