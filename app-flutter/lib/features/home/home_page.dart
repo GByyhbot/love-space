@@ -551,31 +551,44 @@ class _Hero extends ConsumerWidget {
                       final br = BorderRadius.circular(
                         AppRadius.concentric(20, 15),
                       );
-                      final fill = hasCover
-                          ? Colors.black.withValues(
-                              alpha: reduceTransparency ? 0.56 : 0.24,
-                            )
-                          : (reduceTransparency
-                              ? glass.fallbackColor(cs, GlassTier.thin)
-                              : glass.materialFillColor(cs, GlassTier.thin));
+                      // 3.1 第一轮（首页①）：有封面时天数块收成贴近文字的
+                      // 渐变 scrim——去掉玻璃胶囊的实底/描边/阴影/顶部高光，
+                      // 只留一层自下而上渐隐的深色衬底保证可读性（hero-shade
+                      // 同族色 rgba(37,28,34,·)）；无封面仍走 thin 玻璃胶囊
+                      // （深色 scrim 会压坏 ink 文字）。
+                      final fill = hasCover ? null : (reduceTransparency
+                          ? glass.fallbackColor(cs, GlassTier.thin)
+                          : glass.materialFillColor(cs, GlassTier.thin));
                       final rimColor = hasCover
-                          ? Colors.white.withValues(alpha: 0.30)
+                          ? Colors.transparent
                           : (dark
                               ? Colors.white.withValues(alpha: 0.18)
                               : Colors.white.withValues(alpha: 0.78));
                       return Container(
-                        decoration: BoxDecoration(
-                          color: fill,
-                          borderRadius: br,
-                          border: Border.all(
-                            color: rimColor,
-                            width: GlassStrokeTokens.borderWidth,
-                          ),
-                          boxShadow: hasCover
-                              ? null
-                              : glass.glassShadows(GlassTier.thin),
-                        ),
-                        foregroundDecoration: reduceTransparency
+                        decoration: hasCover
+                            ? BoxDecoration(
+                                borderRadius: br,
+                                gradient: const LinearGradient(
+                                  begin: Alignment.bottomCenter,
+                                  end: Alignment.topCenter,
+                                  colors: <Color>[
+                                    Color.fromRGBO(37, 28, 34, 0.60),
+                                    Color.fromRGBO(37, 28, 34, 0.28),
+                                    Color.fromRGBO(37, 28, 34, 0),
+                                  ],
+                                  stops: <double>[0, 0.55, 1],
+                                ),
+                              )
+                            : BoxDecoration(
+                                color: fill,
+                                borderRadius: br,
+                                border: Border.all(
+                                  color: rimColor,
+                                  width: GlassStrokeTokens.borderWidth,
+                                ),
+                                boxShadow: glass.glassShadows(GlassTier.thin),
+                              ),
+                        foregroundDecoration: reduceTransparency || hasCover
                             ? null
                             : BoxDecoration(
                                 borderRadius: br,

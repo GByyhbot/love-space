@@ -161,7 +161,9 @@ List<(OnThisDayGroup, Record)> pastTodayItems(List<OnThisDayGroup> groups) => [
 
 /// ── 卡面公共件 ───────────────────────────────────────────────────────
 
-/// 卡面家族（Apple 分组容器纵深：大圆角 20 + 双层浮起阴影 + 细描边）。
+/// 卡面家族（Apple 分组容器：3.1 第一轮减重——regular 降为 thin 档，
+/// 边框 alpha 与阴影随 thin spec 收减，「今年的我们」统计数字区不再压重框；
+/// 影响页面：仅首页两卡 OnThisDayCard / YearbookCard，全仓唯二调用方）。
 Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
     VoidCallback? onTap}) {
   final theme = Theme.of(context);
@@ -169,7 +171,7 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
   final dark = theme.brightness == Brightness.dark;
   final glass = GlassThemeExtension.of(context);
   final reduceTransparency = glass.effectiveReduceTransparency(context);
-  const cardTier = GlassTier.regular;
+  const cardTier = GlassTier.thin;
   final spec = GlassTierSpec.of(cardTier);
   const cardRadius = AppRadius.large;
   final borderColor = dark

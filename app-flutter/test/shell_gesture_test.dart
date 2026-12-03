@@ -567,13 +567,13 @@ void main() {
           return _json(<String, Object>{});
         });
 
-    Finder _dockOpacity() => find.byKey(const Key('shell-dock-opacity'));
+    Finder dockOpacityF() => find.byKey(const Key('shell-dock-opacity'));
 
-    double _opacityOf(WidgetTester tester) =>
-        tester.widget<AnimatedOpacity>(_dockOpacity()).opacity;
+    double opacityOf(WidgetTester tester) =>
+        tester.widget<AnimatedOpacity>(dockOpacityF()).opacity;
 
     /// 切到时光 tab 并聚焦搜索框。
-    Future<void> _focusTimelineSearch(WidgetTester tester) async {
+    Future<void> focusTimelineSearch(WidgetTester tester) async {
       await tester.tap(find.text('时光'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
@@ -588,14 +588,14 @@ void main() {
       final container = await _container(timelineAdapter());
       await _pumpShell(tester, container);
 
-      expect(_opacityOf(tester), 1.0, reason: '前置：Dock 初始完全可见');
+      expect(opacityOf(tester), 1.0, reason: '前置：Dock 初始完全可见');
 
-      await _focusTimelineSearch(tester);
+      await focusTimelineSearch(tester);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(_opacityOf(tester), 0.0,
+      expect(opacityOf(tester), 0.0,
           reason: '🔴 搜索框聚焦（键盘升起）→ Dock 淡出');
       final ignore = tester.widget<IgnorePointer>(find
-          .ancestor(of: _dockOpacity(), matching: find.byType(IgnorePointer))
+          .ancestor(of: dockOpacityF(), matching: find.byType(IgnorePointer))
           .first);
       expect(ignore.ignoring, isTrue, reason: '🔴 Dock 收起时不可点');
 
@@ -603,7 +603,7 @@ void main() {
       FocusManager.instance.primaryFocus?.unfocus();
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
-      expect(_opacityOf(tester), 1.0,
+      expect(opacityOf(tester), 1.0,
           reason: '🔴 搜索框失焦（键盘收起）→ Dock 恢复');
 
       await _drainTimers(tester);
@@ -623,7 +623,7 @@ void main() {
             .bottom;
       }
 
-      await _focusTimelineSearch(tester);
+      await focusTimelineSearch(tester);
       await tester.pump(const Duration(milliseconds: 300));
       final during = await timelineBottomPadding();
       expect(during, Spacing.xxl,
@@ -643,9 +643,9 @@ void main() {
       final container = await _container(timelineAdapter());
       await _pumpShell(tester, container);
 
-      await _focusTimelineSearch(tester);
+      await focusTimelineSearch(tester);
       await tester.pump(const Duration(milliseconds: 300));
-      expect(_opacityOf(tester), 0.0, reason: '前置：搜索聚焦 Dock 收起');
+      expect(opacityOf(tester), 0.0, reason: '前置：搜索聚焦 Dock 收起');
       // Dock 收起时，五 tab 文字仍在树上但被 IgnorePointer 拦断，不可切 tab。
       final stack = tester.widget<IndexedStack>(find.byType(IndexedStack).first);
       expect(stack.index, 1, reason: '前置：仍在时光 tab');
