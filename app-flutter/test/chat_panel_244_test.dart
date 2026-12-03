@@ -200,9 +200,23 @@ void main() {
     final input = tester.widget<TextField>(find.byType(TextField));
     final context = tester.element(find.byType(MessagesPage));
     final expected = chatMediaSurfaceDecoration(context, radius: 26);
-    expect(input.decoration?.hintStyle?.background?.color,
-        isSameColorAs(expected.color!));
+    expect(input.decoration?.hintStyle?.background, isNull);
     expect(input.decoration?.hintStyle?.color, Colors.white);
+    final field = find.byType(TextField);
+    final shell = find.ancestor(
+      of: field,
+      matching: find.byWidgetPredicate((w) =>
+          w is Container && w.decoration is BoxDecoration &&
+          (w.decoration! as BoxDecoration).color == expected.color),
+    ).first;
+    final outer = tester.widget<Container>(shell).decoration! as BoxDecoration;
+    final inner = input.decoration!.border! as OutlineInputBorder;
+    final inset =
+        tester.getTopLeft(field).dy - tester.getTopLeft(shell).dy;
+    final outerRadius = (outer.borderRadius! as BorderRadius).topLeft.x;
+    expect(inner.borderRadius.topLeft.x, 14);
+    expect(inset, closeTo(6.8, 0.01));
+    expect(outerRadius, closeTo(inner.borderRadius.topLeft.x + inset, 0.01));
 
     // The brightest possible photo pixel bounds the contrast of white text.
     for (final background in [Colors.white, Colors.black, Colors.orange]) {

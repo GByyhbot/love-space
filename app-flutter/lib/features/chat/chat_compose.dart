@@ -44,6 +44,12 @@ import 'sticker_data.dart';
 import 'voice_playback.dart';
 import 'voice_recorder.dart';
 
+const double _composeInputRadius = 14;
+const double _composePadding = 6;
+const double _composeStrokeWidth = 0.8;
+const double _composeOuterRadius =
+    _composeInputRadius + _composePadding + _composeStrokeWidth;
+
 class ChatCompose extends ConsumerStatefulWidget {
   const ChatCompose({
     super.key,
@@ -786,20 +792,20 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
         child: Container(
           margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
           decoration: widget.immersive
-              ? chatMediaSurfaceDecoration(context, radius: 26)
+              ? chatMediaSurfaceDecoration(context, radius: _composeOuterRadius)
               : BoxDecoration(
                   color: chatChromeColor(theme,
                       immersive: widget.immersive, dark: widget.dark),
-                  borderRadius: BorderRadius.circular(26),
+                  borderRadius: BorderRadius.circular(_composeOuterRadius),
                   border: Border.all(
                     color: onDark
                         ? Colors.white.withValues(alpha: 0.14)
                         : theme.colorScheme.outlineVariant.withValues(alpha: 0.55),
-                    width: 0.8,
+                    width: _composeStrokeWidth,
                   ),
                   boxShadow: appleCardShadows(onDark),
                 ),
-          padding: const EdgeInsets.fromLTRB(6, 6, 6, 6),
+          padding: const EdgeInsets.all(_composePadding),
           // 🔴 07 打回真根因（第三层）：ChatCompose 顶层 Column 交叉轴
           // loose → 本 Row 收缩到内容宽 → Expanded 没有 flex 剩余空间
           // 可分 → TextField 收缩到文本宽横向一路长、maxLines 折行从未
@@ -838,11 +844,7 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                     decoration: InputDecoration(
                       hintText: '发消息或按住说话…',
                       hintStyle: widget.immersive
-                          ? TextStyle(
-                              color: Colors.white,
-                              background: Paint()
-                                ..color = chatMediaSurfaceColor(context),
-                            )
+                          ? const TextStyle(color: Colors.white)
                           : TextStyle(color: onDark ? Colors.white60 : null),
                       isDense: true,
                       filled: true,
@@ -853,7 +855,7 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                       contentPadding: const EdgeInsets.symmetric(
                           horizontal: 14, vertical: 10),
                       border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(20),
+                        borderRadius: BorderRadius.circular(_composeInputRadius),
                         borderSide: BorderSide.none,
                       ),
                     ),
