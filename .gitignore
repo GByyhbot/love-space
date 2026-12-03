@@ -43,3 +43,6 @@ Thumbs.db
 # 2026-11-25（审计 P2）：android-app/ 已从仓库删除（Capacitor 旧壳）。
 # 本机磁盘残留因 Windows 删除卡死暂未清完，先挡住防止误 git add 回仓库。
 android-app/
+
+# ---- UI 盘点截图（含真实聊天与照片，绝不入库）----
+ui-screenshots-*/
