@@ -23,10 +23,12 @@ import 'package:love_space/core/chat/chat_media.dart'
 import 'package:love_space/core/sse/sse_client.dart'
     show SseClient, SseEvent, SsePhase, SseState, sseEventsProvider, sseProvider;
 import 'package:love_space/core/ui/apple_ui.dart';
+import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/features/chat/chat_toast.dart'
     show ChatToastController, ChatToastMessage, ChatToastTone, chatToastProvider;
 import 'package:love_space/features/shell/shell_page.dart';
 import 'package:love_space/features/shell/web_chrome.dart';
+import 'package:love_space/features/timeline/timeline_page.dart';
 
 // ── 夹具（与 web_visual_d_test 同族口径）─────────────────────────────
 
@@ -545,6 +547,121 @@ void main() {
           reason: '🔴 主体区命中路径不得出现 Dock 玻璃浮层（真机吞手势机制）');
       expect(names.contains('RenderIndexedStack'), isTrue,
           reason: '命中必须到达主体 IndexedStack（页面层）');
+    });
+  });
+
+  // ── ③ 3.1 第一轮 P0：搜索态收起 Dock / 失焦恢复 / 占位回收 ──────────
+  group('3.1 搜索态 Dock 收起与恢复', () {
+    _Adapter timelineAdapter() => _Adapter((o, i) {
+          if (o.uri.path == '/api/me') return _json(_me());
+          if (o.uri.path == '/api/records') {
+            return _json(<Object>[
+              {
+                'id': 'p1', 'kind': 'post', 'author': 'u1',
+                'body': {'content': '第一条记录', 'date': '2026-12-03'},
+                'created': 1730000000, 'likes': <String>[],
+                'comments': <Object>[], 'media': <Object>[],
+              },
+            ]);
+          }
+          return _json(<String, Object>{});
+        });
+
+    Finder _dockOpacity() => find.byKey(const Key('shell-dock-opacity'));
+
+    double _opacityOf(WidgetTester tester) =>
+        tester.widget<AnimatedOpacity>(_dockOpacity()).opacity;
+
+    /// 切到时光 tab 并聚焦搜索框。
+    Future<void> _focusTimelineSearch(WidgetTester tester) async {
+      await tester.tap(find.text('时光'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final search = find.byType(TextField);
+      expect(search, findsWidgets, reason: '前置：时光页搜索框在位');
+      await tester.tap(search.first);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    testWidgets('搜索框聚焦 → Dock 淡出且不可点；失焦 → 恢复', (tester) async {
+      final container = await _container(timelineAdapter());
+      await _pumpShell(tester, container);
+
+      expect(_opacityOf(tester), 1.0, reason: '前置：Dock 初始完全可见');
+
+      await _focusTimelineSearch(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_opacityOf(tester), 0.0,
+          reason: '🔴 搜索框聚焦（键盘升起）→ Dock 淡出');
+      final ignore = tester.widget<IgnorePointer>(find
+          .ancestor(of: _dockOpacity(), matching: find.byType(IgnorePointer))
+          .first);
+      expect(ignore.ignoring, isTrue, reason: '🔴 Dock 收起时不可点');
+
+      // 失焦（收起键盘）→ Dock 恢复。
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_opacityOf(tester), 1.0,
+          reason: '🔴 搜索框失焦（键盘收起）→ Dock 恢复');
+
+      await _drainTimers(tester);
+    });
+
+    testWidgets('搜索态列表底部占位回收（88 → 24），失焦后回 88', (tester) async {
+      final container = await _container(timelineAdapter());
+      await _pumpShell(tester, container);
+
+      Future<double?> timelineBottomPadding() async {
+        // ListView.builder 的 padding 落成 SliverPadding（首个）。
+        final sp = find.descendant(
+            of: find.byType(TimelinePage),
+            matching: find.byType(SliverPadding));
+        if (sp.evaluate().isEmpty) return null;
+        return (tester.widget<SliverPadding>(sp.first).padding as EdgeInsets)
+            .bottom;
+      }
+
+      await _focusTimelineSearch(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      final during = await timelineBottomPadding();
+      expect(during, Spacing.xxl,
+          reason: '🔴 搜索态 Dock 收起 → 列表底部占位回收为呼吸留白（24）');
+
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final after = await timelineBottomPadding();
+      expect(after, Spacing.pageBottom,
+          reason: '🔴 失焦恢复 Dock → 列表底部占位回到 88');
+
+      await _drainTimers(tester);
+    });
+
+    testWidgets('搜索态 Dock 收起时不可切 tab；失焦恢复后可正常切换', (tester) async {
+      final container = await _container(timelineAdapter());
+      await _pumpShell(tester, container);
+
+      await _focusTimelineSearch(tester);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(_opacityOf(tester), 0.0, reason: '前置：搜索聚焦 Dock 收起');
+      // Dock 收起时，五 tab 文字仍在树上但被 IgnorePointer 拦断，不可切 tab。
+      final stack = tester.widget<IndexedStack>(find.byType(IndexedStack).first);
+      expect(stack.index, 1, reason: '前置：仍在时光 tab');
+
+      // 失焦 → Dock 恢复 → 可切 tab。
+      FocusManager.instance.primaryFocus?.unfocus();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('相册'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(
+          tester.widget<IndexedStack>(find.byType(IndexedStack).first).index, 2,
+          reason: '🔴 失焦恢复 Dock 后切 tab 正常（相册=2）');
+
+      await _drainTimers(tester);
     });
   });
 }

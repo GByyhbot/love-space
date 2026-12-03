@@ -25,6 +25,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
+import '../shell/shell_nav_state.dart' show shellDockHiddenProvider;
 
 class TimelinePage extends ConsumerStatefulWidget {
   const TimelinePage({super.key, required this.active});
@@ -37,6 +38,7 @@ class TimelinePage extends ConsumerStatefulWidget {
 class _TimelinePageState extends ConsumerState<TimelinePage> {
   final _scroll = ScrollController();
   final _qController = TextEditingController();
+  final _qFocus = FocusNode();
   Timer? _qDebounce;
   bool _firstRevealDone = false;
 
@@ -44,18 +46,40 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
+    // 3.1 第一轮 P0：搜索框聚焦（键盘升起）→ 收起主 Dock；失焦/收起 → 恢复。
+    // 只服务时光搜索态；聊天页/评论弹层输入贴随在覆盖页，不经此 provider。
+    _qFocus.addListener(_onSearchFocusChanged);
     Future.microtask(() async {
       final me = ref.read(authProvider.notifier).me;
       await ref.read(timelineControllerProvider.notifier).bootstrap(me?.user.id ?? '');
     });
   }
 
+  void _onSearchFocusChanged() {
+    if (!mounted) return;
+    ref.read(shellDockHiddenProvider.notifier).state = _qFocus.hasFocus;
+  }
+
+  @override
+  void didUpdateWidget(covariant TimelinePage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 3.1 第一轮 P0 边界：切离时光 tab 时 IndexedStack 保留子树、搜索框
+    // focus 不会自动失焦——须主动 unfocus 并复位 provider，否则 Dock 在
+    // 其它 tab 上仍保持收起（「只服务搜索态」语义被破坏）。
+    if (oldWidget.active && !widget.active && _qFocus.hasFocus) {
+      _qFocus.unfocus();
+      ref.read(shellDockHiddenProvider.notifier).state = false;
+    }
+  }
+
   @override
   void dispose() {
+    _qFocus.removeListener(_onSearchFocusChanged);
     _scroll.removeListener(_onScroll);
     _scroll.dispose();
     _qDebounce?.cancel();
     _qController.dispose();
+    _qFocus.dispose();
     super.dispose();
   }
 
@@ -105,6 +129,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       });
     }
 
+    // 3.1 第一轮 P0：搜索态 Dock 已收起 → 列表底部占位同步回收（由 88 收到
+    // 常规呼吸留白），使结果区多出完整可滚动空间；关键词与滚动位置不受影响。
+    final dockHidden = ref.watch(shellDockHiddenProvider);
     final topInset = ShellChromeScope.topInsetOf(context);
     return SafeArea(
       top: topInset == 0,
@@ -119,7 +146,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           subtitle: '那些一起走过的日子，都在这里。',
         ),
         _buildFilters(context, me, chat),
-        Expanded(child: _buildList(context, me, chat)),
+        Expanded(child: _buildList(context, me, chat, dockHidden: dockHidden)),
       ]),
       ),
     );
@@ -140,6 +167,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         // 2.4.1 第 7 项③：搜索框圆角 14、Apple 风格柔和填底与细边。
         TextField(
           controller: _qController,
+          focusNode: _qFocus,
           onChanged: _onQueryChanged,
           decoration: InputDecoration(
             hintText: '搜索我们的故事…',
@@ -372,7 +400,8 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
   // ── 列表（骨架/空态两套/无限滚动/末尾提示）─────────────────────────
 
-  Widget _buildList(BuildContext context, MeData me, TimelineState chat) {
+  Widget _buildList(BuildContext context, MeData me, TimelineState chat,
+      {bool dockHidden = false}) {
     if (chat.skeleton) return _skeletonList(context);
     if (chat.posts.isEmpty) {
       // 空态两套（文案逐字对齐 Web timelinePage empty(...)）；
@@ -413,8 +442,11 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
         // 2.8.4 缺陷二：底部留出 Dock（6+14+2+46+6 ≈ 74）+ 常规页边距，
-        // 使最后一条能完整滚到 Dock 上沿之上，不再被悬浮栏盖住
-        padding: const EdgeInsets.only(bottom: Spacing.pageBottom),
+        // 使最后一条能完整滚到 Dock 上沿之上，不再被悬浮栏盖住。
+        // 3.1 第一轮 P0：搜索态 Dock 收起时占位同步回收（88 → 常规呼吸留白），
+        // 结果区充分利用屏幕；键盘收起恢复 Dock 后留白回到 88，列表位置不跳。
+        padding: EdgeInsets.only(
+            bottom: dockHidden ? Spacing.xxl : Spacing.pageBottom),
         // 🔴 G19 附带修复（原逻辑缺陷）：原 itemCount 只在 hasMore 或
         // loading&&!hasMore 时留尾槽，而「没有更多了」页脚要求
         // !hasMore && posts.isNotEmpty —— 恰好不占任何槽位 → 页脚在

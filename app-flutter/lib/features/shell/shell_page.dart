@@ -20,6 +20,7 @@ import '../../core/notify/notify_service.dart' show NotifyCoordinator, onAppResu
 import '../../core/peer/peer_permissions.dart';
 import '../../core/sse/sse_client.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../album/album_page.dart';
@@ -34,7 +35,8 @@ import '../timeline/timeline_page.dart';
 import '../together/together_page.dart';
 import '../update/update_service.dart'
     show autoCheckSilently, purgeApkCache;
-import 'shell_nav_state.dart' show ShellTabRequest, shellTabRequestProvider;
+import 'shell_nav_state.dart'
+    show ShellTabRequest, shellTabRequestProvider, shellDockHiddenProvider;
 import 'web_chrome.dart';
 
 class ShellPage extends ConsumerStatefulWidget {
@@ -194,6 +196,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       }
     });
     final unread = ref.watch(chatUnreadProvider);
+    // 3.1 第一轮 P0：时光搜索态（键盘升起）→ 收起主 Dock；键盘收起/失焦恢复。
+    // 只服务搜索态，聊天页/评论弹层输入贴随在覆盖页，不经此 provider。
+    final dockHidden = ref.watch(shellDockHiddenProvider);
     // 🔴 段 A：铃铛用「系统未读」/api/me 的 unread（main.py:723），私聊用
     // chatUnreadProvider 的 chat_unread；两个字段严格区分，别写反。
     final systemUnread = ref.watch(systemUnreadProvider);
@@ -286,17 +291,28 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             // 10px + 底部安全区透传（Web inset:auto 10px calc(10px+safe)，
             // style.css:2738）；bottomNavigationBar 已置 null，Scaffold body
             // 保留 MediaQuery 底部安全区，Dock 自己消费。
+            // 3.1 第一轮 P0：搜索态收起 Dock（淡出 + 不可点，不收进路由栈、
+            // 不动 IndexedStack；列表占位回收由时光页自行处理）。
             Positioned(
               left: ChromeMetrics.dockInset,
               right: ChromeMetrics.dockInset,
               bottom:
                   ChromeMetrics.dockInset + MediaQuery.of(context).padding.bottom,
-              child: WebDock(
-                key: const Key('shell-dock'),
-                currentIndex: _tab,
-                hideHandle: _drawerOpen,
-                onTab: (tab) => setState(() => _tab = tab),
-                onOpenDrawer: _openComposerDrawer,
+              child: IgnorePointer(
+                ignoring: dockHidden,
+                child: AnimatedOpacity(
+                  key: const Key('shell-dock-opacity'),
+                  opacity: dockHidden ? 0.0 : 1.0,
+                  duration: dockHidden ? Motion.fast : Motion.base,
+                  curve: Curves.easeOutCubic,
+                  child: WebDock(
+                    key: const Key('shell-dock'),
+                    currentIndex: _tab,
+                    hideHandle: _drawerOpen,
+                    onTab: (tab) => setState(() => _tab = tab),
+                    onOpenDrawer: _openComposerDrawer,
+                  ),
+                ),
               ),
             ),
           ],
