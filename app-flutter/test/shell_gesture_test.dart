@@ -209,6 +209,97 @@ void main() {
       await _drainTimers(tester);
     });
 
+    testWidgets('Dock keeps one live filter through expand and collapse',
+        (tester) async {
+      final adapter = _Adapter((o, i) {
+        if (o.uri.path == '/api/me') return _json(_me());
+        return _json(<Object>[]);
+      });
+      final container = await _container(adapter);
+      await _pumpShell(tester, container);
+
+      final dock = find.byType(WebDock);
+      final filter = find.descendant(
+        of: dock,
+        matching: find.byType(BackdropFilter),
+      );
+      final initialElement = tester.element(filter);
+      final initialFilter = tester.widget<BackdropFilter>(filter).filter;
+      BoxDecoration glassDecoration() =>
+          (tester.widget<BackdropFilter>(filter).child! as Container).decoration!
+              as BoxDecoration;
+      final initialDecoration = glassDecoration();
+      final collapsedHeight = tester.getSize(dock).height;
+
+      void expectSameGlass() {
+        expect(find.byType(BackdropFilter), findsNWidgets(2));
+        expect(filter, findsOneWidget);
+        expect(tester.element(filter), same(initialElement));
+        expect(tester.widget<BackdropFilter>(filter).filter, initialFilter);
+        expect(glassDecoration(), initialDecoration);
+      }
+
+      expectSameGlass();
+      await tester.tap(find.byKey(const Key('shell-dock-handle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      final expandingHeight = tester.getSize(dock).height;
+      expect(expandingHeight, greaterThan(collapsedHeight));
+      expectSameGlass();
+
+      await tester.pump(const Duration(milliseconds: 300));
+      final expandedHeight = tester.getSize(dock).height;
+      expect(expandedHeight, greaterThan(expandingHeight));
+      expectSameGlass();
+
+      tester.widget<WebDock>(dock).onCloseDrawer!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(tester.getSize(dock).height, lessThan(expandedHeight));
+      expect(tester.getSize(dock).height, greaterThan(collapsedHeight));
+      expectSameGlass();
+
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(tester.getSize(dock).height, collapsedHeight);
+      expect(find.byKey(const Key('drawer-item-post')), findsNothing);
+      expectSameGlass();
+      await _drainTimers(tester);
+    });
+
+    testWidgets('Dock uses one fallback surface with reduced transparency',
+        (tester) async {
+      final adapter = _Adapter((o, i) {
+        if (o.uri.path == '/api/me') return _json(_me());
+        return _json(<Object>[]);
+      });
+      final container = await _container(adapter);
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(highContrast: true);
+      addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+      await _pumpShell(tester, container);
+
+      final dock = find.byType(WebDock);
+      final filter = find.descendant(
+        of: dock,
+        matching: find.byType(BackdropFilter),
+      );
+      expect(filter, findsNothing);
+      await tester.tap(find.byKey(const Key('shell-dock-handle')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(filter, findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(filter, findsNothing);
+      tester.widget<WebDock>(dock).onCloseDrawer!();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 160));
+      expect(filter, findsNothing);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(filter, findsNothing);
+      await _drainTimers(tester);
+    });
+
     testWidgets('点把手 → 发布抽屉出现（六格在位）', (tester) async {
       final adapter = _Adapter((o, i) {
         if (o.uri.path == '/api/me') return _json(_me());
