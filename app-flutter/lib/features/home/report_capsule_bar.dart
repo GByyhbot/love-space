@@ -299,9 +299,15 @@ class _Capsule extends StatelessWidget {
             : (reduceTransparency
                 ? glass.fallbackColor(cs, GlassTier.thin)
                 : glass.materialFillColor(cs, GlassTier.thin)));
+    final defaultBorderColor = glass.borderColor(cs);
     final borderColor = busy
         ? Colors.white.withValues(alpha: dark ? 0.24 : 0.45)
-        : glass.borderColor(cs);
+        : !dark && enabled
+            ? Color.alphaBlend(
+                cs.outline.withValues(alpha: 0.38),
+                defaultBorderColor,
+              )
+            : defaultBorderColor;
     return Container(
       decoration: BoxDecoration(
         color: bg,
