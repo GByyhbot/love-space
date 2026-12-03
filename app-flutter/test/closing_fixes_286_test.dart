@@ -648,8 +648,8 @@ void main() {
         (tester) => verifyEdgeOffset(tester, const PeerPhonePage(embedded: true)));
   });
 
-  group('第 8 项：抽屉展开时 Dock 抓手隐藏、关闭后恢复', () {
-    testWidgets('展开记录此刻抽屉只保留单条抓手，手势仍归属 WebDock', (tester) async {
+  group('第 8 项：记录此刻 Dock 内展开（单条抓手始终归 Dock 本体）', () {
+    testWidgets('展开后面板与 Dock 同体、抓手不消失，关闭后内容移出树', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         kFirstInstallPermGuideDoneKey: true,
       });
@@ -686,23 +686,27 @@ void main() {
         return anim.opacity;
       }
 
+      // 收起态：抓手可见；展开内容不在树内（与原弹层「关后不在树」口径一致）
       expect(dockHandleOpacity(), 1.0);
-      expect(find.byKey(const Key('composer-drawer-handle')), findsNothing);
+      expect(find.byKey(const Key('drawer-item-post')), findsNothing);
+      expect(find.text('记录此刻'), findsNothing);
 
       await tester.tap(find.byKey(const Key('shell-dock-handle')));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump(const Duration(milliseconds: 450));
 
-      expect(find.byKey(const Key('composer-drawer-handle')), findsOneWidget);
-      expect(dockHandleOpacity(), 0.0);
+      // 展开态：标题与六格在位；抓手仍是 Dock 本体那一条——不隐藏、不新增
+      // （原弹层时代的「双抓手去重」前提已随弹层删除而消失）
+      expect(find.text('记录此刻'), findsOneWidget);
+      expect(find.byKey(const Key('drawer-item-post')), findsOneWidget);
+      expect(dockHandleOpacity(), 1.0);
 
-      // 关闭抽屉后 Dock 抓手恢复可见
-      final drawerCtx = tester.element(find.byKey(const Key('composer-drawer-handle')));
-      Navigator.of(drawerCtx).pop();
+      // 点面板关闭钮收起：动画结束后内容移出树，抓手保持可见
+      await tester.tap(find.byType(AppleSheetCloseButton));
       await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pump(const Duration(milliseconds: 450));
 
-      expect(find.byKey(const Key('composer-drawer-handle')), findsNothing);
+      expect(find.byKey(const Key('drawer-item-post')), findsNothing);
       expect(dockHandleOpacity(), 1.0);
     });
   });
