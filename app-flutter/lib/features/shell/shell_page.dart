@@ -36,7 +36,7 @@ import '../together/together_page.dart';
 import '../update/update_service.dart'
     show autoCheckSilently, purgeApkCache;
 import 'shell_nav_state.dart'
-    show ShellTabRequest, shellTabRequestProvider, shellDockHiddenProvider;
+    show ShellTabRequest, shellTabRequestProvider, timelineSearchFocusedProvider;
 import 'web_chrome.dart';
 
 class ShellPage extends ConsumerStatefulWidget {
@@ -201,7 +201,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     final unread = ref.watch(chatUnreadProvider);
     // 3.1 第一轮 P0：时光搜索态（键盘升起）→ 收起主 Dock；键盘收起/失焦恢复。
     // 只服务搜索态，聊天页/评论弹层输入贴随在覆盖页，不经此 provider。
-    final dockHidden = ref.watch(shellDockHiddenProvider);
+    final searchFocused = ref.watch(timelineSearchFocusedProvider);
+    final dockHidden =
+        _tab == 1 && searchFocused && MediaQuery.viewInsetsOf(context).bottom > 0;
     // 🔴 段 A：铃铛用「系统未读」/api/me 的 unread（main.py:723），私聊用
     // chatUnreadProvider 的 chat_unread；两个字段严格区分，别写反。
     final systemUnread = ref.watch(systemUnreadProvider);
@@ -212,7 +214,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     // 挂 keepAlive controller，双保险）；条目 7 段 7-A 新增「角落」第 5 页。
     final pages = [
       HomePage(onGoTab: (tab) => setState(() => _tab = tab)),
-      TimelinePage(active: _tab == 1),
+      TimelinePage(active: _tab == 1, dockHidden: dockHidden),
       AlbumPage(active: _tab == 2),
       // 条目 6 段 B：hub 宫格（纪念日展示卡直达管理页 /together/anniversary）
       TogetherPage(active: _tab == 3),

@@ -25,11 +25,16 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
-import '../shell/shell_nav_state.dart' show shellDockHiddenProvider;
+import '../shell/shell_nav_state.dart' show timelineSearchFocusedProvider;
 
 class TimelinePage extends ConsumerStatefulWidget {
-  const TimelinePage({super.key, required this.active});
+  const TimelinePage({
+    super.key,
+    required this.active,
+    this.dockHidden = false,
+  });
   final bool active; // 当前 tab 是否为时光（SSE other 只在激活时 reset 重拉）
+  final bool dockHidden;
 
   @override
   ConsumerState<TimelinePage> createState() => _TimelinePageState();
@@ -46,8 +51,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   void initState() {
     super.initState();
     _scroll.addListener(_onScroll);
-    // 3.1 第一轮 P0：搜索框聚焦（键盘升起）→ 收起主 Dock；失焦/收起 → 恢复。
-    // 只服务时光搜索态；聊天页/评论弹层输入贴随在覆盖页，不经此 provider。
+    // 焦点和 Android 键盘可见性独立，壳层结合两者判断 Dock 状态。
     _qFocus.addListener(_onSearchFocusChanged);
     Future.microtask(() async {
       final me = ref.read(authProvider.notifier).me;
@@ -57,18 +61,21 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
   void _onSearchFocusChanged() {
     if (!mounted) return;
-    ref.read(shellDockHiddenProvider.notifier).state = _qFocus.hasFocus;
+    ref.read(timelineSearchFocusedProvider.notifier).state =
+        widget.active && _qFocus.hasFocus;
   }
 
   @override
   void didUpdateWidget(covariant TimelinePage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    // 3.1 第一轮 P0 边界：切离时光 tab 时 IndexedStack 保留子树、搜索框
-    // focus 不会自动失焦——须主动 unfocus 并复位 provider，否则 Dock 在
-    // 其它 tab 上仍保持收起（「只服务搜索态」语义被破坏）。
-    if (oldWidget.active && !widget.active && _qFocus.hasFocus) {
+    // IndexedStack 保留搜索框，切离时光时主动释放焦点并兜底复位。
+    if (oldWidget.active && !widget.active) {
       _qFocus.unfocus();
-      ref.read(shellDockHiddenProvider.notifier).state = false;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !widget.active) {
+          ref.read(timelineSearchFocusedProvider.notifier).state = false;
+        }
+      });
     }
   }
 
@@ -131,7 +138,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
     // 3.1 第一轮 P0：搜索态 Dock 已收起 → 列表底部占位同步回收（由 88 收到
     // 常规呼吸留白），使结果区多出完整可滚动空间；关键词与滚动位置不受影响。
-    final dockHidden = ref.watch(shellDockHiddenProvider);
     final topInset = ShellChromeScope.topInsetOf(context);
     return SafeArea(
       top: topInset == 0,
@@ -146,7 +152,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           subtitle: '那些一起走过的日子，都在这里。',
         ),
         _buildFilters(context, me, chat),
-        Expanded(child: _buildList(context, me, chat, dockHidden: dockHidden)),
+        Expanded(
+          child: _buildList(context, me, chat, dockHidden: widget.dockHidden),
+        ),
       ]),
       ),
     );

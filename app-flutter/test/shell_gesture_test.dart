@@ -643,12 +643,13 @@ void main() {
 
   // ── ③ 3.1 第一轮 P0：搜索态收起 Dock / 失焦恢复 / 占位回收 ──────────
   group('3.1 搜索态 Dock 收起与恢复', () {
-    _Adapter timelineAdapter() => _Adapter((o, i) {
+    _Adapter timelineAdapter({int count = 1}) => _Adapter((o, i) {
           if (o.uri.path == '/api/me') return _json(_me());
           if (o.uri.path == '/api/records') {
             return _json(<Object>[
+              for (var index = 0; index < count; index++)
               {
-                'id': 'p1', 'kind': 'post', 'author': 'u1',
+                'id': 'p$index', 'kind': 'post', 'author': 'u1',
                 'body': {'content': '第一条记录', 'date': '2026-12-03'},
                 'created': 1730000000, 'likes': <String>[],
                 'comments': <Object>[], 'media': <Object>[],
@@ -664,16 +665,70 @@ void main() {
         tester.widget<AnimatedOpacity>(dockOpacityF()).opacity;
 
     /// 切到时光 tab 并聚焦搜索框。
-    Future<void> focusTimelineSearch(WidgetTester tester) async {
+    Future<void> focusTimelineSearch(
+      WidgetTester tester, {
+      bool showKeyboard = true,
+    }) async {
       await tester.tap(find.text('时光'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
       final search = find.byType(TextField);
       expect(search, findsWidgets, reason: '前置：时光页搜索框在位');
       await tester.tap(search.first);
+      if (showKeyboard) {
+        tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      }
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 300));
     }
+
+    testWidgets('Dock returns when the IME closes without losing search focus',
+        (tester) async {
+      final container = await _container(timelineAdapter(count: 12));
+      await _pumpShell(tester, container);
+      await focusTimelineSearch(tester, showKeyboard: false);
+      final search = find.descendant(
+        of: find.byType(TimelinePage),
+        matching: find.byType(EditableText),
+      ).first;
+      final field = tester.widget<EditableText>(search);
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(opacityOf(tester), 1.0);
+
+      tester.view.viewInsets = const FakeViewPadding(bottom: 260);
+      await tester.enterText(search, '记录');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(opacityOf(tester), 0.0);
+
+      final list = find.descendant(
+        of: find.descendant(
+          of: find.byType(TimelinePage),
+          matching: find.byType(ListView),
+        ),
+        matching: find.byType(Scrollable),
+      ).first;
+      final position = tester.state<ScrollableState>(list).position;
+      expect(position.maxScrollExtent, greaterThan(160));
+      position.jumpTo(120);
+      await tester.pump();
+
+      tester.view.resetViewInsets();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(field.focusNode.hasFocus, isTrue);
+      expect(field.controller.text, '记录');
+      expect(position.pixels, 120);
+      expect(opacityOf(tester), 1.0);
+      final albumTab = find.byKey(const Key('shell-nav-2'));
+      expect(albumTab.hitTestable(), findsOneWidget);
+      await tester.tap(albumTab);
+      await tester.pump();
+      expect(tester.widget<IndexedStack>(find.byType(IndexedStack).first).index,
+          2);
+      await _drainTimers(tester);
+    });
 
     testWidgets('搜索框聚焦 → Dock 淡出且不可点；失焦 → 恢复', (tester) async {
       final container = await _container(timelineAdapter());
