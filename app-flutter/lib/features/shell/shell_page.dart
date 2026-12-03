@@ -127,31 +127,34 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     }
   }
 
-  Future<void> _openComposerDrawer() async {
+  // 「记录此刻」改 Dock 内展开（机主 2026-12-03 定稿）：不再另起底部
+  // 弹层，展开/收起由 WebDock 本体动画承担，壳层只持开关状态。
+  void _openComposerDrawer() {
     if (_drawerOpen) return;
     setState(() => _drawerOpen = true);
-    try {
-      await showComposerDrawerSheet(
-        context,
-        onPick: (action) {
-          switch (action) {
-            case ComposerDrawerAction.post:
-              showComposerSheet(context);
-            case ComposerDrawerAction.photo:
-              showPhotoUploadSheet(context);
-            case ComposerDrawerAction.mood:
-              context.push('/together/mood');
-            case ComposerDrawerAction.diary:
-              context.push('/personal/diary-form');
-            case ComposerDrawerAction.surprise:
-              context.push('/personal/surprise-form');
-            case ComposerDrawerAction.ledger:
-              context.push('/together/ledger');
-          }
-        },
-      );
-    } finally {
-      if (mounted) setState(() => _drawerOpen = false);
+  }
+
+  void _closeComposerDrawer() {
+    if (!_drawerOpen) return;
+    setState(() => _drawerOpen = false);
+  }
+
+  /// 六格映射与原弹层完全一致（数据流/请求零变化）：先收起面板再执行。
+  void _onComposerPick(ComposerDrawerAction action) {
+    _closeComposerDrawer();
+    switch (action) {
+      case ComposerDrawerAction.post:
+        showComposerSheet(context);
+      case ComposerDrawerAction.photo:
+        showPhotoUploadSheet(context);
+      case ComposerDrawerAction.mood:
+        context.push('/together/mood');
+      case ComposerDrawerAction.diary:
+        context.push('/personal/diary-form');
+      case ComposerDrawerAction.surprise:
+        context.push('/personal/surprise-form');
+      case ComposerDrawerAction.ledger:
+        context.push('/together/ledger');
     }
   }
 
@@ -217,7 +220,13 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       // 显式触发时光重拉，无需 active 门控，故不传 active 死参数）
       const PersonalPage(),
     ];
-    return Scaffold(
+    return PopScope(
+      // 展开态下系统返回先收起面板，不直接退出（与原弹层返回行为一致）。
+      canPop: !_drawerOpen,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _drawerOpen) _closeComposerDrawer();
+      },
+      child: Scaffold(
       backgroundColor: appleCanvasColor(theme),
       // 真玻璃壳层：正文滚入毛玻璃顶栏背后，顶栏紧凑标题随滚动平滑淡入。
       extendBodyBehindAppBar: true,
@@ -287,6 +296,23 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 ),
               ),
             ),
+            // 「记录此刻」展开态遮罩：压暗正文、点按收起；Dock 本体在
+            // 其上层不受覆盖。收起时透明且不拦截手势（IgnorePointer）。
+            Positioned.fill(
+              child: IgnorePointer(
+                ignoring: !_drawerOpen,
+                child: AnimatedOpacity(
+                  opacity: _drawerOpen ? 1 : 0,
+                  duration: Motion.base,
+                  curve: Curves.easeOut,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: _closeComposerDrawer,
+                    child: const ColoredBox(color: Color(0x2E000000)),
+                  ),
+                ),
+              ),
+            ),
             // 悬浮 Dock（方案 A 浮层，web-visual-plan.md 3.2①）：距左右下各
             // 10px + 底部安全区透传（Web inset:auto 10px calc(10px+safe)，
             // style.css:2738）；bottomNavigationBar 已置 null，Scaffold body
@@ -308,9 +334,18 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   child: WebDock(
                     key: const Key('shell-dock'),
                     currentIndex: _tab,
-                    hideHandle: _drawerOpen,
-                    onTab: (tab) => setState(() => _tab = tab),
+                    onTab: (tab) {
+                      // 展开态点导航：先收起面板再切页（同一手势完成）。
+                      if (_drawerOpen) _closeComposerDrawer();
+                      setState(() => _tab = tab);
+                    },
                     onOpenDrawer: _openComposerDrawer,
+                    onCloseDrawer: _closeComposerDrawer,
+                    drawerExpanded: _drawerOpen,
+                    drawerContent: ComposerDrawerContent(
+                      onPick: _onComposerPick,
+                      onClose: _closeComposerDrawer,
+                    ),
                   ),
                 ),
               ),
@@ -318,6 +353,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
           ],
         ),
       ),
+    ),
     );
   }
 }

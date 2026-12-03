@@ -246,6 +246,9 @@ class WebDock extends StatefulWidget {
     required this.onTab,
     required this.onOpenDrawer,
     this.hideHandle = false,
+    this.drawerExpanded = false,
+    this.drawerContent,
+    this.onCloseDrawer,
   });
 
   final int currentIndex;
@@ -256,6 +259,18 @@ class WebDock extends StatefulWidget {
 
   /// 抽屉展开时隐藏 Dock 自带横条，避免屏上同时出现两条横条（手势仍归 Dock 本体）。
   final bool hideHandle;
+
+  /// 「记录此刻」Dock 内展开（机主 2026-12-03 定稿）：true 时 Dock 本体原地
+  /// 向上长高，[drawerContent] 在把手行之上展开，底行仍是 Dock 导航本体；
+  /// 不再另起底部弹层。展开/收起动画期间表面切静态材质（防重影红线），
+  /// 停稳后恢复与 Dock 同一 BackdropFilter 玻璃（玻璃面总数不变）。
+  final bool drawerExpanded;
+
+  /// 展开区内容（六格入口），由壳层组装传入；收起且动画归零后移出树。
+  final Widget? drawerContent;
+
+  /// 收起回调（把手点按 / Dock 下滑触发）。
+  final VoidCallback? onCloseDrawer;
 
   static const List<(int, IconData, String)> _tabs = <(int, IconData, String)>[
     (0, Icons.home_rounded, '首页'),
@@ -269,20 +284,84 @@ class WebDock extends StatefulWidget {
   State<WebDock> createState() => _WebDockState();
 }
 
-class _WebDockState extends State<WebDock> {
-  // 上滑累计位移（开抽屉阈值见 ChromeMetrics.drawerDragDistance）。
+class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
+  // 滑动累计位移（开/收抽屉阈值见 ChromeMetrics.drawerDragDistance）。
   double _dragDy = 0;
 
+  late final AnimationController _drawerAnim;
+  late final Animation<double> _drawerFade;
+
+  /// 展开/收起动画停稳标记：运动中为 false，表面切静态材质（防重影红线，
+  /// 同 A3 返工二结论：运动表面不做实时背景采样）；停稳后恢复真玻璃。
+  bool _settled = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _drawerAnim = AnimationController(
+      vsync: this,
+      duration: Motion.gentle,
+      reverseDuration: Motion.slow,
+      value: widget.drawerExpanded ? 1.0 : 0.0,
+    );
+    _drawerFade = CurvedAnimation(
+      parent: _drawerAnim,
+      curve: const Interval(0.45, 1.0, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+    );
+    _drawerAnim.addStatusListener(_onDrawerAnimStatus);
+  }
+
+  void _onDrawerAnimStatus(AnimationStatus status) {
+    final settled = status == AnimationStatus.completed ||
+        status == AnimationStatus.dismissed;
+    if (settled != _settled && mounted) {
+      setState(() => _settled = settled);
+    }
+  }
+
+  @override
+  void didUpdateWidget(WebDock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.drawerExpanded != widget.drawerExpanded) {
+      final reduceMotion =
+          GlassThemeExtension.of(context).effectiveReduceMotion(context);
+      if (reduceMotion) {
+        _drawerAnim.value = widget.drawerExpanded ? 1.0 : 0.0;
+      } else {
+        _drawerAnim.animateTo(
+          widget.drawerExpanded ? 1.0 : 0.0,
+          duration: widget.drawerExpanded ? Motion.gentle : Motion.slow,
+          curve: Motion.springCurve,
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _drawerAnim.removeStatusListener(_onDrawerAnimStatus);
+    _drawerAnim.dispose();
+    super.dispose();
+  }
+
   void _onDragUpdate(DragUpdateDetails d) {
-    // 只累计向上的位移；向下滑回正不触发。
-    _dragDy = (_dragDy + d.delta.dy).clamp(-1000.0, 0.0);
+    _dragDy = (_dragDy + d.delta.dy).clamp(-1000.0, 1000.0);
   }
 
   void _onDragEnd(DragEndDetails d) {
-    final crossed = _dragDy <= -ChromeMetrics.drawerDragDistance ||
-        d.velocity.pixelsPerSecond.dy <= -ChromeMetrics.drawerDragVelocity;
-    _dragDy = 0;
-    if (crossed) widget.onOpenDrawer();
+    final v = d.velocity.pixelsPerSecond.dy;
+    if (widget.drawerExpanded) {
+      final crossed = _dragDy >= ChromeMetrics.drawerDragDistance ||
+          v >= ChromeMetrics.drawerDragVelocity;
+      _dragDy = 0;
+      if (crossed) widget.onCloseDrawer?.call();
+    } else {
+      final crossed = _dragDy <= -ChromeMetrics.drawerDragDistance ||
+          v <= -ChromeMetrics.drawerDragVelocity;
+      _dragDy = 0;
+      if (crossed) widget.onOpenDrawer();
+    }
   }
 
   @override
@@ -306,13 +385,24 @@ class _WebDockState extends State<WebDock> {
       (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
           .withValues(alpha: glass.isDark ? 0.62 : 0.64),
     );
+    // 展开/收起运动中的静态替身底色：与 liquidBg 同色调、高不透明度，
+    // 停稳切回真玻璃时观感连续（交叉衔接，不做运动中背景采样）。
+    final staticBg = Color.alphaBlend(
+      theme.colorScheme.primary.withValues(alpha: glass.isDark ? 0.06 : 0.04),
+      (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
+          .withValues(alpha: glass.isDark ? 0.94 : 0.96),
+    );
+    // 展开内容只在展开态/收起动画进行中留在树内；完全收起后移出，
+    // 避免零高裁剪内容被 find/语义误检（与原弹层「关后不在树」一致）。
+    final showDrawerContent = widget.drawerContent != null &&
+        (widget.drawerExpanded || !_drawerAnim.isDismissed);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockSurface = Container(
       padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
       decoration: BoxDecoration(
         color: reduceTransparency
             ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
-            : liquidBg,
+            : (_settled ? liquidBg : staticBg),
         borderRadius: dockBr,
         border: Border.all(
           color: reduceTransparency
@@ -330,6 +420,20 @@ class _WebDockState extends State<WebDock> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
+          // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
+          // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
+          if (showDrawerContent)
+            SizeTransition(
+              sizeFactor: _drawerAnim,
+              axisAlignment: -1,
+              child: IgnorePointer(
+                ignoring: !widget.drawerExpanded,
+                child: FadeTransition(
+                  opacity: _drawerFade,
+                  child: widget.drawerContent,
+                ),
+              ),
+            ),
           // 把手行：38×4.5 短横线居中，点击即开抽屉（热区=整行，
           // 行属 Dock 容器内部，不越界）。抽屉打开时淡出，仅留一条横条。
           IgnorePointer(
@@ -343,7 +447,9 @@ class _WebDockState extends State<WebDock> {
                 width: double.infinity,
                 child: Center(
                   child: InkWell(
-                    onTap: widget.onOpenDrawer,
+                    onTap: widget.drawerExpanded
+                        ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
+                        : widget.onOpenDrawer,
                     borderRadius: BorderRadius.circular(99),
                     child: Container(
                       width: ChromeMetrics.dockHandleWidth,
@@ -389,7 +495,7 @@ class _WebDockState extends State<WebDock> {
         child: ClipRRect(
           borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
           // 毛玻璃只静态区纪律：BackdropFilter 通过 buildGlassImageFilter 构建（降透明自动关闭）。
-          child: filter == null
+          child: filter == null || !_settled
               ? dockSurface
               : BackdropFilter(
                   filter: filter,
