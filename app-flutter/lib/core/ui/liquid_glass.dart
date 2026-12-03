@@ -13,7 +13,6 @@ import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
-import 'apple_ui.dart';
 import 'pressable_scale.dart';
 
 /// 外层卡片默认圆角（对齐 Liquid Glass 大圆角 20，同心内嵌元素用 [kGlassInnerRadius]）。
@@ -34,13 +33,14 @@ const List<FontFeature> kTabularFigures = <FontFeature>[
 TextStyle tabularStyle(TextStyle? base) =>
     (base ?? const TextStyle()).copyWith(fontFeatures: kTabularFigures);
 
-/// 滚动列表专用的预烘焙液态玻璃卡片（无 `BackdropFilter`）。
+/// 滚动列表专用的分层实体材质卡片（Material 口径，严格无 `BackdropFilter`）。
 class LiquidGlassCard extends StatelessWidget {
   const LiquidGlassCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(Spacing.cardPad),
     this.radius = kGlassRadius,
+    this.tier = GlassTier.regular,
     this.tint,
     this.borderColor,
     this.onTap,
@@ -49,6 +49,7 @@ class LiquidGlassCard extends StatelessWidget {
   final Widget child;
   final EdgeInsetsGeometry padding;
   final double radius;
+  final GlassTier tier;
   final Color? tint;
   final Color? borderColor;
   final VoidCallback? onTap;
@@ -59,35 +60,48 @@ class LiquidGlassCard extends StatelessWidget {
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
 
-    final baseSurface = tint ?? glass.fallbackColor(cs, GlassTier.regular);
-    final border = borderColor ?? glass.borderColor(cs);
+    final baseSurface = tint ??
+        (reduceTransparency
+            ? glass.fallbackColor(cs, tier)
+            : glass.materialFillColor(cs, tier));
+    final br = BorderRadius.circular(radius);
 
     final box = Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: baseSurface,
-        borderRadius: BorderRadius.circular(radius),
-        border: Border.all(
-          color: border,
-          width: GlassStrokeTokens.borderWidth,
-        ),
-        boxShadow: appleCardShadows(dark),
+        borderRadius: br,
+        boxShadow: glass.glassShadows(tier),
       ),
       foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(radius),
-        gradient: glass.specularGradient(),
+        borderRadius: br,
+        gradient: glass.topSpecularSheen(tier, isLiquid: false),
       ),
-      child: Material(
-        type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(radius),
-        child: onTap == null
-            ? Padding(padding: padding, child: child)
-            : InkWell(
-                borderRadius: BorderRadius.circular(radius),
-                onTap: onTap,
-                child: Padding(padding: padding, child: child),
-              ),
+      child: CustomPaint(
+        foregroundPainter: _LiquidGlassRimPainter(
+          borderRadius: br,
+          gradient: borderColor == null
+              ? glass.rimRefractionGradient(cs, tier, isLiquid: false)
+              : null,
+          solidColor: borderColor,
+          contrastAlpha: dark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.borderWidth,
+        ),
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: br,
+          child: onTap == null
+              ? Padding(padding: padding, child: child)
+              : InkWell(
+                  borderRadius: br,
+                  onTap: onTap,
+                  child: Padding(padding: padding, child: child),
+                ),
+        ),
       ),
     );
 
@@ -96,7 +110,7 @@ class LiquidGlassCard extends StatelessWidget {
   }
 }
 
-/// 固定浮层专用的真毛玻璃表面（含 `BackdropFilter` 模糊，严格限用于固定浮层）。
+/// 固定浮层与首屏英雄浮层专用的真液态玻璃表面（含 `BackdropFilter` + 饱和度提升 + 折射亮边）。
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
@@ -105,8 +119,10 @@ class LiquidGlassSurface extends StatelessWidget {
     this.padding = EdgeInsets.zero,
     this.sigma = 16.0,
     this.tint,
+    this.accentTint,
     this.tier = GlassTier.thin,
     this.enableSpecular = true,
+    this.showTopSheen = true,
   });
 
   final Widget child;
@@ -114,8 +130,10 @@ class LiquidGlassSurface extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double sigma;
   final Color? tint;
+  final Color? accentTint;
   final GlassTier tier;
   final bool enableSpecular;
+  final bool showTopSheen;
 
   @override
   Widget build(BuildContext context) {
@@ -126,12 +144,12 @@ class LiquidGlassSurface extends StatelessWidget {
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final spec = GlassTierSpec.of(tier);
     final br = borderRadius ?? BorderRadius.circular(kGlassSheetRadius);
-    final fill = tint ??
-        (reduceTransparency
-            ? glass.fallbackColor(cs, tier)
-            : glass.tintColor(cs, tier));
+    final effectiveSigma = sigma == 16.0 ? spec.liquidSigma : sigma;
+    final fill = reduceTransparency
+        ? glass.fallbackColor(cs, tier, accentTint: accentTint)
+        : (tint ?? glass.liquidTintColor(cs, tier, accentTint: accentTint));
     final filter = buildGlassImageFilter(
-      sigma: sigma,
+      sigma: effectiveSigma,
       saturation: spec.saturation,
       reduceTransparency: reduceTransparency,
     );
@@ -141,42 +159,101 @@ class LiquidGlassSurface extends StatelessWidget {
       decoration: BoxDecoration(
         color: fill,
         borderRadius: br,
-        border: Border.all(
-          color: glass.borderColor(cs),
-          width: GlassStrokeTokens.borderWidth,
-        ),
       ),
-      foregroundDecoration: enableSpecular
+      foregroundDecoration: (enableSpecular && showTopSheen)
           ? BoxDecoration(
               borderRadius: br,
-              gradient: glass.specularGradient(),
+              gradient: glass.topSpecularSheen(tier, isLiquid: true),
             )
           : null,
-      child: child,
+      child: CustomPaint(
+        foregroundPainter: enableSpecular
+            ? _LiquidGlassRimPainter(
+                borderRadius: br,
+                gradient: glass.rimRefractionGradient(cs, tier, isLiquid: true),
+                contrastAlpha: dark
+                    ? GlassStrokeTokens.outerContrastDarkAlpha
+                    : GlassStrokeTokens.outerContrastLightAlpha,
+                strokeWidth: GlassStrokeTokens.liquidBorderWidth,
+              )
+            : null,
+        child: child,
+      ),
     );
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: br,
-        boxShadow: <BoxShadow>[
-          BoxShadow(
-            color: Colors.black.withValues(alpha: dark ? 0.42 : 0.12),
-            blurRadius: 24,
-            offset: const Offset(0, 8),
-          ),
-        ],
+        boxShadow: glass.glassShadows(
+          tier,
+          elevated: true,
+          glowColor: accentTint,
+        ),
       ),
       child: ClipRRect(
         borderRadius: br,
         child: filter == null
             ? inner
-            : BackdropFilter(
-                filter: filter,
-                child: inner,
+            : RepaintBoundary(
+                child: BackdropFilter(
+                  filter: filter,
+                  child: inner,
+                ),
               ),
       ),
     );
   }
+}
+
+/// 光学 3D 折射描边画笔（外缘极细反差线 + 内缘渐变高光轮廓）。
+class _LiquidGlassRimPainter extends CustomPainter {
+  const _LiquidGlassRimPainter({
+    required this.borderRadius,
+    this.gradient,
+    this.solidColor,
+    required this.contrastAlpha,
+    required this.strokeWidth,
+  });
+
+  final BorderRadius borderRadius;
+  final LinearGradient? gradient;
+  final Color? solidColor;
+  final double contrastAlpha;
+  final double strokeWidth;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    final rect = Offset.zero & size;
+    final rrect = borderRadius.toRRect(rect);
+
+    final outerPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 0.6
+      ..color = Colors.black.withValues(alpha: contrastAlpha);
+    canvas.drawRRect(rrect.deflate(0.3), outerPaint);
+
+    final innerRect = rrect.deflate(strokeWidth * 0.5 + 0.2);
+    final rimPaint = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = strokeWidth;
+    if (gradient != null) {
+      rimPaint.shader = gradient!.createShader(rect);
+    } else if (solidColor != null) {
+      rimPaint.color = solidColor!;
+    } else {
+      rimPaint.color = Colors.white.withValues(alpha: 0.45);
+    }
+    canvas.drawRRect(innerRect, rimPaint);
+  }
+
+  @override
+  bool shouldRepaint(_LiquidGlassRimPainter oldDelegate) =>
+      oldDelegate.borderRadius != borderRadius ||
+      oldDelegate.gradient != gradient ||
+      oldDelegate.solidColor != solidColor ||
+      oldDelegate.contrastAlpha != contrastAlpha ||
+      oldDelegate.strokeWidth != strokeWidth;
 }
 
 /// 分段项配置（供 [LiquidPillSegmented] 使用）。

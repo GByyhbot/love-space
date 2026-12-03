@@ -30,10 +30,10 @@ import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_report_data.dart' show relativeTimeZh;
 import '../../core/peer/peer_report_queue.dart';
 import '../../core/sse/sse_client.dart' show SsePhase, sseEventsProvider, sseProvider;
-import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/liquid_glass.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 
 /// 快捷预设（失败回落默认 6 条；回落值不写回服务端）。
@@ -283,32 +283,19 @@ class _Capsule extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    final glass = GlassThemeExtension.of(context);
     final fg = enabled
-        ? cs.onSurface
+        ? (busy ? cs.onPrimary : cs.onSurface)
         : cs.onSurface.withValues(alpha: dark ? 0.45 : 0.48);
-    return Container(
-      decoration: BoxDecoration(
-        color: !enabled
-            ? (dark
-                ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
-                : cs.surfaceContainerHighest.withValues(alpha: 0.65))
-            : glass.fallbackColor(cs, GlassTier.regular),
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(
-          color: !enabled
-              ? cs.outline.withValues(alpha: dark ? 0.22 : 0.28)
-              : glass.borderColor(cs),
-          width: GlassStrokeTokens.borderWidth,
-        ),
-        boxShadow: enabled ? appleCardShadows(dark) : null,
-      ),
-      foregroundDecoration: enabled
-          ? BoxDecoration(
-              borderRadius: BorderRadius.circular(AppRadius.pill),
-              gradient: glass.specularGradient(),
-            )
-          : null,
+    final disabledTint = dark
+        ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
+        : cs.surfaceContainerHighest.withValues(alpha: 0.65);
+    return LiquidGlassSurface(
+      tier: GlassTier.clear,
+      sigma: 12,
+      borderRadius: BorderRadius.circular(AppRadius.pill),
+      tint: enabled ? null : disabledTint,
+      accentTint: busy ? cs.primary : null,
+      enableSpecular: enabled,
       child: Material(
         type: MaterialType.transparency,
         borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -326,7 +313,7 @@ class _Capsule extends StatelessWidget {
                   height: 14,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: cs.primary,
+                    color: fg,
                   ),
                 )
               else

@@ -23,6 +23,7 @@ import '../../core/ui/glass_button.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/glass_search_bar.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
+import '../../core/ui/liquid_glass.dart';
 import '../../core/cache/low_freq_cache.dart';
 import '../../core/chat/chat_bubbles.dart';
 import '../../core/chat/chat_chrome.dart';
@@ -399,26 +400,31 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final glass = GlassThemeExtension.of(context);
     final animDuration =
         glass.effectiveReduceMotion(context) ? Duration.zero : Motion.base;
+    final topBarInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
+    final chatRecords =
+        chat.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
+    final hasPinned = pinnedBarInfo(chatRecords) != null;
+    final floatingTopOffset =
+        topBarInset + (_searchOpen ? 60.0 : 0.0) + (hasPinned ? 46.0 : 0.0);
     return Scaffold(
+      extendBodyBehindAppBar: true,
       backgroundColor: immersive ? Colors.black : appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(
-        titleSpacing: 0,
-        // 五处外壳同一底色同一透明度（聊天页外壳契约，见 chat_chrome.dart）
-        backgroundColor: chatChromeColor(Theme.of(context), immersive: immersive),
-        foregroundColor: immersive ? Colors.white : null,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        bottom: PreferredSize(
-          preferredSize: const Size.fromHeight(GlassStrokeTokens.borderWidth),
-          child: Container(
-            height: GlassStrokeTokens.borderWidth,
-            color: immersive
-                ? Colors.white.withValues(alpha: GlassStrokeTokens.darkBorderAlpha)
-                : glass.borderColor(Theme.of(context).colorScheme),
-          ),
-        ),
-        systemOverlayStyle:
-            chatChromeOverlayStyle(Theme.of(context), immersive: immersive),
+      appBar: PreferredSize(
+        preferredSize: const Size.fromHeight(kToolbarHeight),
+        child: LiquidGlassSurface(
+          tier: GlassTier.regular,
+          sigma: 22,
+          borderRadius: BorderRadius.zero,
+          tint: immersive ? Colors.black.withValues(alpha: 0.34) : null,
+          child: AppBar(
+            titleSpacing: 0,
+            backgroundColor: Colors.transparent,
+            elevation: 0,
+            foregroundColor: immersive ? Colors.white : null,
+            surfaceTintColor: Colors.transparent,
+            scrolledUnderElevation: 0,
+            systemOverlayStyle:
+                chatChromeOverlayStyle(Theme.of(context), immersive: immersive),
         // 二级页通则：automaticallyImplyLeading 不关，自动返回箭头 + 手势都回上一页
         title: Row(children: [
           const SizedBox(width: 4),
@@ -491,6 +497,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           const SizedBox(width: 4),
         ]),
       ),
+        ),
+      ),
       body: Stack(children: [
         // 背景层：按完整视口高度固定铺满（头部/输入栏压图上，对齐 Web .chat-panel）。
         // 高度不随 body 压缩变化，键盘弹出/收起时图片位置与裁剪保持不变。
@@ -527,9 +535,31 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                 color: Colors.black.withValues(alpha: wp.dim.clamp(0, 80) / 100)),
           ),
         Column(children: [
-          if (_searchOpen) _buildSearchBar(immersive),
-          _buildPinnedBar(chat, immersive),
-          Expanded(child: _buildList(context, me, chat, mySkin, peerSkin, immersive)),
+          Expanded(
+            child: Stack(children: [
+              _buildList(
+                context,
+                me,
+                chat,
+                mySkin,
+                peerSkin,
+                immersive,
+                topInset: floatingTopOffset,
+              ),
+              Positioned(
+                top: topBarInset,
+                left: 0,
+                right: 0,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (_searchOpen) _buildSearchBar(immersive),
+                    _buildPinnedBar(chat, immersive),
+                  ],
+                ),
+              ),
+            ]),
+          ),
           // 录音态把输入栏整体滑出隐藏（对齐微信：录音时底栏消失，
           // 只剩全屏遮罩上的弧形区）；手势已开始，move/up 仍由原
           // GestureDetector 接收，隐藏不中断录音。高度保留，列表不跳动。
@@ -605,27 +635,31 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
       padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
       child: Container(
         key: const Key('search-bar-capsule'),
-        decoration: GlassSearchBar.capsuleDecoration(
-          context: context,
-          immersive: immersive,
-          backgroundColor: chatChromeColor(theme, immersive: immersive),
+        decoration: BoxDecoration(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(26),
         ),
-        foregroundDecoration: GlassSearchBar.capsuleForeground(context),
-        child: GlassSearchBar.buildInnerRow(
-          context: context,
-          controller: _searchCtrl,
-          hintText: '搜索最近的消息…',
-          autofocus: true,
-          onDark: onDark,
-          prefixIcon: AppIcons.search,
-          closeTooltip: '关闭搜索',
-          closeButtonKey: const Key('search-close-dot'),
-          onChanged: (_) => setState(() {}),
-          trailingAction: () => setState(() {
-            // 清空搜索词并收起搜索栏，恢复完整列表（真机缺陷 3：此前只清文本）
-            _searchOpen = false;
-            _searchCtrl.clear();
-          }),
+        child: LiquidGlassSurface(
+          tier: GlassTier.clear,
+          sigma: 14,
+          borderRadius: BorderRadius.circular(26),
+          tint: immersive ? Colors.black.withValues(alpha: 0.24) : null,
+          child: GlassSearchBar.buildInnerRow(
+            context: context,
+            controller: _searchCtrl,
+            hintText: '搜索最近的消息…',
+            autofocus: true,
+            onDark: onDark,
+            prefixIcon: AppIcons.search,
+            closeTooltip: '关闭搜索',
+            closeButtonKey: const Key('search-close-dot'),
+            onChanged: (_) => setState(() {}),
+            trailingAction: () => setState(() {
+              // 清空搜索词并收起搜索栏，恢复完整列表（真机缺陷 3：此前只清文本）
+              _searchOpen = false;
+              _searchCtrl.clear();
+            }),
+          ),
         ),
       ),
     );
@@ -638,46 +672,45 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final pinned = pinnedBarInfo(records);
     if (pinned == null) return const SizedBox();
     final theme = Theme.of(context);
-    final glass = GlassThemeExtension.of(context);
-    final reduceTransparency = glass.effectiveReduceTransparency(context);
-    return SafeArea(
-      bottom: false,
-      child: InkWell(
-        onTap: () => _jumpTo(pinned.latest.id),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: reduceTransparency
-                ? glass.fallbackColor(theme.colorScheme, GlassTier.thin)
-                : theme.colorScheme.surfaceContainerHighest
-                    .withValues(alpha: immersive ? 0.8 : 0.6),
-            border: Border(
-              bottom: BorderSide(
-                color: glass.borderColor(theme.colorScheme),
-                width: GlassStrokeTokens.borderWidth,
-              ),
+    final br = BorderRadius.circular(AppRadius.medium);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+      child: LiquidGlassSurface(
+        tier: GlassTier.regular,
+        sigma: 18,
+        borderRadius: br,
+        tint: immersive ? Colors.black.withValues(alpha: 0.28) : null,
+        child: Material(
+          type: MaterialType.transparency,
+          borderRadius: br,
+          child: InkWell(
+            onTap: () => _jumpTo(pinned.latest.id),
+            borderRadius: br,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                Text('📌 置顶', style: theme.textTheme.labelMedium),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(pinnedBarText(pinned.latest),
+                      maxLines: 1, overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall),
+                ),
+                if (pinned.total > 1)
+                  Text('共 ${pinned.total} 条',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: theme.colorScheme.outline)),
+              ]),
             ),
           ),
-          child: Row(children: [
-            Text('📌 置顶', style: theme.textTheme.labelMedium),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(pinnedBarText(pinned.latest),
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall),
-            ),
-            if (pinned.total > 1)
-              Text('共 ${pinned.total} 条',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
-          ]),
         ),
       ),
     );
   }
 
   Widget _buildList(BuildContext context, MeData me, ChatState chat,
-      ChatSkin mySkin, ChatSkin peerSkin, bool immersive) {
+      ChatSkin mySkin, ChatSkin peerSkin, bool immersive,
+      {double topInset = 0}) {
     final q = _searchCtrl.text.trim();
     final rows = q.isEmpty
         ? chat.rows
@@ -718,7 +751,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     return ListView.builder(
       // reverse：底端=最新 → 新消息自动贴底跟随；上翻翻历史不打扰（位置不跳）
       reverse: true,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      padding: EdgeInsets.fromLTRB(0, topInset + 8, 0, 8),
       itemCount: count,
       itemBuilder: (context, i) {
         if (i >= items.length) {

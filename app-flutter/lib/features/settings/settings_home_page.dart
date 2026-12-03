@@ -275,6 +275,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
     final link = s == null ? '' : apkDownloadLink(s, AppConfig.builtinMainRoute);
     return AppleGroupedSection(
       title: '关于',
+      tier: GlassTier.thick,
       children: [
         Padding(
           padding: const EdgeInsets.all(Spacing.cardPad),
@@ -381,13 +382,17 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                   GlassButton(
                     key: const Key('settings-check-update'),
                     label: _checking ? '检查中…' : '检查更新',
-                    tier: GlassTier.thin,
+                    variant: GlassButtonVariant.primary,
+                    enableBlur: true,
+                    tier: GlassTier.regular,
                     onPressed: _checking ? null : () => _manualUpdateCheck(),
                   ),
                 GlassButton(
                   key: const Key('settings-copy-apk'),
                   label: '复制 App 下载链接',
-                  tier: GlassTier.thin,
+                  variant: GlassButtonVariant.secondary,
+                  enableBlur: true,
+                  tier: GlassTier.clear,
                   onPressed: link.isEmpty ? null : () => _copyLink(link),
                 ),
               ],
@@ -540,6 +545,7 @@ class PeerVerifyCardState extends ConsumerState<PeerVerifyCard> {
     final amberBg = WebSemanticColors.amberSoft(theme.brightness);
     return AppleGroupedSection(
       title: '位置共享',
+      tier: GlassTier.thick,
       children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(0, 4, 0, 4),

@@ -293,39 +293,38 @@ class _WebDockState extends State<WebDock> {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
+    final spec = GlassTierSpec.of(GlassTier.regular);
     final filter = buildGlassImageFilter(
-      sigma: ChromeMetrics.dockBlurSigma,
-      saturation: ChromeMetrics.dockSaturation,
+      sigma: spec.liquidSigma,
+      saturation: spec.saturation,
       reduceTransparency: reduceTransparency,
     );
+    final liquidBg = Color.alphaBlend(
+      theme.colorScheme.primary.withValues(alpha: glass.isDark ? 0.06 : 0.04),
+      (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
+          .withValues(alpha: glass.isDark ? 0.42 : 0.44),
+    );
+    final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockSurface = Container(
       padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
       decoration: BoxDecoration(
         color: reduceTransparency
             ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
-            : colors.dockBg,
-        borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
+            : liquidBg,
+        borderRadius: dockBr,
         border: Border.all(
-          color: colors.dockLine,
-          width: GlassStrokeTokens.borderWidth,
+          color: reduceTransparency
+              ? colors.dockLine
+              : Colors.white.withValues(alpha: glass.isDark ? 0.24 : 0.72),
+          width: GlassStrokeTokens.liquidBorderWidth,
         ),
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: <Color>[
-            Colors.white.withValues(
-              alpha: glass.isDark
-                  ? GlassStrokeTokens.specularStartDarkAlpha * 0.8
-                  : GlassStrokeTokens.specularStartLightAlpha * 0.6,
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: dockBr,
+              gradient: glass.topSpecularSheen(GlassTier.regular, isLiquid: true),
             ),
-            Colors.white.withValues(alpha: 0),
-          ],
-          stops: const <double>[0.0, 0.28],
-        ),
-      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: <Widget>[
@@ -390,9 +389,11 @@ class _WebDockState extends State<WebDock> {
           // 毛玻璃只静态区纪律：BackdropFilter 通过 buildGlassImageFilter 构建（降透明自动关闭）。
           child: filter == null
               ? dockSurface
-              : BackdropFilter(
-                  filter: filter,
-                  child: dockSurface,
+              : RepaintBoundary(
+                  child: BackdropFilter(
+                    filter: filter,
+                    child: dockSurface,
+                  ),
                 ),
         ),
       ),
@@ -423,8 +424,18 @@ class _WebDockState extends State<WebDock> {
           height: ChromeMetrics.navItemHeight,
           alignment: Alignment.center,
           decoration: BoxDecoration(
-            color: active ? colors.navPillBg : Colors.transparent,
+            color: active
+                ? (dark
+                    ? const Color(0x36FFFFFF)
+                    : cs.primaryContainer.withValues(alpha: 0.72))
+                : Colors.transparent,
             borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
+            border: active
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
+                    width: GlassStrokeTokens.borderWidth,
+                  )
+                : null,
           ),
           child: AnimatedScale(
             scale: active ? 1.0 : 0.94,

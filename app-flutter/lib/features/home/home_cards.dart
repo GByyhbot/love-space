@@ -168,20 +168,28 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
   final cs = theme.colorScheme;
   final dark = theme.brightness == Brightness.dark;
   final glass = GlassThemeExtension.of(context);
+  final reduceTransparency = glass.effectiveReduceTransparency(context);
+  const cardTier = GlassTier.regular;
+  final spec = GlassTierSpec.of(cardTier);
   const cardRadius = AppRadius.large;
+  final borderColor = dark
+      ? Colors.white.withValues(alpha: spec.refractionRimDarkAlpha)
+      : cs.outlineVariant.withValues(alpha: 0.42 + spec.materialTintStrength);
   return Container(
     decoration: BoxDecoration(
-      color: glass.fallbackColor(cs, GlassTier.regular),
+      color: reduceTransparency
+          ? glass.fallbackColor(cs, cardTier)
+          : glass.materialFillColor(cs, cardTier),
       borderRadius: BorderRadius.circular(cardRadius),
       border: Border.all(
-        color: glass.borderColor(cs),
+        color: borderColor,
         width: GlassStrokeTokens.borderWidth,
       ),
-      boxShadow: appleCardShadows(dark),
+      boxShadow: glass.glassShadows(cardTier),
     ),
     foregroundDecoration: BoxDecoration(
       borderRadius: BorderRadius.circular(cardRadius),
-      gradient: glass.specularGradient(),
+      gradient: glass.topSpecularSheen(cardTier, isLiquid: false),
     ),
     child: Material(
       type: MaterialType.transparency,

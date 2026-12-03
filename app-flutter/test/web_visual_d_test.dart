@@ -22,6 +22,7 @@ import 'package:love_space/core/sse/sse_client.dart'
     show SseClient, SsePhase, SseState, SseEvent, sseEventsProvider, sseProvider;
 import 'package:love_space/features/home/home_page.dart';
 import 'package:love_space/features/shell/shell_page.dart';
+import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/features/shell/web_chrome.dart';
 
 // ── 夹具 ─────────────────────────────────────────────────────────────
@@ -232,8 +233,30 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 真玻璃壳层（主要页面真改版式令）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock 共两处 BackdropFilter
-      expect(find.byType(BackdropFilter), findsNWidgets(2));
+      // 真液态玻璃预算（3.0.0 A3 返工）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock +
+      // 首屏英雄浮层与报备胶囊走 BackdropFilter（总计 <= 12 处受控），内容卡片 YearbookCard 零 BackdropFilter
+      expect(
+        find.descendant(
+          of: find.byType(AppleGlassAppBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(WebDock),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('home-hero-days')),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12));
       // 距左右下各 10px（style.css:2738）
       final positioned = tester
           .widgetList<Positioned>(find.ancestor(

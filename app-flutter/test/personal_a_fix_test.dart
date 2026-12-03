@@ -21,10 +21,12 @@ import 'package:love_space/core/chat/chat_media.dart'
 import 'package:love_space/core/sse/sse_client.dart'
     show SseClient, SsePhase, SseState, sseProvider;
 import 'package:love_space/core/together/together_data.dart';
+import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/features/auth/auth_state.dart';
 import 'package:love_space/features/personal/personal_controller.dart';
 import 'package:love_space/features/personal/personal_page.dart';
 import 'package:love_space/features/shell/shell_page.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/features/timeline/timeline_controller.dart'
     show timelineControllerProvider;
 
@@ -322,8 +324,23 @@ void main() {
       }
       expect(navWidths.toSet().length, 1,
           reason: '五 tab 严格等宽（Expanded ×5）');
-      // 真玻璃壳层（主要页面真改版式令）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock 共 2 处 BackdropFilter
-      expect(find.byType(BackdropFilter), findsNWidgets(2));
+      // 真液态玻璃预算（3.0.0 A3 返工）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock +
+      // 首屏浮动层使用 BackdropFilter（受控 <= 12 处）
+      expect(
+        find.descendant(
+          of: find.byType(AppleGlassAppBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(WebDock),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12));
     });
   });
 

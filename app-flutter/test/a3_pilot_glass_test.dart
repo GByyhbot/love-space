@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -6,32 +8,194 @@ import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/core/ui/glass_button.dart';
+import 'package:love_space/core/ui/glass_dialog.dart';
 import 'package:love_space/core/ui/glass_search_bar.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 import 'package:love_space/features/home/home_cards.dart';
 import 'package:love_space/features/settings/settings_home_page.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/main.dart' show buildAppTheme;
 
 void main() {
-  testWidgets('Home: homeCardShell 与 AppleGroupedSection 对齐 0.8px 描边与高光前景', (tester) async {
+  test('Liquid 与 Material 口径及五档光学参数清晰拉开差异', () {
+    final clearSpec = GlassTierSpec.of(GlassTier.clear);
+    final thinSpec = GlassTierSpec.of(GlassTier.thin);
+    final regularSpec = GlassTierSpec.of(GlassTier.regular);
+    final thickSpec = GlassTierSpec.of(GlassTier.thick);
+
+    // Liquid 口径低不透明度透底，Clear < Regular < Thick，且高饱和度提升
+    expect(clearSpec.lightFillAlpha, lessThan(regularSpec.lightFillAlpha));
+    expect(regularSpec.lightFillAlpha, lessThan(thickSpec.lightFillAlpha));
+    expect(clearSpec.saturation, greaterThanOrEqualTo(1.60));
+    expect(regularSpec.liquidSigma, greaterThanOrEqualTo(22));
+
+    // Material 静态档位在透明度、染色度与顶缘高光上肉眼可分档
+    expect(thinSpec.materialLightAlpha, lessThan(regularSpec.materialLightAlpha));
+    expect(regularSpec.materialLightAlpha, lessThan(thickSpec.materialLightAlpha));
+    expect(thinSpec.materialTintStrength, lessThan(thickSpec.materialTintStrength));
+
+    final ext = GlassThemeExtension.fromBrightness(Brightness.light);
+    final cs = buildAppTheme(Colors.pink, Brightness.light).colorScheme;
+    final thinColor = ext.materialFillColor(cs, GlassTier.thin);
+    final regularColor = ext.materialFillColor(cs, GlassTier.regular);
+    final thickColor = ext.materialFillColor(cs, GlassTier.thick);
+    expect(thinColor, isNot(regularColor));
+    expect(regularColor, isNot(thickColor));
+  });
+
+  testWidgets('浮动面真玻璃 vs 内容面静态 Material：AppleSheetContainer / GlassDialog / AppleGroupedSection / homeCardShell',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Colors.pink, Brightness.light),
+        home: Builder(
+          builder: (context) => Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                children: <Widget>[
+                  homeCardShell(
+                    context,
+                    tapKey: const Key('pilot-home-card'),
+                    onTap: () {},
+                    child: const Text('今年的我们'),
+                  ),
+                  const SizedBox(height: 12),
+                  const AppleGroupedSection(
+                    key: Key('pilot-regular-section'),
+                    title: '外观（Regular Material）',
+                    tier: GlassTier.regular,
+                    children: <Widget>[
+                      ListTile(title: Text('空间信息')),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const AppleGroupedSection(
+                    key: Key('pilot-thick-section'),
+                    title: '位置共享（Thick Material）',
+                    tier: GlassTier.thick,
+                    children: <Widget>[
+                      ListTile(title: Text('自检面板')),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const AppleSheetContainer(
+                    key: Key('pilot-sheet'),
+                    title: '底部弹层（Regular Liquid）',
+                    child: SizedBox(height: 40, child: Text('sheet-body')),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    // 内容面（homeCardShell / AppleGroupedSection）严格零 BackdropFilter
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pilot-regular-section')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pilot-thick-section')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
+    // 底弹层 AppleSheetContainer 使用真实 BackdropFilter + RepaintBoundary
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('pilot-sheet')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
+
+    // Regular Material 与 Thick Material 背景色显式不同
+    final regContainer = tester.widget<Container>(
+      find.descendant(
+        of: find.byKey(const Key('pilot-regular-section')),
+        matching: find.byWidgetPredicate((w) =>
+            w is Container && w.decoration is BoxDecoration && w.foregroundDecoration is BoxDecoration),
+      ).first,
+    );
+    final thickContainer = tester.widget<Container>(
+      find.descendant(
+        of: find.byKey(const Key('pilot-thick-section')),
+        matching: find.byWidgetPredicate((w) =>
+            w is Container && w.decoration is BoxDecoration && w.foregroundDecoration is BoxDecoration),
+      ).first,
+    );
+    expect(
+      (regContainer.decoration! as BoxDecoration).color,
+      isNot((thickContainer.decoration! as BoxDecoration).color),
+    );
+  });
+
+  testWidgets('染色 Liquid Glass 按钮与 Clear Liquid Glass 搜索栏渲染真实模糊并支持高对比降级',
+      (tester) async {
+    final ctrl = TextEditingController();
+    addTearDown(ctrl.dispose);
+
     await tester.pumpWidget(
       MaterialApp(
         theme: buildAppTheme(Colors.pink, Brightness.dark),
-        home: Builder(
-          builder: (context) => Scaffold(
+        home: Scaffold(
+          body: Column(
+            children: <Widget>[
+              GlassButton(
+                key: const Key('tinted-liquid-btn'),
+                label: '染色主操作',
+                variant: GlassButtonVariant.primary,
+                enableBlur: true,
+                tier: GlassTier.regular,
+                onPressed: () {},
+              ),
+              GlassSearchBar(
+                capsuleKey: const Key('clear-liquid-search'),
+                controller: ctrl,
+                enableBlur: true,
+                tier: GlassTier.clear,
+              ),
+              const GlassDialog(
+                title: Text('玻璃弹窗'),
+                content: Text('Regular Liquid Glass'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(find.byType(BackdropFilter), findsNWidgets(3));
+
+    await tester.pumpWidget(
+      MediaQuery(
+        data: const MediaQueryData(highContrast: true),
+        child: MaterialApp(
+          theme: buildAppTheme(Colors.pink, Brightness.dark),
+          home: Scaffold(
             body: Column(
               children: <Widget>[
-                homeCardShell(
-                  context,
-                  tapKey: const Key('pilot-home-card'),
-                  onTap: () {},
-                  child: const Text('今年的我们'),
+                GlassButton(
+                  label: '染色主操作',
+                  variant: GlassButtonVariant.primary,
+                  enableBlur: true,
+                  tier: GlassTier.regular,
+                  onPressed: () {},
                 ),
-                const SizedBox(height: 12),
-                const AppleGroupedSection(
-                  title: '外观',
-                  children: <Widget>[
-                    ListTile(title: Text('空间信息')),
-                  ],
+                GlassSearchBar(
+                  controller: ctrl,
+                  enableBlur: true,
+                  tier: GlassTier.clear,
+                ),
+                const GlassDialog(
+                  title: Text('玻璃弹窗'),
+                  content: Text('Regular Liquid Glass'),
                 ),
               ],
             ),
@@ -39,68 +203,11 @@ void main() {
         ),
       ),
     );
-
-    final containers = tester.widgetList<Container>(find.byType(Container));
-    final glassDecorated = containers.where((c) {
-      final dec = c.decoration;
-      final fg = c.foregroundDecoration;
-      return dec is BoxDecoration &&
-          dec.border is Border &&
-          (dec.border! as Border).top.width == GlassStrokeTokens.borderWidth &&
-          fg is BoxDecoration &&
-          fg.gradient != null;
-    });
-    expect(glassDecorated.length, greaterThanOrEqualTo(2));
-  });
-
-  testWidgets('Chat: GlassSearchBar 胶囊装饰兼容沉浸态与透明降级', (tester) async {
-    late BoxDecoration normalDeco;
-    late BoxDecoration reducedDeco;
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Colors.pink, Brightness.light),
-        home: Builder(
-          builder: (context) {
-            normalDeco = GlassSearchBar.capsuleDecoration(
-              context: context,
-              immersive: true,
-            );
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
-
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: buildAppTheme(Colors.pink, Brightness.light).copyWith(
-          extensions: <ThemeExtension<dynamic>>[
-            GlassThemeExtension.fromBrightness(
-              Brightness.light,
-              reduceTransparency: true,
-            ),
-          ],
-        ),
-        home: Builder(
-          builder: (context) {
-            reducedDeco = GlassSearchBar.capsuleDecoration(
-              context: context,
-              immersive: true,
-            );
-            return const SizedBox();
-          },
-        ),
-      ),
-    );
     await tester.pumpAndSettle();
-
-    expect(normalDeco.borderRadius, BorderRadius.circular(26));
-    expect((normalDeco.border! as Border).top.width, GlassStrokeTokens.borderWidth);
-    expect(reducedDeco.color?.a, 1.0);
+    expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('SettingsHomePage: 接入 AppleGlassAppBar 与 GlassButton，高对比降级省略 BackdropFilter',
+  testWidgets('SettingsHomePage: 顶栏 + 染色/Clear 按钮真模糊，Regular/Thick 分组面板分档清晰且可降级',
       (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -113,7 +220,13 @@ void main() {
     await tester.pump();
 
     expect(find.byType(AppleGlassAppBar), findsOneWidget);
-    expect(find.byType(BackdropFilter), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AppleGlassAppBar),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsOneWidget,
+    );
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('settings-copy-apk')),
@@ -123,6 +236,13 @@ void main() {
     expect(find.byKey(const Key('settings-copy-apk')), findsOneWidget);
     expect(
       find.byWidgetPredicate((w) => w is GlassButton && w.key == const Key('settings-copy-apk')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('settings-copy-apk')),
+        matching: find.byType(BackdropFilter),
+      ),
       findsOneWidget,
     );
 
@@ -139,5 +259,84 @@ void main() {
     );
     await tester.pump();
     expect(find.byType(BackdropFilter), findsNothing);
+  });
+
+  testWidgets('长列表滚动帧耗时基准（50 项 LiquidGlassCard 在 AppleGlassAppBar + WebDock 下滚动 60 帧）',
+      (tester) async {
+    Future<(double avgMs, double p95Ms)> measureScroll(bool reduceTransparency) async {
+      final controller = ScrollController();
+      addTearDown(controller.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(Colors.pink, Brightness.light).copyWith(
+            extensions: <ThemeExtension<dynamic>>[
+              GlassThemeExtension.fromBrightness(
+                Brightness.light,
+                reduceTransparency: reduceTransparency,
+              ),
+            ],
+          ),
+          home: Scaffold(
+            extendBodyBehindAppBar: true,
+            appBar: const AppleGlassAppBar(
+              collapsedTitle: '基准测试',
+              collapseProgress: 1.0,
+            ),
+            body: Stack(
+              children: <Widget>[
+                ApplePageBackground(
+                  child: ListView.builder(
+                    controller: controller,
+                    padding: const EdgeInsets.fromLTRB(16, 100, 16, 100),
+                    itemCount: 50,
+                    itemBuilder: (_, i) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: LiquidGlassCard(
+                        tier: i.isEven ? GlassTier.regular : GlassTier.thin,
+                        child: Text('长列表玻璃材质条目 #$i'),
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  left: 10,
+                  right: 10,
+                  bottom: 10,
+                  child: WebDock(
+                    currentIndex: 0,
+                    onTab: (_) {},
+                    onOpenDrawer: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final samplesMs = <double>[];
+      final sw = Stopwatch();
+      for (var f = 1; f <= 60; f++) {
+        sw
+          ..reset()
+          ..start();
+        controller.jumpTo((f * 28.0).clamp(0, controller.position.maxScrollExtent));
+        await tester.pump(const Duration(milliseconds: 16));
+        sw.stop();
+        samplesMs.add(sw.elapsedMicroseconds / 1000.0);
+      }
+      samplesMs.sort();
+      final avg = samplesMs.reduce((a, b) => a + b) / samplesMs.length;
+      final p95Index = math.min(samplesMs.length - 1, (samplesMs.length * 0.95).ceil() - 1);
+      return (avg, samplesMs[p95Index]);
+    }
+
+    final (liquidAvg, liquidP95) = await measureScroll(false);
+    final (reducedAvg, reducedP95) = await measureScroll(true);
+    // ignore: avoid_print
+    print('[A3-BENCH] liquid_glass_scroll_60f avg=${liquidAvg.toStringAsFixed(2)}ms p95=${liquidP95.toStringAsFixed(2)}ms | reduced_transparency avg=${reducedAvg.toStringAsFixed(2)}ms p95=${reducedP95.toStringAsFixed(2)}ms');
+    expect(liquidP95, lessThan(200));
+    expect(reducedP95, lessThan(200));
   });
 }

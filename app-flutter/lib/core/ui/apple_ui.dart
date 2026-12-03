@@ -85,7 +85,11 @@ class ApplePageBackground extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final base = appleCanvasColor(theme);
     final topWash = Color.alphaBlend(
-      cs.primary.withValues(alpha: dark ? 0.08 : 0.065),
+      cs.primary.withValues(alpha: dark ? 0.14 : 0.11),
+      base,
+    );
+    final midWash = Color.alphaBlend(
+      cs.secondary.withValues(alpha: dark ? 0.05 : 0.04),
       base,
     );
     return DecoratedBox(
@@ -93,8 +97,8 @@ class ApplePageBackground extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topCenter,
           end: Alignment.bottomCenter,
-          stops: const <double>[0.0, 0.28, 1.0],
-          colors: <Color>[topWash, base, base],
+          stops: const <double>[0.0, 0.34, 1.0],
+          colors: <Color>[topWash, midWash, base],
         ),
       ),
       child: child,
@@ -203,6 +207,7 @@ class AppleGroupedSection extends StatelessWidget {
     this.dividerIndent = 60,
     this.margin = EdgeInsets.zero,
     this.radius = AppRadius.large,
+    this.tier = GlassTier.regular,
   });
 
   final String? title;
@@ -211,6 +216,7 @@ class AppleGroupedSection extends StatelessWidget {
   final double dividerIndent;
   final EdgeInsetsGeometry margin;
   final double radius;
+  final GlassTier tier;
 
   @override
   Widget build(BuildContext context) {
@@ -218,8 +224,14 @@ class AppleGroupedSection extends StatelessWidget {
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
-    final surface = glass.fallbackColor(cs, GlassTier.regular);
-    final border = glass.borderColor(cs);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final spec = GlassTierSpec.of(tier);
+    final surface = reduceTransparency
+        ? glass.fallbackColor(cs, tier)
+        : glass.materialFillColor(cs, tier);
+    final border = dark
+        ? Colors.white.withValues(alpha: spec.refractionRimDarkAlpha)
+        : cs.outlineVariant.withValues(alpha: 0.42 + spec.materialTintStrength);
     final dividerColor = cs.outlineVariant.withValues(alpha: dark ? 0.35 : 0.45);
 
     final rows = <Widget>[];
@@ -269,11 +281,11 @@ class AppleGroupedSection extends StatelessWidget {
                 color: border,
                 width: GlassStrokeTokens.borderWidth,
               ),
-              boxShadow: appleCardShadows(dark),
+              boxShadow: glass.glassShadows(tier),
             ),
             foregroundDecoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
-              gradient: glass.specularGradient(),
+              gradient: glass.topSpecularSheen(tier, isLiquid: false),
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(radius),
@@ -480,16 +492,23 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final t = collapseProgress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // 滚下后玻璃不透明度略增，增强前景可读性；降透明模式直接使用高不透明兜底。
+    // Regular Liquid Glass：低透浅色基底 + 高饱和模糊让滚动背底与彩斑清晰透出。
     final bgAlpha = reduceTransparency
         ? spec.fallbackAlpha
-        : (dark ? (0.58 + 0.18 * t) : (0.68 + 0.16 * t));
-    final bgColor = (dark ? cs.surfaceContainerHigh : cs.surface)
-        .withValues(alpha: bgAlpha);
-    final rimColor = (dark ? Colors.white : cs.outlineVariant)
-        .withValues(alpha: (dark ? 0.12 : 0.44) * (0.35 + 0.65 * t));
+        : (dark ? (0.30 + 0.14 * t) : (0.34 + 0.16 * t));
+    final neutralBase = Color.alphaBlend(
+      cs.primary.withValues(alpha: dark ? 0.06 : 0.04),
+      dark ? cs.surfaceContainerHigh : Colors.white,
+    );
+    final bgColor = neutralBase.withValues(alpha: bgAlpha);
+    final rimColor = reduceTransparency
+        ? glass.borderColor(cs)
+        : Colors.white.withValues(
+            alpha: (dark ? 0.24 : 0.68) * (0.55 + 0.45 * t),
+          );
+    final effectiveSigma = sigma == 20.0 ? spec.liquidSigma : sigma;
     final filter = buildGlassImageFilter(
-      sigma: sigma,
+      sigma: effectiveSigma,
       saturation: spec.saturation,
       reduceTransparency: reduceTransparency,
     );
@@ -504,10 +523,15 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         border: Border(
           bottom: BorderSide(
             color: rimColor,
-            width: GlassStrokeTokens.borderWidth,
+            width: GlassStrokeTokens.liquidBorderWidth,
           ),
         ),
       ),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              gradient: glass.topSpecularSheen(GlassTier.regular, isLiquid: true),
+            ),
       child: Row(
         children: <Widget>[
           if (leading != null)
@@ -548,16 +572,17 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     return ClipRect(
       child: filter == null
           ? bar
-          : BackdropFilter(
-              filter: filter,
-              child: bar,
+          : RepaintBoundary(
+              child: BackdropFilter(
+                filter: filter,
+                child: bar,
+              ),
             ),
     );
   }
 }
 
-/// 统一底部弹层容器（抓手 + 可选徽章图标/标题/副题 + 圆形关闭钮 + 安全区底距）。
-/// 严格零 `BackdropFilter`，与 [AppleGroupedSection] / [LiquidGlassCard] 同源令牌。
+/// 统一底部弹层容器（Regular Liquid Glass：真模糊 + 高饱和 + 顶缘高光，抓手 + 标题 + 关闭圆钮）。
 class AppleSheetContainer extends StatelessWidget {
   const AppleSheetContainer({
     super.key,
@@ -589,14 +614,27 @@ class AppleSheetContainer extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    final surface = dark ? cs.surfaceContainerHigh : cs.surface;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final spec = GlassTierSpec.of(GlassTier.regular);
+    final surface = reduceTransparency
+        ? (dark ? cs.surfaceContainerHigh : cs.surface)
+        : Color.alphaBlend(
+            glass.liquidTintColor(cs, GlassTier.regular),
+            (dark ? cs.surfaceContainerHigh : Colors.white)
+                .withValues(alpha: dark ? 0.44 : 0.52),
+          );
     final rim = dark
-        ? Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderDarkAlpha)
-        : cs.outlineVariant
-            .withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
+        ? Colors.white.withValues(alpha: 0.24)
+        : Colors.white.withValues(alpha: 0.78);
     final handleColor = dark
-        ? Colors.white.withValues(alpha: 0.28)
-        : cs.onSurface.withValues(alpha: 0.22);
+        ? Colors.white.withValues(alpha: 0.40)
+        : cs.onSurface.withValues(alpha: 0.26);
+    final filter = buildGlassImageFilter(
+      sigma: spec.liquidSigma,
+      saturation: spec.saturation,
+      reduceTransparency: reduceTransparency,
+    );
 
     Widget body = Column(
       mainAxisSize: MainAxisSize.min,
@@ -671,15 +709,21 @@ class AppleSheetContainer extends StatelessWidget {
       );
     }
 
-    return Container(
+    const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
+    final sheetBody = Container(
       decoration: BoxDecoration(
         color: surface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppRadius.xl),
+        borderRadius: sheetBr,
+        border: Border(
+          top: BorderSide(color: rim, width: GlassStrokeTokens.liquidBorderWidth),
         ),
-        border: Border(top: BorderSide(color: rim, width: 0.8)),
-        boxShadow: appleCardShadows(dark, elevated: true),
       ),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: sheetBr,
+              gradient: glass.topSpecularSheen(GlassTier.regular, isLiquid: true),
+            ),
       child: SafeArea(
         top: false,
         child: Padding(
@@ -691,6 +735,24 @@ class AppleSheetContainer extends StatelessWidget {
             child: body,
           ),
         ),
+      ),
+    );
+
+    return Container(
+      decoration: BoxDecoration(
+        borderRadius: sheetBr,
+        boxShadow: glass.glassShadows(GlassTier.regular, elevated: true),
+      ),
+      child: ClipRRect(
+        borderRadius: sheetBr,
+        child: filter == null
+            ? sheetBody
+            : RepaintBoundary(
+                child: BackdropFilter(
+                  filter: filter,
+                  child: sheetBody,
+                ),
+              ),
       ),
     );
   }

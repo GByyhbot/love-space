@@ -81,12 +81,12 @@ class GlassButton extends StatelessWidget {
       GlassButtonVariant.secondary || GlassButtonVariant.pill => !enabled
           ? cs.surfaceContainerHighest.withValues(alpha: dark ? 0.42 : 0.62)
           : (enableBlur && !reduceTransparency
-              ? glass.tintColor(cs, tier)
-              : glass.fallbackColor(cs, tier)),
+              ? glass.liquidTintColor(cs, tier)
+              : glass.materialFillColor(cs, tier)),
     };
 
     final Color border = variant == GlassButtonVariant.primary
-        ? Colors.white.withValues(alpha: dark ? 0.20 : 0.32)
+        ? Colors.white.withValues(alpha: dark ? 0.24 : 0.42)
         : glass.borderColor(cs);
 
     final Widget innerChild = ConstrainedBox(
@@ -139,11 +139,15 @@ class GlassButton extends StatelessWidget {
       ),
     );
 
+    final Color? tintedAccent =
+        variant == GlassButtonVariant.primary ? cs.primary : null;
+
     final Widget surface = enableBlur
         ? LiquidGlassSurface(
             tier: tier,
-            sigma: spec.sigma,
-            tint: bg,
+            sigma: spec.liquidSigma,
+            tint: variant == GlassButtonVariant.primary ? null : bg,
+            accentTint: tintedAccent,
             borderRadius: br,
             enableSpecular: enabled,
             child: tappable,
@@ -158,19 +162,16 @@ class GlassButton extends StatelessWidget {
                 width: GlassStrokeTokens.borderWidth,
               ),
               boxShadow: enabled
-                  ? <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
-                        blurRadius: 12,
-                        offset: const Offset(0, 3),
-                      ),
-                    ]
+                  ? glass.glassShadows(
+                      tier,
+                      glowColor: tintedAccent,
+                    )
                   : null,
             ),
             foregroundDecoration: enabled
                 ? BoxDecoration(
                     borderRadius: br,
-                    gradient: glass.specularGradient(),
+                    gradient: glass.topSpecularSheen(tier, isLiquid: false),
                   )
                 : null,
             child: tappable,
