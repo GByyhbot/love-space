@@ -288,7 +288,9 @@ class AppleGroupedSection extends StatelessWidget {
               gradient: glass.topSpecularSheen(tier, isLiquid: false),
             ),
             child: ClipRRect(
-              borderRadius: BorderRadius.circular(radius),
+              borderRadius: BorderRadius.circular(
+                radius - GlassStrokeTokens.borderWidth,
+              ),
               child: Material(
                 type: MaterialType.transparency,
                 child: Column(

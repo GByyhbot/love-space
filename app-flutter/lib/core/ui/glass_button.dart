@@ -129,11 +129,16 @@ class GlassButton extends StatelessWidget {
       ),
     );
 
+    final innerBr = radius >= AppRadius.pill
+        ? br
+        : BorderRadius.circular(
+            AppRadius.concentric(radius, GlassStrokeTokens.borderWidth),
+          );
     final Widget tappable = Material(
       type: MaterialType.transparency,
-      borderRadius: br,
+      borderRadius: enableBlur ? br : innerBr,
       child: InkWell(
-        borderRadius: br,
+        borderRadius: enableBlur ? br : innerBr,
         onTap: effectiveTap,
         child: innerChild,
       ),

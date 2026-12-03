@@ -155,7 +155,6 @@ class LiquidGlassSurface extends StatelessWidget {
     );
 
     final inner = Container(
-      padding: padding,
       decoration: BoxDecoration(
         color: fill,
         borderRadius: br,
@@ -177,7 +176,9 @@ class LiquidGlassSurface extends StatelessWidget {
                 strokeWidth: GlassStrokeTokens.liquidBorderWidth,
               )
             : null,
-        child: child,
+        child: padding == EdgeInsets.zero
+            ? child
+            : Padding(padding: padding, child: child),
       ),
     );
 

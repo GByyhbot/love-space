@@ -193,10 +193,14 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
     ),
     child: Material(
       type: MaterialType.transparency,
-      borderRadius: BorderRadius.circular(cardRadius),
+      borderRadius: BorderRadius.circular(
+        cardRadius - GlassStrokeTokens.borderWidth,
+      ),
       child: InkWell(
         key: tapKey,
-        borderRadius: BorderRadius.circular(cardRadius),
+        borderRadius: BorderRadius.circular(
+          cardRadius - GlassStrokeTokens.borderWidth,
+        ),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.all(Spacing.cardPad),

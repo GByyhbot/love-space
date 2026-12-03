@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
+import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/core/ui/glass_button.dart';
 import 'package:love_space/core/ui/glass_dialog.dart';
@@ -341,5 +342,34 @@ void main() {
     print('[A3-BENCH] liquid_glass_scroll_60f avg=${liquidAvg.toStringAsFixed(2)}ms p95=${liquidP95.toStringAsFixed(2)}ms | reduced_transparency avg=${reducedAvg.toStringAsFixed(2)}ms p95=${reducedP95.toStringAsFixed(2)}ms');
     expect(liquidP95, lessThan(200));
     expect(reducedP95, lessThan(200));
+  });
+
+  testWidgets('补令三同心圆角守卫：GlassDialog 覆写 Dialog.shape 零月牙边、WebDock 胶囊与外壳严格同心',
+      (tester) async {
+    expect(
+      ChromeMetrics.dockRadius,
+      ChromeMetrics.navItemRadius +
+          ChromeMetrics.dockPadding +
+          GlassStrokeTokens.liquidBorderWidth,
+    );
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Colors.pink, Brightness.light),
+        home: const Scaffold(
+          body: GlassDialog(
+            title: Text('空间信息'),
+            content: Text('同心圆角核查'),
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+
+    final dialog = tester.widget<Dialog>(find.byType(Dialog));
+    final shape = dialog.shape as RoundedRectangleBorder?;
+    expect(shape, isNotNull);
+    expect(shape!.borderRadius, BorderRadius.circular(AppRadius.xl));
+    expect(shape.side, BorderSide.none);
   });
 }

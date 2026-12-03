@@ -463,11 +463,11 @@ class _Hero extends ConsumerWidget {
         boxShadow: appleCardShadows(dark, elevated: true),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(20),
+        borderRadius: BorderRadius.circular(19),
         child: Material(
           color: Colors.transparent,
           child: InkWell(
-            borderRadius: BorderRadius.circular(20),
+            borderRadius: BorderRadius.circular(19),
             // 已绑定：整卡可点 → 相恋日期/空间信息设置层（含编辑角标 affordance）；
             // 未绑定：点卡 → 账号资料页的邀请卡片（App 无 Web 链接入口，功能等价）
             onTap: () {
@@ -549,7 +549,7 @@ class _Hero extends ConsumerWidget {
                       final reduceTransparency =
                           glass.effectiveReduceTransparency(context);
                       final br = BorderRadius.circular(
-                        AppRadius.concentric(20, 6),
+                        AppRadius.concentric(20, 15),
                       );
                       final fill = hasCover
                           ? Colors.black.withValues(
@@ -1009,7 +1009,9 @@ class _TodayCells extends StatelessWidget {
             child: Material(
               color: Colors.transparent,
               child: InkWell(
-                borderRadius: BorderRadius.circular(AppRadius.large),
+                borderRadius: BorderRadius.circular(
+                  AppRadius.large - GlassStrokeTokens.borderWidth,
+                ),
                 onTap: () => context.push('/together/anniversary'),
                 child: Padding(
                   padding: const EdgeInsets.all(14),

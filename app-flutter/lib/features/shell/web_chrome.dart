@@ -160,10 +160,9 @@ abstract final class ChromeMetrics {
   static const double dockShadowOffsetY = 10;
   static const double dockShadowBlur = 28;
 
-  /// nav 项 min-height 46 / 圆角 14 / 图标 20 / 文字 11（fs-xs）。
-  /// 出处 style.css:2743-2744/:2701。
+  /// nav 项 min-height 46 / 同心圆角 17（dockRadius 24 - 描边 1 - dockPadding 6 = 17）/ 图标 20 / 文字 11。
   static const double navItemHeight = 46;
-  static const double navItemRadius = 14;
+  static const double navItemRadius = 17;
   static const double navIconSize = 20;
   static const double navLabelSize = 11;
 

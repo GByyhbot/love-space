@@ -52,7 +52,10 @@ class GlassDialog extends StatelessWidget {
 
     return Dialog(
       backgroundColor: Colors.transparent,
+      surfaceTintColor: Colors.transparent,
+      shadowColor: Colors.transparent,
       elevation: 0,
+      shape: RoundedRectangleBorder(borderRadius: br),
       insetPadding: const EdgeInsets.symmetric(
         horizontal: Spacing.xl,
         vertical: Spacing.xl,
