@@ -94,51 +94,55 @@ class _CommentSheetState extends ConsumerState<CommentSheet> {
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-        ConstrainedBox(
-          constraints: BoxConstraints(
-              maxHeight: MediaQuery.of(context).size.height * 0.45),
-          child: comments.isEmpty
-              ? const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 18),
-                  child: Center(child: Text('还没有评论，来说点什么吧')))
-              : ListView.builder(
-                  shrinkWrap: true,
-                  itemCount: comments.length,
-                  itemBuilder: (_, i) {
-                    final c = comments[i];
-                    final mine = c['author']?.toString() == widget.me.user.id;
-                    final who = widget.me
-                            .byId(c['author']?.toString() ?? '')
-                            ?.name ??
-                        '?';
-                    return Row(children: [
-                      Expanded(
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 6),
-                          child: Text.rich(TextSpan(children: [
-                            TextSpan(
-                                text: '$who：',
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                    color: theme.colorScheme.primary,
-                                    fontWeight: FontWeight.w600)),
-                            TextSpan(
-                                text: c['content']?.toString() ?? '',
-                                style: theme.textTheme.bodySmall),
-                          ])),
+        // Give the keyboard-constrained space to the composer first.
+        Flexible(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+                maxHeight: MediaQuery.of(context).size.height * 0.45),
+            child: comments.isEmpty
+                ? const SingleChildScrollView(
+                    padding: EdgeInsets.symmetric(vertical: 18),
+                    child: Center(child: Text('还没有评论，来说点什么吧')),
+                  )
+                : ListView.builder(
+                    shrinkWrap: true,
+                    itemCount: comments.length,
+                    itemBuilder: (_, i) {
+                      final c = comments[i];
+                      final mine = c['author']?.toString() == widget.me.user.id;
+                      final who = widget.me
+                              .byId(c['author']?.toString() ?? '')
+                              ?.name ??
+                          '?';
+                      return Row(children: [
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Text.rich(TextSpan(children: [
+                              TextSpan(
+                                  text: '$who：',
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                      color: theme.colorScheme.primary,
+                                      fontWeight: FontWeight.w600)),
+                              TextSpan(
+                                  text: c['content']?.toString() ?? '',
+                                  style: theme.textTheme.bodySmall),
+                            ])),
+                          ),
                         ),
-                      ),
-                      // 仅本人评论显示删除入口（B2）
-                      if (mine)
-                        IconButton(
-                          tooltip: '删除评论',
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () =>
-                              _confirmDelete(c['id']?.toString() ?? ''),
-                          icon: Icon(Icons.delete_outline_rounded,
-                              size: 18, color: theme.colorScheme.error),
-                        ),
-                    ]);
-                  }),
+                        // 仅本人评论显示删除入口（B2）
+                        if (mine)
+                          IconButton(
+                            tooltip: '删除评论',
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () =>
+                                _confirmDelete(c['id']?.toString() ?? ''),
+                            icon: Icon(Icons.delete_outline_rounded,
+                                size: 18, color: theme.colorScheme.error),
+                          ),
+                      ]);
+                    }),
+          ),
         ),
         const SizedBox(height: Spacing.gap),
         Row(crossAxisAlignment: CrossAxisAlignment.end, children: [

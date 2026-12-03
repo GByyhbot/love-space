@@ -67,69 +67,77 @@ Future<(ProviderContainer, List<ResponseBody> Function())> _setup(
 }
 
 void main() {
-  testWidgets('comment sheet scrolls and keeps the composer above the keyboard',
-      (tester) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(393, 800);
-    addTearDown(tester.view.reset);
-    const user = SpaceUser(id: 'u1', name: 'Me', username: 'u1');
-    const me = MeData(
-      user: user,
-      users: [user],
-      spaceName: '',
-      spaceRaw: {},
-      spaceSince: '',
-    );
-    final fixture = await tester.runAsync(() => _setup(_FakeAdapter(
-          (_, _) => _json([
-            _recJson('r1', comments: [
-              for (var i = 0; i < 24; i++) _comment('c$i', 'r1', 'u1'),
+  for (final count in [0, 24]) {
+    testWidgets('comment composer stays above the keyboard ($count comments)',
+        (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 640);
+      addTearDown(tester.view.reset);
+      const user = SpaceUser(id: 'u1', name: 'Me', username: 'u1');
+      const me = MeData(
+        user: user,
+        users: [user],
+        spaceName: '',
+        spaceRaw: {},
+        spaceSince: '',
+      );
+      final fixture = await tester.runAsync(() => _setup(_FakeAdapter(
+            (_, _) => _json([
+              _recJson('r1', comments: [
+                for (var i = 0; i < count; i++) _comment('c$i', 'r1', 'u1'),
+              ]),
             ]),
-          ]),
-        )));
-    final (container, _) = fixture!;
-    final open = find.text('Open comments');
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
-      child: MaterialApp(
-        home: Scaffold(
-          body: Builder(builder: (context) {
-            return TextButton(
-              onPressed: () => showCommentSheet(context, rid: 'r1', me: me),
-              child: const Text('Open comments'),
-            );
-          }),
+          )));
+      final (container, _) = fixture!;
+      final open = find.text('Open comments');
+      await tester.pumpWidget(UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(builder: (context) {
+              return TextButton(
+                onPressed: () => showCommentSheet(context, rid: 'r1', me: me),
+                child: const Text('Open comments'),
+              );
+            }),
+          ),
         ),
-      ),
-    ));
-    await tester.tap(open);
-    await tester.pumpAndSettle();
-    final input = find.byType(TextField);
-    final list = find.byType(ListView);
-    final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
-    await tester.drag(list, const Offset(0, -180));
-    await tester.pumpAndSettle();
-    expect(tester.state<ScrollableState>(scroll).position.pixels, greaterThan(0));
+      ));
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      final input = find.byType(TextField);
+      if (count > 0) {
+        final list = find.byType(ListView);
+        final scroll = find.descendant(of: list, matching: find.byType(Scrollable));
+        await tester.drag(list, const Offset(0, -180));
+        await tester.pumpAndSettle();
+        expect(tester.state<ScrollableState>(scroll).position.pixels, greaterThan(0));
+      }
 
-    await tester.enterText(input, 'Draft');
-    final before = tester.getBottomLeft(input).dy;
-    tester.view.viewInsets = const FakeViewPadding(bottom: 250);
-    await tester.pumpAndSettle();
-    expect(tester.getBottomLeft(input).dy, lessThan(before));
-    expect(tester.getBottomLeft(input).dy, lessThanOrEqualTo(550));
-    tester.view.resetViewInsets();
-    await tester.pumpAndSettle();
-    expect(tester.getBottomLeft(input).dy, closeTo(before, 0.01));
-    expect(find.text('Draft'), findsOneWidget);
-    await tester.tap(find.byType(AppleSheetCloseButton));
-    await tester.pumpAndSettle();
-    expect(input, findsNothing);
-    await tester.tap(open);
-    await tester.pumpAndSettle();
-    await tester.binding.handlePopRoute();
-    await tester.pumpAndSettle();
-    expect(input, findsNothing);
-  });
+      await tester.enterText(input, 'Draft');
+      final before = tester.getBottomLeft(input).dy;
+      tester.view.viewInsets = const FakeViewPadding(bottom: 400);
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(input.hitTestable(), findsOneWidget);
+      expect(tester.getBottomLeft(input).dy, lessThan(before));
+      expect(tester.getBottomLeft(input).dy, lessThanOrEqualTo(240));
+      await tester.enterText(input, 'Draft with keyboard');
+      expect(find.text('Draft with keyboard'), findsOneWidget);
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(tester.getBottomLeft(input).dy, closeTo(before, 0.01));
+      expect(find.text('Draft with keyboard'), findsOneWidget);
+      await tester.tap(find.byType(AppleSheetCloseButton));
+      await tester.pumpAndSettle();
+      expect(input, findsNothing);
+      await tester.tap(open);
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(input, findsNothing);
+    });
+  }
 
   // ── ① 纯函数 ────────────────────────────────────────────────
   group('① 互动纯函数', () {
