@@ -91,7 +91,7 @@ void main() {
       ),
     );
 
-    // 内容面（homeCardShell / AppleGroupedSection）严格零 BackdropFilter
+    // 内容面（homeCardShell / AppleGroupedSection）与底弹层（AppleSheetContainer）严格零 BackdropFilter
     expect(
       find.descendant(
         of: find.byKey(const Key('pilot-regular-section')),
@@ -106,13 +106,12 @@ void main() {
       ),
       findsNothing,
     );
-    // 底弹层 AppleSheetContainer 使用真实 BackdropFilter + RepaintBoundary
     expect(
       find.descendant(
         of: find.byKey(const Key('pilot-sheet')),
         matching: find.byType(BackdropFilter),
       ),
-      findsOneWidget,
+      findsNothing,
     );
 
     // Regular Material 与 Thick Material 背景色显式不同
@@ -171,7 +170,17 @@ void main() {
       ),
     );
     await tester.pump();
-    expect(find.byType(BackdropFilter), findsNWidgets(3));
+    // 染色按钮 + Clear 搜索栏（显式 enableBlur: true）共 2 处；GlassDialog 静态 Thick Material 零模糊
+    expect(find.byType(BackdropFilter), findsNWidgets(2));
+    // 根因修复回归检查：BackdropFilter 不得被 RepaintBoundary 直接包裹
+    for (final el in find.byType(BackdropFilter).evaluate()) {
+      var parentIsRepaint = false;
+      el.visitAncestorElements((anc) {
+        if (anc.widget is RepaintBoundary) parentIsRepaint = true;
+        return false; // 仅检查直接父级
+      });
+      expect(parentIsRepaint, isFalse);
+    }
 
     await tester.pumpWidget(
       MediaQuery(
@@ -207,7 +216,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('SettingsHomePage: 顶栏 + 染色/Clear 按钮真模糊，Regular/Thick 分组面板分档清晰且可降级',
+  testWidgets('SettingsHomePage: 二级路由整页静态 Material（零 BackdropFilter），Regular/Thick 分组面板分档清晰且可降级',
       (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -219,14 +228,8 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(AppleGlassAppBar), findsOneWidget);
-    expect(
-      find.descendant(
-        of: find.byType(AppleGlassAppBar),
-        matching: find.byType(BackdropFilter),
-      ),
-      findsOneWidget,
-    );
+    expect(find.byType(AppBar), findsOneWidget);
+    expect(find.byType(BackdropFilter), findsNothing);
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('settings-copy-apk')),
@@ -243,7 +246,7 @@ void main() {
         of: find.byKey(const Key('settings-copy-apk')),
         matching: find.byType(BackdropFilter),
       ),
-      findsOneWidget,
+      findsNothing,
     );
 
     await tester.pumpWidget(

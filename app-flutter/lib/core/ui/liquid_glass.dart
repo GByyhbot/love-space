@@ -194,11 +194,9 @@ class LiquidGlassSurface extends StatelessWidget {
         borderRadius: br,
         child: filter == null
             ? inner
-            : RepaintBoundary(
-                child: BackdropFilter(
-                  filter: filter,
-                  child: inner,
-                ),
+            : BackdropFilter(
+                filter: filter,
+                child: inner,
               ),
       ),
     );

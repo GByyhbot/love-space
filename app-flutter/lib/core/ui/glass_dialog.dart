@@ -1,4 +1,4 @@
-/// 共享液态玻璃弹窗（3.0.0 A2）：模糊能力组合复用白名单内 LiquidGlassSurface，自动降级透明与动效。
+/// 共享弹窗容器（3.0.0 A2 / A3 返工二）：采用 Thick Material 静态实体质感（高可读底色 + 顶缘高光 + 折射描边），避免动画弹出阶段动态模糊重影。
 library;
 
 import 'package:flutter/material.dart';
@@ -8,7 +8,6 @@ import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/glass_transition.dart';
-import 'package:love_space/core/ui/liquid_glass.dart';
 
 class GlassDialog extends StatelessWidget {
   const GlassDialog({
@@ -36,7 +35,20 @@ class GlassDialog extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final spec = GlassTierSpec.of(tier);
+    final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final br = BorderRadius.circular(AppRadius.xl);
+    final fill = reduceTransparency
+        ? glass.fallbackColor(cs, tier)
+        : Color.alphaBlend(
+            glass.materialFillColor(cs, tier),
+            (dark ? cs.surfaceContainerHigh : Colors.white)
+                .withValues(alpha: 0.96),
+          );
+    final rimColor = reduceTransparency
+        ? glass.borderColor(cs)
+        : Colors.white.withValues(alpha: dark ? 0.22 : 0.80);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -47,12 +59,23 @@ class GlassDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: LiquidGlassSurface(
-          tier: tier,
-          sigma: spec.sigma,
-          borderRadius: BorderRadius.circular(AppRadius.xl),
-          enableSpecular: enableSpecular,
+        child: Container(
           padding: padding,
+          decoration: BoxDecoration(
+            color: fill,
+            borderRadius: br,
+            border: Border.all(
+              color: rimColor,
+              width: GlassStrokeTokens.liquidBorderWidth,
+            ),
+            boxShadow: glass.glassShadows(tier, elevated: true),
+          ),
+          foregroundDecoration: (enableSpecular && !reduceTransparency)
+              ? BoxDecoration(
+                  borderRadius: br,
+                  gradient: glass.topSpecularSheen(tier, isLiquid: false),
+                )
+              : null,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,

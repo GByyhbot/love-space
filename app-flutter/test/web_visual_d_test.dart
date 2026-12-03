@@ -233,8 +233,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // 真液态玻璃预算（3.0.0 A3 返工）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock +
-      // 首屏英雄浮层与报备胶囊走 BackdropFilter（总计 <= 12 处受控），内容卡片 YearbookCard 零 BackdropFilter
+      // 真液态玻璃预算（3.0.0 A3 返工二）：严格收敛为主框架固定顶栏 AppleGlassAppBar + 固定底栏 WebDock；
+      // home-hero-days、报备胶囊及内容卡片均为静态 Material（零 BackdropFilter）
       expect(
         find.descendant(
           of: find.byType(AppleGlassAppBar),
@@ -254,9 +254,9 @@ void main() {
           of: find.byKey(const Key('home-hero-days')),
           matching: find.byType(BackdropFilter),
         ),
-        findsOneWidget,
+        findsNothing,
       );
-      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12));
+      expect(find.byType(BackdropFilter), findsNWidgets(2));
       // 距左右下各 10px（style.css:2738）
       final positioned = tester
           .widgetList<Positioned>(find.ancestor(

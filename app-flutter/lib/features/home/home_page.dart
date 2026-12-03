@@ -26,7 +26,6 @@ import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_button.dart';
 import '../../core/ui/glass_dialog.dart';
-import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
@@ -544,71 +543,105 @@ class _Hero extends ConsumerWidget {
                   bottom: 14,
                   left: 14,
                   right: 14,
-                  child: LiquidGlassSurface(
-                    tier: GlassTier.clear,
-                    sigma: 14,
-                    borderRadius: BorderRadius.circular(
-                      AppRadius.concentric(20, 6),
-                    ),
-                    tint: hasCover ? Colors.black.withValues(alpha: 0.16) : null,
-                    child: Material(
-                      type: MaterialType.transparency,
-                      borderRadius: BorderRadius.circular(
+                  child: Builder(
+                    builder: (context) {
+                      final glass = GlassThemeExtension.of(context);
+                      final reduceTransparency =
+                          glass.effectiveReduceTransparency(context);
+                      final br = BorderRadius.circular(
                         AppRadius.concentric(20, 6),
-                      ),
-                      clipBehavior: Clip.antiAlias,
-                      child: InkWell(
-                        onTap: () {
-                          if (partner.isNotEmpty) {
-                            _editSince(context, ref);
-                          } else {
-                            context.push('/profile');
-                          }
-                        },
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 14, vertical: 10),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                            Text.rich(
-                              TextSpan(
-                                children: <InlineSpan>[
+                      );
+                      final fill = hasCover
+                          ? Colors.black.withValues(
+                              alpha: reduceTransparency ? 0.56 : 0.24,
+                            )
+                          : (reduceTransparency
+                              ? glass.fallbackColor(cs, GlassTier.thin)
+                              : glass.materialFillColor(cs, GlassTier.thin));
+                      final rimColor = hasCover
+                          ? Colors.white.withValues(alpha: 0.30)
+                          : (dark
+                              ? Colors.white.withValues(alpha: 0.18)
+                              : Colors.white.withValues(alpha: 0.78));
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: fill,
+                          borderRadius: br,
+                          border: Border.all(
+                            color: rimColor,
+                            width: GlassStrokeTokens.borderWidth,
+                          ),
+                          boxShadow: hasCover
+                              ? null
+                              : glass.glassShadows(GlassTier.thin),
+                        ),
+                        foregroundDecoration: reduceTransparency
+                            ? null
+                            : BoxDecoration(
+                                borderRadius: br,
+                                gradient: glass.topSpecularSheen(
+                                  GlassTier.clear,
+                                  isLiquid: false,
+                                ),
+                              ),
+                        child: Material(
+                          type: MaterialType.transparency,
+                          borderRadius: br,
+                          clipBehavior: Clip.antiAlias,
+                          child: InkWell(
+                            onTap: () {
+                              if (partner.isNotEmpty) {
+                                _editSince(context, ref);
+                              } else {
+                                context.push('/profile');
+                              }
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 14, vertical: 10),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                Text.rich(
                                   TextSpan(
-                                    // hero-days strong：serif 42（手机档 :2289）/500
-                                    text: days == null ? '—' : '$days',
-                                    style: webSerifStyle(42, color: daysColor, height: 1.15)
-                                        .copyWith(fontFeatures: AppType.tabularFeatures),
+                                    children: <InlineSpan>[
+                                      TextSpan(
+                                        // hero-days strong：serif 42（手机档 :2289）/500
+                                        text: days == null ? '—' : '$days',
+                                        style: webSerifStyle(42, color: daysColor, height: 1.15)
+                                            .copyWith(fontFeatures: AppType.tabularFeatures),
+                                      ),
+                                      TextSpan(
+                                        // em「天」：fs-body、常规字族（:2272-2274）
+                                        text: ' 天',
+                                        style: TextStyle(fontSize: 14, color: daysColor),
+                                      ),
+                                    ],
                                   ),
-                                  TextSpan(
-                                    // em「天」：fs-body、常规字族（:2272-2274）
-                                    text: ' 天',
-                                    style: TextStyle(fontSize: 14, color: daysColor),
+                                ),
+                                const SizedBox(height: 4),
+                                if (me.spaceSince.isEmpty)
+                                  Text(
+                                    '点这里设置相恋日期 →',
+                                    style: theme.textTheme.bodySmall
+                                        ?.copyWith(color: cs.primary),
+                                  )
+                                else
+                                  Text(
+                                    '${me.spaceSince} 起 · 今天也要好好相爱',
+                                    style: theme.textTheme.bodySmall
+                                        ?.copyWith(color: metaColor),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ],
                               ),
                             ),
-                            const SizedBox(height: 4),
-                            if (me.spaceSince.isEmpty)
-                              Text(
-                                '点这里设置相恋日期 →',
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: cs.primary),
-                              )
-                            else
-                              Text(
-                                '${me.spaceSince} 起 · 今天也要好好相爱',
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: metaColor),
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                              ),
-                            ],
                           ),
                         ),
-                      ),
-                    ),
+                      );
+                    },
                   ),
                 ),
                 // 2.8.8：铅笔回归原设定 —— 点按直达修改主页背景（/settings/cover），
@@ -796,7 +829,7 @@ Future<void> showSpaceEditDialog(
           GlassButton(
             label: '保存',
             variant: GlassButtonVariant.primary,
-            enableBlur: true,
+            enableBlur: false,
             tier: GlassTier.regular,
             onPressed: () => Navigator.pop(ctx, true),
           ),

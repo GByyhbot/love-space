@@ -30,10 +30,10 @@ import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_report_data.dart' show relativeTimeZh;
 import '../../core/peer/peer_report_queue.dart';
 import '../../core/sse/sse_client.dart' show SsePhase, sseEventsProvider, sseProvider;
+import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
-import '../../core/ui/liquid_glass.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 
 /// 快捷预设（失败回落默认 6 条；回落值不写回服务端）。
@@ -283,22 +283,45 @@ class _Capsule extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
     final fg = enabled
         ? (busy ? cs.onPrimary : cs.onSurface)
         : cs.onSurface.withValues(alpha: dark ? 0.45 : 0.48);
     final disabledTint = dark
         ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
         : cs.surfaceContainerHighest.withValues(alpha: 0.65);
-    return LiquidGlassSurface(
-      tier: GlassTier.clear,
-      sigma: 12,
-      borderRadius: BorderRadius.circular(AppRadius.pill),
-      tint: enabled ? null : disabledTint,
-      accentTint: busy ? cs.primary : null,
-      enableSpecular: enabled,
+    final br = BorderRadius.circular(AppRadius.pill);
+    final bg = !enabled
+        ? disabledTint
+        : (busy
+            ? cs.primary
+            : (reduceTransparency
+                ? glass.fallbackColor(cs, GlassTier.thin)
+                : glass.materialFillColor(cs, GlassTier.thin)));
+    final borderColor = busy
+        ? Colors.white.withValues(alpha: dark ? 0.24 : 0.45)
+        : glass.borderColor(cs);
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        borderRadius: br,
+        border: Border.all(
+          color: borderColor,
+          width: GlassStrokeTokens.borderWidth,
+        ),
+        boxShadow: enabled ? glass.glassShadows(GlassTier.thin) : null,
+      ),
+      foregroundDecoration: (enabled && !reduceTransparency)
+          ? BoxDecoration(
+              borderRadius: br,
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
+            )
+          : null,
       child: Material(
         type: MaterialType.transparency,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
+        borderRadius: br,
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
           key: Key('report-capsule-${preset.scene}'),
           borderRadius: BorderRadius.circular(AppRadius.pill),

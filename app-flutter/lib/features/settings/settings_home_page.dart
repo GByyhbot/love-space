@@ -24,6 +24,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
+import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -118,22 +119,31 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
 
-    final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
     return Scaffold(
-      extendBodyBehindAppBar: true,
       backgroundColor: appleCanvasColor(theme),
-      appBar: AppleGlassAppBar(
-        collapsedTitle: '设置',
-        collapseProgress: 1.0,
-        leading: Navigator.canPop(context) ? const BackButton() : null,
+      appBar: AppBar(
+        title: const Text('设置'),
+        backgroundColor: reduceTransparency
+            ? glass.fallbackColor(cs, GlassTier.regular)
+            : glass.materialFillColor(cs, GlassTier.regular),
+        surfaceTintColor: Colors.transparent,
+        scrolledUnderElevation: 0,
+        elevation: 0,
+        shape: Border(
+          bottom: BorderSide(
+            color: glass.borderColor(cs),
+            width: GlassStrokeTokens.borderWidth,
+          ),
+        ),
       ),
       body: ApplePageBackground(
         child: RefreshIndicator(
-          edgeOffset: topInset,
           onRefresh: _checkUpdate,
           child: ListView(
-            padding: EdgeInsets.fromLTRB(16, topInset + 8, 16, Spacing.pageBottom),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
             children: [
               // 页头副题（沿用原全量页逐字；标题在 AppBar）
               Padding(
@@ -383,7 +393,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                     key: const Key('settings-check-update'),
                     label: _checking ? '检查中…' : '检查更新',
                     variant: GlassButtonVariant.primary,
-                    enableBlur: true,
+                    enableBlur: false,
                     tier: GlassTier.regular,
                     onPressed: _checking ? null : () => _manualUpdateCheck(),
                   ),
@@ -391,7 +401,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                   key: const Key('settings-copy-apk'),
                   label: '复制 App 下载链接',
                   variant: GlassButtonVariant.secondary,
-                  enableBlur: true,
+                  enableBlur: false,
                   tier: GlassTier.clear,
                   onPressed: link.isEmpty ? null : () => _copyLink(link),
                 ),

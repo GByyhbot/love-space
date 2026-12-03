@@ -492,10 +492,10 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final t = collapseProgress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // Regular Liquid Glass：低透浅色基底 + 高饱和模糊让滚动背底与彩斑清晰透出。
+    // Regular Liquid Glass：稳定透底基底（浅 0.52–0.60 / 暗 0.48–0.56）+ 高饱和模糊。
     final bgAlpha = reduceTransparency
         ? spec.fallbackAlpha
-        : (dark ? (0.30 + 0.14 * t) : (0.34 + 0.16 * t));
+        : (dark ? (0.48 + 0.08 * t) : (0.52 + 0.08 * t));
     final neutralBase = Color.alphaBlend(
       cs.primary.withValues(alpha: dark ? 0.06 : 0.04),
       dark ? cs.surfaceContainerHigh : Colors.white,
@@ -572,17 +572,15 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     return ClipRect(
       child: filter == null
           ? bar
-          : RepaintBoundary(
-              child: BackdropFilter(
-                filter: filter,
-                child: bar,
-              ),
+          : BackdropFilter(
+              filter: filter,
+              child: bar,
             ),
     );
   }
 }
 
-/// 统一底部弹层容器（Regular Liquid Glass：真模糊 + 高饱和 + 顶缘高光，抓手 + 标题 + 关闭圆钮）。
+/// 统一底部弹层容器（Thick Material 静态实体：零动态实时模糊，保留顶缘高光与描边，抓手 + 标题 + 关闭圆钮）。
 class AppleSheetContainer extends StatelessWidget {
   const AppleSheetContainer({
     super.key,
@@ -616,25 +614,19 @@ class AppleSheetContainer extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final spec = GlassTierSpec.of(GlassTier.regular);
     final surface = reduceTransparency
         ? (dark ? cs.surfaceContainerHigh : cs.surface)
         : Color.alphaBlend(
-            glass.liquidTintColor(cs, GlassTier.regular),
+            glass.materialFillColor(cs, GlassTier.thick),
             (dark ? cs.surfaceContainerHigh : Colors.white)
-                .withValues(alpha: dark ? 0.44 : 0.52),
+                .withValues(alpha: 0.96),
           );
     final rim = dark
-        ? Colors.white.withValues(alpha: 0.24)
-        : Colors.white.withValues(alpha: 0.78);
+        ? Colors.white.withValues(alpha: 0.22)
+        : Colors.white.withValues(alpha: 0.82);
     final handleColor = dark
         ? Colors.white.withValues(alpha: 0.40)
         : cs.onSurface.withValues(alpha: 0.26);
-    final filter = buildGlassImageFilter(
-      sigma: spec.liquidSigma,
-      saturation: spec.saturation,
-      reduceTransparency: reduceTransparency,
-    );
 
     Widget body = Column(
       mainAxisSize: MainAxisSize.min,
@@ -722,7 +714,7 @@ class AppleSheetContainer extends StatelessWidget {
           ? null
           : BoxDecoration(
               borderRadius: sheetBr,
-              gradient: glass.topSpecularSheen(GlassTier.regular, isLiquid: true),
+              gradient: glass.topSpecularSheen(GlassTier.thick, isLiquid: false),
             ),
       child: SafeArea(
         top: false,
@@ -741,18 +733,11 @@ class AppleSheetContainer extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: sheetBr,
-        boxShadow: glass.glassShadows(GlassTier.regular, elevated: true),
+        boxShadow: glass.glassShadows(GlassTier.thick, elevated: true),
       ),
       child: ClipRRect(
         borderRadius: sheetBr,
-        child: filter == null
-            ? sheetBody
-            : RepaintBoundary(
-                child: BackdropFilter(
-                  filter: filter,
-                  child: sheetBody,
-                ),
-              ),
+        child: sheetBody,
       ),
     );
   }

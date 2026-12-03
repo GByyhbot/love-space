@@ -185,8 +185,8 @@ void main() {
         findsOneWidget,
         reason: '前置：固定底栏真玻璃在位',
       );
-      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12),
-          reason: '真液态玻璃数量严格受控于浮动面与首屏浮层');
+      expect(find.byType(BackdropFilter), findsNWidgets(2),
+          reason: '真液态玻璃严格收敛于固定顶栏 AppleGlassAppBar 与固定底栏 WebDock');
       for (final (i, label) in [
         (1, '时光'),
         (2, '相册'),

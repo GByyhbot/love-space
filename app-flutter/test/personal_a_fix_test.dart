@@ -324,8 +324,7 @@ void main() {
       }
       expect(navWidths.toSet().length, 1,
           reason: '五 tab 严格等宽（Expanded ×5）');
-      // 真液态玻璃预算（3.0.0 A3 返工）：固定顶栏 AppleGlassAppBar + 固定底栏 WebDock +
-      // 首屏浮动层使用 BackdropFilter（受控 <= 12 处）
+      // 真液态玻璃预算（3.0.0 A3 返工二）：严格收敛为主框架固定双玻璃面（AppleGlassAppBar + WebDock）
       expect(
         find.descendant(
           of: find.byType(AppleGlassAppBar),
@@ -340,7 +339,7 @@ void main() {
         ),
         findsOneWidget,
       );
-      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12));
+      expect(find.byType(BackdropFilter), findsNWidgets(2));
     });
   });
 

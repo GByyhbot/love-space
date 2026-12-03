@@ -302,7 +302,7 @@ class _WebDockState extends State<WebDock> {
     final liquidBg = Color.alphaBlend(
       theme.colorScheme.primary.withValues(alpha: glass.isDark ? 0.06 : 0.04),
       (glass.isDark ? const Color(0xFF1C161E) : Colors.white)
-          .withValues(alpha: glass.isDark ? 0.42 : 0.44),
+          .withValues(alpha: glass.isDark ? 0.52 : 0.56),
     );
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockSurface = Container(
@@ -389,11 +389,9 @@ class _WebDockState extends State<WebDock> {
           // 毛玻璃只静态区纪律：BackdropFilter 通过 buildGlassImageFilter 构建（降透明自动关闭）。
           child: filter == null
               ? dockSurface
-              : RepaintBoundary(
-                  child: BackdropFilter(
-                    filter: filter,
-                    child: dockSurface,
-                  ),
+              : BackdropFilter(
+                  filter: filter,
+                  child: dockSurface,
                 ),
         ),
       ),
