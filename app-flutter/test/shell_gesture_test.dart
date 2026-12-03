@@ -22,9 +22,11 @@ import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import 'package:love_space/core/sse/sse_client.dart'
     show SseClient, SseEvent, SsePhase, SseState, sseEventsProvider, sseProvider;
+import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/features/chat/chat_toast.dart'
     show ChatToastController, ChatToastMessage, ChatToastTone, chatToastProvider;
 import 'package:love_space/features/shell/shell_page.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 
 // ── 夹具（与 web_visual_d_test 同族口径）─────────────────────────────
 
@@ -167,8 +169,24 @@ void main() {
       });
       final container = await _container(adapter);
       await _pumpShell(tester, container);
-      expect(find.byType(BackdropFilter), findsNWidgets(2),
-          reason: '前置：壳层固定真玻璃（顶栏 + Dock）共两处在位');
+      expect(
+        find.descendant(
+          of: find.byType(AppleGlassAppBar),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+        reason: '前置：固定顶栏真玻璃在位',
+      );
+      expect(
+        find.descendant(
+          of: find.byType(WebDock),
+          matching: find.byType(BackdropFilter),
+        ),
+        findsOneWidget,
+        reason: '前置：固定底栏真玻璃在位',
+      );
+      expect(find.byType(BackdropFilter).evaluate().length, lessThanOrEqualTo(12),
+          reason: '真液态玻璃数量严格受控于浮动面与首屏浮层');
       for (final (i, label) in [
         (1, '时光'),
         (2, '相册'),
