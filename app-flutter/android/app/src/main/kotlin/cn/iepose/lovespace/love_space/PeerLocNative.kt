@@ -191,14 +191,19 @@ object PeerLocNative {
     @Synchronized
     fun ensureResumedFromPersisted(ctx: Context): Boolean {
         return try {
-            if (collectorRunning()) return true
+            if (collectorRunning()) {
+                LocationRecoveryDiagnostics.recordResumeBranch("already_running")
+                return true
+            }
             if (!L1SecureStore.readExpectedOn(ctx)) {
+                LocationRecoveryDiagnostics.recordResumeBranch("expected_off")
                 log("resume: expected_on=false, skip")
                 return false
             }
             val cookie = L1SecureStore.readCookie(ctx)
             val base = L1SecureStore.readBaseUrl(ctx)
             if (cookie.isNullOrBlank() || base.isNullOrBlank()) {
+                LocationRecoveryDiagnostics.recordResumeBranch("missing_persisted_session")
                 log("resume: missing cookie/base in secure store, skip")
                 return false
             }
@@ -206,15 +211,28 @@ object PeerLocNative {
             baseUrl = base
             log("resume: restoring from persisted (source=${readLocationSource(ctx)})")
             start(ctx)
-            collectorRunning()
+            val running = collectorRunning()
+            LocationRecoveryDiagnostics.recordResumeBranch(if (running) "collector_running" else "start_not_running")
+            running
         } catch (t: Throwable) {
+            LocationRecoveryDiagnostics.recordResumeBranch("exception:${t.javaClass.simpleName}")
             log("resume failed: ${t.javaClass.simpleName} ${t.message}")
             false
         }
     }
 
-    internal fun resumeFromMessageService(ctx: Context): Boolean =
-        fineGranted(ctx) && backgroundGranted(ctx) && ensureResumedFromPersisted(ctx)
+    internal fun resumeFromMessageService(ctx: Context): Boolean {
+        val fine = fineGranted(ctx)
+        val background = backgroundGranted(ctx)
+        LocationRecoveryDiagnostics.recordFgsChecks(fine, background)
+        if (!fine || !background) {
+            LocationRecoveryDiagnostics.recordFgsOutcome(if (!fine) "fine_denied" else "background_denied")
+            return false
+        }
+        val resumed = ensureResumedFromPersisted(ctx)
+        LocationRecoveryDiagnostics.recordFgsOutcome(if (resumed) "resumed" else "resume_failed")
+        return resumed
+    }
 
     fun readLocationSource(ctx: Context): String =
         ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE)

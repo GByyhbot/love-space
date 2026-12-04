@@ -33,10 +33,14 @@ const _l1Channel = MethodChannel('peer_loc/native');
 
 /// 调原生 ensureResumedFromPersisted；失败静默（恢复失败不许拖垮消息链）。
 Future<void> _tryResumeLocation() async {
+  debugPrintSynchronously('[LocationRecovery] dart ensureResumed=invoke');
   try {
-    await _l1Channel.invokeMethod<bool>('ensureResumed');
-  } catch (_) {
-    // 原生侧已自落 log；这里吞掉，不打断消息链
+    final resumed = await _l1Channel.invokeMethod<bool>('ensureResumed');
+    debugPrintSynchronously('[LocationRecovery] dart ensureResumed=result:$resumed');
+  } catch (error) {
+    debugPrintSynchronously(
+      '[LocationRecovery] dart ensureResumed=error:${error.runtimeType}',
+    );
   }
 }
 
@@ -161,6 +165,7 @@ class NotifyTaskHandler extends TaskHandler {
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
+    debugPrintSynchronously('[LocationRecovery] dart onStart');
     _running = true;
     _destroyed = false;
     _store = await NotifiedStore.loadDefault();
@@ -176,7 +181,9 @@ class NotifyTaskHandler extends TaskHandler {
     _partnerName =
         (await FlutterForegroundTask.getData(key: kTaskKeyPartner) ?? '对方')
             as String;
-    if (_base.isEmpty || _token.isEmpty || _myId.isEmpty) {
+    final hasSession = _base.isNotEmpty && _token.isNotEmpty && _myId.isNotEmpty;
+    debugPrintSynchronously('[LocationRecovery] dart sessionReady=$hasSession');
+    if (!hasSession) {
       _log('无会话配置，服务自停');
       try {
         await FlutterForegroundTask.stopService();

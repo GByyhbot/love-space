@@ -40,8 +40,31 @@ internal object LocationRecoveryDiagnostics {
         Log.i(TAG, "watchdog=$record")
     }
 
+    @Volatile private var fgsChecks: Map<String, Boolean> = emptyMap()
+    @Volatile private var fgsOutcome: String? = null
+    @Volatile private var resumeBranch: String? = null
+
+    fun recordFgsChecks(fine: Boolean, background: Boolean) {
+        fgsChecks = mapOf("fine" to fine, "background" to background)
+        fgsOutcome = null
+        Log.i(TAG, "fgs permissionChecks=$fgsChecks")
+    }
+
+    fun recordFgsOutcome(outcome: String) {
+        fgsOutcome = outcome
+        Log.i(TAG, "fgs outcome=$outcome")
+    }
+
+    fun recordResumeBranch(branch: String) {
+        resumeBranch = branch
+        Log.i(TAG, "native resume branch=$branch")
+    }
+
     fun snapshot(lastCallbackAtMs: Long, lastUploadAtMs: Long) = mapOf(
         "previousExit" to previousExit,
+        "fgsPermissionChecks" to fgsChecks,
+        "fgsOutcome" to fgsOutcome,
+        "resumeBranch" to resumeBranch,
         "lastWatchdog" to lastWatchdog,
         "lastCallbackAtMs" to lastCallbackAtMs,
         "lastUploadAtMs" to lastUploadAtMs,
