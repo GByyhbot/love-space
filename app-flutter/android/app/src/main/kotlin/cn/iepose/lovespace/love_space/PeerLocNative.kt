@@ -14,10 +14,6 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.hardware.Sensor
-import android.hardware.SensorManager
-import android.hardware.TriggerEvent
-import android.hardware.TriggerEventListener
 import android.location.Address
 import android.location.Geocoder
 import android.location.Location
@@ -134,76 +130,82 @@ object PeerLocNative {
     private const val CHANNEL = "peer_loc/native"
     const val TAG = "peer-loc"
 
-    // ── C2 点位采样参数 ────────────────────────────────────────────────
-    private const val ACC_LATEST_ONLY_M = 150.0  // 25s 微窗内最高可接受精度
+    // ── 参数集中（二期调参）────────────────────────────────────────────
+    private const val MIN_DISTANCE_M = 25f
+    private const val MIN_TIME_MS = 15_000L
+    // fix8：静止判定门槛仍在 HeartbeatGate（shouldEnterStill 的默认参数），
+    // 这里不再复制一份常量，避免两处口径漂移
+    private const val STILL_HEARTBEAT_MS = HeartbeatGate.HEARTBEAT_MS
+    private const val ACC_DROP_M = 100.0        // >100 m 丢弃
+    private const val ACC_LATEST_ONLY_M = 50.0  // >50 m 只更新 latest
     private const val BATCH_MAX = 5
     private const val BATCH_FLUSH_MS = 3 * 60_000L
     private const val QUEUE_MAX = 50
+    private const val POINT_RETENTION_HINT = 15 // 仅注释口径，清理在后端
 
-    /** C2 点位定时校验闹钟广播 action（ RECEIVER_NOT_EXPORTED，仅做周期校验兜底）。 */
-    private const val SAMPLE_ALARM_ACTION = "cn.iepose.lovespace.love_space.PEER_POINT_SAMPLE"
-    private const val SAMPLE_ALARM_REQUEST_CODE = 0x5053 // 'PS'
+    /** 静止心跳 tick 的私有广播 action（仅进程内动态注册，RECEIVER_NOT_EXPORTED）。 */
+    private const val HEARTBEAT_ACTION = "cn.iepose.lovespace.love_space.PEER_HEARTBEAT"
+    private const val HEARTBEAT_REQUEST_CODE = 0x4842 // 'HB'，固定即可（单闹钟）
 
-    // ── 定位源偏好与点位采样状态持久化 ─────────────────────────────────
+    private var lm: LocationManager? = null
+    private val listeners = mutableListOf<LocationListener>()
+
+    // ── 2.8.10 换源（规格 2026-11-30 §3）：源开关持久化 ────────────────
+    // 偏好文件 `peer_loc`，键 `source`：`amap`（默认，本段交付即默认高德）/ `native`。
     private const val PREF_LOC = "peer_loc"
     private const val KEY_SOURCE = "source"
-    private const val PREF_SAMPLE = "peer_loc_sample"
-    private const val KEY_INTERVAL_MIN = "sample_interval_min"
-    private const val KEY_LAST_PT_LAT = "last_pt_lat"
-    private const val KEY_LAST_PT_LNG = "last_pt_lng"
-    private const val KEY_LAST_PT_WALL_MS = "last_pt_wall_ms"
-    private const val KEY_LAST_SAMPLE_WALL_MS = "last_sample_wall_ms"
-    private const val KEY_LAST_SAMPLE_TRIGGER = "last_sample_trigger"
-    private const val KEY_LAST_SAMPLE_ACC = "last_sample_acc"
-    private const val KEY_LAST_SAMPLE_SRC = "last_sample_src"
-    private const val KEY_NEXT_SAMPLE_WALL_MS = "next_sample_wall_ms"
-    private const val KEY_TODAY_KEY = "today_key"
-    private const val KEY_TODAY_PTS = "today_pts"
-    private const val KEY_TODAY_REFRESH = "today_refresh"
     const val SOURCE_AMAP = "amap"
     const val SOURCE_NATIVE = "native"
 
     /**
-     * C2 唯一「启用/运行中」判定口径：
-     * 点位模式下采样器在 30m/60m 窗口之间休眠，看是否已武装周期调度且未被政策停用。
+     * 运行判定「唯一口径」（修复令第 1 项）：
+     * 源=amap 看高德客户端是否起来；源=native 看原生监听列表。
+     *
+     * 🔴 历史坑：换源首轮判定仍用「listeners 非空」→ amap 路径从不加 listeners，
+     * 于是 toggle 恒判失败、status 恒「未运行」、心跳永不武装（31 条 fatal 实证）。
      */
-    fun isCollectorRunning(samplingScheduled: Boolean, halted: Boolean): Boolean =
-        CollectorRunningGate.isRunning(samplingScheduled, halted)
+    fun isCollectorRunning(source: String, amapRunning: Boolean, nativeListeners: Int): Boolean =
+        CollectorRunningGate.isRunning(source, amapRunning, nativeListeners)
 
-    private fun collectorRunning(): Boolean =
-        isCollectorRunning(samplingScheduled, policyHalted)
+    private fun collectorRunning(): Boolean {
+        val ctx = appContext ?: return false
+        return isCollectorRunning(readLocationSource(ctx), AmapLocSource.isRunning(), listeners.size)
+    }
 
-    /** 供 WorkManager / 纯原生入口只读采样启用态。 */
+    /** 供看门狗（纯原生入口）只读采集态；不依赖 Dart。 */
     fun collectorRunningPublic(ctx: Context): Boolean {
         val c = appContext ?: ctx.applicationContext
-        val expected = samplingScheduled || L1SecureStore.readExpectedOn(c)
-        return isCollectorRunning(expected, policyHalted)
+        return isCollectorRunning(readLocationSource(c), AmapLocSource.isRunning(), listeners.size)
     }
 
     /**
-     * L1 自恢复 / 后台恢复：从安全副本读 expected_on / cookie / baseUrl，
-     * 恢复调度器与触发接收器（不再常驻连续定位）。
+     * L1 被杀自恢复 · 无 Activity 入口（机制 A 主路径，Muse 2026-12-01）。
+     *
+     * 从原生侧安全副本读 expected_on / cookie / baseUrl；expected_on=true 且
+     * 采集没在跑时，回填凭据并调现行 `start()`（按源路径，含 CollectorRunningGate
+     * 与零新解看门狗），**不另写一套启动逻辑**。
+     *
+     * 失败隔离：任何一步失败只落 log 一行，不抛异常——恢复失败不许拖垮
+     * 调用方（NotifyTaskHandler.onStart 的消息链 / WorkManager worker）。
      */
     @Synchronized
     fun ensureResumedFromPersisted(ctx: Context): Boolean {
         return try {
-            val c = ctx.applicationContext ?: ctx
-            hydrateSampleMeta(c)
             if (collectorRunning()) return true
-            if (!L1SecureStore.readExpectedOn(c)) {
+            if (!L1SecureStore.readExpectedOn(ctx)) {
                 log("resume: expected_on=false, skip")
                 return false
             }
-            val cookie = L1SecureStore.readCookie(c)
-            val base = L1SecureStore.readBaseUrl(c)
+            val cookie = L1SecureStore.readCookie(ctx)
+            val base = L1SecureStore.readBaseUrl(ctx)
             if (cookie.isNullOrBlank() || base.isNullOrBlank()) {
                 log("resume: missing cookie/base in secure store, skip")
                 return false
             }
             sessionCookie = cookie
             baseUrl = base
-            log("resume: restoring C2 point sampler (interval=${sampleIntervalMin}m)")
-            start(c)
+            log("resume: restoring from persisted (source=${readLocationSource(ctx)})")
+            start(ctx)
             collectorRunning()
         } catch (t: Throwable) {
             log("resume failed: ${t.javaClass.simpleName} ${t.message}")
@@ -222,86 +224,29 @@ object PeerLocNative {
         return true
     }
 
-    private fun samplePrefs(ctx: Context) =
-        ctx.applicationContext.getSharedPreferences(PREF_SAMPLE, Context.MODE_PRIVATE)
-
-    private fun todayDateStr(): String =
-        SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
-            timeZone = TimeZone.getDefault()
-        }.format(System.currentTimeMillis())
-
-    private fun hydrateSampleMeta(ctx: Context) {
-        if (sampleMetaLoaded) return
-        val p = samplePrefs(ctx)
-        sampleIntervalMin = PointSamplingGate.normalizeIntervalMin(
-            p.getInt(KEY_INTERVAL_MIN, LocationDebounceConfig.INTERVAL_DEFAULT_MIN))
-        if (p.contains(KEY_LAST_PT_LAT) && p.contains(KEY_LAST_PT_LNG)) {
-            lastPointLat = java.lang.Double.longBitsToDouble(p.getLong(KEY_LAST_PT_LAT, 0L))
-            lastPointLng = java.lang.Double.longBitsToDouble(p.getLong(KEY_LAST_PT_LNG, 0L))
-        }
-        lastPointWallMs = p.getLong(KEY_LAST_PT_WALL_MS, 0L)
-        lastSampleWallMs = p.getLong(KEY_LAST_SAMPLE_WALL_MS, 0L)
-        lastSampleTrigger = p.getString(KEY_LAST_SAMPLE_TRIGGER, "") ?: ""
-        lastSampleAcc = p.getFloat(KEY_LAST_SAMPLE_ACC, -1f).toDouble()
-        lastSampleSrc = p.getString(KEY_LAST_SAMPLE_SRC, "") ?: ""
-        nextSampleWallMs = p.getLong(KEY_NEXT_SAMPLE_WALL_MS, 0L)
-        val savedDay = p.getString(KEY_TODAY_KEY, "") ?: ""
-        val curDay = todayDateStr()
-        if (savedDay == curDay) {
-            todayPointsCount = p.getInt(KEY_TODAY_PTS, 0)
-            todayRefreshCount = p.getInt(KEY_TODAY_REFRESH, 0)
-        } else {
-            todayDateKey = curDay
-            todayPointsCount = 0
-            todayRefreshCount = 0
-        }
-        todayDateKey = curDay
-        sampleMetaLoaded = true
-    }
-
-    private fun persistSampleMeta(ctx: Context) {
-        val curDay = todayDateStr()
-        if (todayDateKey != curDay) {
-            todayDateKey = curDay
-            todayPointsCount = 0
-            todayRefreshCount = 0
-        }
-        val ed = samplePrefs(ctx).edit()
-            .putInt(KEY_INTERVAL_MIN, sampleIntervalMin)
-            .putLong(KEY_LAST_PT_WALL_MS, lastPointWallMs)
-            .putLong(KEY_LAST_SAMPLE_WALL_MS, lastSampleWallMs)
-            .putString(KEY_LAST_SAMPLE_TRIGGER, lastSampleTrigger)
-            .putFloat(KEY_LAST_SAMPLE_ACC, lastSampleAcc.toFloat())
-            .putString(KEY_LAST_SAMPLE_SRC, lastSampleSrc)
-            .putLong(KEY_NEXT_SAMPLE_WALL_MS, nextSampleWallMs)
-            .putString(KEY_TODAY_KEY, todayDateKey)
-            .putInt(KEY_TODAY_PTS, todayPointsCount)
-            .putInt(KEY_TODAY_REFRESH, todayRefreshCount)
-        val pLat = lastPointLat
-        val pLng = lastPointLng
-        if (pLat != null && pLng != null) {
-            ed.putLong(KEY_LAST_PT_LAT, java.lang.Double.doubleToRawLongBits(pLat))
-            ed.putLong(KEY_LAST_PT_LNG, java.lang.Double.doubleToRawLongBits(pLng))
-        }
-        ed.apply()
-    }
-
     private val handler = Handler(Looper.getMainLooper())
 
     /** 状态事件回传 Dart 用的 messenger（register 时存，emit 时建通道）。 */
     private var stateMessenger: io.flutter.plugin.common.BinaryMessenger? = null
 
-    // 会话凭据（Dart 端 start 注入；持久化兜底走 L1SecureStore）
+    // 会话凭据（Dart 端 start 注入；进程内保存，服务被杀随进程消失）
     private var sessionCookie: String? = null
     private var baseUrl: String? = null
     private var appContext: Context? = null
 
-    // C2 点位采样状态
-    private val backoff = FailureBackoff()
+    // 采集态
+    private val debouncer = LocationDebouncer()
+    private var adaptiveStationaryActive = false
     private var nextFlushAllowedAtElapsed = 0L
     private val queue = ArrayDeque<JSONObject>()
     private var lastSent: JSONObject? = null
     private var lastEnqueued: JSONObject? = null
+
+    /** 最后一次 **acc ≤ 50 且已入轨迹点** 的定位（GCJ 坐标 + acc），心跳点唯一来源。 */
+    private var lastAccepted: JSONObject? = null
+    private var lastSentAt = 0L      // elapsedRealtime 口径（fix7 统一时钟）
+    private var stillCount = 0
+    private var stillMode = false
     private var lastFlushAt = 0L     // elapsedRealtime 口径
     private var reportedCount = 0
     private var droppedCount = 0
@@ -309,25 +254,6 @@ object PeerLocNative {
     private var receivedCount = 0
     private var lastReceivedAt = 0L
     private var lastFlushWallMs = 0L
-
-    @Volatile private var samplingScheduled = false
-    @Volatile private var sampleMetaLoaded = false
-    @Volatile private var sampleIntervalMin = LocationDebounceConfig.INTERVAL_DEFAULT_MIN
-    private var lastPointLat: Double? = null
-    private var lastPointLng: Double? = null
-    private var lastPointWallMs = 0L
-    private var lastSampleElapsedMs = 0L
-    private var lastSampleWallMs = 0L
-    private var lastSampleTrigger = ""
-    private var lastSampleAcc = -1.0
-    private var lastSampleSrc = ""
-    private var nextSampleWallMs = 0L
-    private var lastUnlockSampleElapsedMs = 0L
-    private var lastNetSampleElapsedMs = 0L
-    private var lastMotionSampleElapsedMs = 0L
-    private var todayDateKey = ""
-    private var todayPointsCount = 0
-    private var todayRefreshCount = 0
 
     // Diagnostics & activity reference
     private var activityRef: WeakReference<Activity>? = null
@@ -348,14 +274,11 @@ object PeerLocNative {
     @Volatile private var lastGeocodeAtMs = 0L
     @Volatile private var geocodeInFlight = false
 
-    // C2 调度器与硬件传感器触发器
-    private var sampleAlarmReceiver: BroadcastReceiver? = null
-    private var sampleAlarmArmed = false
-    private var armedTarget = 0L
-    private var unlockSampleReceiver: BroadcastReceiver? = null
-    private var sigMotionSensor: Sensor? = null
-    private var sigMotionListener: TriggerEventListener? = null
-    private var sigMotionArmed = false
+    // fix7 心跳定时器态
+    private var heartbeatReceiver: BroadcastReceiver? = null
+    private var heartbeatArmed = false
+    private var heartbeatTicks = 0   // 诊断：tick 实际触发次数（真机复验看此值）
+    private var armedTarget = 0L     // 已挂闹钟的目标时刻（elapsed），避免重复 set
 
     // fix8 上报单飞态（全部只在 main 线程读写）
     private var flushing = false
@@ -364,36 +287,30 @@ object PeerLocNative {
     private fun log(msg: String) = android.util.Log.d(TAG, msg)
 
     fun register(messenger: io.flutter.plugin.common.BinaryMessenger, context: Context) {
+        LocationWatchdog.cancelPointSchedule(context)
         appContext = context.applicationContext
         stateMessenger = messenger
-        hydrateSampleMeta(context)
         if (context is Activity) {
             activityRef = WeakReference(context)
         }
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
             when (call.method) {
+                // ── 2.8.0 fix4 胶水重做：单一原生入口（一口价）──────────
+                // Dart 只搬运 {enable, cookie, baseUrl}（凭据从 secure_storage
+                // 正本读出后下传，Dart 只做渲染），一切权限判定/启停/状态
+                // 都在本原生层收口，返回 {ok, reason, detail}。
                 "toggle" -> {
                     val args = call.arguments() as? Map<*, *>
                     val enable = args?.get("enable") == true
                     sessionCookie = args?.get("cookie") as? String
                     baseUrl = args?.get("baseUrl") as? String
                     val r = toggle(context, enable)
+                    // 凭据/线路变更即刷新安全副本（enable=false 已在 toggle 里落 false）
                     if (enable && r["ok"] == true) {
                         L1SecureStore.writeAll(context, expectedOn = true,
                             cookie = sessionCookie, baseUrl = baseUrl)
                     }
                     result.success(r)
-                }
-                "setSampleInterval" -> {
-                    val args = call.arguments() as? Map<*, *>
-                    val intervalMin = (args?.get("intervalMin") as? Number)?.toInt() ?: 30
-                    result.success(setSampleInterval(context, intervalMin))
-                }
-                "triggerSample" -> {
-                    val args = call.arguments() as? Map<*, *>
-                    val trigger = (args?.get("trigger") as? String)?.takeIf { it.isNotBlank() }
-                        ?: "manual"
-                    result.success(triggerSample(context, trigger))
                 }
                 // ── 2.8.7 自动报备：设备状态采集开关（独立于定位）────────
                 // 为什么不挂在 toggle 里：验收要求「只开 events、关 location
@@ -490,17 +407,16 @@ object PeerLocNative {
         "fine" to (if (fineGranted(context)) "granted" else "denied"),
         "background" to (if (backgroundGranted(context)) "granted" else "denied"))
 
-    /** 开关态单一入口：{ok, reason, detail}（C2 点位采样）。 */
+    /** 胶水一口价：开/关。返回 {ok, reason, detail}（Dart 只渲染）。 */
     @Synchronized
     fun toggle(context: Context, enable: Boolean): Map<String, Any?> {
-        val ctx = context.applicationContext ?: context
-        hydrateSampleMeta(ctx)
         if (!enable) {
             stop()
-            LocationWatchdog.cancel(ctx)
-            L1SecureStore.writeExpectedOn(ctx, false)
-            return mapOf("ok" to true, "reason" to "", "detail" to detailMap(ctx))
+            L1SecureStore.writeExpectedOn(context, false)
+            return mapOf("ok" to true, "reason" to "", "detail" to detailMap(context))
         }
+        // 权限系统真实状态分开回报（缺前台/缺后台两种 reason，Dart 对应引导）
+        val ctx = context
         val fine = fineGranted(ctx)
         val bg = backgroundGranted(ctx)
         val detail = mapOf("fine" to (if (fine) "granted" else "denied"),
@@ -508,77 +424,63 @@ object PeerLocNative {
         if (!fine) {
             val reason = "需要定位权限（使用期间），请在系统设置中授予"
             log("toggle-on rejected: fine=$fine bg=$bg")
-            fatal(ctx, "toggle-on rejected fine=${fine} bg=${bg}")
+            fatal(context, "toggle-on rejected fine=${fine} bg=${bg}")
             return mapOf("ok" to false, "reason" to reason, "detail" to detail)
         }
         if (!bg) {
             val reason = "定位权限已授「使用期间」，还需要「始终允许」：" +
                 "系统设置 → 应用 → 恋爱空间 → 位置 → 选择「始终允许」后重试"
             log("toggle-on rejected: fine=$fine bg=$bg")
-            fatal(ctx, "toggle-on rejected fine=${fine} bg=${bg}")
+            fatal(context, "toggle-on rejected fine=${fine} bg=${bg}")
             return mapOf("ok" to false, "reason" to reason, "detail" to detail)
         }
-        queue.clear()
-        backoff.reset()
+        stillMode = false; stillCount = 0; queue.clear()
+        debouncer.reset()
+        adaptiveStationaryActive = false
         nextFlushAllowedAtElapsed = 0L
         reportedCount = 0; droppedCount = 0; lastError = null
-        receivedCount = 0; lastReceivedAt = 0L
-        start(ctx)
+        receivedCount = 0; lastReceivedAt = 0
+        // fix7：重开前先清掉可能残留的旧闹钟（上一会话的 stillMode 已归零，
+        // 闹钟若还在会在 5 min 后空转一跳）
+        cancelHeartbeat(context)
+        heartbeatTicks = 0
+        lastAccepted = null
+        start(context)
         val running = collectorRunning()
         if (running) {
-            L1SecureStore.writeAll(ctx, expectedOn = true, cookie = sessionCookie, baseUrl = baseUrl)
-            // 开启后立刻采一个起始落点（25s 微窗收敛后即销毁客户端）
-            triggerSample(ctx, "manual")
+            L1SecureStore.writeAll(context, expectedOn = true, cookie = sessionCookie, baseUrl = baseUrl)
+            LocationWatchdog.ensureScheduled(context)
         }
-        val reason = if (running) "" else "采集启动失败或当前处于停用策略，请稍后重试"
-        log("toggle-on (C2 point sampling): running=$running interval=${sampleIntervalMin}m")
-        if (!running) fatal(ctx, "toggle-on C2 start failed (halted=$policyHalted)")
+        val reason = if (running) "" else "采集启动失败（前台服务未运行或被系统拒绝），请重启 App 后重试"
+        log("toggle-on: running=$running")
+        if (!running) fatal(context, "toggle-on start failed (listeners empty)")
         return mapOf("ok" to running, "reason" to reason, "detail" to detail)
     }
 
-    @Synchronized
-    fun setSampleInterval(context: Context, intervalMin: Int): Map<String, Any?> {
-        val ctx = context.applicationContext ?: context
-        hydrateSampleMeta(ctx)
-        val normalized = PointSamplingGate.normalizeIntervalMin(intervalMin)
-        sampleIntervalMin = normalized
-        nextSampleWallMs = System.currentTimeMillis() + normalized * 60_000L
-        persistSampleMeta(ctx)
-        if (collectorRunning()) {
-            LocationWatchdog.ensureScheduled(ctx, normalized, replace = true)
-            scheduleNextSampleAlarm(ctx)
-        }
-        log("sample interval updated -> ${normalized}m")
-        return mapOf(
-            "ok" to true,
-            "sampleIntervalMin" to normalized,
-            "nextSampleAtMs" to nextSampleWallMs,
-        )
-    }
-
-    /** C2 状态单一事实源查询。 */
+    /** 开关态单一事实源查询：服务在跑 + 最近回调计数（页面进入/toggle 后回填）。 */
     fun status(): Map<String, Any?> {
-        appContext?.let { hydrateSampleMeta(it) }
+        val db = debouncer.diagnostics()
         return mapOf(
             "running" to collectorRunning(),
-            "sampling" to AmapLocSource.isSampling(),
-            "samplingMode" to "point",
-            "sampleIntervalMin" to sampleIntervalMin,
-            "lastSampleAtMs" to lastSampleWallMs,
-            "lastSampleTrigger" to lastSampleTrigger,
-            "lastSampleAcc" to lastSampleAcc,
-            "lastSampleSrc" to lastSampleSrc,
-            "nextSampleAtMs" to nextSampleWallMs,
-            "todayPointsCount" to todayPointsCount,
-            "todayRefreshCount" to todayRefreshCount,
-            "alarmArmed" to sampleAlarmArmed,
-            "sigMotionArmed" to sigMotionArmed,
             "received" to receivedCount,
             "lastReceivedAt" to lastReceivedAt,
             "queue" to queue.size,
             "reported" to reportedCount,
             "dropped" to droppedCount,
-            "backoffStep" to backoff.step,
+            "still" to stillMode,
+            // fix7 诊断：定时器是否挂着 / 实际 tick 次数（真机复验看这两个值，
+            // 比只看落库点数更早暴露「闹钟没挂上」）
+            "heartbeatArmed" to heartbeatArmed,
+            "heartbeatTicks" to heartbeatTicks,
+            "debounceState" to db.state.name,
+            "anchorLockCount" to db.anchorLockCount,
+            "activeLockRadiusM" to db.activeLockRadiusM,
+            "activeUnlockRadiusM" to db.activeUnlockRadiusM,
+            "droppedAccuracy" to db.droppedAccuracy,
+            "droppedSpike" to db.droppedSpike,
+            "droppedBounce" to db.droppedBounce,
+            "droppedStationary" to db.droppedStationary,
+            "backoffStep" to db.backoffStep,
             "error" to lastError,
         )
     }
@@ -851,8 +753,8 @@ object PeerLocNative {
 
     fun diagnostics(context: Context): Map<String, Any?> {
         val ctx = context.applicationContext ?: context
-        hydrateSampleMeta(ctx)
-        val amapStats = AmapLocSource.stats()
+        // Keep the previous installation's evidence readable without reviving C2 work.
+        val previousSamples = ctx.getSharedPreferences("peer_loc_sample", Context.MODE_PRIVATE)
         return mapOf(
             "location" to status(),
             "state" to stateStatus(),
@@ -867,19 +769,21 @@ object PeerLocNative {
             "lastUsageRawCount" to lastUsageRawCount,
             "policySummary" to lastPolicySummary,
             "policyHalted" to policyHalted,
+            // 2.8.10 换源诊断三项（验收要读）
             "locationSource" to readLocationSource(ctx),
-            "amapNewFixes" to amapStats["newFixes"],
-            "amapDropped" to amapStats["dropped"],
-            // C2 点位采样扩展诊断字段
-            "samplingMode" to "point",
-            "sampleIntervalMin" to sampleIntervalMin,
-            "lastSampleAtMs" to lastSampleWallMs,
-            "lastSampleTrigger" to lastSampleTrigger,
-            "lastSampleAcc" to lastSampleAcc,
-            "lastSampleSrc" to lastSampleSrc,
-            "nextSampleAtMs" to nextSampleWallMs,
-            "todayPointsCount" to todayPointsCount,
-            "todayRefreshCount" to todayRefreshCount,
+            "amapNewFixes" to AmapLocSource.stats()["newFixes"],
+            "amapDropped" to AmapLocSource.stats()["dropped"],
+            // 2.9.1 频率自适应：当前档位（慢/中/快）
+            "locBand" to AmapLocSource.stats()["band"],
+            "locIntervalMs" to AmapLocSource.stats()["intervalMs"],
+            "sampleIntervalMin" to previousSamples.getInt("sample_interval_min", 30),
+            "lastSampleAtMs" to previousSamples.getLong("last_sample_wall_ms", 0L),
+            "lastSampleTrigger" to previousSamples.getString("last_sample_trigger", ""),
+            "lastSampleAcc" to previousSamples.getFloat("last_sample_acc", -1f).toDouble(),
+            "lastSampleSrc" to previousSamples.getString("last_sample_src", ""),
+            "nextSampleAtMs" to previousSamples.getLong("next_sample_wall_ms", 0L),
+            "todayPointsCount" to previousSamples.getInt("today_pts", 0),
+            "todayRefreshCount" to previousSamples.getInt("today_refresh", 0),
         )
     }
 
@@ -894,49 +798,181 @@ object PeerLocNative {
     }
 
     /**
-     * C2 启动点位采样调度器（WorkManager 周期任务 + AlarmManager 准时兜底 + 解锁/网络/显著移动事件）。
-     * 不再建立常驻连续定位监听，真正单点触发时才短时唤醒 `AmapLocSource.requestSingleFix`。
+     * 零新解看门狗（修复令第 2 项）：高德启动成功 ≠ 真在产点。
+     * 挂一次延迟检查（2 个采样周期 + 2 s 余量），若届时仍零新解且零回调：
+     * 写 fatal 留痕 → 停高德 → 回退原生启动（把源偏好也改回 native，免得重启又撞同一坑）。
      */
+    private fun armAmapZeroFixWatchdog(context: Context) {
+        val ctx = context.applicationContext ?: context
+        val delay = AmapLocSource.INTERVAL_MS * 2 + 2_000L
+        handler.postDelayed({
+            val st = AmapLocSource.stats()
+            val fixes = (st["newFixes"] as? Int) ?: 0
+            val callbacks = (st["callbacks"] as? Int) ?: 0
+            if (!AmapZeroFixGate.shouldFallback(delay, AmapLocSource.INTERVAL_MS, fixes, callbacks)) return@postDelayed
+            if (!collectorRunning()) return@postDelayed  // 已被用户关掉，不折腾
+            fatal(ctx, "amap zero-fix fallback: 2 intervals elapsed, fixes=0 callbacks=0")
+            log("amap zero-fix -> fallback native")
+            writeLocationSource(ctx, SOURCE_NATIVE)
+            AmapLocSource.stop()
+            @Suppress("UNCHECKED_CAST")
+            start(ctx)
+        }, delay)
+    }
+
     @Synchronized
     fun start(context: Context) {
-        val ctx = context.applicationContext ?: context
-        appContext = ctx
-        hydrateSampleMeta(ctx)
-        val reason = startReason(ctx)
+        LocationWatchdog.cancelPointSchedule(context)
+        appContext = context.applicationContext
+        if (collectorRunning()) return
+        val reason = startReason(context)
         if (reason != null) {
             log("start denied: $reason")
             return
         }
-        if (policyHalted) {
-            log("start denied: policyHalted")
-            return
+        // 2.8.10 换源：默认高德连续定位；开关切 native 或高德起不来则走现行原生链
+        if (readLocationSource(context) == SOURCE_AMAP) {
+            val started = AmapLocSource.start(context) { lat, lng, acc, speed, timeMs ->
+                // 已经是 GCJ-02（WGS84 已在 AmapLocSource 里按现行口径转过），
+                // 这里 provider=amap 让下游知道不做二次转换
+                onLocation(AmapLocSource.toLocation(lat, lng, acc, speed, timeMs), providerOverride = SOURCE_AMAP)
+            }
+            if (started) {
+                ensureHeartbeatReceiver(context)
+                updateAdaptiveSampling(debouncer.state)
+                log("start: primary=amap interval=${AmapLocSource.INTERVAL_MS}ms")
+                armAmapZeroFixWatchdog(context)
+                return
+            }
+            log("start: amap unavailable -> fallback native")
         }
-        samplingScheduled = true
-        ensureSampleAlarmReceiver(ctx)
-        ensureUnlockSampleReceiver(ctx)
-        armSignificantMotion(ctx)
-        LocationWatchdog.ensureScheduled(ctx, sampleIntervalMin)
-        scheduleNextSampleAlarm(ctx)
-        log("C2 point sampling armed (interval=${sampleIntervalMin}m)")
+        val manager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
+        lm = manager
+        val listener = LocationListener { onLocation(it) }
+        listeners.add(listener)
+        // fix7：心跳广播接收器随采集会话注册/注销（不写清单——本仓库约定
+        // 只动这一处原生文件；进程由 FGS 保活，动态接收器足够）
+        ensureHeartbeatReceiver(context)
+        try {
+            manager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER,
+                LocationDebounceConfig.MOVING_MIN_TIME_MS,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M,
+                listener,
+                Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER,
+                LocationDebounceConfig.MOVING_MIN_TIME_MS,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M,
+                listener,
+                Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+            adaptiveStationaryActive = false
+            log("started: gps+network+passive (30m/30s adaptive; passive 0/0)")
+        } catch (e: Exception) {
+            log("start partial-error: ${e.message}") // provider 被系统关闭不整体失败
+        }
+    }
+
+    /**
+     * 2.9.1 频率自适应（补令第 3 项）：原生回退链的 minTime 跟随同一档表。
+     *
+     * 与既有 `updateAdaptiveSampling` 的关系：后者只管「静止/移动」二态切换
+     * （静止停 GPS 省电、移动恢复），本方法只管移动态下的**间隔分档**；
+     * 两者正交，不打架——静止锁定优先（不切档），恢复移动后按速度重新选档。
+     */
+    private fun applyNativeIntervalForBand(band: AdaptiveIntervalGate.Band) {
+        val manager = lm ?: return
+        val listener = listeners.firstOrNull() ?: return
+        if (adaptiveStationaryActive) return  // 静止锁定中不动 minTime
+        val minTime = band.intervalMs
+        if (minTime == lastNativeMinTime) return
+        try {
+            manager.removeUpdates(listener)
+            manager.requestLocationUpdates(
+                LocationManager.GPS_PROVIDER, minTime,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M, listener, Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.NETWORK_PROVIDER, minTime,
+                LocationDebounceConfig.MOVING_MIN_DISTANCE_M, listener, Looper.getMainLooper())
+            manager.requestLocationUpdates(
+                LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+            lastNativeMinTime = minTime
+            log("native interval -> ${band.label} (${minTime}ms)")
+        } catch (e: Exception) {
+            log("native interval switch failed: ${e.message}")
+        }
+    }
+
+    @Volatile
+    private var lastNativeMinTime = LocationDebounceConfig.MOVING_MIN_TIME_MS
+
+    /** 乙·自适应采样切换：STATIONARY_LOCKED 停 GPS 省电，仅留 NETWORK+PASSIVE 唤醒；MOVING 恢复 GPS。 */
+    private fun updateAdaptiveSampling(target: DebounceState) {
+        val manager = lm ?: return
+        val listener = listeners.firstOrNull() ?: return
+        if (target == DebounceState.STATIONARY_LOCKED && !adaptiveStationaryActive) {
+            try {
+                manager.removeUpdates(listener)
+                manager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationDebounceConfig.MOVING_MIN_TIME_MS,
+                    LocationDebounceConfig.MOVING_MIN_DISTANCE_M,
+                    listener,
+                    Looper.getMainLooper())
+                manager.requestLocationUpdates(
+                    LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                adaptiveStationaryActive = true
+                log("adaptive -> STATIONARY_LOCKED (gps off, network+passive wakeup)")
+            } catch (e: Exception) {
+                log("adaptive stationary switch failed: ${e.message}")
+            }
+        } else if (target == DebounceState.MOVING && adaptiveStationaryActive) {
+            try {
+                manager.removeUpdates(listener)
+                manager.requestLocationUpdates(
+                    LocationManager.GPS_PROVIDER,
+                    LocationDebounceConfig.MOVING_MIN_TIME_MS,
+                    LocationDebounceConfig.MOVING_MIN_DISTANCE_M,
+                    listener,
+                    Looper.getMainLooper())
+                manager.requestLocationUpdates(
+                    LocationManager.NETWORK_PROVIDER,
+                    LocationDebounceConfig.MOVING_MIN_TIME_MS,
+                    LocationDebounceConfig.MOVING_MIN_DISTANCE_M,
+                    listener,
+                    Looper.getMainLooper())
+                manager.requestLocationUpdates(
+                    LocationManager.PASSIVE_PROVIDER, 0L, 0f, listener, Looper.getMainLooper())
+                adaptiveStationaryActive = false
+                log("adaptive -> MOVING (gps+network+passive restored)")
+            } catch (e: Exception) {
+                log("adaptive moving switch failed: ${e.message}")
+            }
+        }
     }
 
     @Synchronized
     fun stop() {
-        samplingScheduled = false
-        AmapLocSource.cancel()
-        cancelSampleAlarm(appContext)
-        unregisterSampleAlarmReceiver()
-        unregisterUnlockSampleReceiver()
-        disarmSignificantMotion()
-        queue.clear()
-        lastSent = null
-        lastEnqueued = null
-        lastFlushAt = 0L
-        backoff.reset()
+        // fix7：先摘闹钟与接收器（任何一条退出路径都必须取消，防泄漏/空转）
+        cancelHeartbeat(appContext)
+        unregisterHeartbeatReceiver()
+        AmapLocSource.stop()
+        // 原实现是 `val manager = lm ?: return` 提前返回，导致 lm 为空时
+        // 不清理状态；这里改成「有就摘监听、无论如何清状态」
+        val manager = lm
+        if (manager != null) {
+            for (l in listeners) { try { manager.removeUpdates(l) } catch (_: Exception) {} }
+        }
+        listeners.clear(); lm = null; queue.clear(); lastSent = null
+        lastEnqueued = null; lastAccepted = null; lastSentAt = 0; lastFlushAt = 0
+        debouncer.reset()
+        adaptiveStationaryActive = false
         nextFlushAllowedAtElapsed = 0L
-        flushing = false
-        flushPending = false
-        log("stopped C2 point sampler (alarms/sensors cancelled)")
+        stillMode = false; stillCount = 0; heartbeatTicks = 0
+        flushing = false; flushPending = false
+        log("stopped (queue cleared, heartbeat alarm cancelled)")
     }
 
     // ── 2.8.7 自动报备：设备状态采集（电量/网络/解锁/亮屏）─────────────
@@ -1648,26 +1684,22 @@ object PeerLocNative {
         onNetworkType(type, ssid)
     }
 
-    /** 网络：类型变化即报（30s 防抖），SSID 抖动 5min 冷却；并触发 C2 网络切换补点。 */
+    /** 网络：类型变化即报（30s 防抖），SSID 抖动 5min 冷却。 */
     private fun onNetworkType(type: String, ssid: String) {
         val now = nowMs()
         val decision = StateGates.net(
             type = type, ssid = ssid,
             lastType = netLastType, lastSsid = netLastSsid,
             lastEmitMs = netLastEmitMs, ssidLastEmitMs = ssidLastEmitMs, nowMs = now)
+        // 🔴 基线只在**确实上报**后才前进：被防抖压住就保留旧基线，
+        // 否则「onLost 立刻吃满 30s 窗口 → 新网回调被压 → 基线却已改成新类型」
+        // 会永久丢失这次切换（2.8.7 傍晚批 1-2 采集侧缺陷 3）。
         if (!decision) return
-        val prevType = netLastType
-        val prevSsid = netLastSsid
         netLastType = type
         netLastSsid = ssid
         netLastEmitMs = now
         if (type == "wifi") ssidLastEmitMs = now
         emitState("state.net", mapOf("net" to type, "ssid" to ssid))
-        val networkSwitched = (prevType.isNotEmpty() && prevType != type && type != "none") ||
-            (type == "wifi" && prevSsid.isNotEmpty() && ssid.isNotEmpty() && prevSsid != ssid)
-        if (networkSwitched && samplingScheduled && !policyHalted) {
-            appContext?.let { triggerSample(it, "net_change") }
-        }
     }
 
     private fun onUnlock() {
@@ -1702,324 +1734,226 @@ object PeerLocNative {
         unlockWindowStartMs = 0L
     }
 
-    // ── C2 点位采样调度与事件触发（AlarmManager + Unlock + SignificantMotion）──
+    // ── fix7：静止心跳真定时器（AlarmManager + 动态接收器）──────────────
 
-    private fun sampleIntent(ctx: Context): PendingIntent {
-        val intent = Intent(SAMPLE_ALARM_ACTION).setPackage(ctx.packageName)
+    private fun heartbeatIntent(ctx: Context): PendingIntent {
+        val intent = Intent(HEARTBEAT_ACTION).setPackage(ctx.packageName)
         return PendingIntent.getBroadcast(
-            ctx, SAMPLE_ALARM_REQUEST_CODE, intent,
+            ctx, HEARTBEAT_REQUEST_CODE, intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
     }
 
-    private fun ensureSampleAlarmReceiver(ctx: Context) {
-        if (sampleAlarmReceiver != null) return
+    private fun ensureHeartbeatReceiver(ctx: Context) {
+        if (heartbeatReceiver != null) return
         val r = object : BroadcastReceiver() {
             override fun onReceive(c: Context?, intent: Intent?) {
-                if (intent?.action == SAMPLE_ALARM_ACTION) {
-                    val context = (c ?: appContext)?.applicationContext ?: return
-                    triggerSampleFromBackground(context, "timer")
-                }
+                if (intent?.action == HEARTBEAT_ACTION) onHeartbeatTick()
             }
         }
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(r, IntentFilter(SAMPLE_ALARM_ACTION),
+                ctx.registerReceiver(r, IntentFilter(HEARTBEAT_ACTION),
                     Context.RECEIVER_NOT_EXPORTED)
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
-                ctx.registerReceiver(r, IntentFilter(SAMPLE_ALARM_ACTION))
+                ctx.registerReceiver(r, IntentFilter(HEARTBEAT_ACTION))
             }
-            sampleAlarmReceiver = r
+            heartbeatReceiver = r
+            log("heartbeat receiver registered")
         } catch (e: Exception) {
-            log("sample alarm receiver register failed: ${e.message}")
-            fatal(ctx, "sample alarm receiver register failed: ${e.message}")
+            log("heartbeat receiver register failed: ${e.message}")
+            fatal(ctx, "heartbeat receiver register failed: ${e.message}")
         }
     }
 
-    private fun unregisterSampleAlarmReceiver() {
-        val r = sampleAlarmReceiver ?: return
-        sampleAlarmReceiver = null
+    private fun unregisterHeartbeatReceiver() {
+        val r = heartbeatReceiver ?: return
+        heartbeatReceiver = null
         try { appContext?.unregisterReceiver(r) } catch (_: Exception) {}
-    }
-
-    private fun ensureUnlockSampleReceiver(ctx: Context) {
-        if (unlockSampleReceiver != null) return
-        val r = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                if (intent?.action == Intent.ACTION_USER_PRESENT) {
-                    val context = (c ?: appContext)?.applicationContext ?: return
-                    if (samplingScheduled && !policyHalted) {
-                        triggerSample(context, "unlock")
-                    }
-                }
-            }
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(r, IntentFilter(Intent.ACTION_USER_PRESENT),
-                    Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                ctx.registerReceiver(r, IntentFilter(Intent.ACTION_USER_PRESENT))
-            }
-            unlockSampleReceiver = r
-        } catch (e: Exception) {
-            log("unlock receiver register failed: ${e.message}")
-        }
-    }
-
-    private fun unregisterUnlockSampleReceiver() {
-        val r = unlockSampleReceiver ?: return
-        unlockSampleReceiver = null
-        try { appContext?.unregisterReceiver(r) } catch (_: Exception) {}
-    }
-
-    private fun armSignificantMotion(ctx: Context) {
-        if (sigMotionArmed) return
-        val sm = ctx.getSystemService(Context.SENSOR_SERVICE) as? SensorManager ?: return
-        val sensor = sm.getDefaultSensor(Sensor.TYPE_SIGNIFICANT_MOTION) ?: return
-        sigMotionSensor = sensor
-        val listener = object : TriggerEventListener() {
-            override fun onTrigger(event: TriggerEvent?) {
-                sigMotionArmed = false
-                val context = appContext ?: return
-                if (!samplingScheduled || policyHalted) return
-                handler.post {
-                    triggerSample(context, "sig_motion")
-                    // TriggerEventListener 触发一次即失效；5 分钟冷却后再重挂硬件协处理器监听
-                    handler.postDelayed({
-                        val c = appContext
-                        if (c != null && samplingScheduled && !policyHalted) {
-                            armSignificantMotion(c)
-                        }
-                    }, LocationDebounceConfig.SIG_MOTION_COOLDOWN_MS)
-                }
-            }
-        }
-        try {
-            val ok = sm.requestTriggerSensor(listener, sensor)
-            sigMotionListener = if (ok) listener else null
-            sigMotionArmed = ok
-        } catch (_: Exception) {
-            sigMotionArmed = false
-        }
-    }
-
-    private fun disarmSignificantMotion() {
-        val sm = appContext?.getSystemService(Context.SENSOR_SERVICE) as? SensorManager
-        val s = sigMotionSensor
-        val l = sigMotionListener
-        if (sm != null && s != null && l != null) {
-            runCatching { sm.cancelTriggerSensor(l, s) }
-        }
-        sigMotionArmed = false
-        sigMotionListener = null
-    }
-
-    private fun scheduleNextSampleAlarm(ctx: Context) {
-        if (!samplingScheduled || policyHalted) return
-        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        val intervalMs = PointSamplingGate.normalizeIntervalMin(sampleIntervalMin) * 60_000L
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val atElapsed = nowElapsed + intervalMs
-        val wallNext = System.currentTimeMillis() + intervalMs
-        try {
-            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, atElapsed, sampleIntent(ctx))
-            sampleAlarmArmed = true
-            armedTarget = atElapsed
-            nextSampleWallMs = wallNext
-            persistSampleMeta(ctx)
-            log("sample alarm armed in ${sampleIntervalMin}m")
-        } catch (e: Exception) {
-            sampleAlarmArmed = false
-            log("sample alarm arm failed: ${e.message}")
-        }
-    }
-
-    private fun cancelSampleAlarm(ctx: Context?) {
-        sampleAlarmArmed = false
-        armedTarget = 0L
-        val c = ctx ?: appContext ?: return
-        val am = c.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
-        try {
-            am.cancel(sampleIntent(c))
-            log("sample alarm cancelled")
-        } catch (_: Exception) {}
-    }
-
-    /** WorkManager 后台唤醒入口：进程可能冷启，先从安全副本加载凭据与调度态再触发单点。 */
-    fun triggerSampleFromBackground(ctx: Context, trigger: String = "timer"): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        appContext = c
-        hydrateSampleMeta(c)
-        if (!L1SecureStore.readExpectedOn(c)) {
-            return mapOf("ok" to false, "reason" to "expected_off")
-        }
-        if (sessionCookie.isNullOrBlank() || baseUrl.isNullOrBlank()) {
-            sessionCookie = L1SecureStore.readCookie(c)
-            baseUrl = L1SecureStore.readBaseUrl(c)
-        }
-        if (!samplingScheduled && !policyHalted) {
-            start(c)
-        }
-        return triggerSample(c, trigger)
+        log("heartbeat receiver unregistered")
     }
 
     /**
-     * 触发一次单点采样（最多 25s 微窗收敛）。
-     * 各触发源均过 [PointSamplingGate.shouldTrigger] 冷却门（`sos` / `manual` 放行）。
+     * 挂下一次心跳。`ELAPSED_REALTIME_WAKEUP` 不受用户改时间影响；
+     * `setAndAllowWhileIdle` 是 Doze 下唯一能穿透的闹钟档（深度 idle 会被
+     * 节流到约 9–15 min 一次，验收口径 ≤30 min 仍满足）。
+     *
+     * fix8：锚点恒为 `lastSentAt + HEARTBEAT_MS`（不按 tick 时刻累加，避免
+     * 漂移）；锚点已过则最早 1 s 后触发。同目标时刻重复调用只 set 一次。
      */
-    @Synchronized
-    fun triggerSample(ctx: Context, trigger: String = "manual"): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        appContext = c
-        hydrateSampleMeta(c)
-        if (policyHalted) {
-            return mapOf("ok" to false, "reason" to "halted")
+    private fun activeHeartbeatWindowMs(): Long =
+        if (debouncer.state == DebounceState.STATIONARY_LOCKED) {
+            LocationDebounceConfig.STATIONARY_HEARTBEAT_MS
+        } else {
+            STILL_HEARTBEAT_MS
         }
-        if (!fineGranted(c)) {
-            return mapOf("ok" to false, "reason" to "no_permission")
+
+    private fun scheduleHeartbeat(ctx: Context) {
+        val am = ctx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        val now = SystemClock.elapsedRealtime()
+        val at = HeartbeatGate.nextArmAt(now, lastSentAt, windowMs = activeHeartbeatWindowMs())
+        if (heartbeatArmed && armedTarget == at) return
+        try {
+            am.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, at, heartbeatIntent(ctx))
+            heartbeatArmed = true
+            armedTarget = at
+            log("heartbeat alarm armed (in ${(at - now) / 1000}s)")
+        } catch (e: Exception) {
+            heartbeatArmed = false
+            log("heartbeat alarm arm failed: ${e.message}")
         }
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val allowed = PointSamplingGate.shouldTrigger(
-            trigger = trigger,
-            nowMs = nowElapsed,
-            lastSampleAtMs = lastSampleElapsedMs,
-            intervalMin = sampleIntervalMin,
-            lastUnlockAtMs = lastUnlockSampleElapsedMs,
-            lastNetAtMs = lastNetSampleElapsedMs,
-            lastMotionAtMs = lastMotionSampleElapsedMs,
-        )
-        if (!allowed) {
-            log("sample skipped by cooldown trigger=$trigger")
-            return mapOf("ok" to false, "reason" to "cooldown", "trigger" to trigger)
-        }
-        if (AmapLocSource.isSampling()) {
-            return mapOf("ok" to false, "reason" to "busy", "trigger" to trigger)
-        }
-        when (trigger) {
-            "unlock" -> lastUnlockSampleElapsedMs = nowElapsed
-            "net_change" -> lastNetSampleElapsedMs = nowElapsed
-            "sig_motion" -> lastMotionSampleElapsedMs = nowElapsed
-        }
-        val preferred = readLocationSource(c)
-        val started = AmapLocSource.requestSingleFix(c, preferredSource = preferred) { outcome ->
-            onSampleCompleted(c, outcome, trigger)
-        }
-        return mapOf("ok" to started, "trigger" to trigger, "reason" to if (started) "" else "busy")
     }
 
-    /** 每次采样周期收尾（不论成功/保鲜/超时），顺带对齐 C1 同步：网络 + drainUsage + 1日幂等快照。 */
-    private fun syncUsageAndStateOnSampleWake(ctx: Context) {
+    private fun cancelHeartbeat(ctx: Context?) {
+        heartbeatArmed = false
+        armedTarget = 0
+        val c = ctx ?: appContext ?: return
+        val am = c.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+        try {
+            am.cancel(heartbeatIntent(c))
+            log("heartbeat alarm cancelled")
+        } catch (_: Exception) {
+        }
+    }
+
+    /** 采集中且有历史定位就维持闹钟（fix8 无回调兜底：不再要求 stillMode）。 */
+    private fun maybeArmHeartbeat() {
+        val ctx = appContext ?: return
+        val running = collectorRunning()
+        val hasHistory = HeartbeatGate.hasHistory(lastAccepted != null, lastSent != null)
+        if (!HeartbeatGate.shouldArm(running, hasHistory)) return
+        scheduleHeartbeat(ctx)
+    }
+
+    /**
+     * 闹钟 tick（主线程 = BroadcastReceiver.onReceive，与 onLocation 同线程，
+     * 故 lastSentAt/stillMode/lastAccepted 无需加锁，天然串行）。
+     *
+     * fix8：不再要求 stillMode——只要**距上次上报满一个窗口**就产心跳点，
+     * 这样「刚移动完立刻息屏」也能靠闹钟续上；窗口未满说明期间有正常回调，
+     * 不补点、只按 `lastSentAt + HEARTBEAT_MS` 续挂。
+     */
+    @Synchronized
+    private fun onHeartbeatTick() {
+        heartbeatArmed = false
+        heartbeatTicks++
+        // 兜底：国产 ROM 后台常抑制 NetworkCallback → 心跳时主动读一次当前网络，
+        // 只有真变化才会过防抖（不吃额外事件）
         if (stateEnabled) {
             val curNet = readNet()
             if (curNet in setOf("wifi", "cell", "none")) {
                 onNetworkType(curNet, if (curNet == "wifi") readWifi() else "")
             }
         }
-        runCatching { drainUsage(ctx) }
-        if (usageEnabled && !policyHalted && hasUsageAccess(ctx)) {
-            runCatching { syncUsageDays(ctx, days = 1) }
+        // 使用会话的唤醒点之二：心跳 tick（既有静止心跳，不新增定时器）
+        appContext?.let { runCatching { drainUsage(it) } }
+        val ctx = appContext
+        val running = collectorRunning()
+        val hasHistory = HeartbeatGate.hasHistory(lastAccepted != null, lastSent != null)
+        val now = SystemClock.elapsedRealtime()
+        // 停采即收摊（开关关闭 / 422 自愈 / stop()）
+        if (HeartbeatGate.shouldEndArm(running)) {
+            log("hb tick: end arm (running=$running)")
+            return
         }
+        val winMs = activeHeartbeatWindowMs()
+        if (!HeartbeatGate.shouldEmitOnTick(
+                running, hasHistory, HeartbeatGate.due(now, lastSentAt, windowMs = winMs))) {
+            // 本窗口已有回调出点（或尚无历史定位）→ 不补点，只按锚点续挂
+            log("hb tick: gated (${(now - lastSentAt) / 1000}s < ${winMs / 1000}s) -> re-arm")
+            ctx?.let { scheduleHeartbeat(it) }
+            return
+        }
+        emitHeartbeat(now)
+        ctx?.let { scheduleHeartbeat(it) }
     }
 
-    private fun onSampleCompleted(ctx: Context, outcome: AmapLocSource.FixOutcome, trigger: String) {
-        val nowElapsed = SystemClock.elapsedRealtime()
-        val nowWall = System.currentTimeMillis()
-        val fix = outcome.fix
-        if (fix == null) {
-            lastError = outcome.errorReason ?: "no_fix"
-            log("sample failed ($trigger): $lastError")
-            syncUsageAndStateOnSampleWake(ctx)
-            if (samplingScheduled) scheduleNextSampleAlarm(ctx)
+    /**
+     * 心跳出点：STATIONARY_LOCKED 优先沿用锁定的真实锚点；
+     * 否则沿用 [lastAccepted]（acc ≤ 50 的最后入点定位）造轨迹点；
+     * 无历史点时只保鲜 latest。两者都做「刷新 lastSent + 立即 flush」，
+     * 保证对方端最后在线不冻结。
+     */
+    /**
+     * 心跳补点的源标识（Muse 2026-12-01 裁定）：跟随**派生源点**的来源，
+     * 取不到再跟随当前生效源。
+     *
+     * 为什么不能写死 native：心跳点派生自 `lastAccepted`（最近一次已接受的真实定位），
+     * 高德生效时它就是 amap 点；一律记 native 会污染按 src 的统计与分源滤波
+     * （12-01 对账里 41 条 native 全是心跳点，就是这个错）。
+     */
+    private fun heartbeatProvider(): String {
+        val fromDerived = lastAccepted?.optString("provider")
+        val current = appContext?.let { readLocationSource(it) } ?: SOURCE_NATIVE
+        return HeartbeatProviderGate.pick(fromDerived, current)
+    }
+
+    private fun emitHeartbeat(atElapsed: Long) {
+        val nowMs = System.currentTimeMillis()
+        val lockedFix = debouncer.heartbeatFix(nowMs)
+        // 口径二次校验：来源必须是 acc ≤ 50 的入点定位（[lastAccepted] 本来
+        // 只存这类，这里是防将来有人改 lastAccepted 的写入条件）
+        val src = lastAccepted?.takeIf {
+            HeartbeatGate.heartbeatSourceAllowed(it.getDouble("acc"), ACC_LATEST_ONLY_M)
+        }
+        val prev = lastSent
+        if (lockedFix == null && src == null && prev == null) {
+            // 冷启动即静止且无任何历史定位：不造假点（下个 tick 再说）
+            log("hb tick: cold start without any fix -> skip")
             return
         }
-
-        receivedCount++
-        lastReceivedAt = nowWall
-        lastError = null
-        maybeGeocodeAsync(ctx, fix.lat, fix.lng)
-
-        // 极端瞬移毛刺防御（两次真实落点 > 45 m/s 且距上次 >200m）
-        val pLat = lastPointLat
-        val pLng = lastPointLng
-        if (pLat != null && pLng != null && lastPointWallMs > 0L &&
-            LocationUtils.isSpike(pLat, pLng, lastPointWallMs, fix.lat, fix.lng, nowWall)
-        ) {
-            droppedCount++
-            log("sample dropped as spike (${fix.acc}m, $trigger)")
-            syncUsageAndStateOnSampleWake(ctx)
-            if (samplingScheduled) scheduleNextSampleAlarm(ctx)
-            return
-        }
-
-        val action = if (trigger == "sos") {
-            SampleAction.POINT
-        } else {
-            PointSamplingGate.classifyDisplacement(
-                lat = fix.lat,
-                lng = fix.lng,
-                lastPointLat = pLat,
-                lastPointLng = pLng,
-                lastPointWallMs = lastPointWallMs,
-                nowWallMs = nowWall,
-                gridStreet = gridStreet,
-            )
-        }
-
         val pn = cachedPlaceName
-        lastSampleElapsedMs = nowElapsed
-        lastSampleWallMs = nowWall
-        lastSampleTrigger = trigger
-        lastSampleAcc = fix.acc
-        lastSampleSrc = outcome.provider
-
-        if (action == SampleAction.POINT) {
-            val pt = JSONObject().apply {
-                put("id", "pl-$nowWall")
-                put("ts", nowWall.toDouble())
-                put("lat", fix.lat)
-                put("lng", fix.lng)
-                put("acc", fix.acc)
-                put("speed", fix.speed ?: 0.0)
-                put("provider", outcome.provider)
-                put("trigger", trigger)
+        val hbLat: Double
+        val hbLng: Double
+        if (lockedFix != null) {
+            val point = JSONObject().apply {
+                put("id", "pl-hb-$nowMs")
+                put("ts", nowMs.toDouble())
+                put("lat", lockedFix.lat)
+                put("lng", lockedFix.lng)
+                put("acc", lockedFix.acc)
+                put("speed", 0.0)
+                put("provider", heartbeatProvider())
                 if (pn.isNotEmpty()) put("place_name", pn)
             }
-            enqueue(pt)
-            lastEnqueued = pt
-            lastPointLat = fix.lat
-            lastPointLng = fix.lng
-            lastPointWallMs = nowWall
-            lastSent = JSONObject().apply {
-                put("lat", fix.lat); put("lng", fix.lng)
-                put("battery", readBattery()); put("charging", readCharging())
-                put("net", readNet()); put("wifi", readWifi())
+            enqueue(point)
+            lastEnqueued = point
+            hbLat = lockedFix.lat
+            hbLng = lockedFix.lng
+            log("hb tick: locked anchor enqueued (acc=${lockedFix.acc})")
+        } else if (src != null) {
+            val point = JSONObject().apply {
+                put("id", "pl-hb-$nowMs")
+                put("ts", nowMs.toDouble())
+                put("lat", src.getDouble("lat"))
+                put("lng", src.getDouble("lng"))
+                put("acc", src.getDouble("acc"))
+                put("speed", 0.0) // 静止心跳，速度按 0 记
+                put("provider", heartbeatProvider())
                 if (pn.isNotEmpty()) put("place_name", pn)
-                put("ts", nowWall.toDouble())
             }
-            todayPointsCount += 1
-            log("sample POINT enqueued ($trigger, ${outcome.provider}, acc=${fix.acc}m)")
+            enqueue(point)
+            lastEnqueued = point
+            hbLat = src.getDouble("lat")
+            hbLng = src.getDouble("lng")
+            log("hb tick: point enqueued (acc=${src.getDouble("acc")})")
         } else {
-            val anchorLat = pLat ?: fix.lat
-            val anchorLng = pLng ?: fix.lng
-            lastSent = JSONObject().apply {
-                put("lat", anchorLat); put("lng", anchorLng)
-                put("battery", readBattery()); put("charging", readCharging())
-                put("net", readNet()); put("wifi", readWifi())
-                if (pn.isNotEmpty()) put("place_name", pn)
-                put("ts", nowWall.toDouble())
-            }
-            todayRefreshCount += 1
-            log("sample REFRESH_ONLY ($trigger, within 50m of anchor)")
+            hbLat = prev!!.getDouble("lat")
+            hbLng = prev.getDouble("lng")
+            log("hb tick: no acc<=50 history -> latest only (${prev.optDouble("battery", -1.0)})")
         }
-
-        persistSampleMeta(ctx)
+        val lat = hbLat
+        val lng = hbLng
+        lastSent = JSONObject().apply {
+            put("lat", lat); put("lng", lng)
+            put("battery", readBattery()); put("charging", readCharging())
+            put("net", readNet()); put("wifi", readWifi())
+            if (pn.isNotEmpty()) put("place_name", pn)
+            put("ts", nowMs.toDouble())
+        }
+        lastSentAt = atElapsed
+        // 直连 flush：queue 可能为空（只保鲜 latest），flush 已允许空 points 载荷
         flush()
-        syncUsageAndStateOnSampleWake(ctx)
-        if (samplingScheduled) {
-            scheduleNextSampleAlarm(ctx)
-        }
     }
 
     /** Android OS Geocoder reverse lookup on single background thread (no third-party APIs). */
@@ -2074,6 +2008,99 @@ object PeerLocNative {
                 lastGeocodeAtMs = System.currentTimeMillis()
             } finally {
                 geocodeInFlight = false
+            }
+        }
+    }
+
+    // ── 采集与判定 ──────────────────────────────────────────────────────
+
+    private fun onLocation(location: Location, providerOverride: String? = null) {
+        // 同上兜底：定位到达时顺手校准一次网络状态（真变化才会发）
+        if (stateEnabled) {
+            val curNet = readNet()
+            if (curNet in setOf("wifi", "cell", "none")) {
+                onNetworkType(curNet, if (curNet == "wifi") readWifi() else "")
+            }
+        }
+        receivedCount++
+        lastReceivedAt = System.currentTimeMillis()
+        appContext?.let { maybeGeocodeAsync(it, location.latitude, location.longitude) }
+        val acc = if (location.hasAccuracy()) location.accuracy.toDouble() else 9999.0
+        // 高德点已是 GCJ-02（AmapLocSource 里 WGS84 才转），此处不许再转一次
+        val gcj = if (providerOverride == SOURCE_AMAP) {
+            location.latitude to location.longitude
+        } else {
+            wgs84ToGcj02(location.latitude, location.longitude)
+        }
+        val rawSpeed = if (location.hasSpeed()) location.speed.toDouble() else null
+        // 2.9.1 频率自适应：速度样本驱动同一档表（高德/原生共用一套选档逻辑），
+        // 静止锁定中不切档（去抖状态优先）。
+        if (debouncer.state.name != "STATIONARY_LOCKED") {
+            AmapLocSource.onSpeedSample(rawSpeed)
+            // 原生回退态：把当前档同步到原生 minTime
+            if (providerOverride != SOURCE_AMAP) {
+                applyNativeIntervalForBand(AmapLocSource.currentBand())
+            }
+        }
+        val outcome = debouncer.process(
+            RawFix(
+                lat = gcj.first,
+                lng = gcj.second,
+                acc = acc,
+                speed = rawSpeed,
+                timeMs = location.time,
+            ),
+        )
+        val debounceTag = when (outcome) {
+            is DebounceOutcome.Emit -> if (outcome.isAnchor) "emit_anchor" else "emit_move"
+            is DebounceOutcome.Drop -> "drop_${outcome.reason.name.lowercase(Locale.ROOT)}"
+        }
+        updateAdaptiveSampling(debouncer.state)
+        when (outcome) {
+            is DebounceOutcome.Drop -> {
+                if (outcome.reason != DropReason.STATIONARY_ABSORBED) {
+                    droppedCount++
+                }
+                if (outcome.state == DebounceState.STATIONARY_LOCKED) {
+                    stillMode = true
+                }
+                log("debounce drop: ${outcome.reason} state=${outcome.state} acc=${acc}m")
+                maybeArmHeartbeat()
+                return
+            }
+            is DebounceOutcome.Emit -> {
+                val f = outcome.fix
+                stillMode = (outcome.state == DebounceState.STATIONARY_LOCKED)
+                if (!stillMode) stillCount = 0
+                val pn = cachedPlaceName
+                val point = JSONObject().apply {
+                    put("id", "pl-${f.timeMs}")
+                    put("ts", f.timeMs.toDouble())
+                    put("lat", f.lat)
+                    put("lng", f.lng)
+                    put("acc", f.acc)
+                    put("speed", f.speed ?: 0.0)
+                    // 2.8.10：标源（后端按源取精度门的前置条件）
+                    put("provider", providerOverride ?: SOURCE_NATIVE)
+                    if (pn.isNotEmpty()) put("place_name", pn)
+                }
+                if (f.acc <= ACC_LATEST_ONLY_M) {
+                    enqueue(point)
+                    lastAccepted = JSONObject().apply {
+                        put("lat", f.lat); put("lng", f.lng); put("acc", f.acc)
+                    }
+                }
+                lastEnqueued = point
+                lastSent = JSONObject().apply {
+                    put("lat", f.lat); put("lng", f.lng)
+                    put("battery", readBattery()); put("charging", readCharging())
+                    put("net", readNet()); put("wifi", readWifi())
+                    if (pn.isNotEmpty()) put("place_name", pn)
+                    put("ts", System.currentTimeMillis().toDouble())
+                }
+                lastSentAt = SystemClock.elapsedRealtime()
+                maybeArmHeartbeat()
+                maybeFlush()
             }
         }
     }
@@ -2199,12 +2226,12 @@ object PeerLocNative {
                     reportedCount += accepted
                     lastFlushAt = SystemClock.elapsedRealtime()
                     lastFlushWallMs = System.currentTimeMillis()
-                    backoff.recordSuccess()
+                    debouncer.recordSuccess()
                     nextFlushAllowedAtElapsed = 0L
                     log("flush ok n=${ids.size} accepted=$accepted " +
                         "(reported=$reportedCount, queue=${queue.size})")
                 } else {
-                    val delayMs = backoff.recordFailure()
+                    val delayMs = debouncer.recordFailure()
                     nextFlushAllowedAtElapsed = SystemClock.elapsedRealtime() + delayMs
                     log("flush fail (queue=${queue.size}) backoff=${delayMs / 1000}s err=$lastError")
                 }
@@ -2299,8 +2326,88 @@ object PeerLocNative {
     }
 
     private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        return LocationUtils.haversineMeters(lat1, lng1, lat2, lng2)
+        val r = 6371000.0
+        val dLat = (lat2 - lat1) * PI / 180.0
+        val dLng = (lng2 - lng1) * PI / 180.0
+        val s = sin(dLat/2)*sin(dLat/2) +
+            cos(lat1*PI/180)*cos(lat2*PI/180)*sin(dLng/2)*sin(dLng/2)
+        return r * 2 * atan2(sqrt(s), sqrt(1 - s))
     }
+}
+
+/**
+ * fix7 静止心跳的**纯决策**（不碰 Android API，JVM 单测直接覆盖）。
+ *
+ * 抽出来的理由：真正的风险不在四则运算，而在「判定条件写错/漏一条」——
+ * 旧实现就是门控写进 onLocation 且 `heartbeat` 变量置后无人消费，导致
+ * 去重把心跳点全杀了。把这几条判定集中成纯函数，单测能锁住：
+ * · 满窗口才出点（防双发）
+ * · 运行中且静止才出点（停止/恢复行进即收摊）
+ * · 连续 N 次静止才进 stillMode（且不重复挂表）
+ *
+ * **不被单测覆盖的部分**（回执已注明）：AlarmManager 在真机 Doze 下是否
+ * 准时触发、动态接收器是否收到广播——这两条只能真机 `dumpsys deviceidle`
+ * + logcat 实测，JVM 单测无法证明。
+ */
+internal object HeartbeatGate {
+    /** 心跳窗口（5 min）。生产侧 `STILL_HEARTBEAT_MS` 引用此值，改参只改这里。 */
+    const val HEARTBEAT_MS = 5 * 60_000L
+
+    /** 连续多少次「位移 <25 m」判定进入静止。 */
+    const val STILL_CONFIRM_TIMES = 3
+
+    /** 锚点已过时最早多久后触发（防立刻连打）。 */
+    const val MIN_ARM_DELAY_MS = 1_000L
+
+    /** 距上次上报是否已满一个心跳窗口（定时器与回调两路共用，先到者为准）。 */
+    fun due(
+        nowElapsed: Long,
+        lastSentAtElapsed: Long,
+        windowMs: Long = HEARTBEAT_MS,
+    ): Boolean = nowElapsed - lastSentAtElapsed >= windowMs
+
+    /** 是否进入静止态（已静止不重复触发，避免重复挂表）。 */
+    fun shouldEnterStill(
+        stillCount: Int,
+        alreadyStill: Boolean,
+        confirmTimes: Int = STILL_CONFIRM_TIMES,
+    ): Boolean = !alreadyStill && stillCount >= confirmTimes
+
+    /** 是否已有可复用定位（acc≤50 入点定位 或 latest 快照）——无历史不挂表。 */
+    fun hasHistory(hasAccepted: Boolean, hasSent: Boolean): Boolean = hasAccepted || hasSent
+
+    /** fix8 持续兜底：只要采集中且已有历史定位就一直挂表（不再要求 stillMode）。 */
+    fun shouldArm(running: Boolean, hasHistory: Boolean): Boolean = running && hasHistory
+
+    /** tick 的退出条件：采集已停（开关关闭 / 422 自愈 / stop）→ 收摊。 */
+    fun shouldEndArm(running: Boolean): Boolean = !running
+
+    /** tick 是否该产点：运行中 + 有历史 + 满窗口（三条全真）。 */
+    fun shouldEmitOnTick(running: Boolean, hasHistory: Boolean, due: Boolean): Boolean =
+        running && hasHistory && due
+
+    /**
+     * 下一次挂表的目标时刻（elapsed）：**恒以 `lastSentAt + 窗口` 为锚点**，
+     * 不按 tick 时刻累加（否则每次 tick 都把下一次推后 5 min，漂移累积）；
+     * 锚点已过去则取 `now + MIN_ARM_DELAY_MS` 立刻补一跳。
+     */
+    fun nextArmAt(
+        nowElapsed: Long,
+        lastSentAtElapsed: Long,
+        windowMs: Long = HEARTBEAT_MS,
+        minDelayMs: Long = MIN_ARM_DELAY_MS,
+    ): Long {
+        val anchor = lastSentAtElapsed + windowMs
+        val earliest = nowElapsed + minDelayMs
+        return if (anchor > earliest) anchor else earliest
+    }
+
+    /**
+     * 心跳点能否入轨迹（acc 口径）：只接受 acc ≤ [accLatestOnlyM] 的来源定位，
+     * 50–100 的定位只许保鲜 latest，不许拿来造轨迹点。
+     */
+    fun heartbeatSourceAllowed(acc: Double, accLatestOnlyM: Double = 50.0): Boolean =
+        acc <= accLatestOnlyM
 }
 
 /**

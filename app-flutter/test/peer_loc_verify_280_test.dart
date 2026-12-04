@@ -72,14 +72,11 @@ void main() {
           kt.contains('始终允许'), isTrue, reason: '缺后台对应引导文案');
       // 返回结构 {ok, reason, detail}
       expect(kt.contains('"detail" to detail'), isTrue);
-      // 采集核 C2 口径：点位采样调度 + 队列/422 自愈
-      expect(kt.contains('SAMPLE_ALARM_ACTION'), isTrue);
-      expect(kt.contains('PointSamplingGate.shouldTrigger'), isTrue,
-          reason: 'C2 触发源冷却门必须走 PointSamplingGate');
-      expect(kt.contains('PointSamplingGate.classifyDisplacement'), isTrue,
-          reason: 'C2 50m 静止保鲜分流必须走 PointSamplingGate');
-      expect(kt.contains('pl-hb-'), isFalse,
-          reason: 'C2 已取消静止伪造心跳点');
+      // 连续采集恢复后使用自适应切档与静止心跳，旧点位任务在升级时回收。
+      expect(kt.contains('LocationWatchdog.cancelPointSchedule'), isTrue);
+      expect(kt.contains('AdaptiveIntervalGate.Band'), isTrue);
+      expect(kt.contains('debouncer.heartbeatFix'), isTrue);
+      expect(kt.contains('triggerSample('), isFalse);
       // 定时兜底用 AlarmManager 非精确 Doze 闹钟（Handler.postDelayed 在 Doze 下停表）
       expect(kt.contains('setAndAllowWhileIdle'), isTrue, reason: 'Doze 穿透档');
       expect(kt.contains('AlarmManager.ELAPSED_REALTIME_WAKEUP'), isTrue);
@@ -88,15 +85,13 @@ void main() {
       expect(kt.contains('QUEUE_MAX = 50'), isTrue);
       expect(kt.contains('BATCH_MAX = 5'), isTrue);
       expect(kt.contains('X-Love-Space'), isTrue);
-      // flush 单飞 + accepted 计数（纯逻辑由 PointSamplingGateTest / FlushGateTest 覆盖）
+      // flush 单飞 + accepted 计数（纯逻辑由 AdaptiveIntervalGateTest / FlushGateTest 覆盖）
       expect(kt.contains('FlushGate.canStart(flushing)'), isTrue,
           reason: 'flush 必须单飞：在途请求不许再开第二个线程');
       expect(kt.contains('reportedCount += accepted'), isTrue,
           reason: '「已报」按服务端 accepted 累加');
       expect(kt.contains('reportedCount += batch.length()'), isFalse,
           reason: '禁止回退到按本地批次长度计数（同批重发会重复计数）');
-      expect(kt.contains('triggerSample('), isTrue,
-          reason: 'C2 必须提供按触发源唤醒单次采样的统一入口');
       // 探针保留
       expect(kt.contains('receivedCount'), isTrue, reason: '回调实证探针保留');
       // fatal 落盘（原生侧）+ 导出

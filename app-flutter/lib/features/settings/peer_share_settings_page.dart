@@ -53,7 +53,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
   PeerDiagnosticsSnapshot _diag = PeerDiagnosticsSnapshot.unavailable;
   int _outboxTelemetry = 0;
   bool _diagRefreshing = false;
-  int _sampleIntervalMin = 30;
 
   @override
   void initState() {
@@ -80,13 +79,11 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     if (pullUsage) {
       await pullUsageSamples();
     }
-    final intervalFuture = peerSampleIntervalMin();
     final results = await Future.wait<Object?>([
       peerVerifyStatus(),
       peerPermissionStatus(),
       peerDiagnosticsStatus(),
     ]);
-    final intervalMin = await intervalFuture;
     if (!mounted) return;
     final status = (results[0] as Map?) ?? const {};
     final diag = results[2] as PeerDiagnosticsSnapshot;
@@ -94,8 +91,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
       _running = status['running'] == true;
       _perms = results[1] as PeerPermissionSnapshot;
       _diag = diag;
-      _sampleIntervalMin =
-          diag.channelAvailable ? diag.sampleIntervalMin : intervalMin;
     });
     unawaited(
       reportOutbox.telemetryCount().then((n) {
@@ -491,20 +486,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
         toast: '软件记录已调为${v.label}');
   }
 
-  Future<void> _onPickSampleInterval(int intervalMin) async {
-    if (_sampleIntervalMin == intervalMin || _saving) return;
-    setState(() => _sampleIntervalMin = intervalMin);
-    final ok = await setPeerSampleInterval(intervalMin);
-    if (!mounted) return;
-    ref.read(chatToastProvider.notifier).show(
-          ok
-              ? '点位采样已调为每 $intervalMin 分钟'
-              : '已保存偏好（原生调度将在下次重启生效）',
-          tone: ok ? ChatToastTone.success : ChatToastTone.info,
-        );
-    unawaited(_refreshNativeAndDiag());
-  }
-
   Widget _levels(ThemeData theme, ColorScheme cs, PeerShareSettings s) {
     final p = s.policy;
     return LiquidGlassCard(
@@ -531,20 +512,6 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           label: (v) => v.label,
           onPick: (v) => _onPickLocLevel(p, v),
         ),
-        if (p.locLevel != LocLevel.off) ...[
-          Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-          _levelGroup<int>(
-            theme,
-            cs,
-            key: 'sample-interval',
-            title: '点位采样周期',
-            desc: '定时单点 + 移动/解锁/切网补点，推荐 30 分钟；60 分钟更省电',
-            value: _sampleIntervalMin,
-            values: const [30, 60],
-            label: (m) => m == 30 ? '每 30 分钟（推荐）' : '每 60 分钟（省电）',
-            onPick: _onPickSampleInterval,
-          ),
-        ],
         Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
         _levelGroup<UsageLevel>(
           theme,
@@ -910,28 +877,33 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             cs,
             '定位采样模式',
             _diag.channelAvailable
-                ? '稀疏点位 · 每 $_sampleIntervalMin 分钟'
+                ? '连续采集 · ${_diag.locBand.isEmpty ? '自动分档' : _diag.locBand}'
                 : '原生通道未连接',
           ),
-          _diagRow(
-            theme,
-            cs,
-            '上次打点',
-            _formatLastSample(_diag),
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '下次计划窗口',
-            _diag.nextSampleAtMs != null && _diag.nextSampleAtMs! > 0
-                ? '约 ${_fmtHm(_diag.nextSampleAtMs)}'
-                : '静止保鲜中',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '今日落点 / 静止保鲜',
-            '${_diag.todayPointsCount} 点 / ${_diag.todayRefreshCount} 次保鲜',
+          ExpansionTile(
+            title: const Text('历史点位采样诊断'),
+            children: [
+              _diagRow(
+                theme,
+                cs,
+                '旧模式最后一次打点',
+                _formatLastSample(_diag),
+              ),
+              _diagRow(
+                theme,
+                cs,
+                '旧模式最后计划窗口',
+                _diag.nextSampleAtMs != null && _diag.nextSampleAtMs! > 0
+                    ? '约 ${_fmtHm(_diag.nextSampleAtMs)}'
+                    : '无历史记录',
+              ),
+              _diagRow(
+                theme,
+                cs,
+                '末次记录日落点 / 静止保鲜',
+                '${_diag.todayPointsCount} 点 / ${_diag.todayRefreshCount} 次保鲜',
+              ),
+            ],
           ),
           _diagRow(
             theme,

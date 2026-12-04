@@ -6,23 +6,21 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * C2 高德单次取点护栏与参数单测：
- * - 复用解名单（2/4/9 丢、1/5/6 放行）
- * - 坐标系分支（仅 WGS84 转 GCJ-02）
- * - 25s 微窗上限与 12s 原生回退门槛
+ * 2.8.10 换源（规格 2026-11-30 §2 测试项）：
+ * 护栏类型名单（2/4/9 丢、1/5/6 放行）与坐标系分支（GCJ-02 直用、WGS84 才转）。
  */
 class AmapLocSourceGateTest {
 
     @Test
     fun `复用解三类一律丢`() {
-        assertTrue(AmapLocGate.shouldDrop(2))
-        assertTrue(AmapLocGate.shouldDrop(4))
-        assertTrue(AmapLocGate.shouldDrop(9))
+        assertTrue(AmapLocGate.shouldDrop(2))  // same_req
+        assertTrue(AmapLocGate.shouldDrop(4))  // fix_cache
+        assertTrue(AmapLocGate.shouldDrop(9))  // last_cache
     }
 
     @Test
     fun `新解放行`() {
-        for (t in intArrayOf(1, 5, 6, 8, 11, 0)) {
+        for (t in intArrayOf(1, 5, 6, 8, 11, 0)) {  // gps/wifi/cell/offline/coarse/unknown
             assertFalse("type=$t 不该被护栏丢弃", AmapLocGate.shouldDrop(t))
         }
     }
@@ -38,14 +36,13 @@ class AmapLocSourceGateTest {
     }
 
     @Test
-    fun `单次收敛微窗 25s 与原生兜底 12s 与配置对齐`() {
-        assertEquals(25_000L, AmapLocSource.WINDOW_MS)
-        assertEquals(12_000L, AmapLocSource.NATIVE_FALLBACK_AT_MS)
-        assertEquals(LocationDebounceConfig.SAMPLE_WINDOW_MS, AmapLocSource.WINDOW_MS)
+    fun `采样节律与原生移动节律同值（不另 invent）`() {
+        assertEquals(LocationDebounceConfig.MOVING_MIN_TIME_MS, AmapLocSource.INTERVAL_MS)
+        assertEquals(30_000L, AmapLocSource.INTERVAL_MS)
     }
 
     @Test
-    fun `类型名映射`() {
+    fun `类型名映射与影子链同口径`() {
         assertEquals("same_req", AmapLocGate.typeName(2))
         assertEquals("gps", AmapLocGate.typeName(1))
         assertEquals("wifi", AmapLocGate.typeName(5))
@@ -55,7 +52,7 @@ class AmapLocSourceGateTest {
     }
 
     @Test
-    fun `未采样时 running=false`() {
+    fun `统计初值为零且未运行时 running=false`() {
         val s = AmapLocSource.stats()
         assertFalse(s["running"] as Boolean)
         assertTrue((s["newFixes"] as Int) >= 0)

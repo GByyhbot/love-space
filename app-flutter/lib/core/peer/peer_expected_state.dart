@@ -110,7 +110,6 @@ Dio buildCollectorSyncDio(String baseUrl, String token) {
 /// 失败：置本地 [kPeerExpectedPendingKey] 待补报标记并静默返回 `false`，绝不阻塞或抛异常。
 Future<bool> syncPeerCollectorExpected({
   bool? expected,
-  int? sampleIntervalMin,
   Dio? dio,
   String? baseUrl,
   String? token,
@@ -121,7 +120,6 @@ Future<bool> syncPeerCollectorExpected({
   } else {
     target = await readPeerExpectedOn();
   }
-  final intervalMin = sampleIntervalMin ?? await readPeerSampleIntervalMin();
 
   Dio? client = dio;
   var ownsClient = false;
@@ -141,7 +139,7 @@ Future<bool> syncPeerCollectorExpected({
       '/api/peer/collector-state',
       data: <String, Object?>{
         'expected': target,
-        'sample_interval_min': intervalMin == 60 ? 60 : 30,
+        'sampling_mode': 'continuous',
       },
     );
     final code = rsp.statusCode ?? 0;
