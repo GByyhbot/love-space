@@ -154,6 +154,8 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
       }
     });
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final segmentTrack = scheme.surfaceContainerHigh;
     final topInset = ShellChromeScope.topInsetOf(context);
     return Scaffold(
       backgroundColor: topInset > 0 ? Colors.transparent : appleCanvasColor(theme),
@@ -173,6 +175,16 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
           SizedBox(
             height: 40,
             child: Stack(children: [
+              Positioned.fill(
+                left: 12,
+                right: 12,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: segmentTrack,
+                    borderRadius: BorderRadius.circular(AppRadius.medium),
+                  ),
+                ),
+              ),
               ListView(
                 controller: _tabsCtrl,
                 scrollDirection: Axis.horizontal,
@@ -198,15 +210,11 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
                         ]),
                         selected: _tab == i,
                         selectedColor: theme.colorScheme.primary,
-                        backgroundColor: theme.brightness == Brightness.dark
-                            ? theme.colorScheme.surfaceContainerHigh
-                            : theme.colorScheme.surface,
-                        side: BorderSide(
-                          color: _tab == i
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.outline.withValues(alpha: 0.34),
-                          width: 0.8,
+                        backgroundColor: Colors.transparent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(AppRadius.small),
                         ),
+                        side: BorderSide.none,
                         labelStyle: theme.textTheme.bodySmall?.copyWith(
                             fontWeight: _tab == i ? FontWeight.w600 : FontWeight.w500,
                             color: _tab == i
@@ -237,8 +245,8 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
                         begin: Alignment.centerLeft,
                         end: Alignment.centerRight,
                         colors: [
-                          theme.colorScheme.surface.withValues(alpha: 0),
-                          theme.colorScheme.surface,
+                          segmentTrack.withValues(alpha: 0),
+                          segmentTrack,
                         ],
                       ),
                     ),
@@ -324,7 +332,8 @@ class _TabFrame extends ConsumerWidget {
           Text(hint,
               style: theme.textTheme.bodySmall
                   ?.copyWith(color: theme.colorScheme.outline)),
-          if (entryLabel != null && onEntry != null) ...[
+          if (entryLabel != null && onEntry != null &&
+              (items.isNotEmpty || (!loading && error == null))) ...[
             const SizedBox(height: Spacing.gap),
             Align(
               alignment: Alignment.centerLeft,
@@ -333,7 +342,7 @@ class _TabFrame extends ConsumerWidget {
                 // 2.4.1 第 11 项③：实心主色胶囊 + 加号前缀（行为不变）。
                 onPressed: onEntry,
                 icon: const Icon(AppIcons.add, size: 18),
-                label: Text(entryLabel!),
+                label: Text(items.isEmpty ? emptyEntryLabel ?? entryLabel! : entryLabel!),
               ),
             ),
           ],
@@ -379,13 +388,6 @@ class _TabFrame extends ConsumerWidget {
                 Text(emptyTitle, style: AppType.title(theme)),
                 const SizedBox(height: Spacing.xs),
                 Text(emptyHint, style: AppType.caption(theme)),
-                if (emptyEntryLabel != null && onEntry != null) ...[
-                  const SizedBox(height: 14),
-                  FilledButton.tonal(
-                    onPressed: onEntry,
-                    child: Text(emptyEntryLabel!),
-                  ),
-                ],
               ]),
             )
           else
@@ -1246,7 +1248,10 @@ class _TrashTile extends ConsumerWidget {
                 },
                 icon: const Icon(Icons.delete_forever_rounded, size: 18),
                 label: const Text('彻底删除'),
-                style: TextButton.styleFrom(foregroundColor: cs.error),
+                style: TextButton.styleFrom(
+                  foregroundColor: cs.onErrorContainer,
+                  backgroundColor: cs.errorContainer,
+                ),
               ),
             ]),
           ),

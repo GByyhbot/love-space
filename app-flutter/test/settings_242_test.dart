@@ -202,7 +202,7 @@ void main() {
             .readAsStringSync());
     expect(src.contains('fromLTRB(12, 0, 40, 0)'), isTrue,
         reason: '滚动行末尾留白 40（≥24dp + 渐隐层）');
-    final fadeIdx = src.indexOf('Positioned(\n                right: 0,');
+    final fadeIdx = src.indexOf(RegExp(r'Positioned\(\s+right: 0,'));
     final fadeBlock = src.substring(
         fadeIdx >= 0 ? fadeIdx : src.length,
         fadeIdx >= 0 ? fadeIdx + 400 : src.length);
