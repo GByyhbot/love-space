@@ -21,6 +21,7 @@ import '../../core/ui/apple_ui.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../settings/peer_share_settings_page.dart';
+import '../shell/web_chrome.dart' show ChromeMetrics;
 import 'peer_phone_page.dart';
 import 'peer_poke_sheet.dart';
 import 'peer_report_page.dart';
@@ -44,7 +45,7 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
   late final Set<int> _activated = <int>{_tab};
 
   static const List<({String title, String sub, IconData icon, String label})>
-      _tabs = [
+  _tabs = [
     (
       title: '今日',
       sub: '实时状态 · 双方透明',
@@ -80,7 +81,7 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
     setState(() {
       _tab = next;
       _activated.add(next);
-      if (next != 1) _trackFullscreen = false;   // 离开轨迹页自动收回全屏态
+      if (next != 1) _trackFullscreen = false; // 离开轨迹页自动收回全屏态
     });
   }
 
@@ -89,24 +90,16 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
       return const SizedBox.shrink();
     }
     return switch (index) {
-      0 => PeerReportPage(
-          embedded: true,
-          onSwitchTab: _setTab,
-        ),
+      0 => PeerReportPage(embedded: true, onSwitchTab: _setTab),
       1 => PeerTrackPage(
-          embedded: true,
-          onSwitchTab: _setTab,
-          onFullscreenChanged: (v) {
-            if (_trackFullscreen != v) setState(() => _trackFullscreen = v);
-          },
-        ),
-      2 => PeerPhonePage(
-          embedded: true,
-          onSwitchTab: _setTab,
-        ),
-      3 => const PeerShareSettingsPage(
-          embedded: true,
-        ),
+        embedded: true,
+        onSwitchTab: _setTab,
+        onFullscreenChanged: (v) {
+          if (_trackFullscreen != v) setState(() => _trackFullscreen = v);
+        },
+      ),
+      2 => PeerPhonePage(embedded: true, onSwitchTab: _setTab),
+      3 => const PeerShareSettingsPage(embedded: true),
       _ => const SizedBox.shrink(),
     };
   }
@@ -124,39 +117,41 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
     return Scaffold(
       backgroundColor: appleCanvasColor(theme),
       extendBodyBehindAppBar: true,
-      appBar: hideChrome ? null : AppleGlassAppBar(
-        collapsedTitle: meta.title,
-        collapseProgress: 1.0,
-        leading: IconButton(
-          key: const Key('peer-hub-back'),
-          tooltip: '返回',
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              Navigator.of(context).maybePop();
-            }
-          },
-          icon: Icon(
-            Icons.arrow_back_ios_new_rounded,
-            size: 18,
-            color: cs.onSurface,
-          ),
-        ),
-        actions: [
-          Padding(
-            padding: const EdgeInsets.only(right: Spacing.lg),
-            child: Center(
-              child: Text(
-                meta.sub,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: cs.outline,
+      appBar: hideChrome
+          ? null
+          : AppleGlassAppBar(
+              collapsedTitle: meta.title,
+              collapseProgress: 1.0,
+              leading: IconButton(
+                key: const Key('peer-hub-back'),
+                tooltip: '返回',
+                onPressed: () {
+                  if (context.canPop()) {
+                    context.pop();
+                  } else {
+                    Navigator.of(context).maybePop();
+                  }
+                },
+                icon: Icon(
+                  Icons.arrow_back_ios_new_rounded,
+                  size: 18,
+                  color: cs.onSurface,
                 ),
               ),
+              actions: [
+                Padding(
+                  padding: const EdgeInsets.only(right: Spacing.lg),
+                  child: Center(
+                    child: Text(
+                      meta.sub,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.outline,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ),
-        ],
-      ),
       body: ApplePageBackground(
         child: Stack(
           children: [
@@ -165,9 +160,7 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                 topInset: hideChrome ? 0.0 : topInset,
                 child: IndexedStack(
                   index: _tab,
-                  children: [
-                    for (var i = 0; i < 4; i++) _buildTab(i),
-                  ],
+                  children: [for (var i = 0; i < 4; i++) _buildTab(i)],
                 ),
               ),
             ),
@@ -187,7 +180,9 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                       color: cs.primary,
                       boxShadow: [
                         BoxShadow(
-                          color: cs.primary.withValues(alpha: dark ? 0.45 : 0.34),
+                          color: cs.primary.withValues(
+                            alpha: dark ? 0.45 : 0.34,
+                          ),
                           blurRadius: 16,
                           offset: const Offset(0, 6),
                         ),
@@ -211,30 +206,30 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
               ),
             // V3 底部四页签液态玻璃导航栏（全屏时让位）
             if (!hideChrome)
-            Positioned(
-              left: 12,
-              right: 12,
-              bottom: bottomPad + 10,
-              child: LiquidGlassSurface(
-                key: const Key('peer-hub-tabbar'),
-                borderRadius: BorderRadius.circular(24),
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
-                child: Row(
-                  children: [
-                    for (var i = 0; i < _tabs.length; i++)
-                      Expanded(
-                        child: _HubTabItem(
-                          key: Key('peer-hub-tab-$i'),
-                          icon: _tabs[i].icon,
-                          label: _tabs[i].label,
-                          selected: _tab == i,
-                          onTap: () => _setTab(i),
+              Positioned(
+                left: ChromeMetrics.dockInset,
+                right: ChromeMetrics.dockInset,
+                bottom: bottomPad + ChromeMetrics.dockInset,
+                child: LiquidGlassCard(
+                  key: const Key('peer-hub-tabbar'),
+                  radius: ChromeMetrics.dockRadius,
+                  padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
+                  child: Row(
+                    children: [
+                      for (var i = 0; i < _tabs.length; i++)
+                        Expanded(
+                          child: _HubTabItem(
+                            key: Key('peer-hub-tab-$i'),
+                            icon: _tabs[i].icon,
+                            label: _tabs[i].label,
+                            selected: _tab == i,
+                            onTap: () => _setTab(i),
+                          ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
-            ),
           ],
         ),
       ),
@@ -265,42 +260,46 @@ class _HubTabItem extends StatelessWidget {
         ? (dark ? cs.onPrimaryContainer : cs.primary)
         : (dark ? cs.outline : cs.onSurfaceVariant);
 
-    return GestureDetector(
-      behavior: HitTestBehavior.opaque,
-      onTap: onTap,
-      child: AnimatedContainer(
-        duration: Motion.fast,
-        curve: Curves.easeOutCubic,
-        height: 48,
-        decoration: BoxDecoration(
-          color: selected
-              ? (dark
-                  ? cs.primaryContainer.withValues(alpha: 0.72)
-                  : cs.primaryContainer.withValues(alpha: 0.78))
-              : Colors.transparent,
-          borderRadius: BorderRadius.circular(18),
-          border: selected && !dark
-              ? Border.all(
-                  color: cs.primary.withValues(alpha: 0.24),
-                  width: 0.7,
-                )
-              : null,
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, size: 20, color: fg),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              maxLines: 1,
-              style: theme.textTheme.labelSmall?.copyWith(
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-                color: fg,
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: Motion.base,
+          curve: Motion.springCurve,
+          height: ChromeMetrics.navItemHeight,
+          decoration: BoxDecoration(
+            color: selected
+                ? (dark
+                      ? const Color(0x36FFFFFF)
+                      : cs.primaryContainer.withValues(alpha: 0.72))
+                : Colors.transparent,
+            borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
+            border: selected
+                ? Border.all(
+                    color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
+                    width: 0.8,
+                  )
+                : null,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, size: ChromeMetrics.navIconSize, color: fg),
+              const SizedBox(height: 2),
+              Text(
+                label,
+                maxLines: 1,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  fontSize: ChromeMetrics.navLabelSize,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: fg,
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

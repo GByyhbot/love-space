@@ -413,6 +413,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final shell = widget.embedded
         ? body
         : Scaffold(
+            backgroundColor: appleCanvasColor(Theme.of(context)),
             appBar: AppBar(title: const Text('足迹点位')),
             body: body,
           );
@@ -635,13 +636,13 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             : cs.surface.withValues(alpha: 0.96),
         borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(
-          color: cs.outline.withValues(alpha: 0.30),
+          color: cs.outline.withValues(alpha: 0.16),
           width: 0.9,
         ),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.14),
-            blurRadius: 10,
+            color: Colors.black.withValues(alpha: 0.08),
+            blurRadius: 6,
             offset: const Offset(0, 3),
           ),
         ],
@@ -875,6 +876,8 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               for (final s in side.stays.take(6))
                 Chip(
                   visualDensity: VisualDensity.compact,
+                  backgroundColor: cs.surfaceContainerLow,
+                  side: BorderSide.none,
                   label: Text(
                     '${s.displayName} · ${_dur(s.durationSec)}',
                     maxLines: 1,

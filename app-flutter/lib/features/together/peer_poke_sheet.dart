@@ -98,6 +98,7 @@ class _PokeSheetState extends State<_PokeSheet> {
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     return LiquidGlassSurface(
+      sigma: 0,
       borderRadius: const BorderRadius.vertical(
         top: Radius.circular(kGlassSheetRadius),
       ),

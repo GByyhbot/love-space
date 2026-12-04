@@ -365,6 +365,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
       floatingActionButton: PressableScale(
         onTap: () => showPeerPokeSheet(context, ref),
         child: LiquidGlassSurface(
+          sigma: 0,
           key: const Key('report-poke-fab'),
           borderRadius: BorderRadius.circular(999),
           tint: cs.primaryContainer.withValues(alpha: 0.86),
@@ -617,6 +618,16 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
                 key: const Key('peer-distance'),
                 style: tabularStyle(
                   theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                ),
+              ),
+            ),
+          if (latest?.updated case final updated? when updated > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                '更新于 ${_timeLine(updated)}',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: cs.onSurfaceVariant,
                 ),
               ),
             ),

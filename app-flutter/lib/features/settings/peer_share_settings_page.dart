@@ -224,6 +224,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
       );
     if (widget.embedded) return body;
     return Scaffold(
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('报备设置')),
       body: body,
     );
@@ -628,11 +629,11 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                     key: Key('peer-level-$key-${_wire(v)}'),
                     showCheckmark: false,
                     materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    side: v == value && !dark
+                    side: v == value
                         ? BorderSide(
                             color: _wire(v) == 'off'
                                 ? cs.error.withValues(alpha: 0.35)
-                                : cs.outline.withValues(alpha: 0.26),
+                                : cs.primary.withValues(alpha: 0.35),
                             width: 0.8,
                           )
                         : BorderSide.none,
@@ -645,7 +646,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                     backgroundColor: Colors.transparent,
                     selectedColor: _wire(v) == 'off'
                         ? cs.errorContainer.withValues(alpha: 0.82)
-                        : (dark ? cs.primaryContainer : cs.surface),
+                        : cs.primaryContainer,
                     label: Center(
                       child: FittedBox(
                         fit: BoxFit.scaleDown,
