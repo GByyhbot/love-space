@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/together/together_data.dart';
 import '../../core/ui/apple_ui.dart';
@@ -143,6 +144,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                 if (!_loading || _data.month.isNotEmpty) ...[
                   // 总纲：直接替换旧实心 Material Card，使用单层预烘焙透明玻璃卡（零双层底、零实时模糊）。
                   LiquidGlassCard(
+                    tier: GlassTier.thick,
                     key: const Key('calendar-month-card'),
                     padding: const EdgeInsets.all(Spacing.cardPad),
                     child: Column(children: [

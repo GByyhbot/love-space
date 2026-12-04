@@ -21,11 +21,9 @@ import '../../core/ui/page_heading.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../../core/together/together_data.dart';
 import '../period/period_colors.dart' show periodStageColor;
-import '../shell/web_chrome.dart' show webSerifStyle;
 import 'together_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
-import '../../core/theme/typography.dart';
 
 class TogetherPage extends ConsumerStatefulWidget {
   const TogetherPage({super.key, required this.active});
@@ -91,14 +89,13 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
                     children: [
                       const _PeriodEntryCard(),
                       const SizedBox(height: 12),
-                      _AnniversaryCard(ann: ann),
-                      const SizedBox(height: 12),
                       const _PeerReportCard(),
                       const SizedBox(height: 18),
                       // 11 项工具全部改 AppleIconBadge + AppleGroupedSection（零 emoji 图标）
                       AppleGroupedSection(
                         title: '日常互动',
                         children: [
+                          _AnniversaryEntry(ann: ann),
                           AppleGroupedRow(
                             icon: Icons.calendar_month_rounded,
                             tone: AppleIconTone.blue,
@@ -359,193 +356,34 @@ class _PeriodEntryCard extends StatelessWidget {
   }
 }
 
-/// 纪念日只读展示卡（决策点①）：最近纪念日倒计时（口径=首页/管理页共用
-/// together_data 唯一实现）。段 B 起**点击直达管理页**（/together/anniversary，
-/// 与首页纪念日区同一路由）；空态点击同样进管理页添加。
-class _AnniversaryCard extends StatelessWidget {
-  const _AnniversaryCard({required this.ann});
+/// 纪念日和其他工具入口共用行高、图标底座和返回路径。
+class _AnniversaryEntry extends StatelessWidget {
+  const _AnniversaryEntry({required this.ann});
   final NextAnniversary? ann;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final a = ann;
-    final dark = theme.brightness == Brightness.dark;
-    final baseBg = dark
-        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
-        : cs.surface.withValues(alpha: 0.94);
-    final rimColor = Color.alphaBlend(
-      dark
-          ? Colors.white.withValues(alpha: 0.12)
-          : cs.primary.withValues(alpha: 0.24),
-      cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
-    );
-    return PressableScale(
+    final next = ann;
+    return AppleGroupedRow(
+      icon: Icons.favorite_rounded,
+      tone: AppleIconTone.rose,
+      title: next?.record.body['title']?.toString() ?? '纪念日',
+      subtitle: next == null ? '留一个日子，给仪式感' : '${next.due} · 点此管理纪念日',
+      trailing: next == null
+          ? null
+          : Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  '${next.days}',
+                  style: Theme.of(context).textTheme.titleMedium?.copyWith(
+                    color: Theme.of(context).colorScheme.primary,
+                  ),
+                ),
+                const Text('天后'),
+              ],
+            ),
       onTap: () => context.push('/together/anniversary'),
-      child: Container(
-        margin: EdgeInsets.zero,
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(AppRadius.large),
-          border: Border.all(color: rimColor, width: 1),
-          color: baseBg,
-          boxShadow: appleCardShadows(dark),
-        ),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.large),
-          child: Stack(
-            children: [
-              Positioned.fill(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    gradient: LinearGradient(
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                      colors: <Color>[
-                        cs.primary.withValues(alpha: dark ? 0.14 : 0.09),
-                        Colors.transparent,
-                      ],
-                      stops: const [0.0, 0.72],
-                    ),
-                  ),
-                ),
-              ),
-              Material(
-                type: MaterialType.transparency,
-                child: InkWell(
-                  onTap: () => context.push('/together/anniversary'),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 16, vertical: 16),
-                    child: a == null
-                        ? Row(
-                            children: [
-                              const AppleIconBadge(
-                                icon: Icons.favorite_rounded,
-                                tone: AppleIconTone.rose,
-                                size: 44,
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '纪念日',
-                                      style:
-                                          theme.textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 3),
-                                    Text(
-                                      '留一个日子，给仪式感 · 点此去首页添加纪念日。',
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Icon(AppIcons.chevronRight, color: cs.outline),
-                            ],
-                          )
-                        : Row(
-                            children: [
-                              Container(
-                                constraints: const BoxConstraints(minWidth: 58),
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 8),
-                                decoration: BoxDecoration(
-                                  color: cs.primary
-                                      .withValues(alpha: dark ? 0.18 : 0.10),
-                                  borderRadius:
-                                      BorderRadius.circular(AppRadius.small),
-                                  border: Border.all(
-                                    color: cs.primary
-                                        .withValues(alpha: dark ? 0.30 : 0.20),
-                                    width: 0.8,
-                                  ),
-                                ),
-                                child: Column(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    Text(
-                                      '${a.days}',
-                                      style: webSerifStyle(24,
-                                              color: cs.primary,
-                                              fontWeight: FontWeight.w700,
-                                              height: 1.05)
-                                          .copyWith(
-                                              fontFeatures:
-                                                  AppType.tabularFeatures),
-                                    ),
-                                    const SizedBox(height: 2),
-                                    Text(
-                                      '天后',
-                                      style:
-                                          theme.textTheme.labelSmall?.copyWith(
-                                        color: cs.primary,
-                                        fontWeight: FontWeight.w600,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 14),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      '${a.record.body['title'] ?? '纪念日'}',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style:
-                                          theme.textTheme.titleMedium?.copyWith(
-                                        fontWeight: FontWeight.w600,
-                                        color: cs.onSurface,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 4),
-                                    Text(
-                                      '${a.due} · 点此管理纪念日',
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style:
-                                          theme.textTheme.bodySmall?.copyWith(
-                                        color: cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                width: 28,
-                                height: 28,
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: cs.primary
-                                      .withValues(alpha: dark ? 0.14 : 0.08),
-                                ),
-                                child: Icon(
-                                  AppIcons.chevronRight,
-                                  size: 18,
-                                  color: cs.primary,
-                                ),
-                              ),
-                            ],
-                          ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
     );
   }
 }

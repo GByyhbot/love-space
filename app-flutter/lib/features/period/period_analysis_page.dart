@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import '../../core/sse/sse_client.dart';
 import 'period_analysis.dart';
 import 'period_charts.dart';
@@ -62,6 +63,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
     final cs = theme.colorScheme;
 
     return Scaffold(
+      backgroundColor: appleCanvasColor(theme),
       // 🔴 automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回主页。
       appBar: AppBar(title: const Text(analysisHeadingTitle)),
       body: RefreshIndicator(
@@ -260,7 +262,11 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
       default:
         body = const SizedBox.shrink();
     }
-    return Card(
+    return Card.filled(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.large),
+      ),
       margin: const EdgeInsets.only(top: 12),
       child: Padding(
         padding: const EdgeInsets.all(Spacing.cardPad),

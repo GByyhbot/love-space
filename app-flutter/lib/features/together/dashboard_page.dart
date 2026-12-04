@@ -193,7 +193,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   Widget _card(ThemeData theme, String title, List<Widget> children) {
-    return Card(
+    return Card.filled(
+      elevation: 0,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.large),
+      ),
       margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(Spacing.cardPad),
