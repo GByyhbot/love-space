@@ -194,6 +194,7 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     return Scaffold(
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页
       appBar: AppBar(title: const Text('消息通知')),
       body: RefreshIndicator(

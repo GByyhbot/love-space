@@ -16,6 +16,7 @@
 /// error 通知，均不假成功、不刷列表。
 library;
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -120,6 +121,7 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       // automaticallyImplyLeading 不关 → AppBar 自动返回 + 系统手势可回
       appBar: AppBar(title: const Text(backupsPageTitle)),
       body: RefreshIndicator(

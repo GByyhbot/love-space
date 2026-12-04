@@ -6,6 +6,7 @@
 /// 头像显示与 Web avatar() 一致：无头像时显示昵称首字。
 library;
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'dart:typed_data';
 import 'dart:math' as math;
 
@@ -370,7 +371,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     // + 圆角填充输入 + 底部玻璃操作栏（整行保存）。
     final roleLabel = me.user.admin ? '管理员' : '成员';
     return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('账号资料')),
       body: Stack(
         children: [

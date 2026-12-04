@@ -24,8 +24,6 @@ import '../../core/sse/sse_client.dart';
 import '../../core/together/together_data.dart' show anniversaryDue;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
-import '../../core/ui/glass_button.dart';
-import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
@@ -783,12 +781,19 @@ Future<void> showSpaceEditDialog(
   DateTime? picked = me.spaceSince.isNotEmpty
       ? DateTime.tryParse(me.spaceSince)
       : null;
-  final ok = await showGlassDialog<bool>(
+  final ok = await showModalBottomSheet<bool>(
     context: context,
+    isScrollControlled: true,
+    backgroundColor: Colors.transparent,
     builder: (ctx) => StatefulBuilder(
-      builder: (ctx, setState) => GlassDialog(
-        title: const Text('空间信息'),
-        content: Column(
+      builder: (ctx, setState) => AppleSheetContainer(
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+        title: '空间信息',
+        onClose: () => Navigator.pop(ctx, false),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(child: SingleChildScrollView(child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             // 2.3.7：空间名称输入框已摘除（只读展示当前名，不可在此改）。
@@ -834,19 +839,17 @@ Future<void> showSpaceEditDialog(
             ),
           ],
         ),
-        actions: [
-          GlassButton(
-            label: '取消',
-            onPressed: () => Navigator.pop(ctx, false),
-          ),
-          GlassButton(
-            label: '保存',
-            variant: GlassButtonVariant.primary,
-            enableBlur: false,
-            tier: GlassTier.regular,
-            onPressed: () => Navigator.pop(ctx, true),
-          ),
-        ],
+            )),
+            const SizedBox(height: 12),
+            GlassActionBar(
+              safeAreaBottom: false,
+              cancelLabel: '取消',
+              onCancel: () => Navigator.pop(ctx, false),
+              saveLabel: '保存',
+              onSave: () => Navigator.pop(ctx, true),
+            ),
+          ],
+        ),
       ),
     ),
   );
@@ -1219,106 +1222,115 @@ class _MoodRow extends ConsumerWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              // 表情格子：全部等大 tile（4 列网格，禁双倍宽）；选中 =
-              // 淡紫底 + 主题色描边 + 勾徽；底色整体提亮一档。
-              GridView.count(
-                crossAxisCount: 4,
-                shrinkWrap: true,
-                childAspectRatio: 2.2,
-                mainAxisSpacing: 8,
-                crossAxisSpacing: 8,
-                physics: const NeverScrollableScrollPhysics(),
-                children: [
-                  for (final e in emojis)
-                    InkWell(
-                      key: Key('mood-emoji-$e'),
-                      borderRadius: BorderRadius.circular(10),
-                      onTap: () => setState(() => emoji = e),
-                      child: Container(
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: emoji == e
-                              ? Theme.of(ctx)
-                                  .colorScheme
-                                  .primaryContainer
-                                  .withValues(alpha: 0.55)
-                              : Theme.of(ctx)
-                                  .colorScheme
-                                  .surfaceContainerHighest
-                                  .withValues(alpha: 0.55),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                              color: emoji == e
-                                  ? Theme.of(ctx).colorScheme.primary
-                                  : Colors.transparent,
-                              width: 1.5),
-                        ),
-                        child: Stack(children: [
-                          Center(
-                              child: Text(e,
-                                  style: const TextStyle(fontSize: 22))),
-                          if (emoji == e)
-                            Positioned(
-                              right: 2,
-                              top: 2,
-                              child: Icon(Icons.check_rounded,
-                                  size: 12,
-                                  color:
-                                      Theme.of(ctx).colorScheme.primary),
+              Flexible(
+                child: SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      // 表情格子：全部等大 tile（4 列网格，禁双倍宽）；选中 =
+                      // 淡紫底 + 主题色描边 + 勾徽；底色整体提亮一档。
+                      GridView.count(
+                        crossAxisCount: 4,
+                        shrinkWrap: true,
+                        childAspectRatio: 2.2,
+                        mainAxisSpacing: 8,
+                        crossAxisSpacing: 8,
+                        physics: const NeverScrollableScrollPhysics(),
+                        children: [
+                          for (final e in emojis)
+                            InkWell(
+                              key: Key('mood-emoji-$e'),
+                              borderRadius: BorderRadius.circular(10),
+                              onTap: () => setState(() => emoji = e),
+                              child: Container(
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: emoji == e
+                                      ? Theme.of(ctx)
+                                          .colorScheme
+                                          .primaryContainer
+                                          .withValues(alpha: 0.55)
+                                      : Theme.of(ctx)
+                                          .colorScheme
+                                          .surfaceContainerHighest
+                                          .withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                      color: emoji == e
+                                          ? Theme.of(ctx).colorScheme.primary
+                                          : Colors.transparent,
+                                      width: 1.5),
+                                ),
+                                child: Stack(children: [
+                                  Center(
+                                      child: Text(e,
+                                          style: const TextStyle(fontSize: 22))),
+                                  if (emoji == e)
+                                    Positioned(
+                                      right: 2,
+                                      top: 2,
+                                      child: Icon(Icons.check_rounded,
+                                          size: 12,
+                                          color:
+                                              Theme.of(ctx).colorScheme.primary),
+                                    ),
+                                ]),
+                              ),
                             ),
-                        ]),
+                        ],
                       ),
-                    ),
-                ],
-              ),
-              const SizedBox(height: 12),
-              // 心情日期选择框（样式同第 12 项；today 由首页今日心情格注入，
-              // 数据口径不变）。
-              InkWell(
-                borderRadius: BorderRadius.circular(12),
-                onTap: () {}, // 日期由「今天的心情」格固定 today，占位选择框
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 12, vertical: 10),
-                  decoration: BoxDecoration(
-                    color: Theme.of(ctx)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.5),
-                    borderRadius: BorderRadius.circular(12),
+                      const SizedBox(height: 12),
+                      // 心情日期选择框（样式同第 12 项；today 由首页今日心情格注入，
+                      // 数据口径不变）。
+                      InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {}, // 日期由「今天的心情」格固定 today，占位选择框
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            color: Theme.of(ctx)
+                                .colorScheme
+                                .surfaceContainerHighest
+                                .withValues(alpha: 0.5),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Row(children: [
+                            Text('心情日期', style: Theme.of(ctx).textTheme.labelSmall),
+                            const Spacer(),
+                            Text(today, style: Theme.of(ctx).textTheme.bodyMedium),
+                            const SizedBox(width: 6),
+                            Icon(Icons.chevron_right_rounded,
+                                size: 18, color: Theme.of(ctx).colorScheme.outline),
+                          ]),
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                        Text('再说一句（可选）',
+                            style: Theme.of(ctx).textTheme.labelSmall),
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: contentCtrl,
+                          maxLength: 60,
+                          decoration: InputDecoration(
+                            counterText: '',
+                            filled: true,
+                            fillColor: Theme.of(ctx)
+                                .colorScheme
+                                .surfaceContainerHighest
+                                .withValues(alpha: 0.5),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              borderSide: BorderSide.none,
+                            ),
+                          ),
+                        ),
+                      ]),
+                    ],
                   ),
-                  child: Row(children: [
-                    Text('心情日期', style: Theme.of(ctx).textTheme.labelSmall),
-                    const Spacer(),
-                    Text(today, style: Theme.of(ctx).textTheme.bodyMedium),
-                    const SizedBox(width: 6),
-                    Icon(Icons.chevron_right_rounded,
-                        size: 18, color: Theme.of(ctx).colorScheme.outline),
-                  ]),
                 ),
               ),
-              const SizedBox(height: 10),
-              Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text('再说一句（可选）',
-                    style: Theme.of(ctx).textTheme.labelSmall),
-                const SizedBox(height: 6),
-                TextField(
-                  controller: contentCtrl,
-                  maxLength: 60,
-                  decoration: InputDecoration(
-                    counterText: '',
-                    filled: true,
-                    fillColor: Theme.of(ctx)
-                        .colorScheme
-                        .surfaceContainerHighest
-                        .withValues(alpha: 0.5),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(12),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                ),
-              ]),
               const SizedBox(height: 12),
               GlassActionBar(
                 safeAreaBottom: false,

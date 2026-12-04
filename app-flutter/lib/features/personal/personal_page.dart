@@ -156,7 +156,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
     final theme = Theme.of(context);
     final topInset = ShellChromeScope.topInsetOf(context);
     return Scaffold(
-      backgroundColor: topInset > 0 ? Colors.transparent : null,
+      backgroundColor: topInset > 0 ? Colors.transparent : appleCanvasColor(theme),
       body: SafeArea(
         top: topInset == 0,
         child: Padding(

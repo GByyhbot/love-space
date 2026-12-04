@@ -5,6 +5,7 @@
 /// 保存反馈走顶部 toast，失败保留页面内容（面板状态不清空）。
 library;
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,6 +26,7 @@ class _ChatWallpaperPageState extends ConsumerState<ChatWallpaperPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('聊天背景')),
       body: Stack(
         children: [

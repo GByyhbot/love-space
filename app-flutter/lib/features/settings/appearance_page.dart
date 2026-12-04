@@ -13,6 +13,7 @@
 /// （themeSpaceChanges + saveSpaceChanges）；dark/font 只写本机。
 library;
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -76,7 +77,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
     // 第 7 项：顶部当前主题色极淡渐变罩（自顶部向下渐隐）。
     final halo = themeSeedColor(_theme, _customColor);
     return Scaffold(
-      backgroundColor: cs.surface,
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('主题与外观')),
       body: Stack(
         children: [

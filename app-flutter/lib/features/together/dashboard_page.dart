@@ -6,6 +6,7 @@
 /// 🔴 只读：数字与 Web 完全同源（服务端已按可见性过滤），无任何写路径。
 library;
 
+import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -59,6 +60,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final d = _data;
 
     return Scaffold(
+      backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('数据看板')),
       body: RefreshIndicator(
         onRefresh: _load,
