@@ -85,6 +85,7 @@ class LocationWatchdogWorker(
         val collector = PeerLocNative.instance
         return try {
             val ctx = applicationContext
+            LocationRecoveryDiagnostics.recordPluginState(ctx, "watchdog")
             LocationWatchdog.cancelPointSchedule(ctx)
             expectedOn = L1SecureStore.readExpectedOn(ctx)
             running = collector.collectorRunningPublic(ctx)

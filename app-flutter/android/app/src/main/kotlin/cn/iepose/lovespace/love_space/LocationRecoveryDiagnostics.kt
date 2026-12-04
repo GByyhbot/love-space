@@ -4,11 +4,28 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.util.Log
+import com.pravera.flutter_foreground_task.PreferencesKey
 
 internal object LocationRecoveryDiagnostics {
     private const val TAG = "LocationRecovery"
     @Volatile private var previousExit: Map<String, Any?> = emptyMap()
     @Volatile private var lastWatchdog: Map<String, Any?> = emptyMap()
+
+    fun recordPluginState(context: Context, source: String) {
+        runCatching {
+            val status = context.getSharedPreferences(
+                PreferencesKey.FOREGROUND_SERVICE_STATUS_PREFS, Context.MODE_PRIVATE,
+            )
+            val options = context.getSharedPreferences(
+                PreferencesKey.FOREGROUND_TASK_OPTIONS_PREFS, Context.MODE_PRIVATE,
+            )
+            val action = status.getString(PreferencesKey.FOREGROUND_SERVICE_ACTION, null)
+            val callbackPresent = options.contains(PreferencesKey.CALLBACK_HANDLE)
+            Log.i(TAG, "pluginState source=$source action=${action ?: "<absent>"} callbackPresent=$callbackPresent")
+        }.onFailure {
+            Log.w(TAG, "pluginState source=$source readError=${it.javaClass.simpleName}")
+        }
+    }
 
     fun recordPreviousExit(context: Context) {
         previousExit = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {

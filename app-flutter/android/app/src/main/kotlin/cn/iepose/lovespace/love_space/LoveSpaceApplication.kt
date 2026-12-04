@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 class LoveSpaceApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        LocationRecoveryDiagnostics.recordPluginState(this, "application")
         FgsLocationRecovery.registerOnce(this)
         LocationRecoveryDiagnostics.recordPreviousExit(this)
     }
