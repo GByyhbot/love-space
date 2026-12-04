@@ -203,6 +203,13 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
           physics: const AlwaysScrollableScrollPhysics(),
           padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
           children: <Widget>[
+            _row(
+              key: const Key('notify-test-row'),
+              icon: Icons.notifications_rounded,
+              title: '发送测试通知',
+              subtitle: '当场验证「权限 + 渠道 + 声音」全链路',
+              onTap: _sendTestNotification,
+            ),
             const NotifyInfoCard(
               title: 'App 在后台也能第一时间收到 TA 的消息',
               subtitle: '开启通知权限并放行后台运行即可；服务器侧的第三方渠道'
@@ -238,13 +245,6 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
                       child: const Text('重新开启'),
                     )
                   : null,
-            ),
-            _row(
-              key: const Key('notify-test-row'),
-              icon: Icons.notifications_rounded,
-              title: '发送测试通知',
-              subtitle: '当场验证「权限 + 渠道 + 声音」全链路',
-              onTap: _sendTestNotification,
             ),
             _row(
               key: const Key('notify-guide-row'),

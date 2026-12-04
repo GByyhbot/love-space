@@ -843,6 +843,7 @@ Future<void> showSpaceEditDialog(
             const SizedBox(height: 12),
             GlassActionBar(
               safeAreaBottom: false,
+              staticOnly: true,
               cancelLabel: '取消',
               onCancel: () => Navigator.pop(ctx, false),
               saveLabel: '保存',
@@ -1334,6 +1335,7 @@ class _MoodRow extends ConsumerWidget {
               const SizedBox(height: 12),
               GlassActionBar(
                 safeAreaBottom: false,
+              staticOnly: true,
                 cancelLabel: '取消',
                 onCancel: () => Navigator.pop(ctx, false),
                 saveLabel: record == null ? '记一笔' : '更新',

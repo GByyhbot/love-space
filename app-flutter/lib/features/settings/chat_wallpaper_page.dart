@@ -55,6 +55,7 @@ class _ChatWallpaperPageState extends ConsumerState<ChatWallpaperPage> {
             right: 0,
             bottom: 0,
             child: SettingsGlassBar(
+              staticOnly: true,
               saveLabel: '保存',
               onSave: () => _panelKey.currentState?.saveNow(),
             ),

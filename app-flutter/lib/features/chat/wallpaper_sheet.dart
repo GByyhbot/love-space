@@ -19,7 +19,7 @@ import '../auth/auth_state.dart';
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
-import '../settings/settings_widgets.dart' show SettingsSegmented;
+import '../settings/settings_widgets.dart' show SettingsSegmented, settingsSelectionBorder;
 
 Future<void> showWallpaperSheet(BuildContext context) {
   return showModalBottomSheet<void>(
@@ -385,9 +385,7 @@ class _Swatch extends StatelessWidget {
         // 比例随格宽缩放，文字 FittedBox 防窄屏溢出。
         padding: const EdgeInsets.all(6),
         decoration: BoxDecoration(
-          border: Border.all(
-              color: selected ? theme.colorScheme.primary : theme.colorScheme.outlineVariant,
-              width: selected ? 2 : 1),
+          border: settingsSelectionBorder(theme.colorScheme, selected: selected),
           borderRadius: BorderRadius.circular(AppRadius.sm),
         ),
         child: Column(children: [

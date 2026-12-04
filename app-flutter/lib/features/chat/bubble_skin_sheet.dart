@@ -9,6 +9,8 @@
 /// 看着别扭就勾一下」；空素材「服务器上还没有气泡素材…」；计数「共 N 张 · 这一组 N 张」。
 library;
 
+import '../settings/settings_widgets.dart'
+    show GlassActionBar, settingsSelectionBorder;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -288,6 +290,20 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: theme.colorScheme.outline))),
             ]),
+            if (widget.embedded)
+              GlassActionBar(
+                staticOnly: true,
+                safeAreaBottom: false,
+                cancelLabel: '不用皮肤',
+                onCancel: _saving ? null : () => _save(const ChatSkin(), clear: true),
+                saveLabel: '使用这个',
+                onSave: () {},
+                morphOnSave: _pick.isEmpty
+                    ? () async => false
+                    : () => _save(ChatSkin(skin: _pick, fg: _fg, swap: _swap)),
+                onMorphSuccess: () => Navigator.of(context).pop(),
+              )
+            else
             Row(children: [
               Expanded(
                 child: OutlinedButton(
@@ -349,9 +365,12 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
-              border: Border.all(
-                  color: selected ? theme.colorScheme.primary : Colors.transparent,
-                  width: 2),
+              border: widget.embedded
+                  ? settingsSelectionBorder(theme.colorScheme, selected: selected)
+                  : Border.all(
+                      color: selected ? theme.colorScheme.primary : Colors.transparent,
+                      width: 2,
+                    ),
             ),
             padding: const EdgeInsets.all(2),
             child: base == null

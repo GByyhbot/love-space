@@ -155,6 +155,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               ),
               AppleGroupedSection(
                 title: '外观',
+                tier: GlassTier.thin,
                 children: [
                   AppleGroupedRow(
                     key: const Key('settings-home-space'),
@@ -201,6 +202,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               const SizedBox(height: 18),
               AppleGroupedSection(
                 title: '连接与提醒',
+                tier: GlassTier.thin,
                 children: [
                   AppleGroupedRow(
                     key: const Key('settings-home-remind'),
@@ -233,6 +235,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               const SizedBox(height: 18),
               AppleGroupedSection(
                 title: '数据与账号',
+                tier: GlassTier.thin,
                 children: [
                   AppleGroupedRow(
                     key: const Key('settings-home-export'),

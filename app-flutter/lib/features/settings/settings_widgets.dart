@@ -103,6 +103,13 @@ InputDecoration filledFieldDecoration(
       ),
     );
 
+/// Settings preview outlines for themes, wallpapers and bubble skins.
+Border settingsSelectionBorder(ColorScheme colors, {required bool selected}) =>
+    Border.all(
+      color: selected ? colors.primary : colors.outlineVariant,
+      width: selected ? 2 : 1,
+    );
+
 /// 页脚注脚（第 5 项：原页面说明文字降级；小字 + 弱化色）。
 class SettingsFootnote extends StatelessWidget {
   const SettingsFootnote(this.text, {super.key});
@@ -210,6 +217,7 @@ class GlassActionBar extends StatelessWidget {
     this.saveEnabled = true,
     this.busy = false,
     this.safeAreaBottom = true,
+    this.staticOnly = false,
     this.morphOnSave,
     this.onMorphSuccess,
   });
@@ -221,6 +229,7 @@ class GlassActionBar extends StatelessWidget {
   final bool saveEnabled;
   final bool busy;
   final bool safeAreaBottom;
+  final bool staticOnly;
 
   /// 2.4.10 第 02 项：传入时保存按钮走「提交三连变」（真实请求驱动）。
   final Future<bool> Function()? morphOnSave;
@@ -247,7 +256,7 @@ class GlassActionBar extends StatelessWidget {
             : cs.surface.withValues(alpha: inSheet ? 0.78 : 0.84));
     final rimColor = glass.borderColor(cs);
     final filter = buildGlassImageFilter(
-      sigma: spec.sigma,
+      sigma: staticOnly ? 0 : spec.sigma,
       saturation: spec.saturation,
       reduceTransparency: reduceTransparency,
     );
@@ -410,6 +419,7 @@ class SettingsGlassBar extends StatelessWidget {
     required this.onSave,
     this.saveEnabled = true,
     this.busy = false,
+    this.staticOnly = false,
     this.morphOnSave,
     this.onMorphSuccess,
   });
@@ -420,6 +430,7 @@ class SettingsGlassBar extends StatelessWidget {
   final VoidCallback onSave;
   final bool saveEnabled;
   final bool busy;
+  final bool staticOnly;
   final Future<bool> Function()? morphOnSave;
   final VoidCallback? onMorphSuccess;
 
@@ -429,6 +440,7 @@ class SettingsGlassBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return GlassActionBar(
+      staticOnly: staticOnly,
       cancelLabel: cancelLabel,
       onCancel: onCancel,
       saveLabel: saveLabel,

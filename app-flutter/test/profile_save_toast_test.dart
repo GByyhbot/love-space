@@ -14,7 +14,9 @@ import 'package:flutter_test/flutter_test.dart';
 void main() {
   late final String src;
   setUpAll(() {
-    src = File('lib/features/account/profile_page.dart').readAsStringSync();
+    src = File('lib/features/account/profile_page.dart')
+        .readAsStringSync()
+        .replaceAll('\r\n', '\n');
   });
 
   test('① 保存成功不再行内 _notice：_notice 已彻底移除', () {

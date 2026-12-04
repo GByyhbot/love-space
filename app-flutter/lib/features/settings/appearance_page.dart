@@ -183,6 +183,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
             right: 0,
             bottom: 0,
             child: SettingsGlassBar(
+              staticOnly: true,
               cancelLabel: '取消',
               onCancel: _themeBusy ? null : _cancelTheme,
               saveLabel: '保存',
@@ -234,10 +235,8 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
             ],
           ),
           borderRadius: BorderRadius.circular(14),
-          border: Border.all(
-            // 选中态 = 该主题色描边。
-            color: on ? seed : Theme.of(context).colorScheme.outlineVariant,
-            width: on ? 2 : 1,
+          border: settingsSelectionBorder(
+            Theme.of(context).colorScheme, selected: on,
           ),
         ),
         child: Stack(

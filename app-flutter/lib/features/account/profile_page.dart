@@ -579,6 +579,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             right: 0,
             bottom: 0,
             child: SettingsGlassBar(
+              staticOnly: true,
               saveLabel: '保存',
               // 2.4.10：保存走三连变（真实请求驱动）。
               onSave: () {},

@@ -37,12 +37,14 @@ class _ExportPageState extends ConsumerState<ExportPage> {
       String key,
       String label,
       IconData icon,
+      String description,
     ) =>
         ListTile(
           key: Key(key),
           contentPadding: EdgeInsets.zero,
           leading: Icon(icon, size: 22),
           title: Text(label),
+          subtitle: Text(description),
           // 任一在途：该按钮点不动（统一禁用，防共享限流桶连撞 429）
           trailing: busy
               ? const SizedBox(
@@ -74,18 +76,21 @@ class _ExportPageState extends ConsumerState<ExportPage> {
                       'settings-export-records',
                       exportRecordsLabel,
                       Icons.folder_zip_outlined,
+                      '记录、照片与其他附件',
                     ),
                     row(
                       ExportKind.markdown,
                       'settings-export-markdown',
                       exportMarkdownLabel,
                       Icons.article_outlined,
+                      '适合留存或阅读的文本记录',
                     ),
                     row(
                       ExportKind.ics,
                       'settings-export-ics',
                       exportIcsLabel,
                       Icons.event_outlined,
+                      '可导入日历应用',
                     ),
                     if (busy)
                       Padding(
