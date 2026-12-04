@@ -212,23 +212,72 @@ void main() {
       expect(side.stays.single, same(stay));
     });
 
+    test('移动采样抖动及档位交界的迟到点仍在同一段', () {
+      final points = [
+        for (final (ts, speed) in [
+          (0, 3),
+          (30, 3),
+          (90, 3),
+          (180, 3),
+          (280, 1),
+          (310, 3),
+        ])
+          PeerTrackPoint(
+            ts: ts.toDouble(),
+            lat: 31,
+            lng: 121 + ts / 100000,
+            speed: speed.toDouble(),
+          ),
+      ];
+      final side = PeerTrackSide(level: 'exact', points: points);
+      final display = trackPresentation(side);
+      expect(display.runs.single, points);
+      expect(display.singles, isEmpty);
+    });
+
+    test('慢速与缺失速度的间隔在 150 秒处保留，151 秒断开', () {
+      final points = [
+        for (final (ts, speed) in [
+          (0, 1.0),
+          (150, null),
+          (301, 1.0),
+          (331, 1.0),
+        ])
+          PeerTrackPoint(
+            ts: ts.toDouble(),
+            lat: 31,
+            lng: 121 + ts / 100000,
+            speed: speed,
+          ),
+      ];
+      final side = PeerTrackSide(level: 'exact', points: points);
+      expect(trackPresentation(side).runs, [points.take(2), points.skip(2)]);
+    });
+
     test('移动缺口按原始样本断开，吸附添点无法掩盖缺口', () {
       PeerTrackPoint point(double ts, {double speed = 3}) =>
           PeerTrackPoint(ts: ts, lat: 31, lng: 121 + ts / 100000, speed: speed);
-      final raw = [point(0), point(45), point(91), point(271), point(315)];
+      final raw = [
+        point(0),
+        point(45),
+        point(135),
+        point(315),
+        point(345),
+        point(436),
+      ];
       final side = PeerTrackSide(
         level: 'exact',
         points: raw,
         trackRuns: [
-          [...raw.take(3), point(150), point(210), ...raw.skip(3)],
+          [...raw.take(3), point(195), point(255), ...raw.skip(3)],
         ],
       );
       final display = trackPresentation(side);
       expect(display.runs.map((run) => run.map((p) => p.ts)), [
-        [0, 45],
-        [271, 315],
+        [0, 45, 135],
+        [315, 345],
       ]);
-      expect(display.singles.map((point) => point.ts), [91]);
+      expect(display.singles.map((point) => point.ts), [436]);
       expect(trackMapMarkers(side).map((m) => m.label), [
         '起点',
         '终点',
@@ -237,10 +286,10 @@ void main() {
         '定位点',
       ]);
       expect(trackPolylineSpans(side).map((line) => line.points.length), [
-        2,
+        3,
         2,
       ]);
-      expect(side.continuousRuns.single, hasLength(7));
+      expect(side.continuousRuns.single, hasLength(8));
     });
 
     test('同一停留簇的近零速端点允许心跳间隔，出簇或过窗断开', () {

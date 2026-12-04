@@ -480,8 +480,8 @@ bool _hasTrackGap(
   // At least 30 s between normal moving uploads, even on the 15 s fix band.
   final movingLimit =
       aSpeed != null && bSpeed != null && aSpeed >= 2.5 && bSpeed >= 2.5
-      ? 45
-      : 90;
+      ? 90
+      : 150;
   if (gap <= movingLimit) return false;
   if (gap > 900 ||
       aSpeed == null ||
