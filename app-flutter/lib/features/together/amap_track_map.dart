@@ -6,6 +6,7 @@ library;
 
 import 'dart:convert';
 import 'dart:io' show Platform;
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/gestures.dart';
@@ -13,6 +14,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../core/peer/peer_track_data.dart';
+import '../../core/peer/peer_report_data.dart' show haversineMeters;
 import '../../core/theme/tokens.dart';
 import 'track_replay.dart';
 
@@ -106,15 +108,16 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
     }
   }
 
+  (PeerTrackSide, Color, bool)? _trackPayloadKey;
+  Map<String, Object?>? _trackPayload;
+
   Map<String, Object?> _buildTrackPayload(BuildContext context) {
-    final brightness = Theme.of(context).brightness;
-    final dark = brightness == Brightness.dark;
-    final pts = widget.side.footprintPoints;
-    final nodes = clusterFootprintPoints(
-      pts,
-      widget.side.stays,
-    ).reversed.toList(growable: false);
-    return <String, Object?>{
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final key = (widget.side, widget.pathColor, dark);
+    if (_trackPayloadKey == key) return _trackPayload!;
+    final markers = trackMapMarkers(widget.side);
+    _trackPayloadKey = key;
+    return _trackPayload = <String, Object?>{
       'isStreet': widget.side.isStreet,
       'dark': dark,
       'pathColor': widget.pathColor.toARGB32(),
@@ -128,17 +131,13 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
           },
       ],
       'markers': [
-        for (final n in nodes)
+        for (final marker in markers)
           <String, Object?>{
-            'lat': n.lat,
-            'lng': n.lng,
-            'title': '#${n.orderIndex} ${n.displayPlace}',
-            'snippet': '${_hhmm(n.startTs)} · ${triggerLabelZh(n.trigger)}',
+            'lat': marker.point.lat,
+            'lng': marker.point.lng,
+            'title': marker.label,
+            'snippet': _hhmm(marker.point.ts),
           },
-      ],
-      'points': [
-        for (final p in pts)
-          <String, Object?>{'lat': p.lat, 'lng': p.lng, 'trigger': p.trigger},
       ],
       'stays': [
         for (final s in widget.side.stays)
@@ -359,26 +358,209 @@ class TrackPolylineSpan {
   };
 }
 
-Iterable<TrackPolylineSpan> trackPolylineSpans(PeerTrackSide side) sync* {
+final _trackLines = Expando<List<TrackPolylineSpan>>();
+
+List<TrackPolylineSpan> trackPolylineSpans(PeerTrackSide side) =>
+    _trackLines[side] ??= _buildTrackPolylineSpans(side)
+        .toList(growable: false);
+
+Iterable<TrackPolylineSpan> _buildTrackPolylineSpans(PeerTrackSide side) sync* {
   final segments = side.transportSegments;
-  for (final run in side.continuousRuns) {
-    var start = 0;
-    String? mode;
-    for (var i = 0; i < run.length - 1; i++) {
-      final mid = (run[i].ts + run[i + 1].ts) / 2;
-      String? next;
-      for (final segment in segments) {
-        if (segment.startTs <= mid && mid <= segment.endTs) {
-          next = segment.transport;
-          break;
-        }
+  String? modeBetween(PeerTrackPoint a, PeerTrackPoint b) {
+    final mid = (a.ts + b.ts) / 2;
+    for (final segment in segments) {
+      if (segment.startTs <= mid && mid <= segment.endTs) {
+        return segment.transport;
       }
-      if (i > start && next != mode) {
-        yield TrackPolylineSpan(run.sublist(start, i + 1), mode);
-        start = i;
-      }
-      mode = next;
     }
-    yield TrackPolylineSpan(run.sublist(start), mode);
+    return null;
+  }
+
+  for (final run in trackPresentation(side).runs) {
+    var mode = modeBetween(run[0], run[1]);
+    var points = [run.first];
+    for (var i = 1; i < run.length - 1; i++) {
+      final next = modeBetween(run[i], run[i + 1]);
+      final corner = _roundCorner(run[i - 1], run[i], run[i + 1]).toList();
+      if (next == mode) {
+        points.addAll(corner);
+      } else {
+        final middle = corner.length ~/ 2;
+        points.addAll(corner.take(middle + 1));
+        yield TrackPolylineSpan(points, mode);
+        points = corner.sublist(middle);
+        mode = next;
+      }
+    }
+    points.add(run.last);
+    yield TrackPolylineSpan(points, mode);
+  }
+}
+
+typedef TrackPresentation = ({
+  List<List<PeerTrackPoint>> runs,
+  List<PeerTrackPoint> singles,
+});
+
+final _trackPresentations = Expando<TrackPresentation>();
+
+TrackPresentation trackPresentation(PeerTrackSide side) =>
+    _trackPresentations[side] ??= _buildTrackPresentation(side);
+
+TrackPresentation _buildTrackPresentation(PeerTrackSide side) {
+  final runs = <List<PeerTrackPoint>>[];
+  final singles = <PeerTrackPoint>[];
+  if (side.hidden || side.isStreet || side.level == 'off') {
+    return (runs: runs, singles: singles);
+  }
+  final geometry = side.continuousRuns;
+  final raw = [...(side.points.isEmpty ? side.effectivePoints : side.points)]
+    ..sort((a, b) => a.ts.compareTo(b.ts));
+  var nextRaw = 0;
+  for (final run in geometry) {
+    while (nextRaw < raw.length && raw[nextRaw].ts < run.first.ts) {
+      singles.add(raw[nextRaw++]);
+    }
+    final start = nextRaw;
+    while (nextRaw < raw.length && raw[nextRaw].ts <= run.last.ts) {
+      nextRaw++;
+    }
+    final samples = nextRaw == start ? run : raw.sublist(start, nextRaw);
+    var group = <PeerTrackPoint>[];
+    var displayIndex = 0;
+    void finishGroup() {
+      if (group.isEmpty) return;
+      if (group.length == 1) {
+        singles.add(group.single);
+      } else {
+        while (displayIndex < run.length &&
+            run[displayIndex].ts < group.first.ts) {
+          displayIndex++;
+        }
+        final from = displayIndex;
+        while (displayIndex < run.length &&
+            run[displayIndex].ts <= group.last.ts) {
+          displayIndex++;
+        }
+        final display = run.sublist(from, displayIndex);
+        runs.add([
+          if (display.isEmpty || display.first.ts > group.first.ts) group.first,
+          ...display,
+          if (display.isEmpty || display.last.ts < group.last.ts) group.last,
+        ]);
+      }
+      group = [];
+    }
+
+    for (final point in samples) {
+      if (point.trigger.isNotEmpty) {
+        finishGroup();
+        singles.add(point);
+        continue;
+      }
+      if (group.isNotEmpty && _hasTrackGap(group.last, point, side.stays)) {
+        finishGroup();
+      }
+      group.add(point);
+    }
+    finishGroup();
+  }
+  singles.addAll(raw.skip(nextRaw));
+  return (runs: runs, singles: singles);
+}
+
+bool _hasTrackGap(
+  PeerTrackPoint a,
+  PeerTrackPoint b,
+  List<PeerTrackStay> stays,
+) {
+  final gap = b.ts - a.ts;
+  final aSpeed = a.speed;
+  final bSpeed = b.speed;
+  // At least 30 s between normal moving uploads, even on the 15 s fix band.
+  final movingLimit =
+      aSpeed != null && bSpeed != null && aSpeed >= 2.5 && bSpeed >= 2.5
+      ? 45
+      : 90;
+  if (gap <= movingLimit) return false;
+  if (gap > 900 ||
+      aSpeed == null ||
+      bSpeed == null ||
+      aSpeed.abs() > 0.5 ||
+      bSpeed.abs() > 0.5) {
+    return true;
+  }
+  return !stays.any(
+    (stay) =>
+        a.ts >= stay.arrivedAt &&
+        (stay.leftAt == null || b.ts <= stay.leftAt!) &&
+        haversineMeters(a.lat, a.lng, stay.lat, stay.lng) <= 80 &&
+        haversineMeters(b.lat, b.lng, stay.lat, stay.lng) <= 80,
+  );
+}
+
+typedef TrackMapMarker = ({PeerTrackPoint point, String label});
+
+Iterable<TrackMapMarker> trackMapMarkers(PeerTrackSide side) sync* {
+  final display = trackPresentation(side);
+  for (final run in display.runs) {
+    yield (point: run.first, label: '起点');
+    yield (point: run.last, label: '终点');
+  }
+  for (final point in display.singles) {
+    yield (
+      point: point,
+      label: point.trigger.isEmpty ? '定位点' : triggerLabelZh(point.trigger),
+    );
+  }
+}
+
+// Trim at most 10 m from each side of the corner. The quadratic lies
+// inside the resulting control triangle, within 10 m of the original vertex.
+Iterable<PeerTrackPoint> _roundCorner(
+  PeerTrackPoint before,
+  PeerTrackPoint corner,
+  PeerTrackPoint after,
+) sync* {
+  final incoming = haversineMeters(
+    before.lat,
+    before.lng,
+    corner.lat,
+    corner.lng,
+  );
+  final outgoing = haversineMeters(
+    corner.lat,
+    corner.lng,
+    after.lat,
+    after.lng,
+  );
+  final latIn = corner.lat - before.lat;
+  final lngIn = corner.lng - before.lng;
+  final latOut = after.lat - corner.lat;
+  final lngOut = after.lng - corner.lng;
+  final straight =
+      (latIn * lngOut - lngIn * latOut).abs() < 1e-14 &&
+      latIn * latOut + lngIn * lngOut > 0;
+  if (incoming < 0.1 || outgoing < 0.1 || straight) {
+    yield corner;
+    return;
+  }
+  final left = math.min(0.25, 10 / incoming);
+  final right = math.min(0.25, 10 / outgoing);
+  for (var step = 0; step <= 8; step++) {
+    final t = step / 8;
+    final a = (1 - t) * (1 - t) * left;
+    final b = t * t * right;
+    yield PeerTrackPoint(
+      ts: corner.ts,
+      lat:
+          corner.lat +
+          a * (before.lat - corner.lat) +
+          b * (after.lat - corner.lat),
+      lng:
+          corner.lng +
+          a * (before.lng - corner.lng) +
+          b * (after.lng - corner.lng),
+    );
   }
 }

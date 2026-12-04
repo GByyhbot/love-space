@@ -322,7 +322,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   }
 
   Widget _replayControls(PeerTrackSide side) {
-    final runs = side.continuousRuns;
+    final runs = trackPresentation(side).runs;
     final run = runs[_replayIndex];
     final progress = _progress ?? 0;
     final ts = timeAtProgress(run, progress);
@@ -491,7 +491,8 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             )
           else if (nodes.isEmpty &&
               side.stays.isEmpty &&
-              side.continuousRuns.isEmpty)
+              trackPresentation(side).runs.isEmpty &&
+              trackPresentation(side).singles.isEmpty)
             _card(
               cs,
               child: const AppEmptyView(
@@ -503,7 +504,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             )
           else ...[
             _canvasCard(theme, cs, side, nodes),
-            if (side.continuousRuns.isNotEmpty) ...[
+            if (trackPresentation(side).runs.isNotEmpty) ...[
               const SizedBox(height: 8),
               _replayControls(side),
             ],
@@ -671,11 +672,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
 
   Widget _buildMapWidget(
     ColorScheme cs,
-    PeerTrackSide side,
-    List<FootprintNode> nodes, {
+    PeerTrackSide side, {
     required double bottomOverlayInset,
   }) {
-    final runs = side.continuousRuns;
+    final runs = trackPresentation(side).runs;
     final progress = _progress;
     final run = _replayIndex < runs.length ? runs[_replayIndex] : null;
     final replay = run == null || progress == null
@@ -692,8 +692,6 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         key: const Key('track-canvas'),
         painter: _FootprintPainter(
           side: side,
-          nodes: nodes,
-          selectedOrderIndex: _selectedOrderIndex,
           replayPosition: replay,
           pinColor: cs.primary,
           stayColor: cs.secondary,
@@ -813,12 +811,13 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   ) {
     final pad = MediaQuery.paddingOf(context);
     final overlayBottom = pad.bottom + 16.0;
-    final hasReplay = side.continuousRuns.isNotEmpty;
+    final hasReplay = trackPresentation(side).runs.isNotEmpty;
     final ready =
         !side.hidden &&
         (nodes.isNotEmpty ||
             side.stays.isNotEmpty ||
-            side.continuousRuns.isNotEmpty);
+            trackPresentation(side).runs.isNotEmpty ||
+            trackPresentation(side).singles.isNotEmpty);
     return Stack(
       children: [
         Positioned.fill(
@@ -826,7 +825,6 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               ? _buildMapWidget(
                   cs,
                   side,
-                  nodes,
                   bottomOverlayInset: overlayBottom + (hasReplay ? 56 : 0),
                 )
               : Container(
@@ -960,12 +958,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                   Positioned.fill(
                     child: Container(
                       color: cs.surfaceContainerHighest.withValues(alpha: 0.38),
-                      child: _buildMapWidget(
-                        cs,
-                        side,
-                        nodes,
-                        bottomOverlayInset: 8,
-                      ),
+                      child: _buildMapWidget(cs, side, bottomOverlayInset: 8),
                     ),
                   ),
                   Positioned(
@@ -1325,8 +1318,6 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
 class _FootprintPainter extends CustomPainter {
   _FootprintPainter({
     required this.side,
-    required this.nodes,
-    required this.selectedOrderIndex,
     required this.replayPosition,
     required this.pinColor,
     required this.stayColor,
@@ -1336,8 +1327,6 @@ class _FootprintPainter extends CustomPainter {
   });
 
   final PeerTrackSide side;
-  final List<FootprintNode> nodes;
-  final int? selectedOrderIndex;
   final ReplayPoint? replayPosition;
   final Color pinColor;
   final Color stayColor;
@@ -1357,8 +1346,11 @@ class _FootprintPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
 
-    final runs = side.continuousRuns;
-    final pts = [...side.footprintPoints, for (final run in runs) ...run];
+    final runs = trackPresentation(side).runs;
+    final pts = [
+      ...trackPresentation(side).singles,
+      for (final run in runs) ...run,
+    ];
     final mapper = TrackCanvasMapper(
       points: pts,
       stays: side.stays,
@@ -1385,32 +1377,11 @@ class _FootprintPainter extends CustomPainter {
       );
     }
 
-    if (!side.isStreet) {
-      for (final n in nodes) {
-        final p = mapper.toOffset(n.lat, n.lng);
-        final selected = selectedOrderIndex == n.orderIndex;
-        if (selected) {
-          canvas.drawCircle(
-            p,
-            15,
-            Paint()..color = pinColor.withValues(alpha: 0.22),
-          );
-        }
-        canvas.drawCircle(p, selected ? 10.5 : 9.0, Paint()..color = bgLabel);
-        canvas.drawCircle(p, selected ? 8.5 : 7.0, Paint()..color = pinColor);
-        final tp = TextPainter(
-          text: TextSpan(
-            text: '${n.orderIndex}',
-            style: TextStyle(
-              fontSize: 9,
-              fontWeight: FontWeight.w700,
-              color: bgLabel,
-            ),
-          ),
-          textDirection: TextDirection.ltr,
-        )..layout();
-        tp.paint(canvas, Offset(p.dx - tp.width / 2, p.dy - tp.height / 2));
-      }
+    for (final marker in trackMapMarkers(side)) {
+      final point = marker.point;
+      final p = mapper.toOffset(point.lat, point.lng);
+      canvas.drawCircle(p, 6.5, Paint()..color = bgLabel);
+      canvas.drawCircle(p, 4.5, Paint()..color = pinColor);
     }
 
     for (final s in side.stays) {
@@ -1462,9 +1433,7 @@ class _FootprintPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _FootprintPainter old) =>
       old.replayPosition != replayPosition ||
-      old.selectedOrderIndex != selectedOrderIndex ||
       old.side != side ||
-      old.nodes != nodes ||
       old.pinColor != pinColor ||
       old.bgLabel != bgLabel;
 }

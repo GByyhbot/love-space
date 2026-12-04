@@ -2,6 +2,8 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:love_space/core/peer/peer_report_data.dart'
+    show haversineMeters;
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -82,14 +84,14 @@ Map<String, dynamic> _trackWithTransport() => {
     'snapped': true,
     'points': [
       {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
-      {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
-      {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
+      {'ts': 1060, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
+      {'ts': 1100, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
     ],
     'display_points': [
       {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
-      {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
-      {'ts': 1700, 'lat': 36.6750, 'lng': 101.5400, 'speed': 11.0},
-      {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
+      {'ts': 1060, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
+      {'ts': 1080, 'lat': 36.6750, 'lng': 101.5400, 'speed': 11.0},
+      {'ts': 1100, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
     ],
     'stays': [
       {
@@ -105,7 +107,7 @@ Map<String, dynamic> _trackWithTransport() => {
       {
         'transport': 'walk',
         'start_ts': 1000,
-        'end_ts': 1400,
+        'end_ts': 1060,
         'distance_m': 420.0,
         'raw_distance_m': 420.0,
         'snapped': false,
@@ -114,8 +116,8 @@ Map<String, dynamic> _trackWithTransport() => {
       },
       {
         'transport': 'car',
-        'start_ts': 1400,
-        'end_ts': 2000,
+        'start_ts': 1060,
+        'end_ts': 1100,
         'distance_m': 10852.0,
         'raw_distance_m': 10607.0,
         'snapped': true,
@@ -136,8 +138,8 @@ Map<String, dynamic> _trackLegacy() => {
     'distance_m': 820.0,
     'points': [
       {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.2},
-      {'ts': 1600, 'lat': 36.6650, 'lng': 101.5250, 'speed': 1.6},
-      {'ts': 2200, 'lat': 36.6690, 'lng': 101.5290, 'speed': 1.1},
+      {'ts': 1060, 'lat': 36.6650, 'lng': 101.5250, 'speed': 1.6},
+      {'ts': 1120, 'lat': 36.6690, 'lng': 101.5290, 'speed': 1.1},
     ],
     'stays': [],
   },
@@ -182,6 +184,110 @@ void main() {
   });
 
   group('道路吸附 + 交通方式分档前端表现', () {
+    test('同一密集日的 479 点只留起终点和既有停留标记', () {
+      final points = [
+        for (var i = 0; i < 479; i++)
+          PeerTrackPoint(
+            ts: 60.0 * i,
+            lat: 31,
+            lng: 121 + i * 0.001,
+            speed: 1.5,
+          ),
+      ];
+      const stay = PeerTrackStay(lat: 31, lng: 121.024, arrivedAt: 1440);
+      final side = PeerTrackSide(
+        level: 'exact',
+        points: points,
+        stays: const [stay],
+      );
+      expect(
+        clusterFootprintPoints(side.footprintPoints, side.stays),
+        hasLength(479),
+      );
+      final markers = trackMapMarkers(side).toList();
+      expect(markers.map((marker) => marker.label), ['起点', '终点']);
+      expect(markers.first.point, same(points.first));
+      expect(markers.last.point, same(points.last));
+      expect(trackPolylineSpans(side), hasLength(1));
+      expect(side.stays.single, same(stay));
+    });
+
+    test('移动缺口按原始样本断开，吸附添点无法掩盖缺口', () {
+      PeerTrackPoint point(double ts, {double speed = 3}) =>
+          PeerTrackPoint(ts: ts, lat: 31, lng: 121 + ts / 100000, speed: speed);
+      final raw = [point(0), point(45), point(91), point(271), point(315)];
+      final side = PeerTrackSide(
+        level: 'exact',
+        points: raw,
+        trackRuns: [
+          [...raw.take(3), point(150), point(210), ...raw.skip(3)],
+        ],
+      );
+      final display = trackPresentation(side);
+      expect(display.runs.map((run) => run.map((p) => p.ts)), [
+        [0, 45],
+        [271, 315],
+      ]);
+      expect(display.singles.map((point) => point.ts), [91]);
+      expect(trackMapMarkers(side).map((m) => m.label), [
+        '起点',
+        '终点',
+        '起点',
+        '终点',
+        '定位点',
+      ]);
+      expect(trackPolylineSpans(side).map((line) => line.points.length), [
+        2,
+        2,
+      ]);
+      expect(side.continuousRuns.single, hasLength(7));
+    });
+
+    test('同一停留簇的近零速端点允许心跳间隔，出簇或过窗断开', () {
+      const stay = PeerTrackStay(lat: 31, lng: 121, arrivedAt: 0, leftAt: 2000);
+      final points = [
+        for (final ts in [0.0, 300.0, 1200.0, 2101.0])
+          PeerTrackPoint(ts: ts, lat: 31, lng: 121, speed: 0.5),
+      ];
+      final side = PeerTrackSide(
+        level: 'exact',
+        points: points,
+        stays: const [stay],
+        trackRuns: [points],
+      );
+      expect(trackPresentation(side).runs.single.map((p) => p.ts), [
+        0,
+        300,
+        1200,
+      ]);
+      expect(trackPresentation(side).singles.single.ts, 2101);
+      const away = PeerTrackPoint(ts: 300, lat: 31.01, lng: 121, speed: 0);
+      final outside = PeerTrackSide(
+        level: 'exact',
+        points: [points.first, away],
+        stays: const [stay],
+      );
+      expect(trackPresentation(outside).runs, isEmpty);
+      expect(trackPresentation(outside).singles, hasLength(2));
+    });
+
+    test('圆角保持每段的端点，曲线离原折线小于 10 米', () {
+      const start = PeerTrackPoint(ts: 1, lat: 31, lng: 121);
+      const corner = PeerTrackPoint(ts: 2, lat: 31, lng: 121.01);
+      const end = PeerTrackPoint(ts: 3, lat: 31.01, lng: 121.01);
+      final side = PeerTrackSide(level: 'exact', points: [start, corner, end]);
+      final curve = trackPolylineSpans(side).single.points;
+      expect(curve.first, same(start));
+      expect(curve.last, same(end));
+      expect(curve, hasLength(11));
+      for (final p in curve.skip(1).take(9)) {
+        expect(
+          haversineMeters(p.lat, p.lng, corner.lat, corner.lng),
+          lessThanOrEqualTo(10.01),
+        );
+      }
+    });
+
     test('混合历史响应按触发点与长缺口断线，里程仅累计连续段', () {
       Map<String, Object> point(int ts, double lng, [String trigger = '']) => {
         'ts': ts,
@@ -456,7 +562,8 @@ void main() {
       expect(lines.map((line) => line['color']).toSet(), hasLength(2));
       final markers = (params['markers'] as List).cast<Map>();
       expect(markers, isNotEmpty);
-      expect(markers.first['title'].toString(), contains('#1'));
+      expect(markers.map((m) => m['title']), ['起点', '终点']);
+      expect(params['stays'], hasLength(1));
     });
   });
 }
