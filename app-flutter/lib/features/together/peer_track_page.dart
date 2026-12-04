@@ -2,11 +2,12 @@
 ///
 /// 规则对齐：
 /// · 复用高德 3D `TextureMapView`（无 Key 降级自绘点位画布）；
-/// · 已退役连续折线、交通着色分段线与逐秒时间滑块光点回放；
+/// · 连续轨迹按段绘制和回放，稀疏足迹独立展示；
 /// · street 档不展示精确点位和精确距离，只摆网格化停留/足迹并明示「仅街区」；
 /// · off / 停用 → 整页关闭态。
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -14,7 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
-import '../../core/peer/peer_report_api.dart' show PeerEventItem, fetchPeerEvents;
+import '../../core/peer/peer_report_api.dart'
+    show PeerEventItem, fetchPeerEvents;
 import '../../core/peer/peer_report_data.dart' show PeerReport, fetchPeerReport;
 import '../../core/peer/peer_track_data.dart';
 import '../../core/theme/app_icons.dart';
@@ -26,6 +28,7 @@ import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
 import 'amap_track_map.dart';
+import 'track_replay.dart';
 
 /// 等比例余弦修正画布投影（支持 1 点、共线点、全天稀疏/聚簇点与 street 仅停留点模式）。
 class TrackCanvasMapper {
@@ -123,7 +126,10 @@ List<StayLabelPlacement> layoutStayLabels({
   required List<PeerTrackStay> stays,
   required TrackCanvasMapper mapper,
   required Size size,
-  TextStyle textStyle = const TextStyle(fontSize: 10, fontWeight: FontWeight.w600),
+  TextStyle textStyle = const TextStyle(
+    fontSize: 10,
+    fontWeight: FontWeight.w600,
+  ),
 }) {
   if (stays.isEmpty || size.width <= 40 || size.height <= 60) {
     return const <StayLabelPlacement>[];
@@ -176,26 +182,30 @@ List<StayLabelPlacement> layoutStayLabels({
     final fullRect = tryPlace(anchor, full);
     if (fullRect != null) {
       occupied.add(fullRect);
-      placed.add(StayLabelPlacement(
-        stay: s,
-        text: full,
-        rect: fullRect,
-        anchor: anchor,
-        degradedToDuration: false,
-      ));
+      placed.add(
+        StayLabelPlacement(
+          stay: s,
+          text: full,
+          rect: fullRect,
+          anchor: anchor,
+          degradedToDuration: false,
+        ),
+      );
       continue;
     }
     final dur = formatStayShortDuration(s.durationSec);
     final durRect = tryPlace(anchor, dur);
     if (durRect != null) {
       occupied.add(durRect);
-      placed.add(StayLabelPlacement(
-        stay: s,
-        text: dur,
-        rect: durRect,
-        anchor: anchor,
-        degradedToDuration: true,
-      ));
+      placed.add(
+        StayLabelPlacement(
+          stay: s,
+          text: dur,
+          rect: durRect,
+          anchor: anchor,
+          degradedToDuration: true,
+        ),
+      );
     }
   }
   return placed;
@@ -278,6 +288,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         _events = events;
         _error = null;
         _loading = false;
+        _resetReplay();
         _cachedSide = null;
         _cachedNodes = null;
         _selectedOrderIndex = null;
@@ -293,12 +304,100 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     }
   }
 
+  Timer? _playback;
+  int _replayIndex = 0;
+  double? _progress;
+
+  void _resetReplay() {
+    _playback?.cancel();
+    _playback = null;
+    _replayIndex = 0;
+    _progress = null;
+  }
+
+  @override
+  void dispose() {
+    _playback?.cancel();
+    super.dispose();
+  }
+
+  Widget _replayControls(PeerTrackSide side) {
+    final runs = side.continuousRuns;
+    final run = runs[_replayIndex];
+    final progress = _progress ?? 0;
+    final ts = timeAtProgress(run, progress);
+    final time = TimeOfDay.fromDateTime(
+      DateTime.fromMillisecondsSinceEpoch((ts * 1000).round()),
+    ).format(context);
+    return Material(
+      color: Theme.of(context).colorScheme.surfaceContainerHigh,
+      borderRadius: BorderRadius.circular(16),
+      child: Row(
+        children: [
+          IconButton(
+            tooltip: _playback == null ? '播放轨迹' : '暂停回放',
+            icon: Icon(_playback == null ? Icons.play_arrow : Icons.pause),
+            onPressed: () => setState(() {
+              if (_playback != null) {
+                _playback!.cancel();
+                _playback = null;
+                return;
+              }
+              if (progress >= 1) _progress = 0;
+              _progress ??= 0;
+              _playback = Timer.periodic(const Duration(milliseconds: 100), (
+                _,
+              ) {
+                setState(() {
+                  _progress = ((_progress ?? 0) + 0.005).clamp(0.0, 1.0);
+                  if (_progress == 1) {
+                    _playback?.cancel();
+                    _playback = null;
+                  }
+                });
+              });
+            }),
+          ),
+          Expanded(
+            child: Slider(
+              key: const Key('track-replay-slider'),
+              value: progress,
+              semanticFormatterCallback: (_) => time,
+              onChanged: (value) => setState(() => _progress = value),
+            ),
+          ),
+          Text(time),
+          if (runs.length > 1)
+            PopupMenuButton<int>(
+              tooltip: '选择连续轨迹段',
+              initialValue: _replayIndex,
+              onSelected: (index) => setState(() {
+                _resetReplay();
+                _replayIndex = index;
+                _progress = 0;
+              }),
+              itemBuilder: (_) => [
+                for (var i = 0; i < runs.length; i++)
+                  PopupMenuItem(value: i, child: Text('第 ${i + 1} 段')),
+              ],
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: Text('${_replayIndex + 1}/${runs.length}'),
+              ),
+            )
+          else
+            const SizedBox(width: 12),
+        ],
+      ),
+    );
+  }
+
   PeerTrackSide get _side => _cachedSide ?? _recomputeSide();
 
   List<FootprintNode> get _nodes {
     if (_cachedNodes != null) return _cachedNodes!;
     final s = _side;
-    _cachedNodes = clusterFootprintPoints(s.effectivePoints, s.stays);
+    _cachedNodes = clusterFootprintPoints(s.footprintPoints, s.stays);
     return _cachedNodes!;
   }
 
@@ -337,7 +436,9 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final cs = theme.colorScheme;
     final side = _side;
     final nodes = _nodes;
-    final topInset = widget.embedded ? ShellChromeScope.topInsetOf(context) : 0.0;
+    final topInset = widget.embedded
+        ? ShellChromeScope.topInsetOf(context)
+        : 0.0;
     if (_fullscreen) {
       final full = Scaffold(
         backgroundColor: cs.surface,
@@ -388,7 +489,9 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                 padding: EdgeInsets.symmetric(vertical: 24),
               ),
             )
-          else if (nodes.isEmpty && side.stays.isEmpty)
+          else if (nodes.isEmpty &&
+              side.stays.isEmpty &&
+              side.continuousRuns.isEmpty)
             _card(
               cs,
               child: const AppEmptyView(
@@ -400,6 +503,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             )
           else ...[
             _canvasCard(theme, cs, side, nodes),
+            if (side.continuousRuns.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              _replayControls(side),
+            ],
             const SizedBox(height: 12),
             if (nodes.isNotEmpty) ...[
               _timelineCard(theme, cs, side, nodes),
@@ -439,7 +546,9 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final initial = _date.isEmpty ? now : (DateTime.tryParse(_date) ?? now);
     final picked = await showDatePicker(
       context: context,
-      initialDate: initial.isBefore(first) ? first : (initial.isAfter(now) ? now : initial),
+      initialDate: initial.isBefore(first)
+          ? first
+          : (initial.isAfter(now) ? now : initial),
       firstDate: first,
       lastDate: now,
       helpText: '选择日期（近 15 天）',
@@ -453,6 +562,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     if (mapped == _date) return;
     setState(() {
       _date = mapped;
+      _resetReplay();
       _cachedSide = null;
       _cachedNodes = null;
       _selectedOrderIndex = null;
@@ -464,59 +574,63 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
 
   Widget _topBar(ThemeData theme, ColorScheme cs) {
     final y = _yesterday();
-    return Row(children: [
-      LiquidPillSegmented<bool>(
-        key: const Key('track-side-toggle'),
-        selected: _peerView,
-        segments: const [
-          LiquidPillSegment(value: true, label: 'TA'),
-          LiquidPillSegment(value: false, label: '我'),
-        ],
-        onChanged: (v) => setState(() {
-          _peerView = v;
-          _cachedSide = null;
-          _cachedNodes = null;
-          _selectedOrderIndex = null;
-          _selectedStayIndex = null;
-          _focusedPoint = null;
-        }),
-      ),
-      const SizedBox(width: 8),
-      _dateChip(theme, cs),
-      const SizedBox(width: 6),
-      Expanded(
-        child: Align(
-          alignment: Alignment.centerRight,
-          child: LiquidPillSegmented<String>(
-            selected: _date.isEmpty ? '' : (_date == y ? y : '__custom__'),
-            segments: [
-              const LiquidPillSegment(
-                key: Key('track-date-today'),
-                value: '',
-                label: '今天',
-              ),
-              LiquidPillSegment(
-                key: Key('track-date-yesterday'),
-                value: y,
-                label: '昨天',
-              ),
-            ],
-            onChanged: (v) {
-              if (_date == v) return;
-              setState(() {
-                _date = v;
-                _cachedSide = null;
-                _cachedNodes = null;
-                _selectedOrderIndex = null;
-                _selectedStayIndex = null;
-                _focusedPoint = null;
-              });
-              _load();
-            },
+    return Row(
+      children: [
+        LiquidPillSegmented<bool>(
+          key: const Key('track-side-toggle'),
+          selected: _peerView,
+          segments: const [
+            LiquidPillSegment(value: true, label: 'TA'),
+            LiquidPillSegment(value: false, label: '我'),
+          ],
+          onChanged: (v) => setState(() {
+            _peerView = v;
+            _resetReplay();
+            _cachedSide = null;
+            _cachedNodes = null;
+            _selectedOrderIndex = null;
+            _selectedStayIndex = null;
+            _focusedPoint = null;
+          }),
+        ),
+        const SizedBox(width: 8),
+        _dateChip(theme, cs),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Align(
+            alignment: Alignment.centerRight,
+            child: LiquidPillSegmented<String>(
+              selected: _date.isEmpty ? '' : (_date == y ? y : '__custom__'),
+              segments: [
+                const LiquidPillSegment(
+                  key: Key('track-date-today'),
+                  value: '',
+                  label: '今天',
+                ),
+                LiquidPillSegment(
+                  key: Key('track-date-yesterday'),
+                  value: y,
+                  label: '昨天',
+                ),
+              ],
+              onChanged: (v) {
+                if (_date == v) return;
+                setState(() {
+                  _date = v;
+                  _resetReplay();
+                  _cachedSide = null;
+                  _cachedNodes = null;
+                  _selectedOrderIndex = null;
+                  _selectedStayIndex = null;
+                  _focusedPoint = null;
+                });
+                _load();
+              },
+            ),
           ),
         ),
-      ),
-    ]);
+      ],
+    );
   }
 
   String _yesterday() {
@@ -525,31 +639,34 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     return '${d.year}-${two(d.month)}-${two(d.day)}';
   }
 
-  Widget _closedCard(ThemeData theme, ColorScheme cs, PeerTrackSide side) => _card(
+  Widget _closedCard(ThemeData theme, ColorScheme cs, PeerTrackSide side) =>
+      _card(
         cs,
         key: const Key('track-closed'),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(
-            side.halted.isPaused
-                ? '已暂停报备 · 看不到这一天的足迹'
-                : '定位报备已关闭',
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700),
-          ),
-          const SizedBox(height: 6),
-          Text(
-            side.halted.isPaused
-                ? '对方暂停期间不采集，恢复后也不补报这段。'
-                : '位置与足迹共享关闭时不显示任何位置，也不保留历史。',
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
-          ),
-          const SizedBox(height: 12),
-          FilledButton.tonal(
-            key: const Key('track-go-settings'),
-            onPressed: () => context.push('/settings/peer-share'),
-            child: const Text('去设置'),
-          ),
-        ]),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              side.halted.isPaused ? '已暂停报备 · 看不到这一天的足迹' : '定位报备已关闭',
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              side.halted.isPaused
+                  ? '对方暂停期间不采集，恢复后也不补报这段。'
+                  : '位置与足迹共享关闭时不显示任何位置，也不保留历史。',
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            ),
+            const SizedBox(height: 12),
+            FilledButton.tonal(
+              key: const Key('track-go-settings'),
+              onPressed: () => context.push('/settings/peer-share'),
+              child: const Text('去设置'),
+            ),
+          ],
+        ),
       );
 
   Widget _buildMapWidget(
@@ -558,10 +675,17 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     List<FootprintNode> nodes, {
     required double bottomOverlayInset,
   }) {
+    final runs = side.continuousRuns;
+    final progress = _progress;
+    final run = _replayIndex < runs.length ? runs[_replayIndex] : null;
+    final replay = run == null || progress == null
+        ? null
+        : pointAt(run, timeAtProgress(run, progress));
     return AmapTrackMapWidget(
       key: _mapKey,
       side: side,
       focusedPoint: _focusedPoint,
+      replayPosition: replay,
       pathColor: cs.primary,
       bottomOverlayInset: bottomOverlayInset,
       fallbackBuilder: (ctx) => CustomPaint(
@@ -570,6 +694,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           side: side,
           nodes: nodes,
           selectedOrderIndex: _selectedOrderIndex,
+          replayPosition: replay,
           pinColor: cs.primary,
           stayColor: cs.secondary,
           gridColor: cs.outlineVariant,
@@ -586,10 +711,12 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     return Container(
       decoration: BoxDecoration(
         color: selected
-            ? cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? 0.22 : 0.12)
+            ? cs.primary.withValues(
+                alpha: theme.brightness == Brightness.dark ? 0.22 : 0.12,
+              )
             : (theme.brightness == Brightness.dark
-                ? cs.surfaceContainerHigh.withValues(alpha: 0.94)
-                : cs.surface.withValues(alpha: 0.96)),
+                  ? cs.surfaceContainerHigh.withValues(alpha: 0.94)
+                  : cs.surface.withValues(alpha: 0.96)),
         borderRadius: BorderRadius.circular(AppRadius.pill),
         border: Border.all(
           color: selected
@@ -607,14 +734,17 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           onTap: _pickDate,
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.calendar_today_rounded, size: 13, color: fg),
-              const SizedBox(width: 5),
-              Text(
-                _dateLabel(),
-                style: theme.textTheme.labelMedium?.copyWith(color: fg),
-              ),
-            ]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(Icons.calendar_today_rounded, size: 13, color: fg),
+                const SizedBox(width: 5),
+                Text(
+                  _dateLabel(),
+                  style: theme.textTheme.labelMedium?.copyWith(color: fg),
+                ),
+              ],
+            ),
           ),
         ),
       ),
@@ -668,21 +798,37 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
 
   String _hudTitle(PeerTrackSide side, List<FootprintNode> nodes) {
     if (side.isStreet) return '仅街区（不显示精确点位）';
-    if (nodes.isNotEmpty) return '${nodes.first.displayPlace} · ${nodes.length} 处足迹';
+    if (nodes.isNotEmpty) {
+      return '${nodes.first.displayPlace} · ${nodes.length} 处足迹';
+    }
     if (side.stays.isNotEmpty) return side.stays.last.displayName;
     return '当日足迹';
   }
 
   Widget _fullscreenBody(
-      ThemeData theme, ColorScheme cs, PeerTrackSide side, List<FootprintNode> nodes) {
+    ThemeData theme,
+    ColorScheme cs,
+    PeerTrackSide side,
+    List<FootprintNode> nodes,
+  ) {
     final pad = MediaQuery.paddingOf(context);
     final overlayBottom = pad.bottom + 16.0;
-    final ready = !side.hidden && (nodes.isNotEmpty || side.stays.isNotEmpty);
+    final hasReplay = side.continuousRuns.isNotEmpty;
+    final ready =
+        !side.hidden &&
+        (nodes.isNotEmpty ||
+            side.stays.isNotEmpty ||
+            side.continuousRuns.isNotEmpty);
     return Stack(
       children: [
         Positioned.fill(
           child: ready
-              ? _buildMapWidget(cs, side, nodes, bottomOverlayInset: overlayBottom)
+              ? _buildMapWidget(
+                  cs,
+                  side,
+                  nodes,
+                  bottomOverlayInset: overlayBottom + (hasReplay ? 56 : 0),
+                )
               : Container(
                   color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
                   alignment: Alignment.center,
@@ -700,34 +846,44 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           top: pad.top + 8,
           left: 12,
           right: 12,
-          child: Row(children: [
-            LiquidPillSegmented<bool>(
-              key: const Key('track-side-toggle'),
-              selected: _peerView,
-              segments: const [
-                LiquidPillSegment(value: true, label: 'TA'),
-                LiquidPillSegment(value: false, label: '我'),
-              ],
-              onChanged: (v) => setState(() {
-                _peerView = v;
-                _cachedSide = null;
-                _cachedNodes = null;
-                _selectedOrderIndex = null;
-                _selectedStayIndex = null;
-                _focusedPoint = null;
-              }),
-            ),
-            const Spacer(),
-            _mapPillIconButton(
-              theme,
-              cs,
-              key: const Key('track-fullscreen-exit'),
-              icon: Icons.fullscreen_exit_rounded,
-              tooltip: '退出全屏',
-              onTap: () => _setFullscreen(false),
-            ),
-          ]),
+          child: Row(
+            children: [
+              LiquidPillSegmented<bool>(
+                key: const Key('track-side-toggle'),
+                selected: _peerView,
+                segments: const [
+                  LiquidPillSegment(value: true, label: 'TA'),
+                  LiquidPillSegment(value: false, label: '我'),
+                ],
+                onChanged: (v) => setState(() {
+                  _peerView = v;
+                  _resetReplay();
+                  _cachedSide = null;
+                  _cachedNodes = null;
+                  _selectedOrderIndex = null;
+                  _selectedStayIndex = null;
+                  _focusedPoint = null;
+                }),
+              ),
+              const Spacer(),
+              _mapPillIconButton(
+                theme,
+                cs,
+                key: const Key('track-fullscreen-exit'),
+                icon: Icons.fullscreen_exit_rounded,
+                tooltip: '退出全屏',
+                onTap: () => _setFullscreen(false),
+              ),
+            ],
+          ),
         ),
+        if (hasReplay)
+          Positioned(
+            left: 12,
+            right: 12,
+            bottom: overlayBottom,
+            child: _replayControls(side),
+          ),
         if (!side.hidden && ready)
           Positioned(
             top: pad.top + 56,
@@ -756,7 +912,9 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                   const SizedBox(width: 6),
                   Expanded(
                     child: Text(
-                      side.isStreet ? '仅街区（不显示精确点位）' : '当日足迹 · ${nodes.length} 处',
+                      side.isStreet
+                          ? '仅街区（不显示精确点位）'
+                          : '当日足迹 · ${nodes.length} 处',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.labelMedium?.copyWith(
@@ -764,10 +922,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                       ),
                     ),
                   ),
-                  if (side.effectiveDistanceM != null) ...[
+                  if (side.continuousDistanceM != null) ...[
                     const SizedBox(width: 8),
                     Text(
-                      '已移动 ${_km(side.effectiveDistanceM!)}',
+                      '已移动 ${_km(side.continuousDistanceM!)}',
                       style: tabularStyle(
                         theme.textTheme.labelSmall?.copyWith(color: cs.outline),
                       ),
@@ -782,137 +940,169 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   }
 
   Widget _canvasCard(
-      ThemeData theme, ColorScheme cs, PeerTrackSide side, List<FootprintNode> nodes) {
+    ThemeData theme,
+    ColorScheme cs,
+    PeerTrackSide side,
+    List<FootprintNode> nodes,
+  ) {
     return _card(
       cs,
       padding: const EdgeInsets.all(10),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        AspectRatio(
-          aspectRatio: 1.32,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(kGlassInnerRadius),
-            child: Stack(
-              children: [
-                Positioned.fill(
-                  child: Container(
-                    color: cs.surfaceContainerHighest.withValues(alpha: 0.38),
-                    child: _buildMapWidget(cs, side, nodes, bottomOverlayInset: 8),
-                  ),
-                ),
-                Positioned(
-                  top: 44,
-                  right: 8,
-                  child: _mapPillIconButton(
-                    theme,
-                    cs,
-                    key: const Key('track-fullscreen-enter'),
-                    icon: Icons.fullscreen_rounded,
-                    tooltip: '全屏查看',
-                    onTap: () => _setFullscreen(true),
-                  ),
-                ),
-                Positioned(
-                  top: 8,
-                  left: 8,
-                  right: 8,
-                  child: Container(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    decoration: BoxDecoration(
-                      color: cs.surface.withValues(alpha: 0.88),
-                      borderRadius: BorderRadius.circular(10),
-                      border: Border.all(
-                        color: cs.outlineVariant.withValues(alpha: 0.55),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AspectRatio(
+            aspectRatio: 1.32,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(kGlassInnerRadius),
+              child: Stack(
+                children: [
+                  Positioned.fill(
+                    child: Container(
+                      color: cs.surfaceContainerHighest.withValues(alpha: 0.38),
+                      child: _buildMapWidget(
+                        cs,
+                        side,
+                        nodes,
+                        bottomOverlayInset: 8,
                       ),
                     ),
-                    child: Row(children: [
-                      Container(
-                        width: 7,
-                        height: 7,
-                        decoration: BoxDecoration(
-                          color: side.isStreet ? cs.secondary : cs.primary,
-                          shape: BoxShape.circle,
-                        ),
-                      ),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          _hudTitle(side, nodes),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight: FontWeight.w600,
-                          ),
-                        ),
-                      ),
-                      if (side.effectiveDistanceM != null) ...[
-                        const SizedBox(width: 8),
-                        Text(
-                          '已移动 ${_km(side.effectiveDistanceM!)}',
-                          style: tabularStyle(
-                            theme.textTheme.labelSmall
-                                ?.copyWith(color: cs.outline),
-                          ),
-                        ),
-                      ],
-                    ]),
                   ),
-                ),
-              ],
+                  Positioned(
+                    top: 44,
+                    right: 8,
+                    child: _mapPillIconButton(
+                      theme,
+                      cs,
+                      key: const Key('track-fullscreen-enter'),
+                      icon: Icons.fullscreen_rounded,
+                      tooltip: '全屏查看',
+                      onTap: () => _setFullscreen(true),
+                    ),
+                  ),
+                  Positioned(
+                    top: 8,
+                    left: 8,
+                    right: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 6,
+                      ),
+                      decoration: BoxDecoration(
+                        color: cs.surface.withValues(alpha: 0.88),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: cs.outlineVariant.withValues(alpha: 0.55),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: side.isStreet ? cs.secondary : cs.primary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              _hudTitle(side, nodes),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          if (side.continuousDistanceM != null) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '已移动 ${_km(side.continuousDistanceM!)}',
+                              style: tabularStyle(
+                                theme.textTheme.labelSmall?.copyWith(
+                                  color: cs.outline,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
-        ),
-        if (side.isStreet)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
-            child: Text('仅街区共享：只显示网格位置，不提供精确点位与距离',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
-          ),
-        if (side.stays.isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 2),
-            child: Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final s in side.stays.take(6))
-                Chip(
-                  visualDensity: VisualDensity.compact,
-                  backgroundColor: cs.surfaceContainerLow,
-                  side: BorderSide.none,
-                  label: Text(
-                    '${s.displayName} · ${_dur(s.durationSec)}',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: tabularStyle(theme.textTheme.labelSmall),
-                  ),
-                ),
-            ]),
-          ),
+          if (side.isStreet)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
+              child: Text(
+                '仅街区共享：只显示网格位置，不提供精确点位与距离',
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              ),
+            ),
+          if (side.stays.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              child: Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final s in side.stays.take(6))
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: cs.surfaceContainerLow,
+                      side: BorderSide.none,
+                      label: Text(
+                        '${s.displayName} · ${_dur(s.durationSec)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tabularStyle(theme.textTheme.labelSmall),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ],
         ],
-      ]),
+      ),
     );
   }
 
   Widget _timelineCard(
-      ThemeData theme, ColorScheme cs, PeerTrackSide side, List<FootprintNode> nodes) {
+    ThemeData theme,
+    ColorScheme cs,
+    PeerTrackSide side,
+    List<FootprintNode> nodes,
+  ) {
     return _card(
       cs,
       key: const Key('track-timeline'),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text('足迹时间线', style: AppType.title(theme)),
-          const Spacer(),
-          Text('点选在地图高亮', style: AppType.caption(theme)),
-        ]),
-        const SizedBox(height: Spacing.sm),
-        for (var i = 0; i < nodes.length; i++) ...[
-          if (i > 0)
-            Divider(
-              height: 1,
-              color: cs.outlineVariant.withValues(alpha: 0.45),
-            ),
-          _timelineRow(theme, cs, nodes[i]),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('足迹时间线', style: AppType.title(theme)),
+              const Spacer(),
+              Text('点选在地图高亮', style: AppType.caption(theme)),
+            ],
+          ),
+          const SizedBox(height: Spacing.sm),
+          for (var i = 0; i < nodes.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                color: cs.outlineVariant.withValues(alpha: 0.45),
+              ),
+            _timelineRow(theme, cs, nodes[i]),
+          ],
         ],
-      ]),
+      ),
     );
   }
 
@@ -932,50 +1122,55 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         constraints: const BoxConstraints(minHeight: AppTouch.minTarget),
         child: Padding(
           padding: const EdgeInsets.symmetric(
-              vertical: Spacing.sm, horizontal: Spacing.xs),
-          child: Row(children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected ? cs.primary : cs.primaryContainer,
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                '${n.orderIndex}',
-                style: tabularStyle(
-                  theme.textTheme.labelSmall?.copyWith(
-                    color: selected ? cs.onPrimary : cs.onPrimaryContainer,
-                    fontWeight: FontWeight.w700,
+            vertical: Spacing.sm,
+            horizontal: Spacing.xs,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: selected ? cs.primary : cs.primaryContainer,
+                ),
+                alignment: Alignment.center,
+                child: Text(
+                  '${n.orderIndex}',
+                  style: tabularStyle(
+                    theme.textTheme.labelSmall?.copyWith(
+                      color: selected ? cs.onPrimary : cs.onPrimaryContainer,
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
               ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    n.displayPlace,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '$spanText · ${triggerLabelZh(n.trigger)}'
-                    '${n.durationSec >= 300 ? ' · 停留 ${_dur(n.durationSec)}' : ''}',
-                    style: tabularStyle(
-                      theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      n.displayPlace,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: 2),
+                    Text(
+                      '$spanText · ${triggerLabelZh(n.trigger)}'
+                      '${n.durationSec >= 300 ? ' · 停留 ${_dur(n.durationSec)}' : ''}',
+                      style: tabularStyle(
+                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                      ),
+                    ),
+                  ],
+                ),
               ),
-            ),
-          ]),
+            ],
+          ),
         ),
       ),
     );
@@ -985,34 +1180,40 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     if (side.stays.isEmpty) {
       return _card(
         cs,
-        child: Text('这一天暂无长时停留点（停留 5 分钟以上自动归档）',
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+        child: Text(
+          '这一天暂无长时停留点（停留 5 分钟以上自动归档）',
+          style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+        ),
       );
     }
     return _card(
       cs,
       key: const Key('track-stays'),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Row(children: [
-          Text('今日停留点', style: AppType.title(theme)),
-          const Spacer(),
-          Text('点击居中地图', style: AppType.caption(theme)),
-        ]),
-        const SizedBox(height: Spacing.sm),
-        for (var i = 0; i < side.stays.length; i++) ...[
-          if (i > 0)
-            Divider(
-              height: 1,
-              color: cs.outlineVariant.withValues(alpha: 0.45),
-            ),
-          _stayRow(theme, cs, side.stays[i], i + 1),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Text('今日停留点', style: AppType.title(theme)),
+              const Spacer(),
+              Text('点击居中地图', style: AppType.caption(theme)),
+            ],
+          ),
+          const SizedBox(height: Spacing.sm),
+          for (var i = 0; i < side.stays.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                color: cs.outlineVariant.withValues(alpha: 0.45),
+              ),
+            _stayRow(theme, cs, side.stays[i], i + 1),
+          ],
         ],
-      ]),
+      ),
     );
   }
 
-  Widget _stayRow(
-      ThemeData theme, ColorScheme cs, PeerTrackStay s, int index) {
+  Widget _stayRow(ThemeData theme, ColorScheme cs, PeerTrackStay s, int index) {
     final selected = _selectedStayIndex == index - 1;
     return InkWell(
       key: Key('track-stay-selected-${index - 1}'),
@@ -1027,62 +1228,67 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         constraints: const BoxConstraints(minHeight: AppTouch.minTarget),
         child: Padding(
           padding: const EdgeInsets.symmetric(
-              vertical: Spacing.sm, horizontal: Spacing.xs),
-          child: Row(children: [
-            Container(
-              width: 24,
-              height: 24,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: selected
-                    ? cs.primaryContainer
-                    : (s.ongoing ? cs.primary : cs.secondaryContainer),
-              ),
-              alignment: Alignment.center,
-              child: Text(
-                '$index',
-                style: tabularStyle(
-                  theme.textTheme.labelSmall?.copyWith(
-                    color: s.ongoing ? cs.onPrimary : cs.onSecondaryContainer,
-                    fontWeight: FontWeight.w700,
-                  ),
+            vertical: Spacing.sm,
+            horizontal: Spacing.xs,
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: selected
+                      ? cs.primaryContainer
+                      : (s.ongoing ? cs.primary : cs.secondaryContainer),
                 ),
-              ),
-            ),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    s.displayName,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodyMedium
-                        ?.copyWith(fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 2),
-                  Text(
-                    '${_clock(s.arrivedAt)}'
-                    '${s.ongoing ? ' – 至今' : ' – ${_clock(s.leftAt!)}'}',
-                    style: tabularStyle(
-                      theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                alignment: Alignment.center,
+                child: Text(
+                  '$index',
+                  style: tabularStyle(
+                    theme.textTheme.labelSmall?.copyWith(
+                      color: s.ongoing ? cs.onPrimary : cs.onSecondaryContainer,
+                      fontWeight: FontWeight.w700,
                     ),
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 8),
-            Text(
-              _dur(s.durationSec),
-              style: tabularStyle(
-                theme.textTheme.labelMedium?.copyWith(
-                  color: s.ongoing ? cs.primary : cs.outline,
-                  fontWeight: FontWeight.w600,
                 ),
               ),
-            ),
-          ]),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      s.displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${_clock(s.arrivedAt)}'
+                      '${s.ongoing ? ' – 至今' : ' – ${_clock(s.leftAt!)}'}',
+                      style: tabularStyle(
+                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                _dur(s.durationSec),
+                style: tabularStyle(
+                  theme.textTheme.labelMedium?.copyWith(
+                    color: s.ongoing ? cs.primary : cs.outline,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1112,8 +1318,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     required Widget child,
     Key? key,
     EdgeInsetsGeometry padding = const EdgeInsets.all(Spacing.cardPad),
-  }) =>
-      LiquidGlassCard(key: key, padding: padding, child: child);
+  }) => LiquidGlassCard(key: key, padding: padding, child: child);
 }
 
 /// 自绘足迹点位画布（无底图降级模式）：绘制序号足迹标记、选中高亮与停留气泡（不画连续折线）。
@@ -1122,6 +1327,7 @@ class _FootprintPainter extends CustomPainter {
     required this.side,
     required this.nodes,
     required this.selectedOrderIndex,
+    required this.replayPosition,
     required this.pinColor,
     required this.stayColor,
     required this.gridColor,
@@ -1132,6 +1338,7 @@ class _FootprintPainter extends CustomPainter {
   final PeerTrackSide side;
   final List<FootprintNode> nodes;
   final int? selectedOrderIndex;
+  final ReplayPoint? replayPosition;
   final Color pinColor;
   final Color stayColor;
   final Color gridColor;
@@ -1150,7 +1357,8 @@ class _FootprintPainter extends CustomPainter {
       canvas.drawLine(Offset(0, y), Offset(size.width, y), grid);
     }
 
-    final pts = side.effectivePoints;
+    final runs = side.continuousRuns;
+    final pts = [...side.footprintPoints, for (final run in runs) ...run];
     final mapper = TrackCanvasMapper(
       points: pts,
       stays: side.stays,
@@ -1158,12 +1366,35 @@ class _FootprintPainter extends CustomPainter {
     );
     if (!mapper.valid) return;
 
+    for (final line in trackPolylineSpans(side)) {
+      final path = Path();
+      final a = mapper.toOffset(line.points.first.lat, line.points.first.lng);
+      path.moveTo(a.dx, a.dy);
+      for (final point in line.points.skip(1)) {
+        final p = mapper.toOffset(point.lat, point.lng);
+        path.lineTo(p.dx, p.dy);
+      }
+      canvas.drawPath(
+        path,
+        Paint()
+          ..color = line.color(pinColor)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 4
+          ..strokeCap = StrokeCap.round
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
     if (!side.isStreet) {
       for (final n in nodes) {
         final p = mapper.toOffset(n.lat, n.lng);
         final selected = selectedOrderIndex == n.orderIndex;
         if (selected) {
-          canvas.drawCircle(p, 15, Paint()..color = pinColor.withValues(alpha: 0.22));
+          canvas.drawCircle(
+            p,
+            15,
+            Paint()..color = pinColor.withValues(alpha: 0.22),
+          );
         }
         canvas.drawCircle(p, selected ? 10.5 : 9.0, Paint()..color = bgLabel);
         canvas.drawCircle(p, selected ? 8.5 : 7.0, Paint()..color = pinColor);
@@ -1200,11 +1431,11 @@ class _FootprintPainter extends CustomPainter {
     );
     final maxLabelW = math.max(48.0, size.width * 0.38);
     for (final item in placements) {
-      final rrect = RRect.fromRectAndRadius(item.rect, const Radius.circular(8));
-      canvas.drawRRect(
-        rrect,
-        Paint()..color = bgLabel.withValues(alpha: 0.90),
+      final rrect = RRect.fromRectAndRadius(
+        item.rect,
+        const Radius.circular(8),
       );
+      canvas.drawRRect(rrect, Paint()..color = bgLabel.withValues(alpha: 0.90));
       canvas.drawRRect(
         rrect,
         Paint()
@@ -1220,10 +1451,17 @@ class _FootprintPainter extends CustomPainter {
       )..layout(maxWidth: maxLabelW);
       tp.paint(canvas, Offset(item.rect.left + 7, item.rect.top + 3));
     }
+    final replay = replayPosition;
+    if (replay != null) {
+      final p = mapper.toOffset(replay.lat, replay.lng);
+      canvas.drawCircle(p, 8, Paint()..color = bgLabel);
+      canvas.drawCircle(p, 6, Paint()..color = pinColor);
+    }
   }
 
   @override
   bool shouldRepaint(covariant _FootprintPainter old) =>
+      old.replayPosition != replayPosition ||
       old.selectedOrderIndex != selectedOrderIndex ||
       old.side != side ||
       old.nodes != nodes ||

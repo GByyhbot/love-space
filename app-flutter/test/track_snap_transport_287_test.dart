@@ -13,7 +13,11 @@ import 'package:love_space/features/together/amap_track_map.dart';
 import 'package:love_space/features/together/peer_report_page.dart';
 import 'package:love_space/features/together/peer_track_page.dart';
 import 'package:love_space/features/chat/chat_toast.dart'
-    show ChatToastController, ChatToastMessage, ChatToastTone, chatToastProvider;
+    show
+        ChatToastController,
+        ChatToastMessage,
+        ChatToastTone,
+        chatToastProvider;
 import 'package:love_space/features/personal/personal_controller.dart'
     show personalCurrentUserProvider;
 import 'package:shared_preferences/shared_preferences.dart';
@@ -50,114 +54,115 @@ class _Adapter implements HttpClientAdapter {
   void close({bool force = false}) {}
 
   @override
-  Future<ResponseBody> fetch(RequestOptions options,
-      Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
+  Future<ResponseBody> fetch(
+    RequestOptions options,
+    Stream<Uint8List>? requestStream,
+    Future<void>? cancelFuture,
+  ) async {
     return handler(options);
   }
 }
 
 ResponseBody _json(Object data, [int status = 200]) => ResponseBody.fromString(
-      jsonEncode(data),
-      status,
-      headers: {Headers.contentTypeHeader: const ['application/json']},
-    );
+  jsonEncode(data),
+  status,
+  headers: {
+    Headers.contentTypeHeader: const ['application/json'],
+  },
+);
 
 Map<String, dynamic> _trackWithTransport() => {
-      'date': '2026-11-28',
-      'mine': {'closed_off': false, 'level': 'exact', 'points': [], 'stays': []},
-      'peer': {
-        'closed_off': false,
-        'level': 'exact',
-        'distance_m': 11027.0,
-        'display_distance_m': 11272.0,
-        'snapped': true,
-        'points': [
-          {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
-          {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
-          {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
-        ],
-        'display_points': [
-          {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
-          {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
-          {'ts': 1700, 'lat': 36.6750, 'lng': 101.5400, 'speed': 11.0},
-          {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
-        ],
-        'stays': [
-          {
-            'lat': 36.6600,
-            'lng': 101.5200,
-            'arrived_at': 900,
-            'left_at': 1000,
-            'duration_sec': 100,
-            'place_name': '家',
-          },
-        ],
-        'transport_segments': [
-          {
-            'transport': 'walk',
-            'start_ts': 1000,
-            'end_ts': 1400,
-            'distance_m': 420.0,
-            'raw_distance_m': 420.0,
-            'snapped': false,
-            'point_start_idx': 0,
-            'point_end_idx': 1,
-          },
-          {
-            'transport': 'car',
-            'start_ts': 1400,
-            'end_ts': 2000,
-            'distance_m': 10852.0,
-            'raw_distance_m': 10607.0,
-            'snapped': true,
-            'point_start_idx': 1,
-            'point_end_idx': 3,
-          },
-        ],
-        'transport_summary': {
-          'walk_m': 420.0,
-          'bike_m': 0.0,
-          'car_m': 10852.0,
-        },
+  'date': '2026-11-28',
+  'mine': {'closed_off': false, 'level': 'exact', 'points': [], 'stays': []},
+  'peer': {
+    'closed_off': false,
+    'level': 'exact',
+    'distance_m': 11027.0,
+    'display_distance_m': 11272.0,
+    'snapped': true,
+    'points': [
+      {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
+      {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
+      {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
+    ],
+    'display_points': [
+      {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.5},
+      {'ts': 1400, 'lat': 36.6630, 'lng': 101.5220, 'speed': 1.5},
+      {'ts': 1700, 'lat': 36.6750, 'lng': 101.5400, 'speed': 11.0},
+      {'ts': 2000, 'lat': 36.6900, 'lng': 101.5600, 'speed': 12.0},
+    ],
+    'stays': [
+      {
+        'lat': 36.6600,
+        'lng': 101.5200,
+        'arrived_at': 900,
+        'left_at': 1000,
+        'duration_sec': 100,
+        'place_name': '家',
       },
-    };
+    ],
+    'transport_segments': [
+      {
+        'transport': 'walk',
+        'start_ts': 1000,
+        'end_ts': 1400,
+        'distance_m': 420.0,
+        'raw_distance_m': 420.0,
+        'snapped': false,
+        'point_start_idx': 0,
+        'point_end_idx': 1,
+      },
+      {
+        'transport': 'car',
+        'start_ts': 1400,
+        'end_ts': 2000,
+        'distance_m': 10852.0,
+        'raw_distance_m': 10607.0,
+        'snapped': true,
+        'point_start_idx': 1,
+        'point_end_idx': 3,
+      },
+    ],
+    'transport_summary': {'walk_m': 420.0, 'bike_m': 0.0, 'car_m': 10852.0},
+  },
+};
 
 Map<String, dynamic> _trackLegacy() => {
-      'date': '2026-11-28',
-      'mine': {'closed_off': false, 'level': 'exact', 'points': [], 'stays': []},
-      'peer': {
-        'closed_off': false,
-        'level': 'exact',
-        'distance_m': 820.0,
-        'points': [
-          {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.2},
-          {'ts': 1600, 'lat': 36.6650, 'lng': 101.5250, 'speed': 1.6},
-          {'ts': 2200, 'lat': 36.6690, 'lng': 101.5290, 'speed': 1.1},
-        ],
-        'stays': [],
-      },
-    };
+  'date': '2026-11-28',
+  'mine': {'closed_off': false, 'level': 'exact', 'points': [], 'stays': []},
+  'peer': {
+    'closed_off': false,
+    'level': 'exact',
+    'distance_m': 820.0,
+    'points': [
+      {'ts': 1000, 'lat': 36.6600, 'lng': 101.5200, 'speed': 1.2},
+      {'ts': 1600, 'lat': 36.6650, 'lng': 101.5250, 'speed': 1.6},
+      {'ts': 2200, 'lat': 36.6690, 'lng': 101.5290, 'speed': 1.1},
+    ],
+    'stays': [],
+  },
+};
 
 Map<String, dynamic> _statusJson() => {
-      'revision': 9,
-      'mine': {
-        'settings': {'events': true},
-        'location': {'user': 'me', 'lat': 36.66, 'lng': 101.52, 'acc': 10.0},
-        'enabled': true,
-      },
-      'peer': {
-        'settings': {'events': true},
-        'location': {'user': 'ta', 'lat': 36.66, 'lng': 101.52, 'acc': 10.0},
-        'enabled': true,
-        'closed_off': false,
-      },
-    };
+  'revision': 9,
+  'mine': {
+    'settings': {'events': true},
+    'location': {'user': 'me', 'lat': 36.66, 'lng': 101.52, 'acc': 10.0},
+    'enabled': true,
+  },
+  'peer': {
+    'settings': {'events': true},
+    'location': {'user': 'ta', 'lat': 36.66, 'lng': 101.52, 'acc': 10.0},
+    'enabled': true,
+    'closed_off': false,
+  },
+};
 
 Map<String, dynamic> _usageJson() => {
-      'date': '2026-11-28',
-      'mine': {'screen_sec': 0, 'unlocks': 0},
-      'peer': {'screen_sec': 1200, 'unlocks': 5, 'closed_off': false},
-    };
+  'date': '2026-11-28',
+  'mine': {'screen_sec': 0, 'unlocks': 0},
+  'peer': {'screen_sec': 1200, 'unlocks': 5, 'closed_off': false},
+};
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -167,12 +172,69 @@ void main() {
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(
-        const MethodChannel('cn.iepose.lovespace/amap_config'), null);
+      const MethodChannel('cn.iepose.lovespace/amap_config'),
+      null,
+    );
     messenger.setMockMethodCallHandler(
-        const MethodChannel('peer_loc/native'), null);
+      const MethodChannel('peer_loc/native'),
+      null,
+    );
   });
 
   group('道路吸附 + 交通方式分档前端表现', () {
+    test('混合历史响应按触发点与长缺口断线，里程仅累计连续段', () {
+      Map<String, Object> point(int ts, double lng, [String trigger = '']) => {
+        'ts': ts,
+        'lat': 31.0,
+        'lng': lng,
+        'trigger': trigger,
+      };
+
+      final raw = [
+        point(100, 121.0),
+        point(160, 121.001),
+        point(200, 122.0, 'timer'),
+        point(260, 123.0),
+        point(320, 123.001),
+        point(2121, 124.0),
+        point(2180, 124.001),
+      ];
+      final payload = {
+        'points': raw,
+        'display_points': raw,
+        'display_distance_m': 1e6,
+      };
+      final old = PeerTrackSide.fromJson(payload);
+      expect(old.continuousRuns.map((run) => run.first.ts), [100, 260, 2121]);
+      expect(old.footprintPoints.single.trigger, 'timer');
+      expect(old.continuousDistanceM, lessThan(400));
+      expect(trackPolylineSpans(old), hasLength(3));
+
+      final explicit = PeerTrackSide.fromJson({
+        ...payload,
+        'display_points': raw.where((p) => p['trigger'] == '').toList(),
+        'display_distance_m': 285,
+        'track_runs': [
+          for (final start in [0, 2, 4]) {'start_idx': start, 'point_count': 2},
+        ],
+      });
+      expect(explicit.continuousRuns.map((run) => run.first.ts), [
+        100,
+        260,
+        2121,
+      ]);
+      expect(explicit.continuousDistanceM, 285);
+      final sparse = PeerTrackSide.fromJson({
+        'points': [raw[2]],
+        'display_points': [],
+        'track_runs': [],
+      });
+      expect(sparse.footprintPoints.single.trigger, 'timer');
+      expect(sparse.continuousDistanceM, isNull);
+      final street = PeerTrackSide.fromJson({...payload, 'level': 'street'});
+      expect(street.continuousRuns, isEmpty);
+    });
+
     test('PeerTrackSide 解析高版本分档字段与低版本无缝回落', () {
       final parsed = PeerTrackSide.fromJson(_trackWithTransport()['peer']);
       expect(parsed.snapped, isTrue);
@@ -181,8 +243,10 @@ void main() {
       expect(parsed.transportSegments[1].transport, 'car');
       expect(parsed.transportSegments[1].snapped, isTrue);
       expect(parsed.transportSummary, isNotNull);
-      expect(parsed.transportSummary!.formatTransportSummaryZh(),
-          '驾车 10.9 公里 · 步行 420 米');
+      expect(
+        parsed.transportSummary!.formatTransportSummaryZh(),
+        '驾车 10.9 公里 · 步行 420 米',
+      );
 
       final legacy = PeerTrackSide.fromJson(_trackLegacy()['peer']);
       expect(legacy.snapped, isFalse);
@@ -191,43 +255,58 @@ void main() {
       expect(legacy.effectiveDistanceM, 820.0);
     });
 
-    testWidgets('高版本：三色图例 + 全屏 HUD/零 BackdropFilter + 今日足迹分档副行',
-        (tester) async {
+    testWidgets('高版本：三色图例 + 全屏 HUD/零 BackdropFilter + 今日足迹分档副行', (
+      tester,
+    ) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final trackJson = _trackWithTransport();
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
-          const MethodChannel('cn.iepose.lovespace/amap_config'),
-          (call) async => call.method == 'hasApiKey' ? false : null);
+        const MethodChannel('cn.iepose.lovespace/amap_config'),
+        (call) async => call.method == 'hasApiKey' ? false : null,
+      );
       messenger.setMockMethodCallHandler(
-          const MethodChannel('peer_loc/native'),
-          (call) async => call.method == 'status'
-              ? {'running': true, 'received': 4, 'queue': 0}
-              : (call.method == 'batteryIgnored' ? true : null));
+        const MethodChannel('peer_loc/native'),
+        (call) async => call.method == 'status'
+            ? {'running': true, 'received': 4, 'queue': 0}
+            : (call.method == 'batteryIgnored' ? true : null),
+      );
 
       final dio = Dio(BaseOptions(baseUrl: 'http://test'))
         ..httpClientAdapter = _Adapter((o) {
           if (o.path.contains('/api/peer/track')) return _json(trackJson);
           if (o.path.contains('/api/peer/status')) return _json(_statusJson());
-          if (o.path.contains('/api/peer/state-daily')) return _json(_usageJson());
+          if (o.path.contains('/api/peer/state-daily')) {
+            return _json(_usageJson());
+          }
           if (o.path.contains('/api/peer/report-presets')) return _json([]);
-          return _json({'date': '2026-11-28', 'mine': [], 'peer': {'closed_off': false, 'events': []}});
+          return _json({
+            'date': '2026-11-28',
+            'mine': [],
+            'peer': {'closed_off': false, 'events': []},
+          });
         });
 
-      final c = ProviderContainer(overrides: [
-        api.dioProvider.overrideWith((ref) async => dio),
-        sseEventsProvider.overrideWith((ref) => const Stream<SseEvent>.empty()),
-        personalCurrentUserProvider.overrideWith((ref) => 'me'),
-        authProvider.overrideWith(_FakeAuth.new),
-        chatToastProvider.overrideWith(_NoTimerToast.new),
-      ]);
+      final c = ProviderContainer(
+        overrides: [
+          api.dioProvider.overrideWith((ref) async => dio),
+          sseEventsProvider.overrideWith(
+            (ref) => const Stream<SseEvent>.empty(),
+          ),
+          personalCurrentUserProvider.overrideWith((ref) => 'me'),
+          authProvider.overrideWith(_FakeAuth.new),
+          chatToastProvider.overrideWith(_NoTimerToast.new),
+        ],
+      );
       addTearDown(c.dispose);
 
-      await tester.pumpWidget(UncontrolledProviderScope(
-        container: c,
-        child: const MaterialApp(home: Scaffold(body: PeerTrackPage())),
-      ));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: Scaffold(body: PeerTrackPage())),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -238,6 +317,12 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.byKey(const Key('track-fullscreen-hud')), findsOneWidget);
+      final slider = find.byKey(const Key('track-replay-slider'));
+      expect(slider, findsOneWidget);
+      await tester.tap(find.byTooltip('播放轨迹'));
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(tester.widget<Slider>(slider).value, greaterThan(0));
+      await tester.tap(find.byTooltip('暂停回放'));
       expect(find.byKey(const Key('track-legend-pill')), findsNothing);
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.textContaining('家'), findsNothing);
@@ -245,17 +330,22 @@ void main() {
       // 退回小窗后滚出足迹时间线卡片
       await tester.tap(find.byKey(const Key('track-fullscreen-exit')));
       await tester.pumpAndSettle();
-      await tester.scrollUntilVisible(find.byKey(const Key('track-timeline')), 200);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('track-timeline')),
+        200,
+      );
       expect(find.byKey(const Key('track-timeline')), findsOneWidget);
 
       // 今日足迹卡分档副行
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(393, 2400);
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(UncontrolledProviderScope(
-        container: c,
-        child: const MaterialApp(home: Scaffold(body: PeerReportPage())),
-      ));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: Scaffold(body: PeerReportPage())),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
       expect(find.byKey(const Key('peer-footprint-line')), findsOneWidget);
@@ -269,50 +359,69 @@ void main() {
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       messenger.setMockMethodCallHandler(
-          const MethodChannel('cn.iepose.lovespace/amap_config'),
-          (call) async => call.method == 'hasApiKey' ? false : null);
+        const MethodChannel('cn.iepose.lovespace/amap_config'),
+        (call) async => call.method == 'hasApiKey' ? false : null,
+      );
       messenger.setMockMethodCallHandler(
-          const MethodChannel('peer_loc/native'),
-          (call) async => call.method == 'status'
-              ? {'running': true, 'received': 4, 'queue': 0}
-              : (call.method == 'batteryIgnored' ? true : null));
+        const MethodChannel('peer_loc/native'),
+        (call) async => call.method == 'status'
+            ? {'running': true, 'received': 4, 'queue': 0}
+            : (call.method == 'batteryIgnored' ? true : null),
+      );
 
       final dio = Dio(BaseOptions(baseUrl: 'http://test'))
         ..httpClientAdapter = _Adapter((o) {
           if (o.path.contains('/api/peer/track')) return _json(legacyJson);
           if (o.path.contains('/api/peer/status')) return _json(_statusJson());
-          if (o.path.contains('/api/peer/state-daily')) return _json(_usageJson());
+          if (o.path.contains('/api/peer/state-daily')) {
+            return _json(_usageJson());
+          }
           if (o.path.contains('/api/peer/report-presets')) return _json([]);
-          return _json({'date': '2026-11-28', 'mine': [], 'peer': {'closed_off': false, 'events': []}});
+          return _json({
+            'date': '2026-11-28',
+            'mine': [],
+            'peer': {'closed_off': false, 'events': []},
+          });
         });
 
-      final c = ProviderContainer(overrides: [
-        api.dioProvider.overrideWith((ref) async => dio),
-        sseEventsProvider.overrideWith((ref) => const Stream<SseEvent>.empty()),
-        personalCurrentUserProvider.overrideWith((ref) => 'me'),
-        authProvider.overrideWith(_FakeAuth.new),
-        chatToastProvider.overrideWith(_NoTimerToast.new),
-      ]);
+      final c = ProviderContainer(
+        overrides: [
+          api.dioProvider.overrideWith((ref) async => dio),
+          sseEventsProvider.overrideWith(
+            (ref) => const Stream<SseEvent>.empty(),
+          ),
+          personalCurrentUserProvider.overrideWith((ref) => 'me'),
+          authProvider.overrideWith(_FakeAuth.new),
+          chatToastProvider.overrideWith(_NoTimerToast.new),
+        ],
+      );
       addTearDown(c.dispose);
 
-      await tester.pumpWidget(UncontrolledProviderScope(
-        container: c,
-        child: const MaterialApp(home: Scaffold(body: PeerTrackPage())),
-      ));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: Scaffold(body: PeerTrackPage())),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
       expect(find.byKey(const Key('track-legend-pill')), findsNothing);
-      await tester.scrollUntilVisible(find.byKey(const Key('track-timeline')), 200);
+      await tester.scrollUntilVisible(
+        find.byKey(const Key('track-timeline')),
+        200,
+      );
       expect(find.byKey(const Key('track-timeline')), findsOneWidget);
 
       tester.view.devicePixelRatio = 1.0;
       tester.view.physicalSize = const Size(393, 2400);
       addTearDown(tester.view.reset);
-      await tester.pumpWidget(UncontrolledProviderScope(
-        container: c,
-        child: const MaterialApp(home: Scaffold(body: PeerReportPage())),
-      ));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: c,
+          child: const MaterialApp(home: Scaffold(body: PeerReportPage())),
+        ),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 200));
 
@@ -320,12 +429,12 @@ void main() {
       expect(find.byKey(const Key('peer-footprint-transport')), findsNothing);
     });
 
-    testWidgets('Android 原生 Map 接收足迹点位 markers（无连续 polylines）',
-        (tester) async {
+    testWidgets('Android 原生 Map 同时接收交通色折线与足迹标记', (tester) async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
-              const MethodChannel('cn.iepose.lovespace/amap_config'),
-              (call) async => call.method == 'hasApiKey' ? true : null);
+            const MethodChannel('cn.iepose.lovespace/amap_config'),
+            (call) async => call.method == 'hasApiKey' ? true : null,
+          );
 
       final side = PeerTrackSide.fromJson(_trackWithTransport()['peer']);
       final widget = AmapTrackMapWidget(
@@ -340,8 +449,11 @@ void main() {
       final androidView = tester.widget<AndroidView>(
         find.byKey(const Key('track-amap-view')),
       );
-      final params = (androidView.creationParams as Map).cast<String, dynamic>();
-      expect(params.containsKey('polylines'), isFalse);
+      final params = (androidView.creationParams as Map)
+          .cast<String, dynamic>();
+      final lines = (params['lines'] as List).cast<Map>();
+      expect(lines, hasLength(2));
+      expect(lines.map((line) => line['color']).toSet(), hasLength(2));
       final markers = (params['markers'] as List).cast<Map>();
       expect(markers, isNotEmpty);
       expect(markers.first['title'].toString(), contains('#1'));

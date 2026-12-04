@@ -997,7 +997,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           )
         else ...[
           Text(
-            '已移动 ${_distanceText(track.effectiveDistanceM)} · ${track.stays.length} 个停留点',
+            '已移动 ${_distanceText(track.continuousDistanceM)} · ${track.stays.length} 个停留点',
             key: const Key('peer-footprint-line'),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,

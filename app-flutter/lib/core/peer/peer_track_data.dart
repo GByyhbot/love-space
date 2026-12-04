@@ -120,7 +120,8 @@ List<FootprintNode> clusterFootprintPoints(
       if (ts >= s.arrivedAt - 120 && ts <= end + 120) {
         if (s.placeName.isNotEmpty) return s.placeName;
       }
-      if (_stayDistMeters(lat, lng, s.lat, s.lng) <= 100.0 && s.placeName.isNotEmpty) {
+      if (_stayDistMeters(lat, lng, s.lat, s.lng) <= 100.0 &&
+          s.placeName.isNotEmpty) {
         return s.placeName;
       }
     }
@@ -131,30 +132,38 @@ List<FootprintNode> clusterFootprintPoints(
   if (pts.isEmpty) {
     for (var i = 0; i < stays.length; i++) {
       final s = stays[i];
-      rawChrono.add(FootprintNode(
-        orderIndex: i + 1,
-        lat: s.lat,
-        lng: s.lng,
-        startTs: s.arrivedAt,
-        endTs: s.leftAt ?? s.arrivedAt,
-        placeName: s.placeName,
-        trigger: 'stay',
-        durationSec: s.durationSec,
-      ));
+      rawChrono.add(
+        FootprintNode(
+          orderIndex: i + 1,
+          lat: s.lat,
+          lng: s.lng,
+          startTs: s.arrivedAt,
+          endTs: s.leftAt ?? s.arrivedAt,
+          placeName: s.placeName,
+          trigger: 'stay',
+          durationSec: s.durationSec,
+        ),
+      );
     }
   } else {
     final sorted = List<PeerTrackPoint>.from(pts)
       ..sort((a, b) => a.ts.compareTo(b.ts));
     var curFirst = sorted.first;
     var curLast = sorted.first;
-    var curPlace = matchPlace(curFirst.lat, curFirst.lng, curFirst.ts, curFirst.placeName);
+    var curPlace = matchPlace(
+      curFirst.lat,
+      curFirst.lng,
+      curFirst.ts,
+      curFirst.placeName,
+    );
     var curTrigger = curFirst.trigger;
     var curCount = 1;
 
     void flushCluster() {
       var dur = (curLast.ts - curFirst.ts).round().clamp(0, 86400);
       for (final s in stays) {
-        if (_stayDistMeters(curFirst.lat, curFirst.lng, s.lat, s.lng) <= 100.0 &&
+        if (_stayDistMeters(curFirst.lat, curFirst.lng, s.lat, s.lng) <=
+                100.0 &&
             curFirst.ts <= (s.leftAt ?? double.infinity) + 120 &&
             curLast.ts >= s.arrivedAt - 120) {
           dur = math.max(dur, s.durationSec);
@@ -163,17 +172,19 @@ List<FootprintNode> clusterFootprintPoints(
           }
         }
       }
-      rawChrono.add(FootprintNode(
-        orderIndex: rawChrono.length + 1,
-        lat: curFirst.lat,
-        lng: curFirst.lng,
-        startTs: curFirst.ts,
-        endTs: curLast.ts,
-        placeName: curPlace,
-        trigger: curTrigger,
-        pointCount: curCount,
-        durationSec: dur,
-      ));
+      rawChrono.add(
+        FootprintNode(
+          orderIndex: rawChrono.length + 1,
+          lat: curFirst.lat,
+          lng: curFirst.lng,
+          startTs: curFirst.ts,
+          endTs: curLast.ts,
+          placeName: curPlace,
+          trigger: curTrigger,
+          pointCount: curCount,
+          durationSec: dur,
+        ),
+      );
     }
 
     for (var i = 1; i < sorted.length; i++) {
@@ -231,13 +242,13 @@ class PeerTrackStay {
   String get displayName => placeName.isEmpty ? '停留点' : placeName;
 
   PeerTrackStay withPlaceName(String name) => PeerTrackStay(
-        lat: lat,
-        lng: lng,
-        arrivedAt: arrivedAt,
-        leftAt: leftAt,
-        durationSec: durationSec,
-        placeName: name.trim(),
-      );
+    lat: lat,
+    lng: lng,
+    arrivedAt: arrivedAt,
+    leftAt: leftAt,
+    durationSec: durationSec,
+    placeName: name.trim(),
+  );
 
   static PeerTrackStay? fromJson(Object? raw) {
     if (raw is! Map) return null;
@@ -332,11 +343,7 @@ class PeerTransportSegment {
 
 /// 按交通方式汇总的「已移动」里程（开车段用吸附真值距离，其余用展示线距离）。
 class PeerTransportSummary {
-  const PeerTransportSummary({
-    this.walkM = 0,
-    this.bikeM = 0,
-    this.carM = 0,
-  });
+  const PeerTransportSummary({this.walkM = 0, this.bikeM = 0, this.carM = 0});
 
   final double walkM;
   final double bikeM;
@@ -377,6 +384,7 @@ class PeerTrackSide {
     this.segments = const <PeerTrackSegment>[],
     this.distanceM,
     this.displayPoints,
+    this.trackRuns,
     this.displaySegments,
     this.displayDistanceM,
     this.snapped = false,
@@ -401,6 +409,99 @@ class PeerTrackSide {
   /// 二修甲：展示线（停留窗塌缩为停留锚点，移动段保留原有点列）。
   /// 兼容老版服务端：若缺省则为 null，自动回退 `points` / `segments` / `distanceM`。
   final List<PeerTrackPoint>? displayPoints;
+  final List<List<PeerTrackPoint>>? trackRuns;
+
+  List<List<PeerTrackPoint>> get continuousRuns {
+    if (hidden || isStreet || level == 'off') return const [];
+    if (trackRuns != null) return trackRuns!;
+    final source = points.isEmpty ? (displayPoints ?? points) : points;
+    final ordered = [...source]..sort((a, b) => a.ts.compareTo(b.ts));
+    final runs = <List<PeerTrackPoint>>[];
+    var current = <PeerTrackPoint>[];
+    for (final point in ordered) {
+      if (point.trigger.isNotEmpty ||
+          (current.isNotEmpty && point.ts - current.last.ts > 1800)) {
+        if (current.length >= 2) runs.add(current);
+        current = [];
+      }
+      if (point.trigger.isEmpty) current.add(point);
+    }
+    if (current.length >= 2) runs.add(current);
+    if (runs.length == 1 &&
+        runs.single.length == ordered.length &&
+        (displayPoints?.length ?? 0) >= 2 &&
+        displayPoints!.every((point) => point.trigger.isEmpty)) {
+      return [displayPoints!];
+    }
+    return runs;
+  }
+
+  List<PeerTrackPoint> get footprintPoints {
+    if (isStreet || hidden) return effectivePoints;
+    if (trackRuns == null && points.every((point) => point.trigger.isEmpty)) {
+      return effectivePoints;
+    }
+    if (continuousRuns.isEmpty) {
+      return points.isEmpty ? effectivePoints : points;
+    }
+    return points.where((point) => point.trigger.isNotEmpty).toList();
+  }
+
+  double? get continuousDistanceM {
+    final runs = continuousRuns;
+    if (runs.isEmpty) return null;
+    if (trackRuns != null) {
+      if (displayDistanceM != null) return displayDistanceM;
+    } else {
+      final source = points.isEmpty ? (displayPoints ?? points) : points;
+      final entireRun =
+          runs.length == 1 &&
+          source.length >= 2 &&
+          source.every((point) => point.trigger.isEmpty) &&
+          (identical(runs.single, displayPoints) ||
+              runs.single.length == source.length);
+      if (entireRun && effectiveDistanceM != null) return effectiveDistanceM;
+    }
+    return runs.fold<double>(
+      0,
+      (total, run) => total + trackDistanceMeters(run),
+    );
+  }
+
+  static List<List<PeerTrackPoint>>? _readTrackRuns(
+    Object? ranges,
+    Object? rawDisplay,
+  ) {
+    if (ranges is! List) return null;
+    if (rawDisplay is! List) return const [];
+    final runs = <List<PeerTrackPoint>>[];
+    var previousEnd = 0;
+    for (final range in ranges) {
+      if (range is! Map) continue;
+      final start = range['start_idx'];
+      final count = range['point_count'];
+      if (start is! int ||
+          count is! int ||
+          start < previousEnd ||
+          count < 2 ||
+          start + count > rawDisplay.length) {
+        continue;
+      }
+      final end = start + count;
+      final run = rawDisplay
+          .sublist(start, end)
+          .map(PeerTrackPoint.fromJson)
+          .whereType<PeerTrackPoint>()
+          .toList(growable: false);
+      if (run.length != count || run.any((point) => point.trigger.isNotEmpty)) {
+        continue;
+      }
+      runs.add(run);
+      previousEnd = end;
+    }
+    return runs;
+  }
+
   final List<PeerTrackSegment>? displaySegments;
   final double? displayDistanceM;
 
@@ -428,53 +529,62 @@ class PeerTrackSide {
   bool get hasTrack => effectivePoints.isNotEmpty;
 
   PeerTrackSide withStays(List<PeerTrackStay> resolvedStays) => PeerTrackSide(
-        closedOff: closedOff,
-        halted: halted,
-        level: level,
-        points: points,
-        stays: resolvedStays,
-        segments: segments,
-        distanceM: distanceM,
-        displayPoints: displayPoints,
-        displaySegments: displaySegments,
-        displayDistanceM: displayDistanceM,
-        snapped: snapped,
-        transportSegments: transportSegments,
-        transportSummary: transportSummary,
-        latestLat: latestLat,
-        latestLng: latestLng,
-        latestUpdated: latestUpdated,
-        latestPlaceName: latestPlaceName,
-      );
+    closedOff: closedOff,
+    halted: halted,
+    level: level,
+    points: points,
+    stays: resolvedStays,
+    segments: segments,
+    distanceM: distanceM,
+    displayPoints: displayPoints,
+    trackRuns: trackRuns,
+    displaySegments: displaySegments,
+    displayDistanceM: displayDistanceM,
+    snapped: snapped,
+    transportSegments: transportSegments,
+    transportSummary: transportSummary,
+    latestLat: latestLat,
+    latestLng: latestLng,
+    latestUpdated: latestUpdated,
+    latestPlaceName: latestPlaceName,
+  );
 
   static PeerTrackSide fromJson(Object? raw) {
-    final j = raw is Map ? raw.cast<String, dynamic>() : const <String, dynamic>{};
+    final j = raw is Map
+        ? raw.cast<String, dynamic>()
+        : const <String, dynamic>{};
     List<T> list<T>(Object? v, T? Function(Object?) parse) {
       if (v is! List) return const [];
       return v.map(parse).whereType<T>().toList(growable: false);
     }
 
     final latest = (j['latest'] as Map?)?.cast<String, dynamic>();
-    final hasDispPts = j.containsKey('display_points') && j['display_points'] is List;
+    final hasDispPts =
+        j.containsKey('display_points') && j['display_points'] is List;
     final hasDispSegs =
         j.containsKey('display_segments') && j['display_segments'] is List;
     return PeerTrackSide(
       closedOff: j['closed_off'] == true,
       halted: PeerHalt.fromJson(j['halted']),
-      level: (j['level'] ?? (j['closed_off'] == true ? 'off' : 'exact')).toString(),
+      level: (j['level'] ?? (j['closed_off'] == true ? 'off' : 'exact'))
+          .toString(),
       points: list(j['points'], PeerTrackPoint.fromJson),
       stays: list(j['stays'], PeerTrackStay.fromJson),
       segments: list(j['segments'], PeerTrackSegment.fromJson),
       distanceM: (j['distance_m'] as num?)?.toDouble(),
-      displayPoints:
-          hasDispPts ? list(j['display_points'], PeerTrackPoint.fromJson) : null,
+      displayPoints: hasDispPts
+          ? list(j['display_points'], PeerTrackPoint.fromJson)
+          : null,
       displaySegments: hasDispSegs
           ? list(j['display_segments'], PeerTrackSegment.fromJson)
           : null,
+      trackRuns: _readTrackRuns(j['track_runs'], j['display_points']),
       displayDistanceM: (j['display_distance_m'] as num?)?.toDouble(),
       snapped: j['snapped'] == true,
-      transportSegments:
-          list(j['transport_segments'], PeerTransportSegment.fromJson),
+      transportSegments: list(
+        j['transport_segments'],
+        PeerTransportSegment.fromJson,
+      ),
       transportSummary: PeerTransportSummary.fromJson(j['transport_summary']),
       latestLat: (latest?['lat'] as num?)?.toDouble(),
       latestLng: (latest?['lng'] as num?)?.toDouble(),
@@ -489,7 +599,12 @@ double trackDistanceMeters(List<PeerTrackPoint> pts) {
   if (pts.length < 2) return 0.0;
   var total = 0.0;
   for (var i = 1; i < pts.length; i++) {
-    total += _stayDistMeters(pts[i - 1].lat, pts[i - 1].lng, pts[i].lat, pts[i].lng);
+    total += _stayDistMeters(
+      pts[i - 1].lat,
+      pts[i - 1].lng,
+      pts[i].lat,
+      pts[i].lng,
+    );
   }
   return total;
 }
@@ -572,14 +687,17 @@ PeerTrackSide resolveTrackSideStays(
       next.add(s);
     }
   }
-  return changed ? side.withStays(List<PeerTrackStay>.unmodifiable(next)) : side;
+  return changed
+      ? side.withStays(List<PeerTrackStay>.unmodifiable(next))
+      : side;
 }
 
 double _stayDistMeters(double lat1, double lng1, double lat2, double lng2) {
   const r = 6371000.0;
   final dLat = (lat2 - lat1) * math.pi / 180.0;
   final dLng = (lng2 - lng1) * math.pi / 180.0;
-  final a = math.sin(dLat / 2) * math.sin(dLat / 2) +
+  final a =
+      math.sin(dLat / 2) * math.sin(dLat / 2) +
       math.cos(lat1 * math.pi / 180.0) *
           math.cos(lat2 * math.pi / 180.0) *
           math.sin(dLng / 2) *
@@ -588,23 +706,28 @@ double _stayDistMeters(double lat1, double lng1, double lat2, double lng2) {
 }
 
 class PeerTrackDay {
-  const PeerTrackDay({required this.date, required this.mine, required this.peer});
+  const PeerTrackDay({
+    required this.date,
+    required this.mine,
+    required this.peer,
+  });
   final String date;
   final PeerTrackSide mine;
   final PeerTrackSide peer;
 
   static PeerTrackDay fromJson(Map<String, dynamic> j) => PeerTrackDay(
-        date: (j['date'] ?? '').toString(),
-        mine: PeerTrackSide.fromJson(j['mine']),
-        peer: PeerTrackSide.fromJson(j['peer']),
-      );
+    date: (j['date'] ?? '').toString(),
+    mine: PeerTrackSide.fromJson(j['mine']),
+    peer: PeerTrackSide.fromJson(j['peer']),
+  );
 }
 
 /// 拉某日轨迹（对方侧已按对方 policy 裁剪）。
 Future<PeerTrackDay> fetchPeerTrack(Dio dio, {String date = ''}) async {
-  final r = await dio.get('/api/peer/track', queryParameters: {
-    if (date.isNotEmpty) 'date': date,
-  });
+  final r = await dio.get(
+    '/api/peer/track',
+    queryParameters: {if (date.isNotEmpty) 'date': date},
+  );
   final err = writeResponseError(r);
   if (err != null) throw PeerTrackException(err);
   final raw = r.data;

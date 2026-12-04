@@ -18,6 +18,7 @@ import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.Marker
+import com.amap.api.maps.model.PolylineOptions
 import com.amap.api.maps.model.MarkerOptions
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
@@ -437,6 +438,27 @@ class AmapTrackPlatformView(
                 }
                 result.success(true)
             }
+            "setReplayPosition" -> {
+                val args = call.arguments as? Map<*, *>
+                val lat = (args?.get("lat") as? Number)?.toDouble()
+                val lng = (args?.get("lng") as? Number)?.toDouble()
+                if (lat == null || lng == null) {
+                    replayMarker?.remove()
+                    replayMarker = null
+                } else {
+                    val position = LatLng(lat, lng)
+                    val marker = replayMarker
+                    if (marker == null) {
+                        replayMarker = map.addMarker(
+                            MarkerOptions().position(position).anchor(0.5f, 0.5f)
+                                .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
+                        )
+                    } else {
+                        marker.position = position
+                    }
+                }
+                result.success(true)
+            }
             "focusPoint" -> {
                 @Suppress("UNCHECKED_CAST")
                 val args = call.arguments as? Map<String, Any?>
@@ -455,8 +477,11 @@ class AmapTrackPlatformView(
         }
     }
 
+    private var replayMarker: Marker? = null
+
     private fun applyTrackData(map: AMap, data: Map<String, Any?>) {
         map.clear()
+        replayMarker = null
         lastBounds = null
         lastSinglePoint = null
 
@@ -488,6 +513,23 @@ class AmapTrackPlatformView(
             if (ll.longitude > maxLng) maxLng = ll.longitude
         }
 
+        if (!isStreet) {
+            val lines = data["lines"] as? List<*> ?: emptyList<Any>()
+            for (entry in lines) {
+                val line = entry as? Map<*, *> ?: continue
+                val points = line["points"] as? List<*> ?: continue
+                val color = (line["color"] as? Number)?.toInt() ?: continue
+                val coords = points.mapNotNull { raw ->
+                    val point = raw as? Map<*, *> ?: return@mapNotNull null
+                    val lat = (point["lat"] as? Number)?.toDouble() ?: return@mapNotNull null
+                    val lng = (point["lng"] as? Number)?.toDouble() ?: return@mapNotNull null
+                    LatLng(lat, lng)
+                }
+                if (coords.size < 2) continue
+                coords.forEach(::trackBound)
+                map.addPolyline(PolylineOptions().addAll(coords).color(color).width(9f))
+            }
+        }
         @Suppress("UNCHECKED_CAST")
         val rawMarkers = (data["markers"] as? List<Map<String, Any?>>)
             ?: (data["points"] as? List<Map<String, Any?>>)

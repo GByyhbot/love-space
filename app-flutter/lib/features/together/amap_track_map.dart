@@ -14,12 +14,14 @@ import 'package:flutter/services.dart';
 
 import '../../core/peer/peer_track_data.dart';
 import '../../core/theme/tokens.dart';
+import 'track_replay.dart';
 
 class AmapTrackMapWidget extends StatefulWidget {
   const AmapTrackMapWidget({
     super.key,
     required this.side,
     this.focusedPoint,
+    this.replayPosition,
     required this.pathColor,
     required this.fallbackBuilder,
     this.bottomOverlayInset = 8.0,
@@ -29,6 +31,7 @@ class AmapTrackMapWidget extends StatefulWidget {
   final PeerTrackSide side;
   final ({double lat, double lng})? focusedPoint;
   final Color pathColor;
+  final ReplayPoint? replayPosition;
   final WidgetBuilder fallbackBuilder;
 
   final double bottomOverlayInset;
@@ -45,8 +48,9 @@ class AmapTrackMapWidget extends StatefulWidget {
 }
 
 class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
-  static const MethodChannel _configChannel =
-      MethodChannel('cn.iepose.lovespace/amap_config');
+  static const MethodChannel _configChannel = MethodChannel(
+    'cn.iepose.lovespace/amap_config',
+  );
   static const String _viewType = 'cn.iepose.lovespace/amap_track_view';
   static Future<bool>? _hasKeyFuture;
 
@@ -94,6 +98,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       if (oldWidget.side != widget.side) {
         _syncTrackData();
       }
+      if (oldWidget.replayPosition != widget.replayPosition) _syncReplay();
       if (oldWidget.focusedPoint != widget.focusedPoint &&
           widget.focusedPoint != null) {
         _syncFocusPoint(widget.focusedPoint!);
@@ -104,14 +109,24 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
   Map<String, Object?> _buildTrackPayload(BuildContext context) {
     final brightness = Theme.of(context).brightness;
     final dark = brightness == Brightness.dark;
-    final pts = widget.side.effectivePoints;
-    final nodes = clusterFootprintPoints(pts, widget.side.stays)
-        .reversed
-        .toList(growable: false);
+    final pts = widget.side.footprintPoints;
+    final nodes = clusterFootprintPoints(
+      pts,
+      widget.side.stays,
+    ).reversed.toList(growable: false);
     return <String, Object?>{
       'isStreet': widget.side.isStreet,
       'dark': dark,
       'pathColor': widget.pathColor.toARGB32(),
+      'lines': [
+        for (final line in trackPolylineSpans(widget.side))
+          {
+            'color': line.color(widget.pathColor).toARGB32().toSigned(32),
+            'points': [
+              for (final p in line.points) {'lat': p.lat, 'lng': p.lng},
+            ],
+          },
+      ],
       'markers': [
         for (final n in nodes)
           <String, Object?>{
@@ -123,11 +138,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       ],
       'points': [
         for (final p in pts)
-          <String, Object?>{
-            'lat': p.lat,
-            'lng': p.lng,
-            'trigger': p.trigger,
-          },
+          <String, Object?>{'lat': p.lat, 'lng': p.lng, 'trigger': p.trigger},
       ],
       'stays': [
         for (final s in widget.side.stays)
@@ -168,6 +179,19 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
     try {
       await ch.invokeMethod('setTrackData', payload);
       _lastSyncedPayloadJson = sig;
+      await _syncReplay();
+    } catch (_) {}
+  }
+
+  Future<void> _syncReplay() async {
+    final ch = _viewChannel;
+    if (!mounted || ch == null) return;
+    final p = widget.replayPosition;
+    try {
+      await ch.invokeMethod(
+        'setReplayPosition',
+        p == null ? null : {'lat': p.lat, 'lng': p.lng},
+      );
     } catch (_) {}
   }
 
@@ -241,10 +265,12 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
                   viewType: _viewType,
                   creationParams: _buildTrackPayload(context),
                   creationParamsCodec: const StandardMessageCodec(),
-                  gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{
-                    Factory<OneSequenceGestureRecognizer>(
-                        EagerGestureRecognizer.new),
-                  },
+                  gestureRecognizers:
+                      const <Factory<OneSequenceGestureRecognizer>>{
+                        Factory<OneSequenceGestureRecognizer>(
+                          EagerGestureRecognizer.new,
+                        ),
+                      },
                   onPlatformViewCreated: _onPlatformViewCreated,
                 )
               : InteractiveViewer(
@@ -288,12 +314,17 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
                   onTap: _recenter,
                   child: Padding(
                     padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 7),
+                      horizontal: 12,
+                      vertical: 7,
+                    ),
                     child: Row(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        Icon(Icons.my_location_rounded,
-                            size: 14, color: cs.primary),
+                        Icon(
+                          Icons.my_location_rounded,
+                          size: 14,
+                          color: cs.primary,
+                        ),
                         const SizedBox(width: 4),
                         Text(
                           '回到足迹',
@@ -311,5 +342,43 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
           ),
       ],
     );
+  }
+}
+
+class TrackPolylineSpan {
+  const TrackPolylineSpan(this.points, this.mode);
+
+  final List<PeerTrackPoint> points;
+  final String? mode;
+
+  Color color(Color fallback) => switch (mode) {
+    'walk' => const Color(0xff187663),
+    'bike' => const Color(0xff8a5b13),
+    'car' => const Color(0xff335ec4),
+    _ => fallback,
+  };
+}
+
+Iterable<TrackPolylineSpan> trackPolylineSpans(PeerTrackSide side) sync* {
+  final segments = side.transportSegments;
+  for (final run in side.continuousRuns) {
+    var start = 0;
+    String? mode;
+    for (var i = 0; i < run.length - 1; i++) {
+      final mid = (run[i].ts + run[i + 1].ts) / 2;
+      String? next;
+      for (final segment in segments) {
+        if (segment.startTs <= mid && mid <= segment.endTs) {
+          next = segment.transport;
+          break;
+        }
+      }
+      if (i > start && next != mode) {
+        yield TrackPolylineSpan(run.sublist(start, i + 1), mode);
+        start = i;
+      }
+      mode = next;
+    }
+    yield TrackPolylineSpan(run.sublist(start), mode);
   }
 }
