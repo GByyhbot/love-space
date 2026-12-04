@@ -469,6 +469,16 @@ TrackPresentation _buildTrackPresentation(PeerTrackSide side) {
   return (runs: runs, singles: singles);
 }
 
+// Display-only gap rule. The data layer already breaks at trigger (C2) points
+// and at gaps over 30 minutes; this decides only where the drawn line pauses.
+const double _fastSpeedMps = 2.5;
+const double _dataGapSec = 1800;
+// Slow-context override: a sample that arrives late (stationary heartbeat,
+// unlock lag) but whose straight-line speed from the previous sample is still
+// within walking / slow movement is treated as "still moving".
+const double _lateSampleMaxMps = 2.5;
+const double _lateSampleMinMoveM = 50;
+
 bool _hasTrackGap(
   PeerTrackPoint a,
   PeerTrackPoint b,
@@ -477,19 +487,32 @@ bool _hasTrackGap(
   final gap = b.ts - a.ts;
   final aSpeed = a.speed;
   final bSpeed = b.speed;
+  final fast =
+      aSpeed != null &&
+      bSpeed != null &&
+      aSpeed >= _fastSpeedMps &&
+      bSpeed >= _fastSpeedMps;
   // At least 30 s between normal moving uploads, even on the 15 s fix band.
-  final movingLimit =
-      aSpeed != null && bSpeed != null && aSpeed >= 2.5 && bSpeed >= 2.5
-      ? 90
-      : 150;
+  final movingLimit = fast ? 90 : 150;
   if (gap <= movingLimit) return false;
-  if (gap > 900 ||
-      aSpeed == null ||
+  if (gap > _dataGapSec) return true;
+  if (!fast && aSpeed != null && bSpeed != null) {
+    final moved = haversineMeters(a.lat, a.lng, b.lat, b.lng);
+    final noise = math.max(
+      _lateSampleMinMoveM,
+      (a.acc ?? 0).abs() + (b.acc ?? 0).abs(),
+    );
+    if (moved >= noise && moved / gap <= _lateSampleMaxMps) return false;
+  }
+  if (aSpeed == null ||
       bSpeed == null ||
       aSpeed.abs() > 0.5 ||
       bSpeed.abs() > 0.5) {
     return true;
   }
+  // Near-zero displacement: only a heartbeat inside one stay window keeps the
+  // line; stationary heartbeats arrive every ~15.5 min, so the window is the
+  // data-layer limit rather than exactly 15 min.
   return !stays.any(
     (stay) =>
         a.ts >= stay.arrivedAt &&
