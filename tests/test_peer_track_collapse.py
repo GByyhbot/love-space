@@ -55,7 +55,7 @@ def test_stationary_jitter_collapses_display_line_while_preserving_raw_points(cl
     base_lat, base_lng = 31.2304, 121.4737
     pts_payload = []
     t0 = start + 2100.0  # 00:35
-    # Stationary jitter inside 60m radius over 9.5 hours -> raw distance ~500m
+    # Stationary jitter inside 60m radius over 3 hours -> raw distance ~500m
     offsets = [
         (0.0, 0.0, 6.0),
         (25.0, 15.0, 18.0),
@@ -75,7 +75,7 @@ def test_stationary_jitter_collapses_display_line_while_preserving_raw_points(cl
         la, ln = _offset(base_lat, base_lng, dn, de)
         pts_payload.append({
             'id': f'stat-{idx}',
-            'ts': t0 + idx * 2400.0,
+            'ts': t0 + idx * 900.0,
             'lat': la,
             'lng': ln,
             'acc': acc,

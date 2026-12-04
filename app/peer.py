@@ -1265,6 +1265,8 @@ def cleanup_expired(c, now):
 
 
 # ── L2 定位断联检测（C2 点位采样重标定：30m 档 75/150、60m 档 135/240）──
+COLLECTOR_CONTINUOUS_DAY_SEC = 45 * 60
+COLLECTOR_CONTINUOUS_NIGHT_SEC = 90 * 60
 COLLECTOR_STALE_DAY_SEC = 75 * 60
 COLLECTOR_STALE_NIGHT_SEC = 150 * 60
 COLLECTOR_STALE_60M_DAY_SEC = 135 * 60
@@ -1301,19 +1303,24 @@ def load_collector_expected(c, user_id):
     return {
         'expected': val['expected'],
         'sample_interval_min': interval_min,
+        'sampling_mode': 'continuous' if val.get('sampling_mode') == 'continuous' else 'point',
         'updated_at': float(updated_at) if isinstance(updated_at, (int, float)) else 0.0,
     }
 
 
-def save_collector_expected(c, user_id, expected, now_ts=None, sample_interval_min=None):
+def save_collector_expected(c, user_id, expected, now_ts=None, sample_interval_min=None, sampling_mode=None):
     """保存端侧上报的采集期望态（含可选 sample_interval_min=30|60）；显式关闭时复原武装状态。"""
     ts = float(now_ts if now_ts is not None else time.time())
+    prev = load_collector_expected(c, user_id)
     if sample_interval_min in (30, 60):
         iv = int(sample_interval_min)
     else:
-        prev = load_collector_expected(c, user_id)
         iv = prev['sample_interval_min'] if prev else 30
-    payload = {'expected': bool(expected), 'sample_interval_min': iv, 'updated_at': ts}
+    mode = sampling_mode or (
+        'point' if sample_interval_min is not None or prev is None else prev['sampling_mode']
+    )
+    payload = {'expected': bool(expected), 'sample_interval_min': iv,
+               'sampling_mode': mode, 'updated_at': ts}
     c.execute('INSERT INTO app_state(key,value) VALUES (?,?) '
               'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
               (collector_expected_key(user_id),
@@ -1372,7 +1379,9 @@ def check_collector_stale(c, now_ts=None):
         if exp is None or exp['expected'] is not True:
             continue
         iv_min = exp.get('sample_interval_min', 30)
-        if iv_min == 60:
+        if exp['sampling_mode'] == 'continuous':
+            threshold = COLLECTOR_CONTINUOUS_DAY_SEC if is_day else COLLECTOR_CONTINUOUS_NIGHT_SEC
+        elif iv_min == 60:
             threshold = COLLECTOR_STALE_60M_DAY_SEC if is_day else COLLECTOR_STALE_60M_NIGHT_SEC
         else:
             threshold = COLLECTOR_STALE_DAY_SEC if is_day else COLLECTOR_STALE_NIGHT_SEC

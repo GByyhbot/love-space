@@ -2304,13 +2304,16 @@ def peer_collector_state_put(body: dict = Body(default=...), user=Depends(curren
     """端侧上报采集期望态（expected + 可选 sample_interval_min=30|60），供 L2 断联巡检武装。"""
     if not isinstance(body, dict) or not isinstance(body.get('expected'), bool):
         raise HTTPException(422, 'expected 必须为布尔值')
+    mode = body.get('sampling_mode')
+    if mode is not None and mode not in ('point', 'continuous'):
+        raise HTTPException(422, 'sampling_mode 必须为 point 或 continuous')
     interval_min = body.get('sample_interval_min')
     if interval_min is not None and interval_min not in (30, 60):
         raise HTTPException(422, 'sample_interval_min 仅支持 30 或 60')
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')
         return peer.save_collector_expected(
-            c, user['id'], body['expected'], sample_interval_min=interval_min)
+            c, user['id'], body['expected'], sample_interval_min=interval_min, sampling_mode=mode)
 
 
 @app.post('/api/asr')
