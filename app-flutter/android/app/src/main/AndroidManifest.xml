@@ -56,7 +56,7 @@
          与 AmapTrackPlatformView.dispose() 生命周期重排双管齐下根治退出闪退。 -->
     <application
         android:label="love_space"
-        android:name="${applicationName}"
+        android:name="cn.iepose.lovespace.love_space.LoveSpaceApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowNativeHeapPointerTagging="false">
         <activity

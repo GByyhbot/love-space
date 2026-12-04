@@ -352,6 +352,30 @@ def check_artifact(apk_path):
         print('  ✓ 产物无 location 型前台服务（本轮无需该权限，声明仍在源码层钉住）')
 
 
+def check_fgs_recovery():
+    source_dir = next(ROOT.glob(
+        'app-flutter/android/app/src/main/kotlin/cn/iepose/lovespace/love_space'
+    ))
+    manifest = (ROOT / 'app-flutter/android/app/src/main/AndroidManifest.xml').read_text(encoding='utf-8')
+    source = source_dir / 'LoveSpaceApplication.kt'
+    if not source.is_file():
+        fail('FGS recovery application source is missing')
+        return
+    code = source.read_text(encoding='utf-8')
+    required = (
+        'FgsLocationRecovery.registerOnce(this)',
+        'FlutterForegroundTaskPlugin.addTaskLifecycleListener',
+        'override fun onEngineCreate',
+        'MethodChannel(messenger, "peer_loc/native").setMethodCallHandler',
+        'resumeFromMessageService(appContext)',
+        'call.method == "ensureResumed"',
+        'result.notImplemented()',
+    )
+    if ('android:name="cn.iepose.lovespace.love_space.LoveSpaceApplication"' not in manifest
+            or not all(part in code for part in required)):
+        fail('FGS recovery channel must be installed in the process Application and registered on the FGS engine')
+
+
 def main():
     parser = argparse.ArgumentParser(
         description='注册层守卫：manifest 实名 + MainActivity 继承/注册 + 产物 aapt 复验')
@@ -360,6 +384,7 @@ def main():
 
     print('注册层守卫（2.8.0 第 0 步 fix5：通道未注册根因防回归）')
     check_source()
+    check_fgs_recovery()
     if args.apk:
         check_artifact(args.apk)
 

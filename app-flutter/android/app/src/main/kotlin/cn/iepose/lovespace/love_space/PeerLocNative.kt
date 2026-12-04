@@ -213,6 +213,9 @@ object PeerLocNative {
         }
     }
 
+    internal fun resumeFromMessageService(ctx: Context): Boolean =
+        fineGranted(ctx) && backgroundGranted(ctx) && ensureResumedFromPersisted(ctx)
+
     fun readLocationSource(ctx: Context): String =
         ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE)
             .getString(KEY_SOURCE, SOURCE_AMAP) ?: SOURCE_AMAP
