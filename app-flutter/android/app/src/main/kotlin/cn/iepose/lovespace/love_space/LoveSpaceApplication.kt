@@ -26,6 +26,7 @@ internal object FgsLocationRecovery {
         FlutterForegroundTaskPlugin.addTaskLifecycleListener(
             object : FlutterForegroundTaskLifecycleListener {
                 override fun onEngineCreate(flutterEngine: FlutterEngine?) {
+                    android.util.Log.i("LocationRecovery", "fgs onEngineCreate enginePresent=${flutterEngine != null}")
                     val messenger = flutterEngine?.dartExecutor?.binaryMessenger ?: return
                     MethodChannel(messenger, "peer_loc/native").setMethodCallHandler(
                         handler {
