@@ -255,8 +255,8 @@ object PeerLocNative {
     private var droppedCount = 0
     private var lastError: String? = null
     private var receivedCount = 0
-    private var lastReceivedAt = 0L
-    private var lastFlushWallMs = 0L
+    @Volatile private var lastReceivedAt = 0L
+    @Volatile private var lastFlushWallMs = 0L
 
     // Diagnostics & activity reference
     private var activityRef: WeakReference<Activity>? = null
@@ -754,6 +754,12 @@ object PeerLocNative {
         return out
     }
 
+    internal fun recordWatchdogDiagnostics(
+        atMs: Long, expectedOn: Boolean?, running: Boolean?, action: String,
+    ) = LocationRecoveryDiagnostics.recordWatchdog(
+        atMs, expectedOn, running, action, lastReceivedAt, lastFlushWallMs,
+    )
+
     fun diagnostics(context: Context): Map<String, Any?> {
         val ctx = context.applicationContext ?: context
         // Keep the previous installation's evidence readable without reviving C2 work.
@@ -766,6 +772,7 @@ object PeerLocNative {
             "map" to AmapDiagnostics.snapshot(),
             "signature" to signatureCheck(ctx),
             "lastFlushAt" to lastFlushWallMs,
+            "locationRecovery" to LocationRecoveryDiagnostics.snapshot(lastReceivedAt, lastFlushWallMs),
             "lastStateEmitAt" to lastStateEmitMs,
             "lastUsagePullAt" to lastUsagePullMs,
             "lastUsageEmitAt" to lastUsageEmitMs,

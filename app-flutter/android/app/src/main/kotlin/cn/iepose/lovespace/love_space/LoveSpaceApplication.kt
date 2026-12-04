@@ -13,6 +13,7 @@ class LoveSpaceApplication : Application() {
     override fun onCreate() {
         super.onCreate()
         FgsLocationRecovery.registerOnce(this)
+        LocationRecoveryDiagnostics.recordPreviousExit(this)
     }
 }
 

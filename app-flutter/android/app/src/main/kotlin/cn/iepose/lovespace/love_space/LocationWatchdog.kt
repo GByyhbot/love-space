@@ -78,18 +78,27 @@ class LocationWatchdogWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        val atMs = System.currentTimeMillis()
+        var expectedOn: Boolean? = null
+        var running: Boolean? = null
+        var action = "error"
+        val collector = PeerLocNative.instance
         return try {
             val ctx = applicationContext
             LocationWatchdog.cancelPointSchedule(ctx)
-            val expectedOn = L1SecureStore.readExpectedOn(ctx)
-            val running = PeerLocNative.instance.collectorRunningPublic(ctx)
-            if (expectedOn && !running) {
-                android.util.Log.i("LocationWatchdog", "expected_on && !running -> resume")
-                PeerLocNative.instance.ensureResumedFromPersisted(ctx)
+            expectedOn = L1SecureStore.readExpectedOn(ctx)
+            running = collector.collectorRunningPublic(ctx)
+            action = when {
+                !expectedOn -> "expected_off"
+                running -> "already_running"
+                collector.ensureResumedFromPersisted(ctx) -> "resumed"
+                else -> "resume_failed"
             }
             Result.success()
         } catch (_: Throwable) {
-            Result.success()  // 看门狗失败不重试、不拖累，下个周期再试
+            Result.success()
+        } finally {
+            collector.recordWatchdogDiagnostics(atMs, expectedOn, running, action)
         }
     }
 }
