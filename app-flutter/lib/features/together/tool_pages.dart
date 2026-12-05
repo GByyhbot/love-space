@@ -22,7 +22,7 @@ import '../../core/ui/error_view.dart';
 import '../../core/ui/progress.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
-import '../settings/settings_state.dart' show spaceAppearanceProvider;
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
     show filledFieldDecoration, showFormSheet;
@@ -109,7 +109,7 @@ class ToolScaffold extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     // 2.4.10 附录 B ①：错峰入场受动效总开关门控。
-    final motionOn = ref.watch(spaceAppearanceProvider).motion;
+    final motionOn = context.motionOn;
     return Scaffold(
       appBar: AppBar(title: Text(title)),
       floatingActionButton:

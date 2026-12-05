@@ -21,10 +21,10 @@ import 'post_card.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/motion.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
-import '../settings/settings_state.dart' show spaceAppearanceProvider;
 import '../shell/shell_nav_state.dart' show timelineSearchFocusedProvider;
 
 class TimelinePage extends ConsumerStatefulWidget {
@@ -46,6 +46,17 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   final _qFocus = FocusNode();
   Timer? _qDebounce;
   bool _firstRevealDone = false;
+  String? _refreshedTopId;
+
+  Future<void> _refresh() async {
+    final before = ref.read(timelineControllerProvider).posts;
+    final previousTop = before.isEmpty ? null : before.first.id;
+    await ref.read(timelineControllerProvider.notifier).load(reset: true);
+    if (!mounted) return;
+    final after = ref.read(timelineControllerProvider).posts;
+    final nextTop = after.isEmpty ? null : after.first.id;
+    setState(() => _refreshedTopId = nextTop != previousTop ? nextTop : null);
+  }
 
   @override
   void initState() {
@@ -445,7 +456,8 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       color: cs.primary,
       backgroundColor:
           theme.brightness == Brightness.dark ? cs.surfaceContainerHigh : cs.surface,
-      onRefresh: () => ref.read(timelineControllerProvider.notifier).load(reset: true),
+      displacement: 60,
+      onRefresh: _refresh,
       child: ListView.builder(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
@@ -469,17 +481,32 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
             final epoch = chat.filter.isActive
                 ? '\${chat.filter.author}|\${chat.filter.media}|\${chat.filter.date}|\${chat.filter.q}'
                 : '';
+            final record = chat.posts[i];
+            final highlight = context.motionOn && i == 0 &&
+                record.id == _refreshedTopId;
             return StaggerIn(
-              key: ValueKey('stg-$epoch-${chat.posts[i].id}'),
+              key: ValueKey('stg-$epoch-${record.id}'),
               index: i,
-              enable: chat.filter.isActive && ref.watch(spaceAppearanceProvider).motion,
-              child: PostCard(
-              // ValueKey 保住 widget 身份：段二 B 本卡原地更新时，
-              // 其它卡片不重建、列表不跳位、不闪烁
-              key: ValueKey(chat.posts[i].id),
-              record: chat.posts[i],
-                me: me,
-                revealDelayMs: _firstRevealDone ? 0 : (i * 40).clamp(0, 600),
+              enable: chat.filter.isActive,
+              child: TweenAnimationBuilder<double>(
+                tween: Tween(begin: highlight ? 0.13 : 0.0, end: 0),
+                duration: highlight
+                    ? const Duration(milliseconds: 540)
+                    : Duration.zero,
+                builder: (context, opacity, child) => DecoratedBox(
+                  position: DecorationPosition.foreground,
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: opacity),
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                  ),
+                  child: child,
+                ),
+                child: PostCard(
+                  key: ValueKey(record.id),
+                  record: record,
+                  me: me,
+                  revealDelayMs: _firstRevealDone ? 0 : (i * 40).clamp(0, 600),
+                ),
               ),
             );
           }

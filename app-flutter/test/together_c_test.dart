@@ -379,7 +379,11 @@ void main() {
       expect(find.text('今天也一起坚持'), findsOneWidget);
 
       await tester.tap(find.text('今天也一起坚持'));
-      await tester.pumpAndSettle();
+      // Wait for the network and toast without advancing through the longer
+      // confetti animation, which outlives the toast.
+      for (var frame = 0; frame < 12; frame++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       expect(checkPosts, 1);
       final post = adapter.requests
           .firstWhere((r) => r.method == 'POST' && r.uri.path.endsWith('/check'));

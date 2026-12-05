@@ -113,10 +113,12 @@ void main() {
           reason: '气泡 AnimatedContainer 曲线');
       // 胶囊选中态：Motion.fast → Motion.base（220ms）
       // 胶囊选中态（Motion.fast → Motion.base）：按位置断言（对齐缩进无关）
-      expect(src.contains('duration: Motion.base,'), isTrue,
-          reason: '胶囊选中态 220ms（Motion.base 220ms）');
-      final fastI = src.indexOf('duration: Motion.fast,\n      curve: Curves.easeOut,');
-      expect(fastI, -1, reason: '胶囊选中态不再用 Motion.fast+easeOut 组合');
+      final tile = src.substring(src.indexOf('class _FanTile'));
+      expect(
+        tile,
+        contains('context.motionOn ? Motion.base : Duration.zero'),
+        reason: '220ms with motion enabled and no transition with reduced motion',
+      );
     });
   });
 

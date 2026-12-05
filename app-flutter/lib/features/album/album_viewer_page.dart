@@ -40,6 +40,7 @@ import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../timeline/image_viewer.dart' show mediaFileExtension;
 import 'album_controller.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/motion.dart';
 import '../../core/theme/typography.dart';
 
@@ -382,7 +383,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     final dragProgress = (_dragDy / (size.height * 0.5)).clamp(0.0, 0.6);
     // 下拉过程中禁用 Hero 参与：返回时由 HeroMode 统一控制，
     // 下拉关闭走禁用态（不飞回），按钮/手势返回走启用态（飞回当前缩略图）
-    final heroEnabled = !_dragDismiss;
+    final heroEnabled = !_dragDismiss && context.motionOn;
     return Scaffold(
       backgroundColor: Colors.black.withValues(alpha: 1 - dragProgress),
       body: Stack(children: [
@@ -581,8 +582,28 @@ class _PhotoPage extends StatelessWidget {
             ? HeroMode(
                 enabled: heroEnabled,
                 child: Hero(
-                    tag: albumHeroTag(photo.id),
-                    child: image))
+                  tag: albumHeroTag(photo.id),
+                  flightShuttleBuilder: (_, animation, direction, _, _) {
+                    final opening = direction == HeroFlightDirection.push;
+                    return AnimatedBuilder(
+                      animation: animation,
+                      child: image,
+                      builder: (context, child) {
+                        final progress = opening
+                            ? animation.value
+                            : 1 - animation.value;
+                        return ClipRRect(
+                          borderRadius: BorderRadius.circular(
+                            14 * (1 - progress.clamp(0.0, 1.0)),
+                          ),
+                          child: child,
+                        );
+                      },
+                    );
+                  },
+                  child: image,
+                ),
+              )
             : image,
       ),
     );

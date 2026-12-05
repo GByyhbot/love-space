@@ -10,8 +10,10 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart' show Options;
 import 'dart:async';
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderRepaintBoundary;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateController 也在 legacy 入口
@@ -39,6 +41,7 @@ import 'chat_compose.dart';
 import 'chat_toast.dart';
 import 'chat_wallpaper_frame.dart';
 import 'media_bubble_widgets.dart';
+import 'recall_dissolve.dart';
 import 'skin_bubble.dart';
 import 'voice_playback.dart';
 import 'wallpaper_sheet.dart';
@@ -61,6 +64,10 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   //（unmount 后 ref.read 抛 StateError——复验排查中实证）
   StateController<bool>? _pageActive;
   final _replyNotifier = ValueNotifier<(String, String)?>(null);
+  static const _recallCaptureKey = ValueKey('recall-capture');
+  OverlayEntry? _recallDissolve;
+  ui.Image? _recallImage;
+
   final _rowKeys = <String, GlobalKey>{};
   // 2.4.10 第 09 项：双击爱心——顶栏对方头像 GlobalKey（飞行终点/吸入点）
   // + 脉冲 tick（爱心到达时头像缩一下再弹回）。
@@ -106,9 +113,13 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   @override
   void dispose() {
     _pageActive?.state = false;
+    _removeRecallDissolve();
     _lifecycle?.dispose();
     _replyNotifier.dispose();
     _searchCtrl.dispose();
+    // 飞行中离开聊天页：根 Overlay 上的爱心层随页摘除，不残留。
+    _heartFlight?.remove();
+    _heartFlight = null;
     // 离开聊天页：在播语音停止复位（全局播放互斥收口）
     // ignore: unawaited_futures
     _voicePlaybackCtrl?.stop();
@@ -289,24 +300,78 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final box =
         _partnerAvatarKey.currentContext?.findRenderObject() as RenderBox?;
     if (box == null || !box.attached) return; // 对方未加入：无吸入点，仅翻转数据
+    // 动效关闭（App 开关或系统「移除动画」）：只翻转点赞数据，不飞爱心、不脉冲。
+    if (!context.motionOn) return;
     final end = box.localToGlobal(box.size.center(Offset.zero));
     _heartFlight?.remove();
-    var arrived = false;
-    _heartFlight = OverlayEntry(
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
       builder: (_) => _HeartFlight(
         start: start,
         end: end,
         onArrive: () {
-          if (arrived) return;
-          arrived = true;
-          if (mounted) setState(() => _avatarPulse++);
+          if (!mounted || !identical(_heartFlight, entry)) return;
+          _heartFlight = null;
+          entry.remove();
+          setState(() => _avatarPulse++);
         },
       ),
     );
-    Overlay.of(context, rootOverlay: true).insert(_heartFlight!);
+    _heartFlight = entry;
+    Overlay.of(context, rootOverlay: true).insert(entry);
   }
 
   /// 撤回确认（对齐 Web confirmAction：'撤回这条悄悄话？'/'撤回后双方都不会再看到这条消息。'）
+  void _removeRecallDissolve() {
+    _recallDissolve?.remove();
+    _recallDissolve = null;
+    _recallImage?.dispose();
+    _recallImage = null;
+  }
+
+  Future<({ui.Image image, Rect rect})?> _captureRecall(String id) async {
+    if (!context.motionOn) return null;
+    RenderRepaintBoundary? boundary;
+    void visit(Element element) {
+      if (element.widget.key == _recallCaptureKey) {
+        final renderObject = element.findRenderObject();
+        if (renderObject is RenderRepaintBoundary) boundary = renderObject;
+        return;
+      }
+      if (boundary == null) element.visitChildren(visit);
+    }
+
+    _rowKeys[id]?.currentContext?.visitChildElements(visit);
+    final box = boundary;
+    if (box == null || !box.attached || !box.hasSize || box.size.isEmpty) {
+      return null;
+    }
+    final overlayBox = Overlay.of(context).context.findRenderObject();
+    if (overlayBox is! RenderBox) return null;
+    final offset = overlayBox.globalToLocal(box.localToGlobal(Offset.zero));
+    final rect = offset & box.size;
+    final longestEdge = math.max(box.size.width, box.size.height);
+    try {
+      final image = await box.toImage(pixelRatio: math.min(1, 480 / longestEdge));
+      return (image: image, rect: rect);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _showRecallDissolve(ui.Image image, Rect rect) {
+    _removeRecallDissolve();
+    _recallImage = image;
+    _recallDissolve = OverlayEntry(
+      builder: (_) => RecallDissolve(
+        image: image,
+        rect: rect,
+        onFinished: _removeRecallDissolve,
+      ),
+    );
+    Overlay.of(context).insert(_recallDissolve!);
+  }
+
   Future<void> _confirmRecall(ChatRecord record) async {
     final ok = await showGlassDialog<bool>(
       context: context,
@@ -323,18 +388,28 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
+    final captured = await _captureRecall(record.id);
+    var ownsImage = captured != null;
     try {
+      if (!mounted) return;
       final err =
           await ref.read(chatControllerProvider.notifier).recallMessage(record.id);
+      if (!mounted) return;
       if (err != null) {
         // 段 A：撤回失败（2 分钟窗口/仅本人 403/404）原文呈现，不假撤回
         _snack(err, tone: ChatToastTone.error);
         return;
       }
+      if (captured != null && context.motionOn && ModalRoute.of(context)?.isCurrent == true) {
+        _showRecallDissolve(captured.image, captured.rect);
+        ownsImage = false;
+      }
       _snack('已撤回', tone: ChatToastTone.success);
     } catch (e) {
-      _snack(errorDetail(e), tone: ChatToastTone.error);
+      if (mounted) _snack(errorDetail(e), tone: ChatToastTone.error);
+    } finally {
+      if (ownsImage) captured?.image.dispose();
     }
   }
 
@@ -462,14 +537,31 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                 // 2.4.10 第 08 项：正在输入胶囊滑入覆盖副标题区（标题行
                 // 完整露出，裁定口径）；三点依次错峰跳动，滑入/带回弹滑出。
                 AnimatedSwitcher(
-                  duration: animDuration,
-                  switchInCurve: Curves.easeOut,
-                  switchOutCurve: Curves.easeIn,
-                  transitionBuilder: (child, anim) => SlideTransition(
-                    position: anim.drive(Tween(
-                        begin: const Offset(1, 0), end: Offset.zero)),
-                    child: FadeTransition(opacity: anim, child: child),
+                  duration: context.motionOn
+                      ? const Duration(milliseconds: 260)
+                      : Duration.zero,
+                  reverseDuration: context.motionOn
+                      ? const Duration(milliseconds: 220)
+                      : Duration.zero,
+                  switchInCurve: Curves.easeOutCubic,
+                  switchOutCurve: Curves.easeInCubic,
+                  layoutBuilder: (current, previous) => Stack(
+                    clipBehavior: Clip.hardEdge,
+                    alignment: Alignment.centerLeft,
+                    children: [...previous, ?current],
                   ),
+                  transitionBuilder: (child, anim) {
+                    if (child.key != const ValueKey('typing-pill')) {
+                      return FadeTransition(opacity: anim, child: child);
+                    }
+                    return SlideTransition(
+                      position: anim.drive(Tween(
+                        begin: const Offset(0.45, 0),
+                        end: Offset.zero,
+                      )),
+                      child: FadeTransition(opacity: anim, child: child),
+                    );
+                  },
                   child: _peerTyping
                       ? _TypingPill(
                           key: const ValueKey('typing-pill'),
@@ -781,7 +873,12 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             ),
           _RecordItem(:final record, :final mine) => KeyedSubtree(
               key: _keyFor(record.id),
-              child: record.body.recalled
+              child: AnimatedSize(
+                duration: context.motionOn
+                    ? const Duration(milliseconds: 300)
+                    : Duration.zero,
+                curve: Curves.easeOutCubic,
+                child: record.body.recalled
                   ? _RecallLine(mine: mine, immersive: immersive)
                   : _BubbleRow(
                       me: me,
@@ -804,6 +901,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                       onJump: _jumpTo,
                       onDoubleTapAt: (pos) => _onBubbleDoubleTap(record, pos),
                     ),
+              ),
             ),
           _PendingItem(:final row) =>
             _PendingBubbleRow(row: row, onRetry: () => _retry(row.clientId)),
@@ -1165,7 +1263,12 @@ class _BubbleRow extends ConsumerWidget {
         // centerSlice 把 42px 源角按原像素画，角饰吃掉大半气泡、正文挤成
         // 窄缝，才是「气泡不随内容扩展」的视觉根因。
         // 不用 IntrinsicWidth：它给子树无界宽，歌卡/位置卡内的 Expanded 会炸。
-        child: ChatBubbleFrame(child: bubbleBody),
+        child: mine
+            ? RepaintBoundary(
+                key: _MessagesPageState._recallCaptureKey,
+                child: ChatBubbleFrame(child: bubbleBody),
+              )
+            : ChatBubbleFrame(child: bubbleBody),
       ),
     );
     final avatar = _ChatAvatar(user: author, size: 34);
@@ -1344,8 +1447,18 @@ class _SendingDots extends StatefulWidget {
 class _SendingDotsState extends State<_SendingDots>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1100))
-    ..repeat();
+      vsync: this, duration: const Duration(milliseconds: 1100));
+
+  // 动效关闭时不跑循环（静态三点）；开关变化经主题/MediaQuery 依赖自动同步。
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (context.motionOn) {
+      if (!_c.isAnimating) _c.repeat();
+    } else {
+      _c.stop();
+    }
+  }
 
   @override
   void dispose() {
@@ -1356,6 +1469,7 @@ class _SendingDotsState extends State<_SendingDots>
   @override
   Widget build(BuildContext context) {
     final color = Theme.of(context).colorScheme.outline;
+    final motion = context.motionOn;
     return Row(mainAxisSize: MainAxisSize.min, children: [
       for (var i = 0; i < 3; i++)
         AnimatedBuilder(
@@ -1363,7 +1477,7 @@ class _SendingDotsState extends State<_SendingDots>
           builder: (_, _) {
             // 三个点相位错开 1/3：呼吸式明暗（% 保证负数也能取相位）
             final t = (_c.value * 3 - i) % 1;
-            final o = 0.25 + 0.6 * (1 - (2 * t - 1).abs());
+            final o = motion ? 0.25 + 0.6 * (1 - (2 * t - 1).abs()) : 0.6;
             return Padding(
               padding: const EdgeInsets.symmetric(horizontal: 2),
               child: Container(
@@ -1457,11 +1571,9 @@ class _HeartFlightState extends State<_HeartFlight>
   late final AnimationController _c = AnimationController(
       vsync: this, duration: kHeartFlightDuration)
     ..addStatusListener((s) {
-      if (s == AnimationStatus.completed) widget.onArrive();
-      if (s == AnimationStatus.completed && mounted) {
-        // 动画完成后自摘（OverlayEntry 由页面持有引用统一清理）。
-        Future.microtask(() => widget.onArrive.call());
-      }
+      // 到达只回调一次（原实现同步 + microtask 各调一次，共两次）；
+      // OverlayEntry 由页面在 onArrive 内摘除。
+      if (s == AnimationStatus.completed && mounted) widget.onArrive();
     });
 
   // 五颗：大小不一 + 错峰出发（提示词钦定交错散开）。
@@ -1501,17 +1613,14 @@ class _HeartFlightState extends State<_HeartFlight>
             animation: _c,
             builder: (context, _) {
               final p = ((_c.value - delay) / (1 - delay)).clamp(0.0, 1.0);
-              // 前 18%：从落点交错散开（各颗方向不同的小位移）；
-              // 余下 82%：沿同一条弧线飞向头像，越靠近越小。
-              final scatter =
-                  Offset(math.cos(p * 6 + size) * 14, math.sin(p * 6 + size) * 10) *
-                      (1 - p / 0.18).clamp(0.0, 1.0);
-              final fp = Curves.easeIn.transform(((p - 0.18) / 0.82).clamp(0.0, 1.0));
-              final pos = _bezier(widget.start, widget.end, fp) + scatter;
-              final scale =
-                  1.0 - 0.65 * Curves.easeIn.transform(fp.clamp(0.0, 1.0));
-              final opacity =
-                  fp > 0.92 ? (1 - fp) / 0.08 : 1.0; // 吸入端淡出
+              final travel = Curves.easeInOutCubic.transform(p);
+              final spread = math.sin(math.pi * p) * math.pow(1 - p, 2);
+              final scatter = Offset(math.cos(size) * 34, math.sin(size) * 28)
+                  * spread.toDouble();
+              final pos = _bezier(widget.start, widget.end, travel) + scatter;
+              final scale = 1.0 - 0.74 * travel;
+              final opacity = (p / 0.08).clamp(0.0, 1.0) *
+                  ((1 - p) / 0.12).clamp(0.0, 1.0);
               return Positioned(
                 left: pos.dx - size / 2,
                 top: pos.dy - size / 2,
@@ -1590,8 +1699,18 @@ class _TypingPill extends StatefulWidget {
 class _TypingPillState extends State<_TypingPill>
     with SingleTickerProviderStateMixin {
   late final AnimationController _c =
-      AnimationController(vsync: this, duration: const Duration(milliseconds: 900))
-        ..repeat();
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 900));
+
+  // 动效关闭时不跑循环（三点静止）；开关变化经主题/MediaQuery 依赖自动同步。
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (context.motionOn) {
+      if (!_c.isAnimating) _c.repeat();
+    } else {
+      _c.stop();
+    }
+  }
 
   @override
   void dispose() {
@@ -1628,14 +1747,16 @@ class _TypingPillState extends State<_TypingPill>
         const SizedBox(width: 4),
         AnimatedBuilder(
           animation: _c,
-          builder: (context, _) => Row(mainAxisSize: MainAxisSize.min, children: [
+          builder: (context, _) {
+            final motion = context.motionOn;
+            return Row(mainAxisSize: MainAxisSize.min, children: [
             for (var i = 0; i < 3; i++)
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 1.5),
                 child: Transform.translate(
-                  // 三点依次错峰跳动（相位差 0.33）。
-                  offset: Offset(
-                      0, -3 * _bounce((_c.value - i * 0.33) % 1.0)),
+                  // 三点依次错峰跳动（相位差 0.33）；动效关闭时静止在基线。
+                  offset: Offset(0,
+                      motion ? -3 * _bounce((_c.value - i * 0.33) % 1.0) : 0),
                   child: Container(
                     width: 4,
                     height: 4,
@@ -1643,7 +1764,8 @@ class _TypingPillState extends State<_TypingPill>
                   ),
                 ),
               ),
-          ]),
+          ]);
+          },
         ),
       ]),
     );

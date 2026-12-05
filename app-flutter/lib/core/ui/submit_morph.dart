@@ -14,6 +14,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../theme/glass_theme.dart' show MotionPolicyX;
+
 /// 按钮收缩成圆时长（提示词钦定约 300ms）。
 const Duration kMorphCollapseDuration = Duration(milliseconds: 300);
 
@@ -33,6 +35,7 @@ const Color kMorphSuccessColor = Color(0xFF34A853);
 /// FilledButton 直连（[SubmitMorphButton]）与 GlassActionBar 内嵌
 /// （settings_widgets）共用同一状态机。
 class SubmitMorphController extends ChangeNotifier {
+  bool _disposed = false;
   SubmitMorphPhase _phase = SubmitMorphPhase.idle;
   SubmitMorphPhase get phase => _phase;
   bool get busy => _phase != SubmitMorphPhase.idle;
@@ -41,7 +44,7 @@ class SubmitMorphController extends ChangeNotifier {
   /// idle（成功）或直接回 idle（失败）。返回是否成功。
   /// busy 期间重复调用被忽略（防连点）。
   Future<bool> submit(Future<bool> Function() action) async {
-    if (busy) return false;
+    if (_disposed || busy) return false;
     _phase = SubmitMorphPhase.loading;
     notifyListeners();
     bool ok;
@@ -50,10 +53,12 @@ class SubmitMorphController extends ChangeNotifier {
     } catch (_) {
       ok = false;
     }
+    if (_disposed) return ok;
     if (ok) {
       _phase = SubmitMorphPhase.success;
       notifyListeners();
       await Future<void>.delayed(kMorphSuccessHoldDuration);
+      if (_disposed) return ok;
     }
     _phase = SubmitMorphPhase.idle;
     notifyListeners();
@@ -61,6 +66,12 @@ class SubmitMorphController extends ChangeNotifier {
   }
 
   /// 外部强制复位（页面销毁时防 setState after dispose 用）。
+  @override
+  void dispose() {
+    _disposed = true;
+    super.dispose();
+  }
+
   void reset() {
     if (_phase == SubmitMorphPhase.idle) return;
     _phase = SubmitMorphPhase.idle;
@@ -88,26 +99,22 @@ class MorphArea extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final motion = context.motionOn;
     final start = measuredWidth ?? 160;
     final loading = phase == SubmitMorphPhase.loading;
     return TweenAnimationBuilder<double>(
       // 🔴 key 稳定（不含 phase）：loading→success 只换色不重放收缩。
       key: const ValueKey('morph-area'),
       tween: Tween(begin: start, end: kMorphCircleSize),
-      duration: kMorphCollapseDuration,
+      duration: motion ? kMorphCollapseDuration : Duration.zero,
       curve: Curves.easeInOut,
-      builder: (context, w, child) => SizedBox(
-        width: w,
-        height: height,
-        child: child,
-      ),
+      builder: (context, w, child) =>
+          SizedBox(width: w, height: height, child: child),
       child: AnimatedContainer(
-        duration: Duration.zero,
-        width: kMorphCircleSize,
-        height: kMorphCircleSize,
+        duration: motion ? const Duration(milliseconds: 180) : Duration.zero,
         decoration: BoxDecoration(
           color: loading ? cs.primary : kMorphSuccessColor,
-          shape: BoxShape.circle,
+          borderRadius: BorderRadius.circular(kMorphCircleSize / 2),
         ),
         alignment: Alignment.center,
         child: loading
@@ -116,10 +123,12 @@ class MorphArea extends StatelessWidget {
                 height: 18,
                 child: CircularProgressIndicator(
                   strokeWidth: 2.2,
+                  value: motion ? null : 0.65,
                   valueColor: AlwaysStoppedAnimation(
-                      cs.primary.computeLuminance() > 0.5
-                          ? Colors.black87
-                          : Colors.white),
+                    cs.primary.computeLuminance() > 0.5
+                        ? Colors.black87
+                        : Colors.white,
+                  ),
                 ),
               )
             : const _MorphCheck(),
@@ -136,7 +145,9 @@ class _MorphCheck extends StatelessWidget {
   Widget build(BuildContext context) {
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 400),
+      duration: context.motionOn
+          ? const Duration(milliseconds: 320)
+          : Duration.zero,
       curve: Curves.easeOut,
       builder: (context, t, _) => CustomPaint(
         key: morphCheckKey,
@@ -217,8 +228,7 @@ class _SubmitMorphButtonState extends State<SubmitMorphButton> {
     final was = _phase;
     _phase = _c.phase;
     setState(() {});
-    if (was == SubmitMorphPhase.success &&
-        _c.phase == SubmitMorphPhase.idle) {
+    if (was == SubmitMorphPhase.success && _c.phase == SubmitMorphPhase.idle) {
       widget.onSuccess?.call();
     }
   }
@@ -234,20 +244,18 @@ class _SubmitMorphButtonState extends State<SubmitMorphButton> {
   Widget build(BuildContext context) {
     final morphing = _c.phase != SubmitMorphPhase.idle;
     if (morphing) {
-      final area = MorphArea(
-        phase: _c.phase,
-        measuredWidth: _measured,
-      );
+      final area = MorphArea(phase: _c.phase, measuredWidth: _measured);
       // expand（满宽槽位）时圆居中；非 expand 场景（Row 里散装钮）
       // 直接给自定宽的 MorphArea——不可用 Align（Row 无界约束会炸 Infinity）。
       return widget.expand ? Center(child: area) : area;
     }
     final button = FilledButton(
+      key: _key,
       onPressed: _tap,
       style: FilledButton.styleFrom(
         padding: const EdgeInsets.symmetric(vertical: 12),
       ),
-      child: Text(widget.label, key: _key),
+      child: Text(widget.label),
     );
     return widget.expand
         ? SizedBox(width: double.infinity, child: button)

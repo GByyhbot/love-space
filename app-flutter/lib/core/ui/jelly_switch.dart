@@ -12,45 +12,49 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../features/settings/settings_state.dart' show spaceAppearanceProvider;
+import '../theme/glass_theme.dart' show MotionPolicyX;
 
 /// 果冻开关总时长（提示词钦定约 350ms）。
 const Duration kJellyDuration = Duration(milliseconds: 350);
 
 /// 果冻开关：与 Flutter Switch 视觉等价（track 高 32 / 圆点 24，
 /// Material 3 口径），动效按提示词形态实现。
-class JellySwitch extends ConsumerStatefulWidget {
-  const JellySwitch({
-    super.key,
-    required this.value,
-    required this.onChanged,
-  });
+class JellySwitch extends StatefulWidget {
+  const JellySwitch({super.key, required this.value, required this.onChanged});
 
   final bool value;
   final ValueChanged<bool>? onChanged;
 
   @override
-  ConsumerState<JellySwitch> createState() => _JellySwitchState();
+  State<JellySwitch> createState() => _JellySwitchState();
 }
 
-class _JellySwitchState extends ConsumerState<JellySwitch>
+class _JellySwitchState extends State<JellySwitch>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: kJellyDuration);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: kJellyDuration,
+    value: 1,
+  );
+  late double _start = widget.value ? 1 : -1;
 
-  void _tap() {
-    final onChanged = widget.onChanged;
-    if (onChanged == null) return;
-    final motion = ref.read(spaceAppearanceProvider).motion;
-    if (!motion) {
-      onChanged(!widget.value); // 动效关闭：直接切换（splash 纪律同源）
-      return;
+  double get _target => widget.value ? 1 : -1;
+
+  @override
+  void didUpdateWidget(covariant JellySwitch oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.value == widget.value) return;
+    final oldTarget = oldWidget.value ? 1.0 : -1.0;
+    _start += (oldTarget - _start) * _travel(_c.value);
+    if (context.motionOn) {
+      _c.forward(from: 0);
+    } else {
+      _c.value = 1;
     }
-    _c.forward(from: 0);
-    onChanged(!widget.value);
   }
+
+  void _tap() => widget.onChanged?.call(!widget.value);
 
   @override
   void dispose() {
@@ -63,7 +67,7 @@ class _JellySwitchState extends ConsumerState<JellySwitch>
     final cs = Theme.of(context).colorScheme;
     final on = widget.value;
     final enabled = widget.onChanged != null;
-    final motion = ref.watch(spaceAppearanceProvider).motion;
+    final motion = context.motionOn;
     final track = enabled
         ? (on ? cs.primary : cs.surfaceContainerHighest)
         : cs.surfaceContainerHighest.withValues(alpha: 0.4);
@@ -95,14 +99,19 @@ class _JellySwitchState extends ConsumerState<JellySwitch>
               return Align(
                 // 圆点从旧端滑向新端：on=true 时旧端 -1 → 新端 +1。
                 alignment: Alignment(
-                    on ? -1 + 2 * _travel(t) : 1 - 2 * _travel(t), 0),
+                  (_start + (_target - _start) * _travel(t)).clamp(-1.04, 1.04),
+                  0,
+                ),
                 child: Transform.scale(
                   scaleX: sx,
+                  scaleY: 1 - 0.13 * stretch,
                   child: Container(
                     width: 24,
                     height: 24,
                     decoration: BoxDecoration(
-                        color: knobColor, shape: BoxShape.circle),
+                      color: knobColor,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
               );
@@ -120,6 +129,6 @@ class _JellySwitchState extends ConsumerState<JellySwitch>
     const c3 = c1 + 1;
     final x = t - 1;
     final v = 1 + c3 * x * x * x + c1 * x * x;
-    return v.clamp(0.0, 1.0);
+    return v;
   }
 }

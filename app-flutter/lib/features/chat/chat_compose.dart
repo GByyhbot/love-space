@@ -33,7 +33,7 @@ import '../../core/chat/chat_state.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
-import '../settings/settings_state.dart' show spaceAppearanceProvider;
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import 'album_picker_sheet.dart';
 import 'bubble_skin_sheet.dart' show showBubbleSkinSheet;
 import 'chat_toast.dart';
@@ -828,7 +828,7 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                 child: _OvershootGrow(
                   textKey: _inputFieldKey,
                   controller: _input,
-                  motion: ref.watch(spaceAppearanceProvider).motion,
+                  motion: context.motionOn,
                   child: TextField(
                     key: _inputFieldKey,
                     controller: _input,

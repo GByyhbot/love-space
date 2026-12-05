@@ -14,6 +14,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import 'package:love_space/core/theme/glass_theme.dart' show MotionPolicyX;
+
 /// 点赞爆粒子总时长（提示词钦定约 600ms）。
 const Duration kLikeBurstDuration = Duration(milliseconds: 600);
 
@@ -49,6 +51,11 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
   bool _burst = false; // 本次动画是否爆粒子（点赞方向）
 
   void _tap() {
+    // 动效关闭：只翻转点赞（颜色跟随 liked），不缩放、不放粒子。
+    if (!context.motionOn) {
+      widget.onTap();
+      return;
+    }
     setState(() => _burst = !widget.liked);
     _c.forward(from: 0);
     widget.onTap();
@@ -64,7 +71,7 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final fill = widget.liked
-        ? (widget.color ?? cs.primary)
+        ? (widget.color ?? cs.error)
         : (widget.idleColor ?? cs.outline);
     return InkWell(
       borderRadius: BorderRadius.circular(10),
@@ -82,10 +89,16 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
               if (_burst) ..._particles(cs),
               ScaleTransition(
                 scale: _burst ? _burstScale : _cancelScale,
-                child: Icon(
-                  Icons.favorite_rounded,
-                  size: widget.size,
-                  color: fill,
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: fill),
+                  duration: context.motionOn
+                      ? const Duration(milliseconds: 180)
+                      : Duration.zero,
+                  builder: (_, color, _) => Icon(
+                    Icons.favorite_rounded,
+                    size: widget.size,
+                    color: color,
+                  ),
                 ),
               ),
             ],
@@ -178,7 +191,9 @@ class LikeCountLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
+      duration: context.motionOn
+          ? const Duration(milliseconds: 220)
+          : Duration.zero,
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
       transitionBuilder: liked

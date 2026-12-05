@@ -250,7 +250,7 @@ class ChatToastHost extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final toast = ref.watch(chatToastProvider);
     return AnimatedSwitcher(
-      duration: Motion.base,
+      duration: context.motionOn ? Motion.base : Duration.zero,
       switchInCurve: Curves.easeOutCubic,
       switchOutCurve: Curves.easeInCubic,
       transitionBuilder: (child, animation) => SlideTransition(
@@ -402,7 +402,7 @@ class VoiceRecordOverlay extends ConsumerWidget {
           Positioned.fill(
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0, end: 1),
-              duration: Motion.fast,
+              duration: context.motionOn ? Motion.fast : Duration.zero,
               curve: Curves.easeOut,
               builder: (_, t, _) =>
                   ColoredBox(color: Colors.black.withValues(alpha: 0.6 * t)),
@@ -413,7 +413,7 @@ class VoiceRecordOverlay extends ConsumerWidget {
             alignment: Alignment(alignX, alignY),
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 0.8, end: 1),
-              duration: Motion.slow,
+              duration: context.motionOn ? Motion.slow : Duration.zero,
               curve: Curves.easeOutBack,
               builder: (_, appear, child) => Transform.scale(
                 scale: appear,
@@ -433,7 +433,7 @@ class VoiceRecordOverlay extends ConsumerWidget {
             bottom: 0,
             child: TweenAnimationBuilder<double>(
               tween: Tween(begin: 1, end: 0),
-              duration: Motion.base,
+              duration: context.motionOn ? Motion.base : Duration.zero,
               curve: Curves.easeOutBack,
               builder: (_, t, child) => Transform.translate(
                 offset: Offset(0, t * 80),
@@ -513,13 +513,13 @@ class _RecordBubbleState extends ConsumerState<_RecordBubble> {
               : ending == RecordEnding.cancel
                   ? const Offset(-0.55, 0.45)
                   : Offset.zero),
-      duration: Motion.slow,
+      duration: context.motionOn ? Motion.slow : Duration.zero,
       curve: Curves.easeIn,
       builder: (_, off, child) => FractionalTranslation(
           translation: off,
           child: TweenAnimationBuilder<double>(
             tween: Tween(begin: 1, end: ending == null ? 1 : 0),
-            duration: Motion.slow,
+            duration: context.motionOn ? Motion.slow : Duration.zero,
             curve: Curves.easeIn,
             builder: (_, op, inner) =>
                 Opacity(opacity: op.clamp(0, 1), child: inner),
@@ -529,7 +529,7 @@ class _RecordBubbleState extends ConsumerState<_RecordBubble> {
         // 宽度随音量弹簧过渡（220ms easeOutBack，带轻回弹的隐式弹簧；
         // 时长取定版三档 120/220/320 中的 220 档）
         AnimatedContainer(
-          duration: Motion.base,
+          duration: context.motionOn ? Motion.base : Duration.zero,
           // 2.7.0 第②项③：easeOutBack 回弹 → easeOutCubic（时长 220ms 保持）
           curve: Curves.easeOutCubic,
           width: width,
@@ -627,14 +627,25 @@ class _RealWave extends ConsumerStatefulWidget {
 }
 
 class _RealWaveState extends ConsumerState<_RealWave> {
-  late final Timer _ticker;
+  Timer? _ticker;
   late final List<double> _display;
 
   @override
   void initState() {
     super.initState();
     _display = List.filled(widget.bars, 0.12);
-    _ticker = Timer.periodic(const Duration(milliseconds: 60), (_) {
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!context.motionOn || !TickerMode.valuesOf(context).enabled) {
+      _ticker?.cancel();
+      _ticker = null;
+      _display.fillRange(0, _display.length, 0.12);
+      return;
+    }
+    _ticker ??= Timer.periodic(const Duration(milliseconds: 60), (_) {
       if (!mounted) return;
       final cur = ref.read(chatVolumeProvider);
       final target = 0.12 + cur.clamp(0.0, 1.0) * 0.88;
@@ -650,7 +661,7 @@ class _RealWaveState extends ConsumerState<_RealWave> {
 
   @override
   void dispose() {
-    _ticker.cancel();
+    _ticker?.cancel();
     super.dispose();
   }
 
@@ -776,7 +787,7 @@ class _FanPanel extends StatelessWidget {
             alignment: const Alignment(-0.62, 0),
             child: AnimatedOpacity(
               opacity: cancel ? 1 : 0,
-              duration: Motion.fast,
+              duration: context.motionOn ? Motion.fast : Duration.zero,
               child: Transform.rotate(
                 angle: -8 * 3.14159265 / 180,
                 child: Text('松手 取消',
@@ -794,7 +805,7 @@ class _FanPanel extends StatelessWidget {
             alignment: const Alignment(0.64, 0),
             child: AnimatedOpacity(
               opacity: toText ? 1 : 0,
-              duration: Motion.fast,
+              duration: context.motionOn ? Motion.fast : Duration.zero,
               child: Transform.rotate(
                 angle: 8 * 3.14159265 / 180,
                 child: Text('松手 编辑文字',
@@ -871,7 +882,7 @@ class _FanTile extends StatelessWidget {
     // 2.7.0 第②项③：胶囊选中态过渡 Motion.fast → Motion.base（220ms，机主
     // 实测「动画过快」修正）
     return AnimatedContainer(
-      duration: Motion.base,
+      duration: context.motionOn ? Motion.base : Duration.zero,
       curve: Curves.easeOut,
       alignment: Alignment.center,
       decoration: BoxDecoration(

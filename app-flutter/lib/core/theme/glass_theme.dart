@@ -8,6 +8,14 @@ import 'package:flutter/material.dart';
 
 import 'glass_tokens.dart';
 
+/// 统一动效门控入口：App 动效开关（space.motion，经主题 [GlassThemeExtension.reduceMotion]
+/// 注入）或系统「移除动画」任一开启即视为关闭。组件一律经此判断，不再各自读
+/// `spaceAppearanceProvider.motion`（后者看不到系统开关）。
+extension MotionPolicyX on BuildContext {
+  bool get motionOn =>
+      !GlassThemeExtension.of(this).effectiveReduceMotion(this);
+}
+
 @immutable
 class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   const GlassThemeExtension({

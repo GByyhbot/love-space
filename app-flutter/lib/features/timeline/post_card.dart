@@ -321,7 +321,7 @@ class PostCard extends ConsumerWidget {
     );
 
     // 骨架换内容：错开浮现（对齐 Web revealTimeline 40ms 错开、封顶 600ms）
-    if (revealDelayMs > 0) {
+    if (revealDelayMs > 0 && context.motionOn) {
       card = _RevealCard(delayMs: revealDelayMs, child: card);
     }
     return card;

@@ -11,6 +11,8 @@ import 'dart:typed_data';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -104,7 +106,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     try {
       final picked = await ImagePicker().pickImage(
         source: ImageSource.gallery, maxWidth: 1024, imageQuality: 85);
-      if (picked == null) return;
+      if (picked == null || !mounted) return;
       setState(() {
         _busy = true;
         _uploadProgress = 0;
@@ -124,19 +126,23 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       setState(() {
         _pendingAvatarId = mid;
         _avatarBytes = Uint8List.fromList(bytes); // 本地即时预览（无需等服务端转码）
+        _uploadProgress = 1;
         _uploadReady = true; // 「正在上传头像」↔「全部准备就绪」交叉淡出
       });
       // 阶段一收尾驻留一拍，随后溶解过渡回账号页 + 新头像完成弧。
-      await Future<void>.delayed(const Duration(milliseconds: 700));
+      if (context.motionOn) {
+        await Future<void>.delayed(const Duration(milliseconds: 480));
+      }
       if (!mounted) return;
       setState(() {
         _busy = false;
         _uploadProgress = null;
         _uploadReady = false;
-        _showCompleteArc = true;
+        _showCompleteArc = context.motionOn;
       });
       // 完成弧 0→100% + 数字同步，画完整体淡出（动画时长在 widget 内）。
-      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      if (!_showCompleteArc) return;
+      await Future<void>.delayed(const Duration(milliseconds: 1650));
       if (mounted) setState(() => _showCompleteArc = false);
     } catch (e) {
       if (mounted) {
@@ -393,7 +399,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       key: ValueKey(_showCompleteArc),
                       tween: Tween(
                           begin: _showCompleteArc ? 1.04 : 1.0, end: 1.0),
-                      duration: _showCompleteArc
+                      duration: _showCompleteArc && context.motionOn
                           ? const Duration(milliseconds: 500)
                           : Duration.zero,
                       curve: Curves.easeOut,
@@ -424,7 +430,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 const SizedBox(height: Spacing.gap),
                 // 2.4.10 阶段一：上传进度呈现（一行小字 + 进度胶囊 240×10）。
                 AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
+                  duration: context.motionOn
+                      ? const Duration(milliseconds: 240)
+                      : Duration.zero,
                   child: _uploadProgress != null
                       ? _UploadProgressLine(
                           key: const ValueKey('upload-line'),
@@ -641,7 +649,9 @@ class _UploadProgressLine extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return Column(children: [
       AnimatedSwitcher(
-        duration: const Duration(milliseconds: 240),
+        duration: context.motionOn
+                      ? const Duration(milliseconds: 240)
+                      : Duration.zero,
         child: Text(
           ready ? '全部准备就绪' : '正在上传头像',
           key: ValueKey(ready),
@@ -696,7 +706,9 @@ class _AvatarCompleteArc extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     return TweenAnimationBuilder<double>(
       tween: Tween(begin: 0, end: 1),
-      duration: const Duration(milliseconds: 800),
+      duration: context.motionOn
+          ? const Duration(milliseconds: 1350)
+          : Duration.zero,
       curve: Curves.easeOut,
       builder: (context, v, _) => CustomPaint(
         size: Size.square(size),

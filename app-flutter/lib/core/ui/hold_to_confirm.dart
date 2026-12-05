@@ -13,6 +13,8 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../theme/glass_theme.dart' show MotionPolicyX;
+
 /// 长按确认时长（提示词钦定 1.5 秒）。
 const Duration kHoldConfirmDuration = Duration(milliseconds: 1500);
 
@@ -78,7 +80,7 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
 
   Future<void> _shakeThenConfirm() async {
     // 左右轻震一下（正弦双摆动）。
-    unawaited(_shakeC.forward(from: 0));
+    if (context.motionOn) unawaited(_shakeC.forward(from: 0));
     // 对勾 + 「已删除」驻留一拍再交还宿主（关弹层）。
     await Future<void>.delayed(kHoldDoneDuration);
     if (!mounted) return;
@@ -144,7 +146,9 @@ class _HoldToConfirmButtonState extends State<HoldToConfirmButton>
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             core,
             AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
+              duration: context.motionOn
+                  ? const Duration(milliseconds: 180)
+                  : Duration.zero,
               child: _done
                   ? Text(widget.label,
                       key: const ValueKey('hold-done'),

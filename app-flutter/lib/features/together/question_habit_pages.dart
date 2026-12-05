@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/together/together_data.dart';
 import '../../core/ui/empty_view.dart';
+import '../../core/ui/checkin_confetti.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
@@ -22,6 +23,7 @@ import '../settings/settings_widgets.dart'
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
 import '../../core/theme/tokens.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 
 // ── 情侣问答 ──────────────────────────────────────────────────────
 class QuestionPage extends ConsumerStatefulWidget {
@@ -324,6 +326,32 @@ class HabitPage extends ConsumerStatefulWidget {
 }
 
 class _HabitPageState extends ConsumerState<HabitPage> {
+  final _checking = <String>{};
+  OverlayEntry? _celebration;
+
+  @override
+  void dispose() {
+    _celebration?.remove();
+    super.dispose();
+  }
+
+  void _celebrate(Offset origin) {
+    _celebration?.remove();
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
+      builder: (_) => CheckinConfetti(
+        origin: origin,
+        onFinished: () {
+          if (!identical(_celebration, entry)) return;
+          _celebration = null;
+          entry.remove();
+        },
+      ),
+    );
+    _celebration = entry;
+    Overlay.of(context).insert(entry);
+  }
+
   @override
   void initState() {
     super.initState();
@@ -403,31 +431,68 @@ class _HabitPageState extends ConsumerState<HabitPage> {
                               ),
                         Padding(
                           padding: const EdgeInsets.only(top: 8),
-                          child: FilledButton.icon(
-                            // 打卡主操作：主题色实心（2.4.7 甲组，tonal 退役）。
-                            onPressed: () async {
-                              // 同一天重复点：服务端 INSERT OR IGNORE 幂等，
-                              // 不产生脏数据；状态以后端 reload 为准
-                              final err = await ref
-                                  .read(togetherControllerProvider.notifier)
-                                  .checkHabit(r.id);
-                              if (!context.mounted) return;
-                              ref.read(chatToastProvider.notifier).show(
-                                  err == null ? '今天也一起向前了一小步' : '打卡失败：$err',
-                                  tone: err == null
-                                      ? ChatToastTone.success
-                                      : ChatToastTone.error);
-                            },
-                            icon: Icon(_checkedToday(r, myId, today)
-                                ? Icons.check_circle_rounded
-                                : Icons.circle_outlined,
-                                size: 18),
-                            label: Text(_checkedToday(r, myId, today)
-                                ? '今天已打卡'
-                                : '今天也一起坚持'),
-                          ),
+                          child: Builder(
+                          builder: (buttonContext) {
+                            final checked = _checkedToday(r, myId, today);
+                            return FilledButton.icon(
+                              onPressed: _checking.contains(r.id)
+                                  ? null
+                                  : () async {
+                                      final box = buttonContext
+                                          .findRenderObject();
+                                      final origin =
+                                          box is RenderBox && box.attached
+                                          ? box.localToGlobal(
+                                              box.size.topCenter(Offset.zero),
+                                            )
+                                          : null;
+                                      setState(() => _checking.add(r.id));
+                                      String? err;
+                                      try {
+                                        err = await ref
+                                            .read(
+                                              togetherControllerProvider
+                                                  .notifier,
+                                            )
+                                            .checkHabit(r.id);
+                                      } finally {
+                                        if (mounted) {
+                                          setState(
+                                            () => _checking.remove(r.id),
+                                          );
+                                        }
+                                      }
+                                      if (!mounted) return;
+                                      if (err == null &&
+                                          !checked &&
+                                          origin != null &&
+                                          this.context.motionOn) {
+                                        _celebrate(origin);
+                                      }
+                                      ref
+                                          .read(chatToastProvider.notifier)
+                                          .show(
+                                            err == null
+                                                ? '今天也一起向前了一小步'
+                                                : '打卡失败：$err',
+                                            tone: err == null
+                                                ? ChatToastTone.success
+                                                : ChatToastTone.error,
+                                          );
+                                    },
+                              icon: Icon(
+                                checked
+                                    ? Icons.check_circle_rounded
+                                    : Icons.circle_outlined,
+                                size: 18,
+                              ),
+                              label: Text(checked ? '今天已打卡' : '今天也一起坚持'),
+                            );
+                          },
                         ),
-                      ]),
+                      ),
+                    ],
+                  ),
                 ),
             if (st.error != null) ...[
               const SizedBox(height: 10),

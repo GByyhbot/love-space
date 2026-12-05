@@ -453,12 +453,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
             ),
           ),
           const SizedBox(height: 2),
-          Row(
-            children: <Widget>[
-              for (final tab in WebDock._tabs)
-                Expanded(child: _navItem(context, tab, colors)),
-            ],
-          ),
+          _navigation(context, reduceMotion),
         ],
       ),
     );
@@ -492,10 +487,74 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
 
   /// 单个 nav 项：46 高、radius 14、图标 20 + 11px 文字，选中 primary 字 +
   /// soft 胶囊衬底（胶囊色 220ms / 内容 scale 120ms 双 tween 近似水滴动效）。
+  Widget _navigation(BuildContext context, bool reduceMotion) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final tabs = WebDock._tabs;
+    final selection = tabs.indexWhere((tab) => tab.$1 == widget.currentIndex);
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 380);
+    return LayoutBuilder(builder: (context, constraints) {
+      final slot = constraints.maxWidth / tabs.length;
+      final target = selection * slot;
+      return Stack(
+        children: [
+          if (selection >= 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: target),
+                  duration: duration,
+                  curve: const Cubic(0.17, 0.8, 0.24, 1),
+                  builder: (context, leading, child) =>
+                      TweenAnimationBuilder<double>(
+                    tween: Tween(end: target),
+                    duration: duration,
+                    curve: Curves.easeInOutCubic,
+                    builder: (context, trailing, child) {
+                      final delta = (leading - trailing).abs();
+                      final inset = 3 * (delta / slot).clamp(0.0, 1.0);
+                      return Stack(children: [
+                        Positioned(
+                          left: leading < trailing ? leading : trailing,
+                          width: slot + delta,
+                          top: inset,
+                          bottom: inset,
+                          child: child!,
+                        ),
+                      ]);
+                    },
+                    child: child,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0x36FFFFFF)
+                          : theme.colorScheme.primaryContainer.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
+                        width: GlassStrokeTokens.borderWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          Row(children: [
+            for (final tab in tabs)
+              Expanded(child: _navItem(context, tab, reduceMotion)),
+          ]),
+        ],
+      );
+    });
+  }
+
   Widget _navItem(
     BuildContext context,
     (int, IconData, String) tab,
-    ChromeColors colors,
+    bool reduceMotion,
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -508,28 +567,12 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         key: Key('shell-nav-${tab.$1}'),
         borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
         onTap: () => widget.onTab(tab.$1),
-        child: AnimatedContainer(
-          duration: Motion.base,
-          curve: Motion.springCurve,
+        child: SizedBox(
           height: ChromeMetrics.navItemHeight,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: active
-                ? (dark
-                    ? const Color(0x36FFFFFF)
-                    : cs.primaryContainer.withValues(alpha: 0.72))
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
-            border: active
-                ? Border.all(
-                    color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
-                    width: GlassStrokeTokens.borderWidth,
-                  )
-                : null,
-          ),
+          child: Center(
           child: AnimatedScale(
             scale: active ? 1.0 : 0.94,
-            duration: Motion.fast,
+            duration: reduceMotion ? Duration.zero : Motion.fast,
             curve: Motion.springCurve,
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -549,6 +592,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                 ),
               ],
             ),
+          ),
           ),
         ),
       ),

@@ -24,6 +24,7 @@ import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/chat/map_launcher.dart';
 import 'video_player_page.dart';
 import 'voice_playback.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
 
 /// 统一的媒体中性占位（加载中 / 失败 / 数据未就绪）
@@ -268,17 +269,23 @@ class _VoiceWaveState extends State<_VoiceWave>
   static const List<double> _base = [8.0, 15.0, 11.0, 17.0, 9.0];
 
   @override
-  void initState() {
-    super.initState();
-    if (widget.playing) _ctrl.repeat();
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _sync();
   }
 
   @override
   void didUpdateWidget(_VoiceWave old) {
     super.didUpdateWidget(old);
-    if (widget.playing && !_ctrl.isAnimating) {
+    _sync();
+  }
+
+  /// 播放中且动效开启才跑循环；动效关闭时播放态以静态竖条呈现。
+  void _sync() {
+    final run = widget.playing && context.motionOn;
+    if (run && !_ctrl.isAnimating) {
       _ctrl.repeat();
-    } else if (!widget.playing && _ctrl.isAnimating) {
+    } else if (!run && (_ctrl.isAnimating || _ctrl.value != 0)) {
       _ctrl.stop();
       _ctrl.value = 0;
     }
@@ -299,7 +306,7 @@ class _VoiceWaveState extends State<_VoiceWave>
           Container(
             width: 3,
             margin: const EdgeInsets.symmetric(horizontal: 1),
-            height: widget.playing
+            height: widget.playing && _ctrl.isAnimating
                 ? _base[i] *
                     (0.55 +
                         0.45 *

@@ -11,6 +11,7 @@ import '../auth/auth_state.dart';
 import '../../core/ui/submit_morph.dart' show SubmitMorphButton;
 import 'timeline_controller.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 
@@ -22,6 +23,12 @@ Future<void> showCommentSheet(BuildContext context,
     isScrollControlled: true, // 键盘避让
     isDismissible: true, // 允许下滑手势 / 点遮罩关闭
     showDragHandle: false,
+    sheetAnimationStyle: context.motionOn
+        ? const AnimationStyle(
+            duration: Duration(milliseconds: 380),
+            reverseDuration: Duration(milliseconds: 260),
+          )
+        : AnimationStyle.noAnimation,
     backgroundColor: Colors.transparent,
     builder: (_) => CommentSheet(rid: rid, me: me),
   );
