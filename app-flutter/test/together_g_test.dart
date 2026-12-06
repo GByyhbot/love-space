@@ -209,7 +209,7 @@ void main() {
       expect(find.text('在一起'), findsOneWidget);
       expect(find.text('100'), findsOneWidget);
       expect(find.text('42'), findsOneWidget);
-      expect(find.text('5'), findsOneWidget); // 照片（夹具数字互不重样）
+      expect(find.text('5'), findsNWidgets(2)); // 照片总数与五月柱顶计数
       expect(find.text('9'), findsOneWidget); // likes 6 + comments 3
       // 愿望进度（30%：3/10 Math.round；Text.rich 断言整行明文）
       Text wishText = tester.widget<Text>(find.byWidgetPredicate(
