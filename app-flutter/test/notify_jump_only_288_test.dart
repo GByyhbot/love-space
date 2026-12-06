@@ -272,6 +272,8 @@ void main() {
       await tester.pumpAndSettle();
 
       // 1) 未到期/不可见记录 404 → 中性提示、不展露内容
+      await tester.tap(find.byKey(const ValueKey('notices-expand-activity')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const Key('notice-card-n-unmatured')));
       await tester.pumpAndSettle();
       expect(find.text('这条记录已不存在'), findsOneWidget);
