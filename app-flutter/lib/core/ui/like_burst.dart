@@ -46,8 +46,10 @@ class LikeBurstIcon extends StatefulWidget {
 
 class _LikeBurstIconState extends State<LikeBurstIcon>
     with SingleTickerProviderStateMixin {
-  late final AnimationController _c =
-      AnimationController(vsync: this, duration: kLikeBurstDuration);
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: kLikeBurstDuration,
+  );
   bool _burst = false; // 本次动画是否爆粒子（点赞方向）
 
   void _tap() {
@@ -70,6 +72,7 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final motion = context.motionOn;
     final fill = widget.liked
         ? (widget.color ?? cs.error)
         : (widget.idleColor ?? cs.outline);
@@ -86,13 +89,29 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
             alignment: Alignment.center,
             children: [
               // 8 个彩色小圆点（仅点赞方向放粒子）
-              if (_burst) ..._particles(cs),
+              if (motion && _burst)
+                Positioned.fill(
+                  child: IgnorePointer(
+                    child: CustomPaint(
+                      painter: _LikeParticlePainter(_c, [
+                        fill,
+                        cs.tertiary,
+                        Colors.orangeAccent,
+                        Colors.lightBlueAccent,
+                      ]),
+                    ),
+                  ),
+                ),
               ScaleTransition(
-                scale: _burst ? _burstScale : _cancelScale,
+                scale: !motion
+                    ? const AlwaysStoppedAnimation(1.0)
+                    : _burst
+                    ? _burstScale
+                    : _cancelScale,
                 child: TweenAnimationBuilder<Color?>(
                   tween: ColorTween(end: fill),
                   duration: context.motionOn
-                      ? const Duration(milliseconds: 180)
+                      ? const Duration(milliseconds: 240)
                       : Duration.zero,
                   builder: (_, color, _) => Icon(
                     Icons.favorite_rounded,
@@ -110,68 +129,77 @@ class _LikeBurstIconState extends State<LikeBurstIcon>
 
   // 点赞序列：1→0.8（快）→1.2（回弹过冲）→1。
   Animation<double> get _burstScale => TweenSequence<double>([
-        TweenSequenceItem(
-            tween: Tween(begin: 1.0, end: 0.8)
-                .chain(CurveTween(curve: Curves.easeOut)),
-            weight: 25),
-        TweenSequenceItem(
-            tween: Tween(begin: 0.8, end: 1.2)
-                .chain(CurveTween(curve: Curves.easeOutBack)),
-            weight: 45),
-        TweenSequenceItem(
-            tween: Tween(begin: 1.2, end: 1.0)
-                .chain(CurveTween(curve: Curves.easeOut)),
-            weight: 30),
-      ]).animate(_c);
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.0,
+        end: 0.8,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 25,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 0.8,
+        end: 1.2,
+      ).chain(CurveTween(curve: Curves.easeOutBack)),
+      weight: 45,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.2,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 30,
+    ),
+  ]).animate(_c);
 
   // 取消序列（简洁反向）：1→0.85→1，不放粒子。
   Animation<double> get _cancelScale => TweenSequence<double>([
-        TweenSequenceItem(
-            tween: Tween(begin: 1.0, end: 0.85)
-                .chain(CurveTween(curve: Curves.easeOut)),
-            weight: 40),
-        TweenSequenceItem(
-            tween: Tween(begin: 0.85, end: 1.0)
-                .chain(CurveTween(curve: Curves.easeOutBack)),
-            weight: 60),
-      ]).animate(_c);
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 1.0,
+        end: 0.85,
+      ).chain(CurveTween(curve: Curves.easeOut)),
+      weight: 40,
+    ),
+    TweenSequenceItem(
+      tween: Tween(
+        begin: 0.85,
+        end: 1.0,
+      ).chain(CurveTween(curve: Curves.easeOutBack)),
+      weight: 60,
+    ),
+  ]).animate(_c);
+}
 
-  List<Widget> _particles(ColorScheme cs) {
-    final tints = [cs.primary, cs.secondary, cs.tertiary];
-    return [
-      for (var i = 0; i < kLikeBurstCount; i++)
-        AnimatedBuilder(
-          animation: _c,
-          builder: (context, _) {
-            final t = _c.value;
-            // 粒子在前 2/3 时段飞散淡出，随后完全消失。
-            final p = (t / 0.66).clamp(0.0, 1.0);
-            final angle =
-                i * 2 * math.pi / kLikeBurstCount + math.pi / kLikeBurstCount;
-            final dist = 6 + 16 * Curves.easeOut.transform(p);
-            final opacity = p >= 1 ? 0.0 : (1 - p);
-            final dot = _dotSize(p);
-            return Opacity(
-              opacity: opacity,
-              child: Transform.translate(
-                offset: Offset(dist * math.cos(angle) - dot / 2,
-                    dist * math.sin(angle) - dot / 2),
-                child: Container(
-                  width: dot,
-                  height: dot,
-                  decoration: BoxDecoration(
-                    color: tints[i % tints.length],
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
-    ];
+class _LikeParticlePainter extends CustomPainter {
+  _LikeParticlePainter(this.animation, this.colors) : super(repaint: animation);
+
+  final Animation<double> animation;
+  final List<Color> colors;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final p = ((animation.value - 0.16) / 0.84).clamp(0.0, 1.0);
+    if (p <= 0 || p >= 1) return;
+    final center = size.center(Offset.zero);
+    final paint = Paint();
+    final travel = Curves.easeOutCubic.transform(p);
+    final alpha = (p / 0.12).clamp(0.0, 1.0) * (1 - p * p);
+    for (var i = 0; i < kLikeBurstCount; i++) {
+      final angle = (i + 0.5) * 2 * math.pi / kLikeBurstCount;
+      final radius = size.shortestSide * 0.26 + (16 + i % 3 * 3) * travel;
+      paint.color = colors[i % colors.length].withValues(alpha: alpha);
+      canvas.drawCircle(
+        center + Offset(math.cos(angle), math.sin(angle)) * radius,
+        (2.8 - 1.9 * p) * (i.isEven ? 1.0 : 0.82),
+        paint,
+      );
+    }
   }
 
-  double _dotSize(double p) => 5 - 3 * p;
+  @override
+  bool shouldRepaint(covariant _LikeParticlePainter old) =>
+      old.animation != animation || old.colors != colors;
 }
 
 /// 点赞数标签（数字滚动 +1）：点赞方向新值从下方滚入（向上滚动），
@@ -196,13 +224,26 @@ class LikeCountLabel extends StatelessWidget {
           : Duration.zero,
       switchInCurve: Curves.easeOut,
       switchOutCurve: Curves.easeIn,
-      transitionBuilder: liked
-          ? (child, anim) => SlideTransition(
-                position: anim.drive(
-                    Tween(begin: const Offset(0, 0.9), end: Offset.zero)),
-                child: child,
-              )
-          : (child, anim) => FadeTransition(opacity: anim, child: child),
+      layoutBuilder: (current, previous) => ClipRect(
+        child: Stack(
+          alignment: Alignment.centerLeft,
+          children: [...previous, ?current],
+        ),
+      ),
+      transitionBuilder: (child, anim) => AnimatedBuilder(
+        animation: anim,
+        child: child,
+        builder: (_, child) => FractionalTranslation(
+          translation: Offset(
+            0,
+            liked
+                ? (anim.status == AnimationStatus.reverse ? -1 : 1) *
+                      (1 - anim.value)
+                : 0,
+          ),
+          child: FadeTransition(opacity: anim, child: child),
+        ),
+      ),
       child: Text(
         count <= 0 ? '喜欢' : '$count',
         key: ValueKey('like-count-$count'),

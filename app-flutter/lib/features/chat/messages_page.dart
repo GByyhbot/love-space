@@ -1623,7 +1623,7 @@ class _PulsingAvatarState extends State<_PulsingAvatar>
   @override
   void didUpdateWidget(covariant _PulsingAvatar old) {
     super.didUpdateWidget(old);
-    if (old.pulse != widget.pulse) _c.forward(from: 0);
+    if (old.pulse != widget.pulse && context.motionOn) _c.forward(from: 0);
   }
 
   @override
@@ -1639,7 +1639,9 @@ class _PulsingAvatarState extends State<_PulsingAvatar>
       builder: (context, child) {
         final t = _c.value;
         // 缩一下（0.8）再弹回 1（easeOutBack 回弹）。
-        final scale = 1.0 - 0.2 * math.sin(math.pi * t.clamp(0.0, 1.0));
+        final scale = t < 0.28
+            ? 1 - 0.18 * Curves.easeOut.transform(t / 0.28)
+            : 0.82 + 0.18 * Curves.easeOutBack.transform((t - 0.28) / 0.72);
         return Transform.scale(scale: scale, child: child);
       },
       child: widget.child,
