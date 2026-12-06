@@ -14,6 +14,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/ui/growing_bar.dart';
+import '../../core/ui/pressable_scale.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -533,23 +534,25 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         ]),
         const SizedBox(height: 10),
         SizedBox(
-          height: 92,
+          height: 105,
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               for (var h = 0; h < math.min(24, hourly.length); h++)
                 Expanded(
-                  child: GestureDetector(
+                  child: PressableScale(
                     key: Key('phone-hour-bar-$h'),
-                    behavior: HitTestBehavior.opaque,
                     onTap: () => setState(() => _selectedHour = h),
                     child: Padding(
                       padding: const EdgeInsets.symmetric(horizontal: 1),
                       child: Tooltip(
                         message: '$h 点 · ${hourly[h] ~/ 60} 分钟',
-                        child: Align(
-                          alignment: Alignment.bottomCenter,
-                          child: GrowingBar(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            GrowingBarCount(hourly[h] ~/ 60,
+                              style: theme.textTheme.labelSmall?.copyWith(fontSize: 8)),
+                          GrowingBar(
                             index: h,
                             child: AnimatedContainer(
                               duration: context.motionOn ? Motion.fast : Duration.zero,
@@ -571,6 +574,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                               ),
                             ),
                           ),
+                          ],
                         ),
                       ),
                     ),

@@ -17,6 +17,7 @@ import '../../core/together/together_data.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/progress.dart';
+import '../../core/ui/pressable_scale.dart';
 
 class DashboardPage extends ConsumerStatefulWidget {
   const DashboardPage({super.key});
@@ -27,6 +28,7 @@ class DashboardPage extends ConsumerStatefulWidget {
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   DashboardData? _data;
   bool _loading = false;
+  String? _selectedMonth;
   String? _error;
 
   @override
@@ -234,35 +236,44 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   Widget _monthBars(ThemeData theme, List<MonthCount> months) {
     final cs = theme.colorScheme;
     final peak = months.fold<int>(1, (s, m) => m.count > s ? m.count : s);
-    return SizedBox(
-      height: 120,
-      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final (i, m) in months.indexed)
-          Expanded(
-            child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-              Tooltip(
-                message: '${m.count} 条记录',
-                child: GrowingBar(
-                  index: i,
-                  child: Container(
-                    height: 86.0 * (m.count / peak).clamp(0.04, 1.0),
-                    width: 14,
-                    decoration: BoxDecoration(
-                      color: m.count == peak
-                          ? cs.primary
-                          : cs.secondaryContainer,
-                      borderRadius: BorderRadius.circular(4),
+    final selected = months.where((m) => m.month == _selectedMonth).firstOrNull;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (selected != null)
+          Align(
+            alignment: Alignment.centerRight,
+            child: Chip(label: Text('${selected.month} · ${selected.count} 条记录')),
+          ),
+        SizedBox(
+          height: 120,
+          child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+            for (final (i, m) in months.indexed)
+              Expanded(
+                child: PressableScale(
+                  onTap: () => setState(() => _selectedMonth = m.month),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                    GrowingBarCount(m.count, style: theme.textTheme.labelSmall),
+                    GrowingBar(
+                      index: i,
+                      child: Container(
+                        height: 82.0 * (m.count / peak).clamp(0.04, 1.0),
+                        width: 14,
+                        decoration: BoxDecoration(
+                          color: m.count == peak ? cs.primary : cs.secondaryContainer,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 4),
+                    Text('${int.tryParse(m.month.substring(5, 7)) ?? ''}月',
+                        style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+                  ]),
                 ),
               ),
-              const SizedBox(height: 4),
-              Text('${int.tryParse(m.month.substring(5, 7)) ?? ''}月',
-                  style: theme.textTheme.labelSmall
-                      ?.copyWith(color: cs.outline)),
-            ]),
-          ),
-      ]),
+          ]),
+        ),
+      ],
     );
   }
 

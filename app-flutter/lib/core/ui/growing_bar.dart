@@ -32,3 +32,26 @@ class GrowingBar extends StatelessWidget {
     );
   }
 }
+
+
+class GrowingBarCount extends StatelessWidget {
+  const GrowingBarCount(this.value, {super.key, this.style});
+
+  final int value;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: value.toDouble()),
+      duration: context.motionOn
+          ? const Duration(milliseconds: 500)
+          : Duration.zero,
+      curve: Curves.easeOutCubic,
+      builder: (_, count, _) => FittedBox(
+        fit: BoxFit.scaleDown,
+        child: Text('${count.round()}', style: style),
+      ),
+    );
+  }
+}
