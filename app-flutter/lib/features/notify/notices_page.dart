@@ -36,7 +36,7 @@ import 'notify_api.dart';
 import 'notify_models.dart';
 import 'notify_widgets.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
-import '../settings/settings_state.dart' show spaceAppearanceProvider;
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 
 class NoticesPage extends ConsumerStatefulWidget {
   const NoticesPage({super.key});
@@ -312,18 +312,105 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
               Card(
                 margin: EdgeInsets.zero,
                 child: Column(
-                  children: <Widget>[
-                    // 2.4.10 附录 B ①：首屏错峰入场。
-                    for (final (i, n) in visible.indexed)
-                      StaggerIn(
-                          index: i,
-                          enable: ref.watch(spaceAppearanceProvider).motion,
-                          child: _noticeRow(theme, n)),
-                  ],
+                  children: _noticeGroups(context, visible),
                 ),
               ),
           ],
         ),
+      ),
+    );
+  }
+
+  final Set<String> _expandedEvents = {};
+
+  List<Widget> _noticeGroups(BuildContext context, List<NoticeItem> visible) {
+    final groups = <String, List<NoticeItem>>{};
+    for (final notice in visible) {
+      (groups[notice.event] ??= []).add(notice);
+    }
+    final theme = Theme.of(context);
+    final motion = context.motionOn;
+    return [
+      for (final MapEntry(key: event, value: notices) in groups.entries)
+        if (notices.length == 1)
+          _noticeRow(theme, notices.single)
+        else
+          Padding(
+            key: ValueKey('notices-group-$event'),
+            padding: const EdgeInsets.only(bottom: 4),
+            child: _noticeGroup(theme, event, notices, motion),
+          ),
+    ];
+  }
+
+  Widget _noticeGroup(
+    ThemeData theme,
+    String event,
+    List<NoticeItem> notices,
+    bool motion,
+  ) {
+    final expanded = _expandedEvents.contains(event);
+    final colors = theme.colorScheme;
+    return AnimatedSize(
+      alignment: Alignment.topCenter,
+      duration: motion ? const Duration(milliseconds: 240) : Duration.zero,
+      curve: Curves.easeOutCubic,
+      child: Stack(
+        children: [
+          if (!expanded)
+            for (var layer = 2; layer >= 1; layer--)
+              Positioned(
+                left: 12.0 * layer,
+                right: 12.0 * layer,
+                bottom: layer == 2 ? 0 : 5,
+                height: 18,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: layer == 2
+                          ? colors.surfaceContainerLowest
+                          : colors.surfaceContainerHigh,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
+              ),
+          Padding(
+            padding: EdgeInsets.only(bottom: expanded ? 0 : 11),
+            child: Material(
+              color: colors.surfaceContainer,
+              borderRadius: BorderRadius.circular(12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  _noticeRow(theme, notices.first),
+                  if (expanded)
+                    for (final (index, notice) in notices.skip(1).indexed)
+                      StaggerIn(
+                        key: ValueKey(notice.id),
+                        index: index,
+                        enable: motion,
+                        child: _noticeRow(theme, notice),
+                      ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      key: ValueKey('notices-expand-$event'),
+                      onPressed: () => setState(() {
+                        if (expanded) {
+                          _expandedEvents.remove(event);
+                        } else {
+                          _expandedEvents.add(event);
+                        }
+                      }),
+                      child: Text(expanded ? '收起' : '还有 ${notices.length - 1} 条'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }
