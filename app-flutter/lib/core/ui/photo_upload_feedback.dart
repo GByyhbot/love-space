@@ -15,12 +15,20 @@ class PhotoUploadFeedback extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final motion = context.motionOn;
-    final colors = Theme.of(context).colorScheme;
     if (complete) {
-      const check = Icon(
-        Icons.check_circle_rounded,
-        color: Colors.white,
-        size: 23,
+      const check = DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color(0xCC1B8A4C),
+          shape: BoxShape.circle,
+        ),
+        child: Padding(
+          padding: EdgeInsets.all(4),
+          child: Icon(
+            Icons.check_circle_rounded,
+            color: Colors.white,
+            size: 22,
+          ),
+        ),
       );
       return IgnorePointer(
         child: Center(
@@ -46,9 +54,10 @@ class PhotoUploadFeedback extends StatelessWidget {
         ),
       );
     }
+    final clamped = progress.clamp(0.0, 1.0);
     return IgnorePointer(
       child: TweenAnimationBuilder<double>(
-        tween: Tween(end: progress.clamp(0.0, 1.0)),
+        tween: Tween(end: clamped),
         duration: motion ? const Duration(milliseconds: 110) : Duration.zero,
         builder: (_, value, _) => Stack(
           fit: StackFit.expand,
@@ -65,10 +74,11 @@ class PhotoUploadFeedback extends StatelessWidget {
               child: SizedBox.square(
                 dimension: 26,
                 child: CircularProgressIndicator(
-                  value: value,
-                  strokeWidth: 2,
+                  // 排队/刚起传（<=2%）给持续旋转态，避免 0 弧度静态死圈
+                  value: clamped <= 0.02 ? null : value,
+                  strokeWidth: 2.5,
                   backgroundColor: Colors.white24,
-                  color: colors.onPrimaryContainer,
+                  color: Colors.white,
                   semanticsLabel: '照片上传进度',
                 ),
               ),

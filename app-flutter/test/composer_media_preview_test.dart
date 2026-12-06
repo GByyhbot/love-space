@@ -70,30 +70,44 @@ Future<void> _openEdit(WidgetTester tester, api.Record rec) async {
 }
 
 void main() {
-  testWidgets('编辑态带图：出现缩略图、可点开查看器，且不露 token', (tester) async {
+  testWidgets('编辑态带图：四列网格缩略图、无文件名、角标删除热区 ≥40dp 且可点开查看器', (tester) async {
     await _openEdit(tester, _record('m-img', 'image/jpeg', '海边.jpg'));
 
+    final grid = tester.widget<GridView>(
+      find.byKey(const Key('composer-media-grid')),
+    );
+    expect(
+      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+          .crossAxisCount,
+      4,
+      reason: '待上传区必须是四列网格',
+    );
     expect(find.byType(MediaImageView), findsOneWidget,
         reason: '已有图片必须有缩略图，不能退化成 token 芯片');
-    expect(find.text('海边.jpg'), findsOneWidget, reason: '显示真实文件名');
+    expect(find.text('海边.jpg'), findsNothing, reason: '图片缩略图不显示文件名');
     expect(find.textContaining('media:m-img'), findsNothing,
         reason: 'token 原文不许直接露给用户');
+    final removeSize =
+        tester.getSize(find.byKey(const ValueKey('composer-media-remove-0')));
+    expect(removeSize.width, greaterThanOrEqualTo(40));
+    expect(removeSize.height, greaterThanOrEqualTo(40));
 
     // 点击缩略图 → 既有全屏查看器
     await tester.tap(find.byKey(const ValueKey('composer-media-open-m-img')));
-    // 不用 pumpAndSettle：查看器里的网络图在测试环境永远加载不完，
-    // settle 会等到超时。推路由是同步的，单帧即可断言。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 50));
     expect(find.byType(ImageViewerPage), findsOneWidget,
         reason: '点击应打开既有查看器');
   });
 
-  testWidgets('编辑态带视频：出现视频卡片（可进播放页）', (tester) async {
+  testWidgets('编辑态带视频：四列网格出现视频卡片与居中播放按钮且不显示文件名', (tester) async {
     await _openEdit(tester, _record('m-vid', 'video/mp4', '浪.mp4'));
 
     expect(find.byType(VideoCardView), findsOneWidget,
         reason: '已有视频必须有封面/播放入口');
+    expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget,
+        reason: '视频缩略图中心必须有播放按钮');
+    expect(find.text('浪.mp4'), findsNothing, reason: '视频缩略图不显示文件名');
     expect(find.textContaining('media:m-vid'), findsNothing);
   });
 
@@ -105,7 +119,7 @@ void main() {
     expect(find.textContaining('media:m-aud'), findsNothing);
   });
 
-  testWidgets('新建态仍显示本地文件名（回归：老行为不变）', (tester) async {
+  testWidgets('新建态预填媒体进四列网格且不露 token 与文件名', (tester) async {
     await tester.pumpWidget(ProviderScope(
       overrides: [
         api.dioProvider.overrideWith((ref) async =>
@@ -115,12 +129,12 @@ void main() {
       child: const MaterialApp(home: Scaffold(body: SizedBox.shrink())),
     ));
     final ctx = tester.element(find.byType(Scaffold));
-    // 聊天「记入时光」预填：无元数据 → 通用「附件」，同样不许露 token
     showComposerSheet(ctx,
         initialContent: '带图的悄悄话', initialMediaIds: const <String>['x-1']);
     await tester.pumpAndSettle();
+    expect(find.byKey(const Key('composer-media-grid')), findsOneWidget);
     expect(find.textContaining('media:x-1'), findsNothing,
         reason: '预填路径同样不许露 token');
-    expect(find.text('附件'), findsOneWidget);
+    expect(find.text('附件'), findsNothing, reason: '图片缩略图不显示文件名');
   });
 }

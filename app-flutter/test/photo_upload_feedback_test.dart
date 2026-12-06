@@ -14,12 +14,27 @@ void main() {
           ),
         ),
       );
+      await tester.pumpWidget(host(0));
+      await tester.pump();
+      expect(
+        tester
+            .widget<CircularProgressIndicator>(
+              find.byType(CircularProgressIndicator),
+            )
+            .value,
+        isNull,
+        reason: '起传/排队 0% 时显示旋转指示，避免静态 0 弧度死圈',
+      );
       await tester.pumpWidget(host(0.4));
       await tester.pumpAndSettle();
       final ring = find.byType(CircularProgressIndicator);
       expect(
         tester.widget<CircularProgressIndicator>(ring).value,
         closeTo(0.4, 0.001),
+      );
+      expect(
+        tester.widget<CircularProgressIndicator>(ring).color,
+        Colors.white,
       );
       final shade = find.descendant(
         of: find.byType(PhotoUploadFeedback),

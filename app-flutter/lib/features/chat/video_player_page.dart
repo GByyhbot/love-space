@@ -2,6 +2,8 @@
 /// httpHeaders 带 Cookie）。极简控制：点画面播放/暂停 + 底部进度条，返回即释放。
 library;
 
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
@@ -9,8 +11,9 @@ import 'package:video_player/video_player.dart';
 import '../../core/chat/chat_media.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
-  const VideoPlayerPage({super.key, required this.mid});
+  const VideoPlayerPage({super.key, this.mid = '', this.localPath});
   final String mid;
+  final String? localPath;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -28,11 +31,18 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
 
   Future<void> _setup() async {
     try {
-      final base = await ref.read(chatBaseProvider.future);
-      final headers = await ref.read(mediaCookieHeadersProvider.future);
-      final c = VideoPlayerController.networkUrl(
+      final VideoPlayerController c;
+      final local = widget.localPath?.trim() ?? '';
+      if (local.isNotEmpty) {
+        c = VideoPlayerController.file(File(local));
+      } else {
+        final base = await ref.read(chatBaseProvider.future);
+        final headers = await ref.read(mediaCookieHeadersProvider.future);
+        c = VideoPlayerController.networkUrl(
           Uri.parse(mediaUrl(base, widget.mid)),
-          httpHeaders: headers);
+          httpHeaders: headers,
+        );
+      }
       _controller = c;
       await c.initialize();
       if (!mounted) {

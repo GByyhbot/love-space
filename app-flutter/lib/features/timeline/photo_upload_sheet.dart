@@ -21,7 +21,10 @@ import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart' show ChatLocalFile;
 import 'photo_loc_gate.dart';
 import '../../core/chat/chat_repository.dart' show newChatClientId;
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
+import '../chat/video_player_page.dart' show VideoPlayerPage;
+import 'image_viewer.dart' show openLocalImageViewer;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -192,7 +195,11 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         return;
       }
       if (!mounted) return;
-      // 成功：顶部通知（先发再关弹层，宿主接棒显示同一 provider 的通知）。
+      // 成功：先让最后一张的完成打勾动效可见，再发通知并关闭弹层。
+      if (context.motionOn) {
+        await Future<void>.delayed(const Duration(milliseconds: 380));
+        if (!mounted) return;
+      }
       _toast('已上传到相册', tone: ChatToastTone.success);
       Navigator.of(context).pop();
     } catch (e) {
@@ -244,8 +251,9 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
           constraints: BoxConstraints(
               maxHeight: MediaQuery.of(context).size.height * 0.35),
           child: GridView.count(
+            key: const Key('photo-upload-grid'),
             shrinkWrap: true,
-            crossAxisCount: 3,
+            crossAxisCount: 4,
             childAspectRatio: 1,
             mainAxisSpacing: 8,
             crossAxisSpacing: 8,
@@ -262,9 +270,9 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.image_rounded, size: 26,
+                      Icon(Icons.image_rounded, size: 22,
                           color: theme.colorScheme.primary),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text('图片',
                           style: theme.textTheme.labelSmall
                               ?.copyWith(color: theme.colorScheme.primary)),
@@ -283,9 +291,9 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(Icons.videocam_rounded, size: 26,
+                      Icon(Icons.videocam_rounded, size: 22,
                           color: theme.colorScheme.primary),
-                      const SizedBox(height: 4),
+                      const SizedBox(height: 2),
                       Text('视频',
                           style: theme.textTheme.labelSmall
                               ?.copyWith(color: theme.colorScheme.primary)),
@@ -294,71 +302,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 ),
               ),
               for (var i = 0; i < _media.length; i++)
-                Stack(children: [
-                  Positioned.fill(
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(12),
-                      child: Stack(fit: StackFit.expand, children: [
-                        if (!_isVideo(_media[i].localFile.name))
-                          Image.file(
-                            File(_media[i].localFile.path),
-                            fit: BoxFit.cover,
-                            cacheWidth: 300,
-                            errorBuilder: (_, _, _) => Container(
-                              color: theme.colorScheme.surfaceContainerHighest,
-                              child: Icon(Icons.broken_image_rounded,
-                                  size: 22, color: theme.colorScheme.outline),
-                            ),
-                          )
-                        else ...[
-                          Container(
-                            color: theme.colorScheme.surfaceContainerHighest,
-                            child: Icon(Icons.play_circle_fill_rounded,
-                                size: 32, color: theme.colorScheme.primary),
-                          ),
-                          Positioned(
-                            left: 6,
-                            bottom: 6,
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 6, vertical: 2),
-                              decoration: BoxDecoration(
-                                color: Colors.black.withValues(alpha: 0.55),
-                                borderRadius: BorderRadius.circular(6),
-                              ),
-                              child: Text('视频',
-                                  style: theme.textTheme.labelSmall?.copyWith(
-                                      color: Colors.white, fontSize: 10)),
-                            ),
-                          ),
-                        ],
-                        if (_uploading || _media[i].uploadedId != null)
-                          PhotoUploadFeedback(
-                            key: ValueKey(_media[i].localFile.path),
-                            progress: _media[i].progress,
-                            complete: _media[i].uploadedId != null,
-                          ),
-                      ]),
-                    ),
-                  ),
-                  Positioned(
-                    right: 0,
-                    top: 0,
-                    child: InkWell(
-                      onTap: _uploading ? null : () => _remove(i),
-                      child: Container(
-                        width: 22,
-                        height: 22,
-                        decoration: BoxDecoration(
-                          shape: BoxShape.circle,
-                          color: Colors.black.withValues(alpha: 0.55),
-                        ),
-                        child: Icon(Icons.close_rounded,
-                            size: 14, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                ]),
+                _buildMediaTile(theme, i),
             ],
           ),
         ),
@@ -432,6 +376,113 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         ),
       ]),
     );
+  }
+
+  Widget _buildMediaTile(ThemeData theme, int i) {
+    final item = _media[i];
+    final isVideo = _isVideo(item.localFile.name);
+    return Stack(children: [
+      Positioned.fill(
+        child: GestureDetector(
+          key: ValueKey('photo-upload-preview-$i'),
+          onTap: () => _previewAt(i),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
+            child: Stack(fit: StackFit.expand, children: [
+              if (!isVideo)
+                Image.file(
+                  File(item.localFile.path),
+                  fit: BoxFit.cover,
+                  cacheWidth: 300,
+                  errorBuilder: (_, _, _) => Container(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    child: Icon(Icons.broken_image_rounded,
+                        size: 22, color: theme.colorScheme.outline),
+                  ),
+                )
+              else
+                Container(
+                  color: theme.colorScheme.surfaceContainerHighest,
+                  alignment: Alignment.center,
+                  child: Container(
+                    width: 32,
+                    height: 32,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withValues(alpha: 0.58),
+                    ),
+                    child: const Icon(
+                      Icons.play_arrow_rounded,
+                      size: 22,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              if (_uploading || item.uploadedId != null)
+                PhotoUploadFeedback(
+                  key: ValueKey(item.localFile.path),
+                  progress: item.progress,
+                  complete: item.uploadedId != null,
+                ),
+            ]),
+          ),
+        ),
+      ),
+      // 右上角小删除徽标：视觉 20×20，命中热区 40×40dp
+      Positioned(
+        right: 0,
+        top: 0,
+        child: GestureDetector(
+          key: ValueKey('photo-upload-remove-$i'),
+          behavior: HitTestBehavior.opaque,
+          onTap: _uploading ? null : () => _remove(i),
+          child: SizedBox(
+            width: 40,
+            height: 40,
+            child: Align(
+              alignment: Alignment.topRight,
+              child: Padding(
+                padding: const EdgeInsets.only(top: 3, right: 3),
+                child: Container(
+                  width: 20,
+                  height: 20,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: Colors.black.withValues(alpha: 0.62),
+                  ),
+                  child: const Icon(
+                    Icons.close_rounded,
+                    size: 12,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ]);
+  }
+
+  void _previewAt(int index) {
+    final item = _media[index];
+    if (_isVideo(item.localFile.name)) {
+      if (item.localFile.path.isEmpty) return;
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => VideoPlayerPage(localPath: item.localFile.path),
+      ));
+      return;
+    }
+    final imagePaths = <String>[];
+    var target = 0;
+    for (var j = 0; j < _media.length; j++) {
+      if (!_isVideo(_media[j].localFile.name) &&
+          _media[j].localFile.path.isNotEmpty) {
+        if (j == index) target = imagePaths.length;
+        imagePaths.add(_media[j].localFile.path);
+      }
+    }
+    openLocalImageViewer(context, imagePaths, initialIndex: target);
   }
 
   String _albumLabel() {

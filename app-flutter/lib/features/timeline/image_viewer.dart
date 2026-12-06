@@ -151,3 +151,70 @@ void openImageViewer(BuildContext context, List<ChatMedia> images,
       builder: (_) =>
           ImageViewerPage(images: images, initialIndex: initialIndex)));
 }
+
+/// 本地待上传图片全屏预览（支持双指缩放与左右切图）
+class LocalImageViewerPage extends StatefulWidget {
+  const LocalImageViewerPage({
+    super.key,
+    required this.paths,
+    this.initialIndex = 0,
+  });
+
+  final List<String> paths;
+  final int initialIndex;
+
+  @override
+  State<LocalImageViewerPage> createState() => _LocalImageViewerPageState();
+}
+
+class _LocalImageViewerPageState extends State<LocalImageViewerPage> {
+  late int _index = widget.initialIndex.clamp(0, widget.paths.length - 1);
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      backgroundColor: Colors.black,
+      appBar: AppBar(
+        backgroundColor: Colors.black,
+        foregroundColor: Colors.white,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+        title: Text('${_index + 1} / ${widget.paths.length}'),
+      ),
+      body: widget.paths.isEmpty
+          ? const SizedBox()
+          : PageView.builder(
+              itemCount: widget.paths.length,
+              controller: PageController(initialPage: _index),
+              onPageChanged: (i) => setState(() => _index = i),
+              itemBuilder: (context, i) => InteractiveViewer(
+                maxScale: 5,
+                child: Center(
+                  child: Image.file(
+                    File(widget.paths[i]),
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, _, _) => const Text(
+                      '[图片加载失败]',
+                      style: TextStyle(color: Colors.white70),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+    );
+  }
+}
+
+/// 打开本地图片预览页（上传页缩略图点击入口）
+void openLocalImageViewer(
+  BuildContext context,
+  List<String> paths, {
+  int initialIndex = 0,
+}) {
+  if (paths.isEmpty) return;
+  Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => LocalImageViewerPage(
+      paths: paths,
+      initialIndex: initialIndex,
+    ),
+  ));
+}

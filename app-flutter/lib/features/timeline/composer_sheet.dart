@@ -29,7 +29,8 @@ import '../../core/chat/chat_models.dart' show ChatLocalFile, ChatMedia;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/media_bubble_widgets.dart' show MediaImageView, VideoCardView;
 import '../chat/voice_playback.dart' show voicePlaybackProvider;
-import 'image_viewer.dart' show ImageViewerPage;
+import '../chat/video_player_page.dart' show VideoPlayerPage;
+import 'image_viewer.dart' show ImageViewerPage, openLocalImageViewer;
 import '../chat/voice_recorder.dart';
 import 'composer_store.dart';
 import 'timeline_controller.dart';
@@ -451,15 +452,6 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
         }
       });
     }
-    _persistStore();
-  }
-
-  void _moveUp(int i) {
-    if (i <= 0) return;
-    setState(() {
-      final m = _media.removeAt(i);
-      _media.insert(i - 1, m);
-    });
     _persistStore();
   }
 
@@ -1037,110 +1029,256 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     '${d.inMinutes.toString().padLeft(2, '0')}:${d.inSeconds.remainder(60).toString().padLeft(2, '0')}';
 
   List<Widget> _buildMediaList(ThemeData theme) {
+    final visualIndices = <int>[];
+    final audioIndices = <int>[];
+    for (var i = 0; i < _media.length; i++) {
+      final m = _media[i];
+      final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
+      if (mime.startsWith('audio/')) {
+        audioIndices.add(i);
+      } else {
+        visualIndices.add(i);
+      }
+    }
     return [
-      const SizedBox(height: Spacing.gap),
-      for (var i = 0; i < _media.length; i++)
-        Container(
-          key: ValueKey('composer-media-$i'),
-          margin: const EdgeInsets.only(bottom: 6),
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
-          decoration: BoxDecoration(
-            color: theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.5),
-            borderRadius: BorderRadius.circular(AppRadius.sm),
-          ),
-          child: Row(children: [
-            // 2.8.4 缺陷一：预览区与新建态同形态（图片缩略图 / 视频封面 /
-            // 音频可试听），不再只给一个「token 芯片」
-            _mediaThumb(_media[i], theme),
-            const SizedBox(width: 10),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min, children: [
-                Text(_media[i].localFile.name,
-                    maxLines: 1, overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.bodySmall),
-                if (_media[i].uploadedId != null)
-                  Text('已就绪',
-                      style: theme.textTheme.labelSmall
-                          ?.copyWith(color: theme.colorScheme.primary)),
-              ]),
-            ),
-            IconButton(
-              tooltip: '前移',
-              visualDensity: VisualDensity.compact,
-              onPressed: i == 0 ? null : () => _moveUp(i),
-              icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-            ),
-            IconButton(
-              tooltip: '移除',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => _remove(i),
-              icon: Icon(Icons.close_rounded, size: 18, color: theme.colorScheme.error),
-            ),
-          ]),
+      if (visualIndices.isNotEmpty) ...[
+        const SizedBox(height: Spacing.gap),
+        GridView.count(
+          key: const Key('composer-media-grid'),
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          crossAxisCount: 4,
+          childAspectRatio: 1,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+          padding: EdgeInsets.zero,
+          children: [
+            for (final i in visualIndices) _buildVisualMediaTile(theme, i),
+          ],
         ),
+      ],
+      if (audioIndices.isNotEmpty) ...[
+        const SizedBox(height: Spacing.gap),
+        for (final i in audioIndices)
+          Container(
+            key: ValueKey('composer-media-$i'),
+            margin: const EdgeInsets.only(bottom: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Row(children: [
+              _audioThumb(_media[i], theme),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  _media[i].localFile.name.isEmpty
+                      ? '语音附件'
+                      : _media[i].localFile.name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+              IconButton(
+                tooltip: '移除',
+                visualDensity: VisualDensity.compact,
+                onPressed: (_submitting || _draftSaving) ? null : () => _remove(i),
+                icon: Icon(
+                  Icons.close_rounded,
+                  size: 18,
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ]),
+          ),
+      ],
     ];
   }
 
-  /// 附件预览块（56×56）。已有媒体按 MIME 分三态：图片→缩略图+全屏查看、
-  /// 视频→封面+播放页、音频→试听按钮；本地新选且是图片时直接读文件预览。
-  Widget _mediaThumb(ComposerMedia m, ThemeData theme) {
-    const size = 56.0;
+  Widget _audioThumb(ComposerMedia m, ThemeData theme) {
+    const size = 44.0;
+    final id = (m.uploadedId ?? '').trim();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+      child: SizedBox(
+        width: size,
+        height: size,
+        child: id.isNotEmpty
+            ? _ComposerAudioTile(mid: id)
+            : _thumbPlaceholder(theme, Icons.graphic_eq_rounded),
+      ),
+    );
+  }
+
+  Widget _buildVisualMediaTile(ThemeData theme, int i) {
+    final m = _media[i];
     final id = (m.uploadedId ?? '').trim();
     final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
+    final isVideo = mime.startsWith('video/');
+    final uploadingActive = _submitting || _draftSaving;
+    final showFeedback =
+        (uploadingActive && id.isEmpty) || (id.isNotEmpty && m.progress > 0);
 
-    Widget box(Widget child) => ClipRRect(
-          borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: SizedBox(
-            width: size,
-            height: size,
+    Widget previewChild;
+    if (id.isNotEmpty) {
+      if (isVideo) {
+        previewChild = Stack(
+          fit: StackFit.expand,
+          children: [
+            VideoCardView(mid: id, size: 96),
+            IgnorePointer(child: _videoPlayBadge()),
+          ],
+        );
+      } else {
+        previewChild = GestureDetector(
+          key: ValueKey('composer-media-open-$id'),
+          onTap: () => _openVisualPreview(i),
+          child: MediaImageView(mid: id, size: 96),
+        );
+      }
+    } else if (isVideo) {
+      previewChild = GestureDetector(
+        key: ValueKey('composer-media-open-$i'),
+        onTap: () => _openVisualPreview(i),
+        child: Container(
+          color: theme.colorScheme.surfaceContainerHighest,
+          alignment: Alignment.center,
+          child: _videoPlayBadge(),
+        ),
+      );
+    } else if (m.localFile.path.isNotEmpty) {
+      previewChild = GestureDetector(
+        key: ValueKey('composer-media-open-$i'),
+        onTap: () => _openVisualPreview(i),
+        child: Image.file(
+          File(m.localFile.path),
+          fit: BoxFit.cover,
+          cacheWidth: 300,
+          errorBuilder: (_, _, _) =>
+              _thumbPlaceholder(theme, Icons.image_outlined),
+        ),
+      );
+    } else {
+      previewChild = _thumbPlaceholder(theme, Icons.image_outlined);
+    }
+
+    return Stack(
+      key: ValueKey('composer-media-$i'),
+      children: [
+        Positioned.fill(
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(12),
             child: Stack(
               fit: StackFit.expand,
               children: [
-                child,
-                if (!mime.startsWith('audio/') &&
-                    ((_submitting && id.isEmpty) ||
-                        (id.isNotEmpty && m.progress > 0)))
+                previewChild,
+                if (showFeedback)
                   PhotoUploadFeedback(
+                    key: ValueKey('composer-upload-fb-$i'),
                     progress: m.progress,
                     complete: id.isNotEmpty,
                   ),
               ],
             ),
           ),
-        );
-
-    if (id.isNotEmpty) {
-      if (mime.startsWith('video/')) {
-        return box(VideoCardView(mid: id, size: size));
-      }
-      if (mime.startsWith('audio/')) {
-        return box(_ComposerAudioTile(mid: id));
-      }
-      // 图片；MIME 缺失时也按图片试（错了有占位兜底），至少比 token 强
-      // 用 GestureDetector 而非 InkWell：缩略图只有 56×56，涟漪意义不大，
-      // 且 InkWell 会拉 shaders/ink_sparkle（无资源环境下测试必炸）
-      return box(GestureDetector(
-        key: ValueKey('composer-media-open-$id'),
-        onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => ImageViewerPage(
-            images: <ChatMedia>[
-              ChatMedia(id: id, name: m.localFile.name, mime: mime),
-            ],
+        ),
+        // 右上角小删除徽标：视觉 20×20，命中热区 40×40dp
+        Positioned(
+          right: 0,
+          top: 0,
+          child: GestureDetector(
+            key: ValueKey('composer-media-remove-$i'),
+            behavior: HitTestBehavior.opaque,
+            onTap: uploadingActive ? null : () => _remove(i),
+            child: SizedBox(
+              width: 40,
+              height: 40,
+              child: Align(
+                alignment: Alignment.topRight,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 3, right: 3),
+                  child: Container(
+                    width: 20,
+                    height: 20,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: Colors.black.withValues(alpha: 0.62),
+                    ),
+                    child: const Icon(
+                      Icons.close_rounded,
+                      size: 12,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
+              ),
+            ),
           ),
-        )),
-        child: MediaImageView(mid: id, size: size),
-      ));
-    }
+        ),
+      ],
+    );
+  }
 
-    // 本地新选（还没上传）：图片读文件，其余给类型图标
-    if (m.localFile.path.isNotEmpty && mime.startsWith('image/')) {
-      return box(Image.file(File(m.localFile.path),
-          fit: BoxFit.cover,
-          errorBuilder: (_, _, _) => _thumbPlaceholder(theme, Icons.image_outlined)));
+  Widget _videoPlayBadge() => Center(
+        child: Container(
+          width: 32,
+          height: 32,
+          decoration: BoxDecoration(
+            shape: BoxShape.circle,
+            color: Colors.black.withValues(alpha: 0.58),
+          ),
+          child: const Icon(
+            Icons.play_arrow_rounded,
+            size: 22,
+            color: Colors.white,
+          ),
+        ),
+      );
+
+  void _openVisualPreview(int index) {
+    final m = _media[index];
+    final id = (m.uploadedId ?? '').trim();
+    final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
+    if (mime.startsWith('video/')) {
+      if (id.isNotEmpty) {
+        Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerPage(mid: id),
+        ));
+      } else if (m.localFile.path.isNotEmpty) {
+        Navigator.of(context).push(MaterialPageRoute<void>(
+          builder: (_) => VideoPlayerPage(localPath: m.localFile.path),
+        ));
+      }
+      return;
     }
-    return box(_thumbPlaceholder(
-        theme, mime.startsWith('video/') ? Icons.videocam_outlined : Icons.attach_file_rounded));
+    if (id.isNotEmpty) {
+      Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => ImageViewerPage(
+          images: <ChatMedia>[
+            ChatMedia(id: id, name: m.localFile.name, mime: mime),
+          ],
+        ),
+      ));
+      return;
+    }
+    final localImagePaths = <String>[];
+    var target = 0;
+    for (var j = 0; j < _media.length; j++) {
+      final item = _media[j];
+      final itemMime =
+          item.mime.isNotEmpty ? item.mime : _mimeFromName(item.localFile.name);
+      if ((item.uploadedId ?? '').trim().isEmpty &&
+          !itemMime.startsWith('video/') &&
+          !itemMime.startsWith('audio/') &&
+          item.localFile.path.isNotEmpty) {
+        if (j == index) target = localImagePaths.length;
+        localImagePaths.add(item.localFile.path);
+      }
+    }
+    openLocalImageViewer(context, localImagePaths, initialIndex: target);
   }
 
   Widget _thumbPlaceholder(ThemeData theme, IconData icon) => Container(
