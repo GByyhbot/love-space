@@ -868,7 +868,11 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
               ),
             ),
           _PendingItem(:final row) =>
-            _PendingBubbleRow(row: row, onRetry: () => _retry(row.clientId)),
+            _PendingBubbleRow(
+              key: ValueKey(row.clientId),
+              row: row,
+              onRetry: () => _retry(row.clientId),
+            ),
         };
       },
     );
@@ -1010,7 +1014,8 @@ class _BubbleRow extends ConsumerWidget {
   // 2.4.10 第 09 项：消息下方爱心回应（我点赞过 → 小心形 + 计数）。
   Widget _withHeartChip(BuildContext context, Widget bubble) {
     final liked = record.likes.isNotEmpty;
-    if (!liked) return bubble;
+    final sent = mine && record.clientId.isNotEmpty;
+    if (!liked && !sent) return bubble;
     return Column(mainAxisSize: MainAxisSize.min,
         crossAxisAlignment:
             mine ? CrossAxisAlignment.end : CrossAxisAlignment.start,
@@ -1020,7 +1025,11 @@ class _BubbleRow extends ConsumerWidget {
           Padding(
             padding: const EdgeInsets.only(bottom: 2),
             child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(Icons.favorite_rounded,
+              if (sent) Icon(Icons.done_all_rounded,
+                  size: 14, color: Theme.of(context).colorScheme.outline,
+                  semanticLabel: '已发送'),
+              if (sent && liked) const SizedBox(width: 6),
+              if (liked) Icon(Icons.favorite_rounded,
                   size: 12, color: Theme.of(context).colorScheme.primary),
               if (record.likes.length > 1) ...[
                 const SizedBox(width: 2),
@@ -1331,7 +1340,7 @@ class _FlashWrapperState extends State<_FlashWrapper>
 
 /// 待发行：上传中=进度百分比；发送中=三点跳动动效；失败=标红「未发出」+「点击重试」
 class _PendingBubbleRow extends StatelessWidget {
-  const _PendingBubbleRow({required this.row, required this.onRetry});
+  const _PendingBubbleRow({super.key, required this.row, required this.onRetry});
   final ChatPendingRow row;
   final VoidCallback onRetry;
 
@@ -1345,7 +1354,9 @@ class _PendingBubbleRow extends StatelessWidget {
     final bubble = Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
-        color: theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
+        color: row.failed
+            ? theme.colorScheme.errorContainer.withValues(alpha: 0.6)
+            : theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
         borderRadius: const BorderRadius.only(
           topLeft: Radius.circular(AppRadius.lg),
           topRight: Radius.circular(AppRadius.lg),
@@ -1370,6 +1381,8 @@ class _PendingBubbleRow extends StatelessWidget {
             style: theme.textTheme.bodySmall
                 ?.copyWith(color: theme.colorScheme.error)),
         const SizedBox(width: 6),
+        Icon(Icons.error_outline_rounded, size: 14, color: theme.colorScheme.error),
+        const SizedBox(width: 4),
         GestureDetector(
           onTap: onRetry,
           child: Text('点击重试',
@@ -1382,9 +1395,10 @@ class _PendingBubbleRow extends StatelessWidget {
           style: theme.textTheme.bodySmall
               ?.copyWith(color: theme.colorScheme.outline));
     } else {
-      status = const _SendingDots();
+      status = Icon(Icons.schedule_rounded,
+          size: 14, color: theme.colorScheme.outline, semanticLabel: '发送中');
     }
-    return Padding(
+    final item = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.end,
@@ -1397,67 +1411,19 @@ class _PendingBubbleRow extends StatelessWidget {
         ],
       ),
     );
+    if (!context.motionOn) return item;
+    return TweenAnimationBuilder<double>(
+      duration: const Duration(milliseconds: 250),
+      tween: Tween(begin: 0, end: 1),
+      child: item,
+      builder: (_, value, child) => Transform.translate(
+        offset: Offset(0, 20 * (1 - Curves.easeOutBack.transform(value))),
+        child: Opacity(opacity: value, child: child),
+      ),
+    );
   }
 }
 
-/// 三点跳动（发送中动效，等价 Web .snd-dots）
-class _SendingDots extends StatefulWidget {
-  const _SendingDots();
-
-  @override
-  State<_SendingDots> createState() => _SendingDotsState();
-}
-
-class _SendingDotsState extends State<_SendingDots>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: const Duration(milliseconds: 1100));
-
-  // 动效关闭时不跑循环（静态三点）；开关变化经主题/MediaQuery 依赖自动同步。
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (context.motionOn) {
-      if (!_c.isAnimating) _c.repeat();
-    } else {
-      _c.stop();
-    }
-  }
-
-  @override
-  void dispose() {
-    _c.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final color = Theme.of(context).colorScheme.outline;
-    final motion = context.motionOn;
-    return Row(mainAxisSize: MainAxisSize.min, children: [
-      for (var i = 0; i < 3; i++)
-        AnimatedBuilder(
-          animation: _c,
-          builder: (_, _) {
-            // 三个点相位错开 1/3：呼吸式明暗（% 保证负数也能取相位）
-            final t = (_c.value * 3 - i) % 1;
-            final o = motion ? 0.25 + 0.6 * (1 - (2 * t - 1).abs()) : 0.6;
-            return Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2),
-              child: Container(
-                width: 6,
-                height: 6,
-                decoration:
-                    BoxDecoration(color: color.withValues(alpha: o), shape: BoxShape.circle),
-              ),
-            );
-          },
-        ),
-    ]);
-  }
-}
-
-/// 头像（对齐 Web avatar()：有图走共享 dio 带 Cookie 取字节，无图显昵称首字）
 class _ChatAvatar extends ConsumerStatefulWidget {
   const _ChatAvatar({required this.user, this.size = 34});
   final SpaceUser user;
