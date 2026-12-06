@@ -174,6 +174,37 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('1'), findsOneWidget);
     });
+
+    testWidgets('点赞前后占位宽度固定：右对齐行内图标与评论区零位移', (tester) async {
+      Widget buildRow(bool liked, int count) => MaterialApp(
+            home: Scaffold(
+              body: SizedBox(
+                width: 320,
+                child: Row(children: [
+                  const Spacer(),
+                  LikeBurstIcon(liked: liked, onTap: () {}, size: 18),
+                  const SizedBox(width: 2),
+                  LikeCountLabel(
+                    liked: liked,
+                    count: count,
+                    style: const TextStyle(fontSize: 14),
+                  ),
+                  const SizedBox(width: 6),
+                  const Icon(Icons.mode_comment_rounded, size: 18),
+                ]),
+              ),
+            ),
+          );
+      await tester.pumpWidget(buildRow(false, 0));
+      final beforeX = tester.getTopLeft(find.byType(LikeBurstIcon)).dx;
+      await tester.pumpWidget(buildRow(true, 1));
+      await tester.pump(const Duration(milliseconds: 100));
+      final midX = tester.getTopLeft(find.byType(LikeBurstIcon)).dx;
+      await tester.pumpAndSettle();
+      final afterX = tester.getTopLeft(find.byType(LikeBurstIcon)).dx;
+      expect(midX, beforeX, reason: '过渡帧图标不位移');
+      expect(afterX, beforeX, reason: '落稳后图标不位移');
+    });
   });
 
   group('03 果冻开关', () {

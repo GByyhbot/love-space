@@ -260,14 +260,16 @@ class PostCard extends ConsumerWidget {
                 onTap: () => ref
                     .read(timelineControllerProvider.notifier)
                     .toggleLike(record.id, me.user.id),
-                size: 15,
+                size: 18,
               ),
               const SizedBox(width: 2),
               LikeCountLabel(
                 liked: liked,
                 count: record.likes.length,
-                style: AppType.caption(theme)
-                    .copyWith(fontFeatures: AppType.tabularFeatures),
+                style: AppType.caption(theme).copyWith(
+                  fontSize: 14,
+                  fontFeatures: AppType.tabularFeatures,
+                ),
               ),
             ]),
             const SizedBox(width: 6),
@@ -278,14 +280,16 @@ class PostCard extends ConsumerWidget {
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: Spacing.xs),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Icon(Icons.mode_comment_rounded, size: 15,
+                  Icon(Icons.mode_comment_rounded, size: 18,
                       color: theme.colorScheme.outline),
-                  const SizedBox(width: 3),
+                  const SizedBox(width: 4),
                   Text(record.comments.isEmpty
                       ? '评论'
                       : '${record.comments.length}',
-                      style: AppType.caption(theme)
-                          .copyWith(fontFeatures: AppType.tabularFeatures)),
+                      style: AppType.caption(theme).copyWith(
+                        fontSize: 14,
+                        fontFeatures: AppType.tabularFeatures,
+                      )),
                 ]),
               ),
             ),

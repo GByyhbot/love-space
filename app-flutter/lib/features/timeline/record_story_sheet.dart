@@ -22,6 +22,7 @@ import '../../core/api/api_client.dart';
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/theme/typography.dart';
 import '../../core/timeline/timeline_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/avatar_media.dart';
@@ -319,14 +320,17 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                   key: const Key('story-like'),
                   liked: liked,
                   onTap: _toggleLike,
-                  size: 16,
+                  size: 19,
                 ),
                 const SizedBox(width: 2),
                 LikeCountLabel(
                   liked: liked,
                   count: cur.likes.length,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 14,
+                    color: theme.colorScheme.outline,
+                    fontFeatures: AppType.tabularFeatures,
+                  ),
                 ),
               ]),
               const SizedBox(width: 6),
@@ -339,13 +343,16 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                       const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.mode_comment_rounded,
-                        size: 16, color: theme.colorScheme.outline),
-                    const SizedBox(width: 3),
+                        size: 19, color: theme.colorScheme.outline),
+                    const SizedBox(width: 4),
                     Text(cur.comments.isEmpty
                         ? '评论'
                         : '${cur.comments.length}',
                         style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.outline)),
+                          fontSize: 14,
+                          color: theme.colorScheme.outline,
+                          fontFeatures: AppType.tabularFeatures,
+                        )),
                   ]),
                 ),
               ),

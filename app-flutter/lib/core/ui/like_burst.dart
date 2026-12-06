@@ -29,7 +29,7 @@ class LikeBurstIcon extends StatefulWidget {
     super.key,
     required this.liked,
     required this.onTap,
-    this.size = 15,
+    this.size = 18,
     this.color,
     this.idleColor,
   });
@@ -210,44 +210,53 @@ class LikeCountLabel extends StatelessWidget {
     required this.liked,
     required this.count,
     this.style,
+    this.minWidth,
   });
 
   final bool liked;
   final int count;
   final TextStyle? style;
+  final double? minWidth;
 
   @override
   Widget build(BuildContext context) {
-    return AnimatedSwitcher(
-      duration: context.motionOn
-          ? const Duration(milliseconds: 220)
-          : Duration.zero,
-      switchInCurve: Curves.easeOut,
-      switchOutCurve: Curves.easeIn,
-      layoutBuilder: (current, previous) => ClipRect(
-        child: Stack(
-          alignment: Alignment.centerLeft,
-          children: [...previous, ?current],
-        ),
-      ),
-      transitionBuilder: (child, anim) => AnimatedBuilder(
-        animation: anim,
-        child: child,
-        builder: (_, child) => FractionalTranslation(
-          translation: Offset(
-            0,
-            liked
-                ? (anim.status == AnimationStatus.reverse ? -1 : 1) *
-                      (1 - anim.value)
-                : 0,
+    final fontSize =
+        style?.fontSize ?? Theme.of(context).textTheme.bodyMedium?.fontSize ?? 14;
+    // 占位保留「喜欢」两字宽度（约 2.3 个字宽），0↔1 切换时图标与右侧按钮零位移。
+    final reservedWidth = minWidth ?? (fontSize * 2.3).ceilToDouble();
+    return ConstrainedBox(
+      constraints: BoxConstraints(minWidth: reservedWidth),
+      child: AnimatedSwitcher(
+        duration: context.motionOn
+            ? const Duration(milliseconds: 220)
+            : Duration.zero,
+        switchInCurve: Curves.easeOut,
+        switchOutCurve: Curves.easeIn,
+        layoutBuilder: (current, previous) => ClipRect(
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: [...previous, ?current],
           ),
-          child: FadeTransition(opacity: anim, child: child),
         ),
-      ),
-      child: Text(
-        count <= 0 ? '喜欢' : '$count',
-        key: ValueKey('like-count-$count'),
-        style: style,
+        transitionBuilder: (child, anim) => AnimatedBuilder(
+          animation: anim,
+          child: child,
+          builder: (_, child) => FractionalTranslation(
+            translation: Offset(
+              0,
+              liked
+                  ? (anim.status == AnimationStatus.reverse ? -1 : 1) *
+                        (1 - anim.value)
+                  : 0,
+            ),
+            child: FadeTransition(opacity: anim, child: child),
+          ),
+        ),
+        child: Text(
+          count <= 0 ? '喜欢' : '$count',
+          key: ValueKey('like-count-$count'),
+          style: style,
+        ),
       ),
     );
   }
