@@ -1503,6 +1503,7 @@ class _Thumb extends ConsumerWidget {
               'photos': photosOnly,
               'index': photoIndexOf.clamp(0, photosOnly.length - 1),
               'albumId': albumId,
+              'thumbnailRadius': radius,
             });
           },
           child: ClipRRect(

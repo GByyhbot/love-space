@@ -50,11 +50,13 @@ class AlbumViewerPage extends ConsumerStatefulWidget {
     required this.photos,
     this.initialIndex = 0,
     this.albumId = '',
+    this.thumbnailRadius = 14,
   });
   final List<PhotoItem> photos;
   final int initialIndex;
   /// 所属相册 id（空=来自「全部照片」，不可设封面）；非空时顶部显示「设为封面」。
   final String albumId;
+  final double thumbnailRadius;
 
   @override
   ConsumerState<AlbumViewerPage> createState() => _AlbumViewerPageState();
@@ -420,6 +422,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
                       zoom: _zoom,
                       active: i == _index,
                       heroEnabled: heroEnabled,
+                      thumbnailRadius: widget.thumbnailRadius,
                       maxScale: _maxScale,
                       zoomed: i == _index && _zoomed,
                       onScaleStart: _onScaleStart,
@@ -537,6 +540,7 @@ class _PhotoPage extends StatelessWidget {
     required this.zoom,
     required this.active,
     required this.heroEnabled,
+    required this.thumbnailRadius,
     required this.maxScale,
     required this.zoomed,
     required this.onScaleStart,
@@ -548,6 +552,7 @@ class _PhotoPage extends StatelessWidget {
   final TransformationController zoom;
   final bool active;
   final bool heroEnabled;
+  final double thumbnailRadius;
   final double maxScale;
   final bool zoomed;
   final VoidCallback onScaleStart;
@@ -583,18 +588,16 @@ class _PhotoPage extends StatelessWidget {
                 enabled: heroEnabled,
                 child: Hero(
                   tag: albumHeroTag(photo.id),
-                  flightShuttleBuilder: (_, animation, direction, _, _) {
-                    final opening = direction == HeroFlightDirection.push;
+                  flightShuttleBuilder: (_, animation, _, _, _) {
                     return AnimatedBuilder(
                       animation: animation,
                       child: image,
                       builder: (context, child) {
-                        final progress = opening
-                            ? animation.value
-                            : 1 - animation.value;
+                        // The route animation reverses automatically when popping.
+                        final progress = animation.value.clamp(0.0, 1.0);
                         return ClipRRect(
                           borderRadius: BorderRadius.circular(
-                            14 * (1 - progress.clamp(0.0, 1.0)),
+                            thumbnailRadius * (1 - progress),
                           ),
                           child: child,
                         );

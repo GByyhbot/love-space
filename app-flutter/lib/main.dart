@@ -305,17 +305,31 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(
         path: '/album/viewer',
-        builder: (_, state) {
+        pageBuilder: (context, state) {
           final extra = (state.extra as Map?) ?? const {};
           final photos =
               (extra['photos'] as List?)?.cast<PhotoItem>() ??
               const <PhotoItem>[];
           final index = (extra['index'] as int?) ?? 0;
           final albumId = (extra['albumId'] as String?) ?? '';
-          return AlbumViewerPage(
+          final viewer = AlbumViewerPage(
             photos: photos,
             initialIndex: index,
             albumId: albumId,
+            thumbnailRadius: (extra['thumbnailRadius'] as num?)?.toDouble() ?? 14,
+          );
+          if (!context.motionOn) {
+            return NoTransitionPage(key: state.pageKey, child: viewer);
+          }
+          return CustomTransitionPage(
+            key: state.pageKey,
+            child: viewer,
+            transitionDuration: const Duration(milliseconds: 420),
+            reverseTransitionDuration: const Duration(milliseconds: 340),
+            transitionsBuilder: (_, animation, _, child) => FadeTransition(
+              opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+              child: child,
+            ),
           );
         },
       ),
