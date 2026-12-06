@@ -13,6 +13,8 @@ import 'dart:io';
 import 'package:dio/dio.dart' show Dio;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
+import '../../core/ui/photo_upload_feedback.dart';
 import 'composer_song_sheet.dart' show showComposerSongSheet;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
@@ -1055,8 +1057,6 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                 Text(_media[i].localFile.name,
                     maxLines: 1, overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall),
-                if (_media[i].uploadedId == null && _media[i].progress > 0)
-                  LinearProgressIndicator(value: _media[i].progress, minHeight: 3),
                 if (_media[i].uploadedId != null)
                   Text('已就绪',
                       style: theme.textTheme.labelSmall
@@ -1089,7 +1089,23 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
 
     Widget box(Widget child) => ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: SizedBox(width: size, height: size, child: child),
+          child: SizedBox(
+            width: size,
+            height: size,
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                child,
+                if (!mime.startsWith('audio/') &&
+                    ((_submitting && id.isEmpty) ||
+                        (id.isNotEmpty && m.progress > 0)))
+                  PhotoUploadFeedback(
+                    progress: m.progress,
+                    complete: id.isNotEmpty,
+                  ),
+              ],
+            ),
+          ),
         );
 
     if (id.isNotEmpty) {

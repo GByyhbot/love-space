@@ -12,6 +12,8 @@ library;
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/photo_upload_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
@@ -330,22 +332,11 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                             ),
                           ),
                         ],
-                        if (_media[i].uploadedId == null &&
-                            _media[i].progress > 0)
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: LinearProgressIndicator(
-                                value: _media[i].progress, minHeight: 3),
-                          ),
-                        if (_media[i].uploadedId != null)
-                          Positioned(
-                            left: 6,
-                            top: 6,
-                            child: Icon(Icons.check_rounded,
-                                size: 16,
-                                color: theme.colorScheme.primary),
+                        if (_uploading || _media[i].uploadedId != null)
+                          PhotoUploadFeedback(
+                            key: ValueKey(_media[i].localFile.path),
+                            progress: _media[i].progress,
+                            complete: _media[i].uploadedId != null,
                           ),
                       ]),
                     ),
