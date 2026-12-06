@@ -8,6 +8,8 @@ library;
 
 import '../../core/ui/apple_ui.dart' show appleCanvasColor;
 import 'package:flutter/material.dart';
+
+import '../../core/ui/growing_bar.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
@@ -235,16 +237,24 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     return SizedBox(
       height: 120,
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final m in months)
+        for (final (i, m) in months.indexed)
           Expanded(
             child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-              Container(
-                height: 86.0 *
-                    (m.count / peak).clamp(0.04, 1.0),
-                width: 14,
-                decoration: BoxDecoration(
-                    color: cs.primary.withValues(alpha: 0.75),
-                    borderRadius: BorderRadius.circular(4)),
+              Tooltip(
+                message: '${m.count} 条记录',
+                child: GrowingBar(
+                  index: i,
+                  child: Container(
+                    height: 86.0 * (m.count / peak).clamp(0.04, 1.0),
+                    width: 14,
+                    decoration: BoxDecoration(
+                      color: m.count == peak
+                          ? cs.primary
+                          : cs.secondaryContainer,
+                      borderRadius: BorderRadius.circular(4),
+                    ),
+                  ),
+                ),
               ),
               const SizedBox(height: 4),
               Text('${int.tryParse(m.month.substring(5, 7)) ?? ''}月',

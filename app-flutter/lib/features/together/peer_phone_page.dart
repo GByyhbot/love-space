@@ -12,6 +12,9 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/growing_bar.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -546,25 +549,26 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                         message: '$h 点 · ${hourly[h] ~/ 60} 分钟',
                         child: Align(
                           alignment: Alignment.bottomCenter,
-                          child: AnimatedContainer(
-                            duration: Motion.fast,
-                            curve: Motion.springCurve,
-                            height: hourly[h] <= 0 || maxV == 0
-                                ? 3
-                                : (6 + 80 * hourly[h] / maxV),
-                            decoration: BoxDecoration(
-                              color: hourly[h] <= 0
-                                  ? cs.outlineVariant.withValues(alpha: 0.35)
-                                  : (h < 6 ? cs.error : cs.primary).withValues(
-                                      alpha: h == sel ? 1.0 : 0.72,
-                                    ),
-                              borderRadius: BorderRadius.circular(3),
-                              border: h == sel
-                                  ? Border.all(
-                                      color: cs.onSurface.withValues(alpha: 0.45),
-                                      width: 1,
-                                    )
-                                  : null,
+                          child: GrowingBar(
+                            index: h,
+                            child: AnimatedContainer(
+                              duration: context.motionOn ? Motion.fast : Duration.zero,
+                              curve: Motion.springCurve,
+                              height: hourly[h] <= 0 || maxV == 0
+                                  ? 3
+                                  : (6 + 80 * hourly[h] / maxV),
+                              decoration: BoxDecoration(
+                                color: hourly[h] <= 0
+                                    ? cs.outlineVariant.withValues(alpha: 0.35)
+                                    : (hourly[h] == maxV ? cs.primary : cs.secondaryContainer),
+                                borderRadius: BorderRadius.circular(3),
+                                border: h == sel
+                                    ? Border.all(
+                                        color: cs.onSurface.withValues(alpha: 0.45),
+                                        width: 1,
+                                      )
+                                    : null,
+                              ),
                             ),
                           ),
                         ),
