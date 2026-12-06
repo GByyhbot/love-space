@@ -46,7 +46,7 @@ TextStyle noBubbleTextStyle(
 }
 
 /// 原生（默认）气泡样式：高不透明度底色 + 1px 轮廓描边 + 轻投影，
-/// 确保浅色、深色、复杂照片背景下均轮廓清晰、文字对比度 > 4.5（无 BackdropFilter）。
+/// 确保浅色、深色、复杂照片背景下均轮廓清晰、文字对比度 > 4.5（纯静态底色无模糊层）。
 class DefaultChatBubbleStyle {
   const DefaultChatBubbleStyle({
     required this.background,

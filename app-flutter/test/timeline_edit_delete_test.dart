@@ -15,6 +15,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/timeline/timeline_data.dart';
+import 'package:love_space/features/chat/media_bubble_widgets.dart'
+    show MediaImageView;
 import 'package:love_space/features/timeline/composer_sheet.dart';
 import 'package:love_space/features/timeline/timeline_controller.dart';
 
@@ -266,10 +268,11 @@ void main() {
           reason: '走正式 composer 而非旧的最小发布弹窗');
       expect(find.text('带图的悄悄话'), findsOneWidget,
           reason: '原消息文本已预填');
-      // 2.8.4 缺陷一：预填媒体不再把 id 当文件名露出（token 不许给用户看），
-      // 无元数据时统一显示「附件」，两个媒体各一条
+      // 预填媒体进入四列缩略图网格，不露 token 也不显示文件名
       expect(find.textContaining('media:'), findsNothing);
-      expect(find.text('附件'), findsNWidgets(2));
+      expect(find.text('附件'), findsNothing);
+      expect(find.byKey(const Key('composer-media-grid')), findsOneWidget);
+      expect(find.byType(MediaImageView), findsNWidgets(2));
       expect(find.text('存草稿'), findsOneWidget,
           reason: 'post 态与时光页发布共用同一套草稿/暂存/幂等逻辑');
       expect(find.text('发布'), findsOneWidget);

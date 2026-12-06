@@ -248,9 +248,15 @@ class PostCard extends ConsumerWidget {
             Icon(AppIcons.time, size: 13,
                 color: theme.colorScheme.outline),
             const SizedBox(width: Spacing.xs),
-            Text(timelineDateLabel(record.created),
-                style: AppType.caption(theme)),
-            const Spacer(),
+            Expanded(
+              child: Text(
+                timelineDateLabel(record.created),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppType.caption(theme),
+              ),
+            ),
+            const SizedBox(width: 4),
             // 点赞 toggle（2.4.10 第 01 项爆粒子）：状态与计数同一处，
             // 点击走控制器乐观翻转 + 失败回滚；动画只跟随已确认状态
             // 呈现（失败回滚 = 简洁反向，不引入假成功）。
