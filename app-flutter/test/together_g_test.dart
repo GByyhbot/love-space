@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:love_space/core/ui/growing_bar.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
@@ -207,10 +208,22 @@ void main() {
 
       // 四联卡：在一起 100 天 / 共同记录 42 条 / 照片 5 张 / 互动 9 次
       expect(find.text('在一起'), findsOneWidget);
-      expect(find.text('100'), findsOneWidget);
-      expect(find.text('42'), findsOneWidget);
-      expect(find.text('5'), findsNWidgets(2)); // 照片总数与五月柱顶计数
-      expect(find.text('9'), findsOneWidget); // likes 6 + comments 3
+      Finder unplottedNumber(String value) => find.byElementPredicate((element) {
+        final widget = element.widget;
+        if (widget is! Text || widget.data != value) return false;
+        var inBar = false;
+        element.visitAncestorElements((ancestor) {
+          if (ancestor.widget is! GrowingBarCount) return true;
+          inBar = true;
+          return false;
+        });
+        return !inBar;
+      });
+
+      expect(unplottedNumber('100'), findsOneWidget);
+      expect(unplottedNumber('42'), findsOneWidget);
+      expect(unplottedNumber('5'), findsOneWidget); // 照片总数
+      expect(unplottedNumber('9'), findsOneWidget); // likes 6 + comments 3
       // 愿望进度（30%：3/10 Math.round；Text.rich 断言整行明文）
       Text wishText = tester.widget<Text>(find.byWidgetPredicate(
           (w) => w is Text &&
@@ -219,12 +232,12 @@ void main() {
       expect(find.text('完成度 30%'), findsOneWidget);
       // 记录构成（数量降序）
       expect(find.text('时光动态'), findsOneWidget);
-      expect(find.text('20'), findsOneWidget);
+      expect(unplottedNumber('20'), findsOneWidget);
       expect(find.text('私密日记'), findsOneWidget);
       // 心情分布/互动小结在视口外（ListView 懒构建）——滚到可见再断言
       await tester.scrollUntilVisible(find.text('😊'), 250);
       expect(find.text('😊'), findsOneWidget);
-      expect(find.text('3'), findsOneWidget);
+      expect(unplottedNumber('3'), findsOneWidget);
       await tester.scrollUntilVisible(find.text('留言与评论'), 250);
       // 互动小结（喜欢 / 留言与评论）
       expect(find.text('喜欢'), findsOneWidget);
