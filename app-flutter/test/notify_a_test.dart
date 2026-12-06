@@ -796,6 +796,36 @@ void main() {
 
   // ── /notices 通知中心（验收点 ③）───────────────────────────────
   group('通知中心（内容只来自服务端）', () {
+    testWidgets('同类通知展开后仍显示原条目，收起不发写请求', (tester) async {
+      final store = _Store();
+      store.notices.add({
+        ...store.notices.first,
+        'id': 'period-older',
+        'title': '前一条周期提醒',
+        'created': 1731630000.0,
+      });
+      final container = _container(store);
+      addTearDown(container.dispose);
+      final router = GoRouter(
+        initialLocation: '/notices',
+        routes: [
+          GoRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
+        ],
+      );
+      addTearDown(router.dispose);
+      await _pump(tester, _app(container, router: router));
+      final toggle = find.byKey(const ValueKey('notices-expand-period'));
+      expect(find.text('还有 1 条'), findsOneWidget);
+      expect(find.text('前一条周期提醒'), findsNothing);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('前一条周期提醒'), findsOneWidget);
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(find.text('前一条周期提醒'), findsNothing);
+      expect(store.requests.where((r) => r.method == 'DELETE'), isEmpty);
+    });
+
     testWidgets('period 提醒与活动通知渲染；chat 被首行过滤',
         (WidgetTester tester) async {
       final _Store store = _Store();
