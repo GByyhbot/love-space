@@ -661,8 +661,20 @@ class WebTopIconButton extends StatelessWidget {
                 ),
               ),
             ),
-            if (badge != null)
-              Positioned(right: -3, top: -4, child: badge!),
+            Positioned(
+              right: -3,
+              top: -4,
+              child: AnimatedSwitcher(
+                duration: context.motionOn
+                    ? const Duration(milliseconds: 200)
+                    : Duration.zero,
+                transitionBuilder: (child, animation) => ScaleTransition(
+                  scale: animation,
+                  child: FadeTransition(opacity: animation, child: child),
+                ),
+                child: badge ?? const SizedBox.shrink(),
+              ),
+            ),
           ],
         ),
       ),
@@ -681,23 +693,63 @@ class WebBadge extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final ring = ChromeColors.of(Theme.of(context)).badgeRing;
-    return Container(
-      constraints: const BoxConstraints(minWidth: ChromeMetrics.badgeMinWidth),
-      padding: const EdgeInsets.symmetric(horizontal: Spacing.xs, vertical: 3),
-      decoration: BoxDecoration(
-        color: cs.primary,
-        borderRadius: BorderRadius.circular(AppRadius.pill),
-        border: Border.all(color: ring, width: 2),
+    final duration = context.motionOn
+        ? const Duration(milliseconds: 250)
+        : Duration.zero;
+    final number = Text(
+      label,
+      key: ValueKey(label),
+      textAlign: TextAlign.center,
+      style: TextStyle(
+        fontSize: 10,
+        height: 1,
+        fontWeight: FontWeight.w700,
+        fontFeatures: AppType.tabularFeatures,
+        color: cs.onPrimary,
       ),
-      child: Text(
-        label,
-        textAlign: TextAlign.center,
-        style: TextStyle(
-          fontSize: 10,
-          height: 1,
-          fontWeight: FontWeight.w700,
-          fontFeatures: AppType.tabularFeatures,
-          color: cs.onPrimary,
+    );
+    return AnimatedSize(
+      duration: duration,
+      curve: Curves.easeOutCubic,
+      child: Container(
+        constraints: const BoxConstraints(minWidth: ChromeMetrics.badgeMinWidth),
+        padding: const EdgeInsets.symmetric(horizontal: Spacing.xs, vertical: 3),
+        decoration: BoxDecoration(
+          color: cs.primary,
+          borderRadius: BorderRadius.circular(AppRadius.pill),
+          border: Border.all(color: ring, width: 2),
+        ),
+        child: ClipRect(
+          child: AnimatedSwitcher(
+            duration: duration,
+            layoutBuilder: (current, previous) => Stack(
+              alignment: Alignment.center,
+              clipBehavior: Clip.none,
+              children: [
+                for (final child in previous) Positioned.fill(child: child),
+                ?current,
+              ],
+            ),
+            transitionBuilder: (child, animation) => AnimatedBuilder(
+              animation: animation,
+              child: child,
+              builder: (_, child) {
+                final progress = animation.value;
+                final outgoing = animation.status == AnimationStatus.reverse;
+                return FractionalTranslation(
+                  translation: Offset(0, (outgoing ? -1 : 1) * (1 - progress)),
+                  child: FadeTransition(
+                    opacity: animation,
+                    child: Transform.scale(
+                      scale: 1 + 0.2 * (1 - (2 * progress - 1).abs()),
+                      child: child,
+                    ),
+                  ),
+                );
+              },
+            ),
+            child: number,
+          ),
         ),
       ),
     );
