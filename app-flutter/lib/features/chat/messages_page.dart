@@ -21,10 +21,7 @@ import 'package:flutter_riverpod/legacy.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/ui/apple_ui.dart';
-import '../../core/ui/glass_button.dart';
-import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/glass_search_bar.dart';
-import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/cache/low_freq_cache.dart';
 import '../../core/chat/chat_bubbles.dart';
 import '../../core/chat/chat_chrome.dart';
@@ -199,7 +196,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         item('moment', AppIcons.diary, '记入时光'),
         // 撤回仅本人且 2 分钟窗口内显示（对齐 Web ops；服务端同口径校验）
         if (canRecallChat(record, me.user.id))
-          item('recall', Icons.undo_rounded, '撤回',
+          item('delete', Icons.delete_outline_rounded, '删除',
               danger: immersive ? const Color(0xFFFFB4AB) : cs.error),
       ],
     );
@@ -225,8 +222,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         }
       case 'moment':
         await _sendToMoment(record);
-      case 'recall':
-        await _confirmRecall(record);
+      case 'delete':
+        await _deleteMessage(record);
       case 'totext':
         await _showAsrSheet(record);
     }
@@ -355,23 +352,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     Overlay.of(context).insert(_recallDissolve!);
   }
 
-  Future<void> _confirmRecall(ChatRecord record) async {
-    final ok = await showGlassDialog<bool>(
-      context: context,
-      builder: (ctx) => GlassDialog(
-        title: const Text('撤回这条悄悄话？'),
-        content: const Text('撤回后双方都不会再看到这条消息。'),
-        actions: [
-          GlassButton(
-            label: '再想想',
-            onPressed: () => Navigator.pop(ctx, false),
-          ),
-          // 2.4.10 第 04 项：撤回（不可恢复删除类）确认改长按确认。
-          HoldToConfirmButton(onConfirm: () => Navigator.pop(ctx, true)),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
+  Future<void> _deleteMessage(ChatRecord record) async {
     final captured = await _captureRecall(record.id);
     var ownsImage = captured != null;
     try {

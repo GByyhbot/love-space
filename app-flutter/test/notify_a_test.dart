@@ -850,16 +850,9 @@ void main() {
       expect(singleReads, hasLength(1));
 
       // 删除已读：先取消（不删），再确认（真删）
-      await tester.tap(find.byKey(const Key('notices-delete-read')));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('将删除 2 条已读提醒，不会影响未读提醒、动态或聊天记录。'),
-          findsOneWidget);
-      await tester.tap(find.byKey(const Key('notices-delete-cancel')));
-      await tester.pumpAndSettle();
-      expect(store.notices.length, 4, reason: '确认可取消，不删');
-      await tester.tap(find.byKey(const Key('notices-delete-read')));
-      await tester.pumpAndSettle();
-      await holdConfirm(tester, find.byKey(const Key('notices-delete-confirm')));
+      final delete = find.byKey(const Key('notices-delete-read'));
+      expect(tester.getSize(delete).height, greaterThanOrEqualTo(48));
+      await tester.tap(delete);
       await tester.pumpAndSettle();
       expect(
         store.notices.any((Map<String, dynamic> n) => n['id'] == 'n3'),

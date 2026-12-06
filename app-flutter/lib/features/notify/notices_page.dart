@@ -35,7 +35,6 @@ import '../shell/shell_nav_state.dart'
 import 'notify_api.dart';
 import 'notify_models.dart';
 import 'notify_widgets.dart';
-import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/stagger_in.dart' show StaggerIn;
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
 
@@ -189,28 +188,6 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       _toast('没有可删除的已读提醒');
       return;
     }
-    final bool? ok = await showDialog<bool>(
-      context: context,
-      builder: (BuildContext ctx) => AlertDialog(
-        title: const Text('删除已读提醒？'),
-        content: Text(
-          '将删除 $count 条已读提醒，不会影响未读提醒、动态或聊天记录。',
-        ),
-        actions: <Widget>[
-          TextButton(
-            key: const Key('notices-delete-cancel'),
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('取消'),
-          ),
-          // 2.4.10 第 04 项：确认改长按确认（key 保留供测试）。
-          HoldToConfirmButton(
-            key: const Key('notices-delete-confirm'),
-            onConfirm: () => Navigator.pop(ctx, true),
-          ),
-        ],
-      ),
-    );
-    if (ok != true) return; // 可取消
     await _runWrite(
       (NotifyApi svc) => svc.deleteReadNotices(),
       successText: '已删除 $count 条已读提醒',
@@ -314,6 +291,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                 alignment: Alignment.centerRight,
                 child: TextButton(
                   key: const Key('notices-delete-read'),
+                  style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
                   onPressed: _busy ? null : _deleteRead,
                   child: Text('删除已读提醒（$readCount）'),
                 ),
