@@ -939,6 +939,35 @@ void main() {
       expect(find.text('已全部标记为已读'), findsNothing,
           reason: '不发成功通知');
     });
+
+    testWidgets('删除已读乐观即时移除，接口失败自动恢复并给错误提示',
+        (WidgetTester tester) async {
+      final _Store store = _Store()
+        ..writeStatus = 500
+        ..writeDetail = '删除提醒失败';
+      final ProviderContainer c = _container(store);
+      final GoRouter router = GoRouter(
+        initialLocation: '/notices',
+        routes: <RouteBase>[
+          GoRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
+        ],
+      );
+      await _pump(tester, _app(c, router: router));
+      expect(find.byKey(const Key('notice-card-n3')), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('notices-delete-read')));
+      // 首帧即刻乐观移除，不等网络返回
+      await tester.pump();
+      expect(find.byKey(const Key('notice-card-n3')), findsNothing,
+          reason: '点击删除后首帧立即从列表移除');
+
+      // 服务端 500 返回后恢复原条目并双呈现错误提示
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('notice-card-n3')), findsOneWidget,
+          reason: '接口失败必须恢复被删条目');
+      expect(find.byKey(const Key('notify-inline-error')), findsOneWidget);
+      expect(find.text('删除提醒失败'), findsNWidgets(2));
+    });
   });
 
   // ── /channels 渠道页（验收点 ①②④）────────────────────────────

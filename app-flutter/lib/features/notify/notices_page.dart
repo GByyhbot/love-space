@@ -181,17 +181,58 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     await _load();
   }
 
-  /// 删除已读：确认文案逐字对齐 `app.js:2572`。
+  bool _deleting = false;
+
+  /// 删除已读：乐观先行移除已读项并平滑收拢高度，接口失败立即恢复并给明显错误提示。
   Future<void> _deleteRead() async {
+    if (_busy || _deleting) return;
     final int count = _readCount;
     if (count == 0) {
       _toast('没有可删除的已读提醒');
       return;
     }
-    await _runWrite(
-      (NotifyApi svc) => svc.deleteReadNotices(),
-      successText: '已删除 $count 条已读提醒',
-    );
+    final List<NoticeItem> prevNotices = List<NoticeItem>.of(_notices);
+    final Set<String> prevExpanded = Set<String>.of(_expandedEvents);
+    final List<NoticeItem> nextNotices = _notices
+        .where((NoticeItem n) => n.event == 'chat' || !n.seen)
+        .toList(growable: false);
+    final remainingCounts = <String, int>{};
+    for (final n in nextNotices) {
+      if (n.event != 'chat') {
+        remainingCounts[n.event] = (remainingCounts[n.event] ?? 0) + 1;
+      }
+    }
+    setState(() {
+      _deleting = true;
+      _actionError = null;
+      _notices = nextNotices;
+      _expandedEvents.removeWhere((e) => (remainingCounts[e] ?? 0) <= 1);
+    });
+    String? err;
+    try {
+      final NotifyApi svc = await _service();
+      err = await svc.deleteReadNotices();
+    } catch (e) {
+      err = api.errorDetail(e);
+    }
+    if (!mounted) return;
+    if (err != null) {
+      setState(() {
+        _deleting = false;
+        _notices = prevNotices;
+        _expandedEvents
+          ..clear()
+          ..addAll(prevExpanded);
+        _actionError = err;
+      });
+      _toast(err, tone: ChatToastTone.error);
+      return;
+    }
+    setState(() {
+      _deleting = false;
+      _actionError = null;
+    });
+    _toast('已删除 $count 条已读提醒', tone: ChatToastTone.success);
   }
 
   /// 2.8.8 统一通知点击：只转跳对应业务页，绝不在通知页内展开正文/评论或绕过条件锁。
@@ -291,7 +332,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                 child: TextButton(
                   key: const Key('notices-delete-read'),
                   style: TextButton.styleFrom(minimumSize: const Size(48, 48)),
-                  onPressed: _busy ? null : _deleteRead,
+                  onPressed: (_busy || _deleting) ? null : _deleteRead,
                   child: Text('删除已读提醒（$readCount）'),
                 ),
               ),
@@ -310,8 +351,15 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
             else
               Card(
                 margin: EdgeInsets.zero,
-                child: Column(
-                  children: _noticeGroups(context, visible),
+                child: AnimatedSize(
+                  alignment: Alignment.topCenter,
+                  duration: context.motionOn
+                      ? const Duration(milliseconds: 240)
+                      : Duration.zero,
+                  curve: Curves.easeOutCubic,
+                  child: Column(
+                    children: _noticeGroups(context, visible),
+                  ),
                 ),
               ),
           ],
@@ -331,14 +379,18 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     final motion = context.motionOn;
     return [
       for (final MapEntry(key: event, value: notices) in groups.entries)
-        if (notices.length == 1)
-          _noticeRow(theme, notices.single)
-        else
-          Padding(
-            key: ValueKey('notices-group-$event'),
-            padding: const EdgeInsets.only(bottom: 4),
-            child: _noticeGroup(theme, event, notices, motion),
-          ),
+        AnimatedSize(
+          key: ValueKey('notices-group-$event'),
+          alignment: Alignment.topCenter,
+          duration: motion ? const Duration(milliseconds: 240) : Duration.zero,
+          curve: Curves.easeOutCubic,
+          child: notices.length == 1
+              ? _noticeRow(theme, notices.single)
+              : Padding(
+                  padding: const EdgeInsets.only(bottom: 4),
+                  child: _noticeGroup(theme, event, notices, motion),
+                ),
+        ),
     ];
   }
 
