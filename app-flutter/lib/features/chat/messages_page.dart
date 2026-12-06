@@ -41,6 +41,7 @@ import 'chat_compose.dart';
 import 'chat_toast.dart';
 import 'chat_wallpaper_frame.dart';
 import 'media_bubble_widgets.dart';
+import 'message_action_menu.dart';
 import 'recall_dissolve.dart';
 import 'skin_bubble.dart';
 import 'voice_playback.dart';
@@ -180,33 +181,14 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final menuColor = immersive
         ? chatMediaSurfaceColor(context, menu: true)
         : (dark ? cs.surfaceContainerHigh : cs.surface);
-    final itemIconColor = immersive ? Colors.white : cs.primary;
-    final itemTextColor = immersive ? Colors.white : cs.onSurface;
-    PopupMenuItem<String> item(String value, IconData icon, String label,
-            {Color? danger}) =>
-        PopupMenuItem(
-          value: value,
-          height: 44,
-          child: Row(children: [
-            Icon(icon, size: 18, color: danger ?? itemIconColor),
-            const SizedBox(width: 10),
-            Text(label,
-                style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: danger ?? itemTextColor)),
-          ]),
-        );
-    final action = await showMenu<String>(
-      context: context,
-      // 就近展开：气泡下方（超出屏幕时由 showMenu 自适应）
-      position: RelativeRect.fromLTRB(
-          pos.dx.clamp(0.0, overlay.size.width - 8),
-          pos.dy + size.height,
-          (overlay.size.width - pos.dx - size.width).clamp(0.0, overlay.size.width - 8),
-          0),
-      color: menuColor,
-      surfaceTintColor: immersive ? Colors.transparent : null,
-      elevation: 6,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(AppRadius.lg)),
+    final itemColor = immersive ? Colors.white : cs.onSurface;
+    ({String value, IconData icon, String label, Color color}) item(
+      String value, IconData icon, String label, {Color? danger}
+    ) => (value: value, icon: icon, label: label, color: danger ?? itemColor);
+    final action = await showMessageActionMenu(
+      context,
+      anchor: pos & size,
+      background: menuColor,
       items: [
         item('copy', Icons.copy_rounded, '复制'),
         // 2.7.0 第③项：语音气泡长按「转文字」（media_id 路径，双方语音均可转）
@@ -221,7 +203,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
               danger: immersive ? const Color(0xFFFFB4AB) : cs.error),
       ],
     );
-    if (mounted) setState(() => _pressedId = null);
+    if (!mounted) return;
+    setState(() => _pressedId = null);
     switch (action) {
       case 'copy':
         final text = record.body.content;
