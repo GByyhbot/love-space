@@ -7,6 +7,7 @@
       85%/92% 上限、卡内 Expanded 不炸）；
    ⑤ 时光媒体网格宽度（纯函数 + PostCard 单图铺满卡片内容宽 widget 断言）。 */
 import 'dart:async';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -514,6 +515,45 @@ void main() {
       final wrongS = slotHeightFor(slotOpen: true, insets: 0, kbHeight: kb);
       final wrongBottom = (h - 300.0) - wrongS;
       expect(wrongBottom, lessThan(h - kb - 100));
+    });
+  });
+
+  group('⑥ 皮肤气泡首帧零闪烁（命中缓存同步渲染）', () {
+    testWidgets('SkinImageCache 已命中时 SkinBubble 第一帧即绘制九宫格，不落原生回退容器',
+        (tester) async {
+      const url = 'https://example.test/api/bubbles/p1/a-r.png';
+      final recorder = ui.PictureRecorder();
+      final canvas = Canvas(recorder);
+      canvas.drawRect(
+        const Rect.fromLTWH(0, 0, 128, 112),
+        Paint()..color = const Color(0xFFFFC0CB),
+      );
+      final img = await recorder.endRecording().toImage(128, 112);
+      SkinImageCache.seedForTest(url, img);
+      addTearDown(() {
+        SkinImageCache.removeForTest(url);
+        img.dispose();
+      });
+
+      await tester.pumpWidget(const ProviderScope(
+        child: MaterialApp(
+          home: Scaffold(
+            body: SkinBubble(url: url, child: Text('第一帧皮肤')),
+          ),
+        ),
+      ));
+      // 不调用任何额外 pump：首帧即必须命中 NinePatchBorderPainter
+      final customPaints = tester.widgetList<CustomPaint>(
+        find.descendant(
+          of: find.byType(SkinBubble),
+          matching: find.byType(CustomPaint),
+        ),
+      );
+      expect(
+        customPaints.any((cp) => cp.painter is NinePatchBorderPainter),
+        isTrue,
+        reason: '命中缓存后首帧直接画九宫格，绝不先闪原生默认气泡',
+      );
     });
   });
 }

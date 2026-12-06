@@ -101,6 +101,19 @@ class SkinImageCache {
   // Dart 默认 Map 即 LinkedHashMap（插入顺序），LRU 用 keys.first 取最旧
   static final _images = <String, ui.Image>{};
 
+  /// 同步查缓存：已解码直接返回 ui.Image，供 SkinBubble 首帧零闪烁绘制。
+  static ui.Image? peek(String url) => _images[url];
+
+  /// 测试用：注入已解码图以验证首帧同步命中路径。
+  static void seedForTest(String url, ui.Image image) {
+    _images[url] = image;
+  }
+
+  /// 测试用：移除指定缓存键（不 dispose 外部管理的测试图）。
+  static void removeForTest(String url) {
+    _images.remove(url);
+  }
+
   /// 取皮肤图（命中缓存直接返回；未命中经 CacheManager 落盘字节解码）
   static Future<ui.Image?> load(
     String url, {

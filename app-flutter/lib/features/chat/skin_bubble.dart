@@ -48,6 +48,25 @@ EdgeInsets skinBubblePadding(double border) => EdgeInsets.symmetric(
       vertical: 3 + border,
     );
 
+/// 预热皮肤图解码缓存：聊天页打开时提前解码当前用户气泡皮肤，确保首条发送消息首帧即命中缓存。
+Future<void> prewarmSkinBubble(String url, Map<String, String>? headers) async {
+  if (SkinImageCache.peek(url) != null) return;
+  await SkinImageCache.load(
+    url,
+    headers: headers,
+    fetchBytes: (u, h) async {
+      try {
+        final file =
+            await LowFreqCacheManager.instance.getSingleFile(u, headers: h);
+        final bytes = await file.readAsBytes();
+        return Uint8List.fromList(bytes);
+      } catch (_) {
+        return null;
+      }
+    },
+  );
+}
+
 /// 皮肤九宫格气泡：url 为皮肤图完整地址（含 -r 镜像选择），
 /// [fgLight] 浅色字（Web skin-light：白字+淡投影），深字 #2B2029。
 class SkinBubble extends ConsumerStatefulWidget {
@@ -114,12 +133,28 @@ class _SkinBubbleState extends ConsumerState<SkinBubble> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final padding = skinBubblePadding(widget.border);
+    // 命中内存解码缓存直接同步绘制，彻底消除 FutureBuilder 首帧闪原生底色。
+    final cached = SkinImageCache.peek(widget.url);
+    if (cached != null) {
+      return CustomPaint(
+        painter: NinePatchBorderPainter(
+          image: cached,
+          slice: widget.slice,
+          border: widget.border,
+        ),
+        child: Padding(
+          padding: padding,
+          child: _styledChild(theme),
+        ),
+      );
+    }
     return FutureBuilder<ui.Image?>(
+      initialData: cached,
       future: _ensureImage(),
       builder: (context, snap) {
         final image = snap.data;
         // 成功/回退必须用同一套尺寸，否则皮肤图解码完成瞬间气泡会跳一下。
-        final padding = skinBubblePadding(widget.border);
         if (image == null) {
           // 未解码/解码失败：回退半透明底（不发请求风暴，URL 不变不再拉）
           return Container(

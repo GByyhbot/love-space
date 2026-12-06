@@ -30,6 +30,7 @@ import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_state.dart';
 import '../../core/chat/chat_time.dart';
 import '../../core/chat/chat_wallpaper.dart';
+import '../../core/chat/nine_patch_border.dart';
 import '../../core/sse/sse_client.dart';
 import '../auth/auth_state.dart';
 import '../timeline/composer_sheet.dart' show showComposerSheet;
@@ -434,6 +435,14 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             swap: partner.bubbleSwap,
             fallback: spaceSkin);
     final immersive = wp.isPhoto;
+    final base = ref.watch(chatBaseProvider).value;
+    if (mySkin.enabled && base != null) {
+      final mySkinUrl = bubbleSkinUrl(base, mySkin.authorMessageUrl);
+      if (SkinImageCache.peek(mySkinUrl) == null) {
+        final headers = ref.watch(mediaCookieHeadersProvider).value;
+        prewarmSkinBubble(mySkinUrl, headers);
+      }
+    }
     // 背景层固定用完整视口高度：Scaffold 在键盘弹出时会压缩 body，
     // 若背景用 Positioned.fill 会跟着收缩并被 BoxFit.cover 重新裁剪，
     // 视觉上就是「点输入框背景往上跑、点工具栏又落回来」。
@@ -870,7 +879,10 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           _PendingItem(:final row) =>
             _PendingBubbleRow(
               key: ValueKey(row.clientId),
+              me: me,
               row: row,
+              skin: mySkin,
+              immersive: immersive,
               onRetry: () => _retry(row.clientId),
             ),
         };
@@ -1338,42 +1350,68 @@ class _FlashWrapperState extends State<_FlashWrapper>
   }
 }
 
-/// 待发行：上传中=进度百分比；发送中=三点跳动动效；失败=标红「未发出」+「点击重试」
-class _PendingBubbleRow extends StatelessWidget {
-  const _PendingBubbleRow({super.key, required this.row, required this.onRetry});
+/// 待发行：与正式气泡共用同一套皮肤渲染（第一帧即自定义皮肤，不闪原生底），
+/// 上传中=进度百分比；发送中=时钟图标；失败=标红「未发出」+「点击重试」。
+class _PendingBubbleRow extends ConsumerWidget {
+  const _PendingBubbleRow({
+    super.key,
+    required this.me,
+    required this.row,
+    required this.skin,
+    required this.immersive,
+    required this.onRetry,
+  });
+  final MeData me;
   final ChatPendingRow row;
+  final ChatSkin skin;
+  final bool immersive;
   final VoidCallback onRetry;
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final base = ref.watch(chatBaseProvider).value;
+    final useSkin = skin.enabled && base != null;
+    final lightText = skin.fg == 'light';
     final summaryLines = <String>[
       if (row.content.isNotEmpty) row.content,
       if (row.mediaFiles.isNotEmpty) '[附件] ${row.mediaFiles.length} 个',
     ];
-    final bubble = Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: row.failed
-            ? theme.colorScheme.errorContainer.withValues(alpha: 0.6)
-            : theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(AppRadius.lg),
-          topRight: Radius.circular(AppRadius.lg),
-          bottomLeft: Radius.circular(AppRadius.lg),
-          bottomRight: Radius.circular(4),
-        ),
-      ),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.end,
-          mainAxisSize: MainAxisSize.min,
-          children: [
+    final textStyle = useSkin
+        ? skinTextStyle(theme.textTheme.bodyMedium, fgLight: lightText)
+        : theme.textTheme.bodyMedium;
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.end,
+      mainAxisSize: MainAxisSize.min,
+      children: [
         for (final line in summaryLines)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 1),
-            child: Text(line, style: theme.textTheme.bodyMedium),
+            child: Text(line, style: textStyle),
           ),
-      ]),
+      ],
     );
+    final bubbleBody = useSkin
+        ? SkinBubble(
+            url: bubbleSkinUrl(base, skin.authorMessageUrl),
+            fgLight: lightText,
+            child: content,
+          )
+        : Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: row.failed
+                  ? theme.colorScheme.errorContainer.withValues(alpha: 0.78)
+                  : theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(AppRadius.lg),
+                topRight: Radius.circular(AppRadius.lg),
+                bottomLeft: Radius.circular(AppRadius.lg),
+                bottomRight: Radius.circular(4),
+              ),
+            ),
+            child: content,
+          );
     final Widget status;
     if (row.failed) {
       status = Row(mainAxisSize: MainAxisSize.min, children: [
@@ -1400,14 +1438,23 @@ class _PendingBubbleRow extends StatelessWidget {
     }
     final item = Padding(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-      child: Column(
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.end,
         crossAxisAlignment: CrossAxisAlignment.end,
         children: [
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-            Flexible(child: bubble),
-          ]),
-          const SizedBox(height: 2),
-          status,
+          Flexible(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                ChatBubbleFrame(child: bubbleBody),
+                const SizedBox(height: 2),
+                status,
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          _ChatAvatar(user: me.user, size: 34),
         ],
       ),
     );
