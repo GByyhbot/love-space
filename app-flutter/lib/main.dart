@@ -1,6 +1,8 @@
 /// love_space · Flutter 双平台客户端（方案 v2 · 阶段 1 脚手架）
 library;
 
+import 'dart:math' as math;
+
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:audio_service/audio_service.dart' show AudioService, AudioServiceConfig;
@@ -120,6 +122,7 @@ Future<void> main() async {
 /// 认证驱动的路由重定向：checking → splash；out → /login；authed → 主框架。
 final routerProvider = Provider<GoRouter>((ref) {
   final notifier = ValueNotifier(0);
+  var enteringFromSplash = false;
   ref.listen(authProvider, (_, _) => notifier.value++);
   return GoRouter(
     initialLocation: '/home',
@@ -132,7 +135,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       // 否则冷启动恢复成功（authed）会永远卡在转圈页（2026-11-11 真机事故根因）
       final onTransient = onLogin || location == '/splash';
       if (phase == AuthPhase.checking) return onLogin ? null : '/splash';
-      if (phase == AuthPhase.out) return onLogin ? null : '/login';
+      if (phase == AuthPhase.out) {
+        enteringFromSplash = false;
+        return onLogin ? null : '/login';
+      }
+      if (location != '/home') enteringFromSplash = location == '/splash';
       // 段 C（2.2.7）：非 admin 直达 /backups → 回 /settings。
       // 选「直达也进不去」：不发任何 /api/storage 请求、不崩。保留既有
       // splash/authed 分支逻辑不动（splash 死锁教训），门控只在 authed 后判。
@@ -145,7 +152,26 @@ final routerProvider = Provider<GoRouter>((ref) {
     routes: [
       GoRoute(path: '/splash', builder: (_, _) => const _SplashPage()),
       GoRoute(path: '/login', builder: (_, _) => const LoginPage()),
-      GoRoute(path: '/home', builder: (_, _) => const ShellPage()),
+      GoRoute(
+        path: '/home',
+        pageBuilder: (context, state) {
+          final reveal = enteringFromSplash && context.motionOn;
+          return CustomTransitionPage(
+            key: state.pageKey,
+            child: const ShellPage(),
+            transitionDuration: reveal
+                ? const Duration(milliseconds: 700)
+                : Duration.zero,
+            reverseTransitionDuration: Duration.zero,
+            transitionsBuilder: (context, animation, _, child) {
+              return _SplashReveal(
+                animation: reveal ? animation : kAlwaysCompleteAnimation,
+                child: child,
+              );
+            },
+          );
+        },
+      ),
       // 2.4.3 双卡二级页：首页历史卡/年报卡 context.push 进入；
       // AppBar 自动返回按钮 + 系统手势都能回上一页。
       GoRoute(
@@ -703,6 +729,72 @@ class _SplashPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    return Scaffold(
+      body: Center(
+        child: TweenAnimationBuilder<double>(
+          tween: Tween(begin: 0, end: 1),
+          duration: context.motionOn
+              ? const Duration(milliseconds: 600)
+              : Duration.zero,
+          child: const _SplashMark(),
+          builder: (_, value, child) => Transform.scale(
+            scale: 1 + 0.09 * math.sin(math.pi * value),
+            child: child,
+          ),
+        ),
+      ),
+    );
   }
+}
+
+
+class _SplashMark extends StatelessWidget {
+  const _SplashMark();
+
+  @override
+  Widget build(BuildContext context) => Icon(
+    Icons.favorite_rounded,
+    size: 58,
+    color: Theme.of(context).colorScheme.primary,
+    semanticLabel: '恋爱空间',
+  );
+}
+
+class _SplashReveal extends StatelessWidget {
+  const _SplashReveal({required this.animation, required this.child});
+
+  final Animation<double> animation;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ColoredBox(
+    color: Theme.of(context).scaffoldBackgroundColor,
+    child: Stack(
+      fit: StackFit.expand,
+      children: [
+        const Center(child: _SplashMark()),
+        ClipPath(clipper: _SplashClipper(animation), child: child),
+      ],
+    ),
+  );
+}
+
+class _SplashClipper extends CustomClipper<Path> {
+  _SplashClipper(this.animation) : super(reclip: animation);
+
+  final Animation<double> animation;
+
+  @override
+  Path getClip(Size size) {
+    final corner = (Offset.zero & size).center.distance;
+    final radius = 29 + corner * Curves.easeInCubic.transform(animation.value);
+    return Path()..addOval(Rect.fromCircle(
+      center: size.center(Offset.zero),
+      radius: radius,
+    ));
+  }
+
+  @override
+  bool shouldReclip(covariant _SplashClipper oldClipper) =>
+      oldClipper.animation != animation;
 }
