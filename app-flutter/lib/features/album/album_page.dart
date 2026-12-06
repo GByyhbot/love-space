@@ -600,11 +600,14 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     );
   }
 
+/// 相册缩略图圆角（4 列 12dp、3 列 14dp），与查看器大图圆角同心衔接。
+double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
+
   List<Widget> _byAlbumSlivers(
       BuildContext context, AlbumState st, double bottomPad) {
     final cols = st.gridColumns;
     final spacing = cols == 4 ? 3.0 : 4.0;
-    final radius = cols == 4 ? 6.0 : 8.0;
+    final radius = albumThumbRadius(cols);
     final picking = st.coverPickAlbum.isNotEmpty;
     final items = st.items;
     final photoIndex = <PhotoItem, int>{
@@ -677,7 +680,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final items = st.items;
     final cols = st.gridColumns;
     final spacing = cols == 4 ? 3.0 : 4.0;
-    final radius = cols == 4 ? 6.0 : 8.0;
+    final radius = albumThumbRadius(cols);
     final groups = groupPhotosByMonth(items, sort: st.sort);
     final photoIndex = <PhotoItem, int>{
       for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
@@ -1122,7 +1125,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final fill = cs.surfaceContainerHighest;
     final cols = st.gridColumns;
     final spacing = cols == 4 ? 3.0 : 4.0;
-    final radius = cols == 4 ? 6.0 : 8.0;
+    final radius = albumThumbRadius(cols);
     return CustomScrollView(
       physics: const NeverScrollableScrollPhysics(),
       slivers: [

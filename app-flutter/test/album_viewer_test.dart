@@ -31,6 +31,23 @@ void main() {
       expect(albumHeroTag('m1'), isNot(equals(albumHeroTag('m2'))));
     });
 
+    test('缩略图与大图圆角同心插值及 Hero 慢速转场时长', () {
+      expect(kAlbumViewerPhotoRadius, 16.0);
+      expect(albumHeroFlightRadius(12.0, 0.0), 12.0);
+      expect(albumHeroFlightRadius(12.0, 0.5), 14.0);
+      expect(albumHeroFlightRadius(12.0, 1.0), 16.0);
+      expect(albumHeroFlightRadius(14.0, 0.0), 14.0);
+      expect(albumHeroFlightRadius(14.0, 1.0), 16.0);
+      expect(
+        kAlbumViewerTransitionDuration,
+        const Duration(milliseconds: 560),
+      );
+      expect(
+        kAlbumViewerReverseTransitionDuration,
+        const Duration(milliseconds: 460),
+      );
+    });
+
     test('网格落点偏移：第 0 行归零、后面按行递进、夹在可滚范围', () {
       const cell = 100.0, spacing = 8.0, viewport = 400.0, max = 1000.0;
       expect(albumGridScrollOffset(0,

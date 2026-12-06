@@ -350,8 +350,8 @@ final routerProvider = Provider<GoRouter>((ref) {
           return CustomTransitionPage(
             key: state.pageKey,
             child: viewer,
-            transitionDuration: const Duration(milliseconds: 420),
-            reverseTransitionDuration: const Duration(milliseconds: 340),
+            transitionDuration: kAlbumViewerTransitionDuration,
+            reverseTransitionDuration: kAlbumViewerReverseTransitionDuration,
             transitionsBuilder: (_, animation, _, child) => FadeTransition(
               opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
               child: child,

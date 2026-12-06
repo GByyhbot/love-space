@@ -44,6 +44,25 @@ import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/motion.dart';
 import '../../core/theme/typography.dart';
 
+/// 查看器大图圆角（与缩略图 12/14dp 同心插值，不生硬切直角）。
+const double kAlbumViewerPhotoRadius = 16.0;
+
+/// 相册 Hero 展开/收起转场时长（ui-motion 整页转场 450–600ms 区间，慢而不拖沓）。
+const Duration kAlbumViewerTransitionDuration = Duration(milliseconds: 560);
+const Duration kAlbumViewerReverseTransitionDuration = Duration(
+  milliseconds: 460,
+);
+
+/// Hero 飞行圆角同心插值：progress 0=缩略图圆角，1=查看器大图圆角。
+double albumHeroFlightRadius(
+  double thumbnailRadius,
+  double progress, {
+  double viewerRadius = kAlbumViewerPhotoRadius,
+}) {
+  final t = progress.clamp(0.0, 1.0);
+  return thumbnailRadius + (viewerRadius - thumbnailRadius) * t;
+}
+
 class AlbumViewerPage extends ConsumerStatefulWidget {
   const AlbumViewerPage({
     super.key,
@@ -560,18 +579,33 @@ class _PhotoPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final image = CachedNetworkImage(
+    final rawImage = CachedNetworkImage(
       imageUrl: mediaUrl(base, photo.id),
       httpHeaders: headers,
       fit: BoxFit.contain,
-      width: double.infinity,
-      height: double.infinity,
       fadeInDuration: Motion.base,
-      placeholder: (_, _) => const Center(
-          child: CircularProgressIndicator(color: Colors.white54)),
-      errorWidget: (_, _, _) => const Center(
-          child: Icon(Icons.broken_image_outlined,
-              color: Colors.white54, size: 44)),
+      placeholder: (_, _) => const SizedBox(
+        width: 200,
+        height: 200,
+        child: Center(
+          child: CircularProgressIndicator(color: Colors.white54),
+        ),
+      ),
+      errorWidget: (_, _, _) => const SizedBox(
+        width: 200,
+        height: 200,
+        child: Center(
+          child: Icon(
+            Icons.broken_image_outlined,
+            color: Colors.white54,
+            size: 44,
+          ),
+        ),
+      ),
+    );
+    final clippedImage = ClipRRect(
+      borderRadius: BorderRadius.circular(kAlbumViewerPhotoRadius),
+      child: rawImage,
     );
     return InteractiveViewer(
       transformationController: active ? zoom : null,
@@ -591,23 +625,24 @@ class _PhotoPage extends StatelessWidget {
                   flightShuttleBuilder: (_, animation, _, _, _) {
                     return AnimatedBuilder(
                       animation: animation,
-                      child: image,
+                      child: rawImage,
                       builder: (context, child) {
                         // The route animation reverses automatically when popping.
-                        final progress = animation.value.clamp(0.0, 1.0);
+                        final radius = albumHeroFlightRadius(
+                          thumbnailRadius,
+                          animation.value,
+                        );
                         return ClipRRect(
-                          borderRadius: BorderRadius.circular(
-                            thumbnailRadius * (1 - progress),
-                          ),
+                          borderRadius: BorderRadius.circular(radius),
                           child: child,
                         );
                       },
                     );
                   },
-                  child: image,
+                  child: clippedImage,
                 ),
               )
-            : image,
+            : clippedImage,
       ),
     );
   }
