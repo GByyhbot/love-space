@@ -240,10 +240,9 @@ class OnThisDayCard extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final groups = ref.watch(onThisDayProvider).value;
-    // 显隐规则（硬性）：当前日期在往年没有任何符合口径的记录 → 整卡不渲染
-    // （不占位不留空卡）。判定用「往年今日」数据，不是「今天有没有记录」。
-    final previews = groups == null ? const <(OnThisDayGroup, Record)>[] : pastTodayItems(groups);
-    if (previews.isEmpty) return const SizedBox.shrink();
+    final previews = groups == null
+        ? const <(OnThisDayGroup, Record)>[]
+        : pastTodayItems(groups);
     final top = previews.take(2).toList(); // 年份近的在上（响应已倒序）
     return homeCardShell(
       context,
@@ -251,8 +250,9 @@ class OnThisDayCard extends ConsumerWidget {
       onTap: () => context.push('/on-this-day'),
       child: Column(crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min, children: [
-        cardHeader(context, Icons.history_rounded, AppleIconTone.amber, '历史上的今天'),
+        cardHeader(context, Icons.history_rounded, AppleIconTone.amber, '那年今日'),
         const SizedBox(height: 10),
+        if (top.isEmpty) const Text('今天还没有往年的记录，点开看看。'),
         for (var i = 0; i < top.length; i++) ...[
           _OtdPreviewRow(year: top[i].$1.year, record: top[i].$2),
           if (i < top.length - 1) const SizedBox(height: 8),

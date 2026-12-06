@@ -105,13 +105,6 @@ class HomePage extends ConsumerWidget {
       return const AppProgress();
     }
 
-    // 2.4.3 双卡显隐：onThisDayProvider 就绪且存在往年今日记录才渲染
-    // 历史卡（加载未完成先不渲染，无假卡闪烁；失败静默同形）。
-    final showOtdCard = ref.watch(onThisDayProvider).value?.any(
-          (g) => !g.isToday && g.items.isNotEmpty,
-        ) ??
-        false;
-
     // 2.3.5（紧急 BugFix，主人真机点测拍板）：摘除「最近的小美好」动态卡区。
     // 🔴 主人最终裁定：问题出在动态卡（最近的小美好），心情与纪念日双格保留。
     // 首页构成：页头 → hero → today 双格 → 每日一句。
@@ -174,12 +167,8 @@ class HomePage extends ConsumerWidget {
             // 之上）。普通布局子组件，禁 overlay/悬浮层（2.3.2 手势事故红线）。
             const ReportCapsuleBar(),
             const SizedBox(height: 18), // 胶囊条上移补偿：与下卡间距 14→18，总高不变
-            // 2.4.3 第 1 项：历史上的今天卡（往年无记录整卡不渲染，间距随卡
-            // 消隐——报年份无记录时年报卡直接接在每日一句下方，间距仍是 18）。
-            if (showOtdCard) ...[
-              const OnThisDayCard(),
-              const SizedBox(height: 14), // 卡间统一间距（today-card 家族）
-            ],
+            const OnThisDayCard(),
+            const SizedBox(height: 14),
             // 2.4.3 第 2 项：今年的我们卡（恒渲染，全零也显示）。
             const YearbookCard(),
             const SizedBox(height: 18),

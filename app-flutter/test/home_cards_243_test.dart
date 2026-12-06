@@ -162,8 +162,8 @@ void main() {
     });
     final c1 = _setup(emptyAdapter);
     await _pumpHome(tester, c1);
-    expect(find.byKey(const Key('home-card-otd')), findsNothing,
-        reason: '往年无记录 → 整卡不渲染（不占位）');
+    expect(find.byKey(const Key('home-card-otd')), findsOneWidget);
+    expect(find.text('今天还没有往年的记录，点开看看。'), findsOneWidget);
     // 年报卡恒渲染（全零也显示）
     expect(find.byKey(const Key('home-card-yearbook')), findsOneWidget,
         reason: '年报卡恒渲染（全零也显示）');
