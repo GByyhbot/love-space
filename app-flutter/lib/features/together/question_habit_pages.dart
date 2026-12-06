@@ -454,7 +454,17 @@ class _HabitPageState extends ConsumerState<HabitPage> {
                                               togetherControllerProvider
                                                   .notifier,
                                             )
-                                            .checkHabit(r.id);
+                                            .checkHabit(
+                                              r.id,
+                                              onAccepted: () {
+                                                if (!mounted || checked ||
+                                                    origin == null ||
+                                                    !this.context.motionOn) {
+                                                  return;
+                                                }
+                                                _celebrate(origin);
+                                              },
+                                            );
                                       } finally {
                                         if (mounted) {
                                           setState(
@@ -463,12 +473,6 @@ class _HabitPageState extends ConsumerState<HabitPage> {
                                         }
                                       }
                                       if (!mounted) return;
-                                      if (err == null &&
-                                          !checked &&
-                                          origin != null &&
-                                          this.context.motionOn) {
-                                        _celebrate(origin);
-                                      }
                                       ref
                                           .read(chatToastProvider.notifier)
                                           .show(

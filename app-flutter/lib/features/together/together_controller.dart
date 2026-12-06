@@ -199,13 +199,14 @@ class TogetherController extends Notifier<TogetherState> {
   /// 服务端 checks PK(record_id,author,day) + INSERT OR IGNORE ——
   /// 同一天重复打卡幂等（不产生脏数据）；day 用服务端 space 时区。
   /// 返回 null=成功。4xx 同 [add]：原文返回、不 reload。
-  Future<String?> checkHabit(String rid) async {
+  Future<String?> checkHabit(String rid, {void Function()? onAccepted}) async {
     if (_disposed) return null;
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.post('/api/records/$rid/check');
       final err = api.writeResponseError(r);
       if (err != null) return err;
+      onAccepted?.call();
       await load(); // 重拉拿最新 checks（打卡状态以后端为准，不回弹）
       return null;
     } catch (e) {

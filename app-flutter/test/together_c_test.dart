@@ -171,10 +171,19 @@ void main() {
       await container.read(togetherControllerProvider.notifier).bootstrap();
       final rec = container.read(togetherControllerProvider).records.single;
       expect(rec.checks, isEmpty, reason: '打卡前无记录');
+      var signalled = false;
       final err = await container
           .read(togetherControllerProvider.notifier)
-          .checkHabit('h1');
+          .checkHabit('h1', onAccepted: () {
+        signalled = true;
+        expect(checked, isTrue);
+        expect(
+          container.read(togetherControllerProvider).records.single.checks,
+          isEmpty,
+        );
+      });
       expect(err, isNull);
+      expect(signalled, isTrue);
       final post = adapter.requests.firstWhere((r) => r.method == 'POST');
       expect(post.uri.path, '/api/records/h1/check');
       expect(post.data, isNull, reason: 'check 无 body');
