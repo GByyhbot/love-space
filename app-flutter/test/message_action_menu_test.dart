@@ -16,6 +16,7 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           home: Scaffold(
+            resizeToAvoidBottomInset: false,
             body: Builder(
               builder: (context) {
                 page = context;
@@ -28,6 +29,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(focus.hasFocus, isTrue);
       final insets = MediaQuery.viewInsetsOf(page);
+      expect(insets.bottom, 200 / tester.view.devicePixelRatio);
       final result = showMessageActionMenu(
         page,
         anchor: Rect.fromLTWH(100, top, 110, 40),
