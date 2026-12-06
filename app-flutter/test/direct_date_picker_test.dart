@@ -34,7 +34,10 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('date-picker-month')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2 月').last);
+    final february = find.text('2 月').last;
+    await tester.ensureVisible(february);
+    await tester.pumpAndSettle();
+    await tester.tap(february);
     await tester.pumpAndSettle();
     final confirm = find.widgetWithText(TextButton, 'OK');
     expect(tester.widget<TextButton>(confirm).onPressed, isNull);
