@@ -25,6 +25,7 @@ import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
+import '../../core/ui/skeleton_sweep.dart';
 import '../shell/shell_nav_state.dart' show timelineSearchFocusedProvider;
 
 class TimelinePage extends ConsumerStatefulWidget {
@@ -421,7 +422,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
 
   Widget _buildList(BuildContext context, MeData me, TimelineState chat,
       {bool dockHidden = false}) {
-    if (chat.skeleton) return _skeletonList(context);
+    if (chat.skeleton) return SkeletonSweep(child: _skeletonList(context));
     if (chat.posts.isEmpty) {
       // 空态两套（文案逐字对齐 Web timelinePage empty(...)）；
       // 首拉失败 → 统一可重试错误态（G14 收编：原页内 Text 散形态）。

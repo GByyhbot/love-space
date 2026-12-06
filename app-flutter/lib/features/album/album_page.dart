@@ -25,6 +25,7 @@ import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
+import '../../core/ui/skeleton_sweep.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/video_player_page.dart';
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
@@ -186,7 +187,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
           body: Padding(
             padding: EdgeInsets.only(top: topInset),
             child: st.skeleton
-                ? _skeleton(context, st, bottomPad)
+                ? SkeletonSweep(child: _skeleton(context, st, bottomPad))
                 : RefreshIndicator(
                     color: cs.primary,
                     backgroundColor: theme.brightness == Brightness.dark
