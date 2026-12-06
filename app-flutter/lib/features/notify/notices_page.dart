@@ -257,7 +257,6 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
   @override
   Widget build(BuildContext context) {
-    final ThemeData theme = Theme.of(context);
     final List<NoticeItem> visible = _visible;
     final int readCount = _readCount;
     return Scaffold(
