@@ -35,10 +35,13 @@ class OnThisDayPage extends ConsumerWidget {
       appBar: AppBar(title: const Text('历史上的今天')),
       body: groups.when(
         loading: () => const AppProgress(),
-        error: (_, _) => const AppEmptyView(
-          icon: Icons.history_rounded,
-          title: '往年的今天还没有记录',
-          hint: '回忆加载失败，回首页再试试。',
+        error: (_, _) => const Align(
+          alignment: Alignment.topCenter,
+          child: AppEmptyView(
+            icon: Icons.history_rounded,
+            title: '往年的今天还没有记录',
+            hint: '回忆加载失败，回首页再试试。',
+          ),
         ),
         data: (list) {
           // 空/失败静默（null）与「往年无记录」同形：统一空状态兜底。
@@ -46,10 +49,13 @@ class OnThisDayPage extends ConsumerWidget {
               ? const <(OnThisDayGroup, Record)>[]
               : pastTodayItems(list);
           if (past.isEmpty) {
-            return const AppEmptyView(
-              icon: Icons.history_rounded,
-              title: '往年的今天还没有记录',
-              hint: '这一天的回忆，正在被我们一起写下。',
+            return const Align(
+              alignment: Alignment.topCenter,
+              child: AppEmptyView(
+                icon: Icons.history_rounded,
+                title: '往年的今天还没有记录',
+                hint: '这一天的回忆，正在被我们一起写下。',
+              ),
             );
           }
           // 响应已按年份倒序；同一年内保持服务端顺序（created 升序）。

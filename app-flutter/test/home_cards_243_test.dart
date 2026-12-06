@@ -138,6 +138,24 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   // ── 历史卡显隐 ─────────────────────────────────────────────────────
+  testWidgets('那年今日空态的标题、说明和图标居中', (tester) async {
+    final adapter = _FakeAdapter((_, _) => _json(<Object>[]));
+    final container = _setup(adapter);
+    addTearDown(container.dispose);
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: container,
+      child: const MaterialApp(home: OnThisDayPage()),
+    ));
+    await tester.pumpAndSettle();
+    final title = find.text('往年的今天还没有记录');
+    final hint = find.text('这一天的回忆，正在被我们一起写下。');
+    final icon = find.byIcon(Icons.history_rounded);
+    final center = tester.getCenter(find.byType(Scaffold)).dx;
+    for (final item in [title, hint, icon]) {
+      expect(tester.getCenter(item).dx, closeTo(center, 0.01));
+    }
+  });
+
   testWidgets('🔴 历史卡：往年无记录→整卡不渲染；有→渲染且预览行≤2、年份倒序',
       (tester) async {
     tester.view.physicalSize = const Size(393, 859);
