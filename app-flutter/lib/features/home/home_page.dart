@@ -14,6 +14,8 @@ import 'dart:ui' as ui show Gradient;
 
 import 'package:dio/dio.dart' show Response;
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -808,7 +810,7 @@ Future<void> showSpaceEditDialog(
                 ),
                 TextButton(
                   onPressed: () async {
-                    final d = await showDatePicker(
+                    final d = await showDirectDatePicker(
                       context: ctx,
                       initialDate: picked ?? DateTime.now(),
                       firstDate: DateTime(2000),

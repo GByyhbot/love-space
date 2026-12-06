@@ -14,6 +14,8 @@ import 'package:dio/dio.dart' show Dio;
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../../core/ui/direct_date_picker.dart';
+
 import '../../core/ui/photo_upload_feedback.dart';
 import 'composer_song_sheet.dart' show showComposerSongSheet;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -390,7 +392,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   // ── 日期 ───────────────────────────────────────────────────
 
   Future<void> _pickDate() async {
-    final d = await showDatePicker(
+    final d = await showDirectDatePicker(
         context: context,
         initialDate: _date,
         firstDate: DateTime(2000),

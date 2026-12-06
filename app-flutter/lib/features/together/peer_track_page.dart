@@ -11,6 +11,8 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -545,7 +547,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final now = _dateOnly(DateTime.now());
     final first = now.subtract(const Duration(days: trackDateWindowDays));
     final initial = _date.isEmpty ? now : (DateTime.tryParse(_date) ?? now);
-    final picked = await showDatePicker(
+    final picked = await showDirectDatePicker(
       context: context,
       initialDate: initial.isBefore(first)
           ? first

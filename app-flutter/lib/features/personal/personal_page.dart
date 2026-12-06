@@ -12,6 +12,8 @@
 library;
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
@@ -735,7 +737,7 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
 
   Future<void> _pickPublishAt() async {
     final now = DateTime.now();
-    final d = await showDatePicker(
+    final d = await showDirectDatePicker(
       context: context,
       initialDate: _publishAt ?? now.add(const Duration(days: 1)),
       firstDate: now,
@@ -986,7 +988,7 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
 
   Future<void> _pick() async {
     final now = DateTime.now();
-    final d = await showDatePicker(
+    final d = await showDirectDatePicker(
       context: context,
       initialDate: _publishAt ?? now.add(const Duration(days: 1)),
       firstDate: now,

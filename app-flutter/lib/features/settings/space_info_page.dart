@@ -10,6 +10,8 @@
 library;
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
@@ -130,7 +132,7 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
                         TextButton(
                           key: const Key('space-info-pick'),
                           onPressed: () async {
-                            final d = await showDatePicker(
+                            final d = await showDirectDatePicker(
                               context: context,
                               initialDate: picked ?? DateTime.now(),
                               firstDate: DateTime(2000),

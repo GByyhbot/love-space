@@ -6,6 +6,8 @@
 library;
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/together/together_data.dart';
@@ -353,7 +355,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
           key: const Key('quest-date-field'),
           borderRadius: BorderRadius.circular(12),
           onTap: () async {
-            final picked = await showDatePicker(
+            final picked = await showDirectDatePicker(
                 context: context,
                 initialDate:
                     DateTime.tryParse(dateCtrl.text) ?? DateTime.now(),

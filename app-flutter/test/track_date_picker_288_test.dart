@@ -5,6 +5,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:love_space/core/ui/direct_date_picker.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -121,7 +122,7 @@ void main() {
     await tester.tap(chip);
     await tester.pumpAndSettle();
 
-    final dlg = tester.widget<DatePickerDialog>(find.byType(DatePickerDialog));
+    final dlg = tester.widget<DirectDatePicker>(find.byType(DirectDatePicker));
     final today = DateTime.now();
     final expectedFirst = DateTime(today.year, today.month, today.day)
         .subtract(const Duration(days: trackDateWindowDays));

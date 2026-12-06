@@ -8,6 +8,8 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+
+import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/timeline/timeline_data.dart';
@@ -304,7 +306,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               label: f.date.isEmpty ? '日期' : f.date,
               active: f.date.isNotEmpty,
               onTap: () async {
-                final d = await showDatePicker(
+                final d = await showDirectDatePicker(
                     context: context,
                     initialDate:
                         DateTime.tryParse(f.date) ?? DateTime.now(),
