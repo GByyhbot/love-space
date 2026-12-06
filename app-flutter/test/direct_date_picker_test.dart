@@ -28,6 +28,11 @@ void main() {
     );
     await tester.tap(find.text('Choose'));
     await tester.pumpAndSettle();
+    // 对齐 Web 正本：不再嵌套 Material CalendarDatePicker，杜绝两套选年路径并存
+    expect(find.byType(CalendarDatePicker), findsNothing);
+    expect(find.byKey(const ValueKey('date-picker-grid')), findsOneWidget);
+    expect(find.byKey(const ValueKey('date-picker-prev-month')), findsOneWidget);
+    expect(find.byKey(const ValueKey('date-picker-next-month')), findsOneWidget);
     await tester.tap(find.byKey(const ValueKey('date-picker-year')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('selection-2024')));
@@ -40,6 +45,10 @@ void main() {
     await tester.tap(february);
     await tester.pumpAndSettle();
     final confirm = find.widgetWithText(TextButton, 'OK');
+    expect(tester.widget<TextButton>(confirm).onPressed, isNull);
+    // 超出范围的日期（2024-02-11 < firstDate 2024-02-12）不可选
+    await tester.tap(find.byKey(const ValueKey('date-picker-day-11')));
+    await tester.pumpAndSettle();
     expect(tester.widget<TextButton>(confirm).onPressed, isNull);
     await tester.tap(find.text('18'));
     await tester.pumpAndSettle();
