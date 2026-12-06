@@ -13,7 +13,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart';
-import 'package:love_space/core/ui/hold_to_confirm.dart';
 import 'package:love_space/core/chat/chat_media.dart';
 import 'package:love_space/core/chat/chat_models.dart';
 import 'package:love_space/core/chat/chat_state.dart';
@@ -80,7 +79,7 @@ List<Override> _overrides(Dio dio, ChatPersistence store) => [
     ];
 
 void main() {
-  testWidgets('长按气泡：菜单弹出（撤回项在列）→ 确认撤回 → 行变撤回态',
+  testWidgets('长按气泡：横排菜单 → 点按删除 → 行变撤回态',
       (tester) async {
     await _probe(tester);
   });
@@ -152,13 +151,10 @@ Future<void> _probe(WidgetTester tester) async {
   expect(find.text('引用'), findsOneWidget);
   expect(find.text('置顶'), findsOneWidget);
   expect(find.text('记入时光'), findsOneWidget);
-  expect(find.text('撤回'), findsOneWidget, reason: '本人 30s 前消息应显示撤回项');
-
-  // 点撤回 → 确认弹层（文案对齐 Web）→ 确认
-  await tester.tap(find.text('撤回'));
-  await tester.pumpAndSettle();
-  expect(find.text('撤回这条悄悄话？'), findsOneWidget);
-  await holdConfirm(tester, find.byType(HoldToConfirmButton));
+  final delete = find.byKey(const ValueKey('message-action-delete'));
+  expect(delete, findsOneWidget);
+  expect(tester.getSize(delete).height, greaterThanOrEqualTo(48));
+  await tester.tap(delete);
   await tester.pumpAndSettle();
 
   expect(recallPosted, true, reason: 'POST /api/records/r1/recall 应已发出');
