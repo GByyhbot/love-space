@@ -21,6 +21,8 @@ import 'package:love_space/core/chat/chat_bubbles.dart';
 import 'package:love_space/core/chat/chat_media.dart';
 import 'package:love_space/features/auth/auth_state.dart';
 import 'package:love_space/features/chat/bubble_skin_sheet.dart';
+import 'package:love_space/features/chat/skin_bubble.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:love_space/features/chat/chat_toast.dart'
     show ChatToastController, ChatToastTone, chatToastProvider;
 
@@ -212,6 +214,87 @@ void main() {
     await pumpSheet(tester);
     expect(find.text('聊天气泡'), findsOneWidget);
     expect(find.text('只换你发出的气泡，对方的由对方设置'), findsOneWidget);
+  });
+
+  test('三档气泡模式解析：无气泡与默认气泡均阻断 space.chat_bubble 回退', () {
+    const spaceSkin = ChatSkin(skin: 'p1/space.png', fg: 'dark', swap: true);
+    expect(
+      resolveMyBubbleMode(
+        localOverride: ChatBubbleMode.none,
+        resolvedSkin: spaceSkin,
+      ),
+      ChatBubbleMode.none,
+    );
+    expect(
+      resolveMyBubbleMode(
+        localOverride: ChatBubbleMode.native,
+        resolvedSkin: spaceSkin,
+      ),
+      ChatBubbleMode.native,
+    );
+    expect(
+      resolveMyBubbleMode(
+        localOverride: ChatBubbleMode.skin,
+        resolvedSkin: spaceSkin,
+      ),
+      ChatBubbleMode.skin,
+    );
+    expect(
+      resolveMyBubbleMode(
+        localOverride: null,
+        resolvedSkin: const ChatSkin(),
+      ),
+      ChatBubbleMode.native,
+    );
+  });
+
+  test('原生默认气泡在浅色/深色/照片三类背景下均具备清晰描边与 WCAG > 4.5 对比度', () {
+    double contrast(Color fg, Color bg) {
+      final l1 = fg.computeLuminance();
+      final l2 = bg.computeLuminance();
+      final hi = l1 > l2 ? l1 : l2;
+      final lo = l1 > l2 ? l2 : l1;
+      return (hi + 0.05) / (lo + 0.05);
+    }
+
+    final scenarios = <(String, ThemeData, bool, bool, List<Color>)>[
+      ('浅色背景', ThemeData.light(), false, false, [Colors.white, const Color(0xFFF5F5F7)]),
+      ('深色背景', ThemeData.dark(), false, true, [const Color(0xFF1D2036), Colors.black]),
+      ('复杂照片背景', ThemeData.light(), true, false, [Colors.white, Colors.black, Colors.orange]),
+    ];
+
+    for (final (label, theme, immersive, darkBackdrop, backdrops) in scenarios) {
+      for (final mine in [true, false]) {
+        final st = defaultChatBubbleStyle(
+          theme,
+          mine: mine,
+          immersive: immersive,
+          darkBackdrop: darkBackdrop,
+        );
+        expect(st.borderColor.a, greaterThanOrEqualTo(0.20),
+            reason: '$label (mine=$mine) 必须有可见轮廓描边');
+        expect(st.shadows, isNotEmpty,
+            reason: '$label (mine=$mine) 必须有层次阴影');
+        for (final bg in backdrops) {
+          final effectiveBg = Color.alphaBlend(st.background, bg);
+          final ratio = contrast(st.textColor, effectiveBg);
+          expect(ratio, greaterThan(4.5),
+              reason: '$label (mine=$mine, bg=$bg) 文字对比度需 > 4.5，实得 $ratio');
+        }
+      }
+    }
+  });
+
+  testWidgets('点「不用皮肤」写入 ChatBubbleMode.none 且发送清空请求', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final (_, putPaths, putBodies) = await pumpSheet(tester);
+    await tester.tap(find.text('不用皮肤'));
+    await tester.pumpAndSettle();
+    expect(putPaths, ['/api/profile']);
+    final body = jsonDecode(putBodies.first) as Map<String, dynamic>;
+    expect(body['bubble_skin'], '');
+    final saved = await loadChatBubbleMode('u1');
+    expect(saved, ChatBubbleMode.none);
   });
 }
 

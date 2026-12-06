@@ -60,6 +60,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
   String _pick = '';
   String _fg = 'dark';
   bool _swap = true;
+  ChatBubbleMode _mode = ChatBubbleMode.native;
   int _shown = 0; // 本组当前可见数（分批）
   bool _loading = true;
   bool _saving = false;
@@ -78,6 +79,28 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
     _fg = (user == null || user.bubbleFg.isEmpty) ? spaceSkin.fg : user.bubbleFg;
     _swap = user?.bubbleSwap ?? spaceSkin.swap;
     _pack = _pick.split('/').first;
+    final userId = user?.id ?? '';
+    final overrideMode = ref.read(chatBubbleModeMapProvider)[userId];
+    final resolvedSkin = ChatSkin.fromAuthor(
+      skin: _pick,
+      fg: _fg,
+      swap: _swap,
+      fallback: spaceSkin,
+    );
+    _mode = resolveMyBubbleMode(
+      localOverride: overrideMode,
+      resolvedSkin: resolvedSkin,
+    );
+    if (userId.isNotEmpty && overrideMode == null) {
+      loadChatBubbleMode(userId, onLoaded: (m) {
+        if (!mounted) return;
+        ref.read(chatBubbleModeMapProvider.notifier).state = {
+          ...ref.read(chatBubbleModeMapProvider),
+          userId: m,
+        };
+        setState(() => _mode = m);
+      });
+    }
     _gridController.addListener(_onGridScroll);
     _load();
   }
@@ -138,10 +161,17 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
   /// 渲染回退空间级）；硬性护栏：不得再走 PUT /api/space 写空间字段。
   // 2.4.10：改返 Future<bool> 供三连变驱动（pop 归 onSuccess；clear 路径
   // 走普通按钮不经 morph——恢复未设置是低风险操作，无需三连）。
-  Future<bool> _save(ChatSkin skin, {bool clear = false}) async {
+  Future<bool> _save(
+    ChatSkin skin, {
+    bool clear = false,
+    ChatBubbleMode? targetMode,
+    bool popOnSuccess = false,
+  }) async {
     if (_saving) return false;
     final me = ref.read(authProvider.notifier).me;
     if (me == null) return false;
+    final nextMode = targetMode ??
+        (clear ? ChatBubbleMode.none : ChatBubbleMode.skin);
     setState(() => _saving = true);
     try {
       final dio = await ref.read(dioProvider.future);
@@ -166,8 +196,31 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
         }
         return false;
       }
+      ref.read(chatBubbleModeMapProvider.notifier).state = {
+        ...ref.read(chatBubbleModeMapProvider),
+        me.user.id: nextMode,
+      };
+      // ignore: discarded_futures
+      saveChatBubbleMode(me.user.id, nextMode);
       await ref.read(authProvider.notifier).reload();
       ref.read(chatUiTickProvider.notifier).state++;
+      if (mounted) {
+        setState(() {
+          _mode = nextMode;
+          if (clear) _pick = '';
+        });
+        if (clear) {
+          ref.read(chatToastProvider.notifier).show(
+                nextMode == ChatBubbleMode.none
+                    ? '已设为不使用气泡'
+                    : '已切换为默认气泡',
+                tone: ChatToastTone.success,
+              );
+          if (popOnSuccess && !widget.embedded) {
+            Navigator.of(context).pop();
+          }
+        }
+      }
       return true;
     } catch (e) {
       if (mounted) {
@@ -257,10 +310,49 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
         Expanded(child: _grid(theme, base)),
         Divider(height: 1, color: theme.colorScheme.outlineVariant),
         _previewRow(theme, base),
-        // 字色 + 互换 + 操作行（对齐 Web bp-fg/bp-swap/ps-row）
+        // 样式三档 + 字色 + 互换 + 操作行
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text('样式', style: theme.textTheme.bodyMedium),
+                ChoiceChip(
+                  key: const Key('bubble-mode-none'),
+                  label: const Text('不使用气泡'),
+                  selected: _mode == ChatBubbleMode.none,
+                  onSelected: _saving
+                      ? null
+                      : (_) => _save(
+                            const ChatSkin(),
+                            clear: true,
+                            targetMode: ChatBubbleMode.none,
+                          ),
+                ),
+                ChoiceChip(
+                  key: const Key('bubble-mode-native'),
+                  label: const Text('默认气泡'),
+                  selected: _mode == ChatBubbleMode.native,
+                  onSelected: _saving
+                      ? null
+                      : (_) => _save(
+                            const ChatSkin(),
+                            clear: true,
+                            targetMode: ChatBubbleMode.native,
+                          ),
+                ),
+                ChoiceChip(
+                  key: const Key('bubble-mode-skin'),
+                  label: const Text('自定义皮肤'),
+                  selected: _mode == ChatBubbleMode.skin,
+                  onSelected: (_) => setState(() => _mode = ChatBubbleMode.skin),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
             Row(children: [
               Text('字色', style: theme.textTheme.bodyMedium),
               const SizedBox(width: 10),
@@ -295,12 +387,21 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                 staticOnly: true,
                 safeAreaBottom: false,
                 cancelLabel: '不用皮肤',
-                onCancel: _saving ? null : () => _save(const ChatSkin(), clear: true),
+                onCancel: _saving
+                    ? null
+                    : () => _save(
+                          const ChatSkin(),
+                          clear: true,
+                          targetMode: ChatBubbleMode.none,
+                        ),
                 saveLabel: '使用这个',
                 onSave: () {},
                 morphOnSave: _pick.isEmpty
                     ? () async => false
-                    : () => _save(ChatSkin(skin: _pick, fg: _fg, swap: _swap)),
+                    : () => _save(
+                          ChatSkin(skin: _pick, fg: _fg, swap: _swap),
+                          targetMode: ChatBubbleMode.skin,
+                        ),
                 onMorphSuccess: () => Navigator.of(context).pop(),
               )
             else
@@ -309,7 +410,12 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                 child: OutlinedButton(
                   onPressed: _saving
                       ? null
-                      : () => _save(const ChatSkin(), clear: true), // 恢复未设置（回退空间级）
+                      : () => _save(
+                            const ChatSkin(),
+                            clear: true,
+                            targetMode: ChatBubbleMode.none,
+                            popOnSuccess: true,
+                          ),
                   child: const Text('不用皮肤'),
                 ),
               ),
@@ -320,7 +426,10 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                   label: '使用这个',
                   onSubmit: _pick.isEmpty
                       ? () async => false
-                      : () => _save(ChatSkin(skin: _pick, fg: _fg, swap: _swap)),
+                      : () => _save(
+                            ChatSkin(skin: _pick, fg: _fg, swap: _swap),
+                            targetMode: ChatBubbleMode.skin,
+                          ),
                   onSuccess: () => Navigator.of(context).pop(),
                 ),
               ),
@@ -361,7 +470,10 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
         final selected = _pick == skinName;
         return InkWell(
           borderRadius: BorderRadius.circular(8),
-          onTap: () => setState(() => _pick = skinName),
+          onTap: () => setState(() {
+            _pick = skinName;
+            _mode = ChatBubbleMode.skin;
+          }),
           child: Container(
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(8),
@@ -404,11 +516,16 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
             fg: partner.bubbleFg,
             swap: partner.bubbleSwap,
             fallback: spaceSkin);
-    final pickSkin = ChatSkin(skin: _pick, fg: _fg, swap: _swap);
+    final pickSkin = _mode == ChatBubbleMode.skin
+        ? ChatSkin(skin: _pick, fg: _fg, swap: _swap)
+        : const ChatSkin();
     if (base == null || (!pickSkin.enabled && !peerSkin.enabled)) {
+      final hint = _mode == ChatBubbleMode.none
+          ? '当前：不使用气泡（纯文字呈现）'
+          : '未选择皮肤（使用默认气泡）';
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Center(child: Text('未选择皮肤（使用默认气泡）',
+        child: Center(child: Text(hint,
             style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline))),
       );
     }
@@ -417,35 +534,60 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
       child: Row(children: [
         Expanded(child: _skinBubble(
             theme, base, peerSkin,
+            mode: peerSkin.enabled ? ChatBubbleMode.skin : ChatBubbleMode.native,
+            mine: false,
             label: peerSkin.enabled ? '这是对方说的' : '对方未设置（默认气泡）')),
         const SizedBox(width: 8),
         Expanded(child: _skinBubble(
-            theme, base, pickSkin, label: '我们的小气泡')),
+            theme, base, pickSkin,
+            mode: _mode,
+            mine: true,
+            label: _mode == ChatBubbleMode.none
+                ? '无气泡纯文字'
+                : '我们的小气泡')),
       ]),
     );
   }
 
   Widget _skinBubble(ThemeData theme, String base, ChatSkin skin,
-      {required String label}) {
-    // 预览与实际气泡共用 SkinBubble：同一 NinePatch painter（42 源角→16 目标角）、
-    // 同一 CSS 盒模型内边距（padding 3/7 + border 16）、同一字色契约，
-    // 保证「预览=实际」。内容高 24 + 上下各 19 → 预览总高 62，与单行真气泡接近。
-    // 图 url 用 authorMessageUrl（作者消息渲染图，与聊天页行级同源）。
-    // base 由调用方空判后传入（非空类型）；皮肤未启用走默认占位。
-    if (!skin.enabled) {
-      // 默认气泡占位（与聊天页默认态同款：圆角灰底 + 常规字色）
+      {required ChatBubbleMode mode, required bool mine, required String label}) {
+    if (mode == ChatBubbleMode.none) {
+      return Container(
+        height: 62,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
+        child: Text(label,
+            maxLines: 2,
+            textAlign: TextAlign.center,
+            overflow: TextOverflow.ellipsis,
+            style: noBubbleTextStyle(
+              theme,
+              immersive: false,
+              darkBackdrop: theme.brightness == Brightness.dark,
+            )),
+      );
+    }
+    if (!skin.enabled || mode == ChatBubbleMode.native) {
+      final st = defaultChatBubbleStyle(
+        theme,
+        mine: mine,
+        immersive: false,
+        darkBackdrop: theme.brightness == Brightness.dark,
+      );
       return Container(
         height: 62,
         alignment: Alignment.center,
         padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: Theme.of(context).colorScheme.surfaceContainerHighest,
+          color: st.background,
+          border: Border.all(color: st.borderColor, width: 1),
+          boxShadow: st.shadows,
           borderRadius: BorderRadius.circular(14),
         ),
         child: Text(label,
             maxLines: 2, textAlign: TextAlign.center,
             overflow: TextOverflow.ellipsis,
-            style: Theme.of(context).textTheme.bodySmall),
+            style: theme.textTheme.bodySmall?.copyWith(color: st.textColor)),
       );
     }
     return SkinBubble(

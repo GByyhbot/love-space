@@ -59,6 +59,21 @@ class MessagesPage extends ConsumerStatefulWidget {
 
 class _MessagesPageState extends ConsumerState<MessagesPage> {
   AppLifecycleListener? _lifecycle;
+  String? _loadedBubbleModeUid;
+
+  void _ensureBubbleModeLoaded(String userId) {
+    if (userId.isEmpty || _loadedBubbleModeUid == userId) return;
+    _loadedBubbleModeUid = userId;
+    loadChatBubbleMode(userId, onLoaded: (mode) {
+      if (!mounted) return;
+      final current = ref.read(chatBubbleModeMapProvider);
+      if (current[userId] == mode) return;
+      ref.read(chatBubbleModeMapProvider.notifier).state = {
+        ...current,
+        userId: mode,
+      };
+    });
+  }
   // 页面在栈标志的 notifier 提前捕获：dispose 时 ref 已不可用
   //（unmount 后 ref.read 抛 StateError——复验排查中实证）
   StateController<bool>? _pageActive;
@@ -435,8 +450,19 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             swap: partner.bubbleSwap,
             fallback: spaceSkin);
     final immersive = wp.isPhoto;
+    final theme = Theme.of(context);
+    final darkBackdrop = theme.brightness == Brightness.dark ||
+        wp.bg == 'stars' ||
+        wp.bg == 'night';
+    _ensureBubbleModeLoaded(me.user.id);
+    final myBubbleOverride =
+        ref.watch(chatBubbleModeMapProvider)[me.user.id];
+    final myBubbleMode = resolveMyBubbleMode(
+      localOverride: myBubbleOverride,
+      resolvedSkin: mySkin,
+    );
     final base = ref.watch(chatBaseProvider).value;
-    if (mySkin.enabled && base != null) {
+    if (myBubbleMode == ChatBubbleMode.skin && mySkin.enabled && base != null) {
       final mySkinUrl = bubbleSkinUrl(base, mySkin.authorMessageUrl);
       if (SkinImageCache.peek(mySkinUrl) == null) {
         final headers = ref.watch(mediaCookieHeadersProvider).value;
@@ -450,7 +476,6 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     final glass = GlassThemeExtension.of(context);
     final animDuration =
         glass.effectiveReduceMotion(context) ? Duration.zero : Motion.base;
-    final theme = Theme.of(context);
     return Scaffold(
       backgroundColor: immersive ? Colors.black : appleCanvasColor(theme),
       appBar: AppBar(
@@ -598,7 +623,16 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           if (_searchOpen) _buildSearchBar(immersive),
           _buildPinnedBar(chat, immersive),
           Expanded(
-            child: _buildList(context, me, chat, mySkin, peerSkin, immersive),
+            child: _buildList(
+              context,
+              me,
+              chat,
+              mySkin,
+              peerSkin,
+              myBubbleMode,
+              immersive,
+              darkBackdrop,
+            ),
           ),
           // 录音态把输入栏整体滑出隐藏（对齐微信：录音时底栏消失，
           // 只剩全屏遮罩上的弧形区）；手势已开始，move/up 仍由原
@@ -761,8 +795,16 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     );
   }
 
-  Widget _buildList(BuildContext context, MeData me, ChatState chat,
-      ChatSkin mySkin, ChatSkin peerSkin, bool immersive) {
+  Widget _buildList(
+    BuildContext context,
+    MeData me,
+    ChatState chat,
+    ChatSkin mySkin,
+    ChatSkin peerSkin,
+    ChatBubbleMode myBubbleMode,
+    bool immersive,
+    bool darkBackdrop,
+  ) {
     final q = _searchCtrl.text.trim();
     final rows = q.isEmpty
         ? chat.rows
@@ -858,7 +900,13 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                       record: record,
                       mine: mine,
                       skin: mine ? mySkin : peerSkin,
+                      mode: mine
+                          ? myBubbleMode
+                          : (peerSkin.enabled
+                                ? ChatBubbleMode.skin
+                                : ChatBubbleMode.native),
                       immersive: immersive,
+                      darkBackdrop: darkBackdrop,
                       pressed: _pressedId == record.id,
                       flashTick: _flashId == record.id ? _flashTick : 0,
                       onLongPress: () {
@@ -882,7 +930,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
               me: me,
               row: row,
               skin: mySkin,
+              mode: myBubbleMode,
               immersive: immersive,
+              darkBackdrop: darkBackdrop,
               onRetry: () => _retry(row.clientId),
             ),
         };
@@ -1005,7 +1055,9 @@ class _BubbleRow extends ConsumerWidget {
     required this.record,
     required this.mine,
     required this.skin,
+    required this.mode,
     required this.immersive,
+    required this.darkBackdrop,
     required this.pressed,
     required this.flashTick,
     required this.onLongPress,
@@ -1016,7 +1068,9 @@ class _BubbleRow extends ConsumerWidget {
   final ChatRecord record;
   final bool mine;
   final ChatSkin skin;
+  final ChatBubbleMode mode;
   final bool immersive;
+  final bool darkBackdrop;
   final bool pressed;
   final int flashTick; // >0 表示本行正在闪烁（值变化触发动画）
   final VoidCallback onLongPress;
@@ -1097,7 +1151,8 @@ class _BubbleRow extends ConsumerWidget {
     // 渲染走 SkinBubble 自绘九宫格：Flutter 的 centerSlice 没有 border-image-width
     // 「42px 源角 → 16px 目标角」的缩放语义，角饰会按原像素绘制而比例失调
     //（皮肤真机取证根因）；SkinBubble 内部按 url 走低频缓存 + Cookie 头。
-    final useSkin = skin.enabled && base != null;
+    final useSkin = mode == ChatBubbleMode.skin && skin.enabled && base != null;
+    final noBubble = mode == ChatBubbleMode.none;
     final skinName = skin.authorMessageUrl;
     final lightText = skin.fg == 'light';
 
@@ -1108,11 +1163,25 @@ class _BubbleRow extends ConsumerWidget {
       card = LocationCardView(location: visual.location!);
     }
 
-    // 皮肤态字色（Web .skinned 写死 #2B2029 / .skinned.light #fff + 淡投影），
-    // 引用块 color:inherit 也取同一个 fg；默认态沿用主题 bodyMedium。
+    final nativeStyle = defaultChatBubbleStyle(
+      theme,
+      mine: mine,
+      immersive: immersive,
+      darkBackdrop: darkBackdrop,
+      pressed: pressed,
+    );
+    // 皮肤态字色（Web .skinned 写死 #2B2029 / .skinned.light #fff + 淡投影）；
+    // 无气泡态按背景明暗给高对比纯文字；默认态取 nativeStyle.textColor。
     final bodyStyle = useSkin
         ? skinTextStyle(theme.textTheme.bodyMedium, fgLight: lightText)
-        : theme.textTheme.bodyMedium;
+        : noBubble
+            ? noBubbleTextStyle(
+                theme,
+                immersive: immersive,
+                darkBackdrop: darkBackdrop,
+              )
+            : (theme.textTheme.bodyMedium ?? const TextStyle())
+                .copyWith(color: nativeStyle.textColor);
     final skinFg = lightText ? skinLightFg : skinDarkFg;
 
     // 气泡内容（皮肤态 / 默认态共用同一份 child，保证两者宽度口径一致）
@@ -1210,31 +1279,33 @@ class _BubbleRow extends ConsumerWidget {
             fgLight: lightText,
             child: content,
           )
-        : AnimatedContainer(
-            duration: Motion.fast,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: mine
-                  ? theme.colorScheme.primaryContainer.withValues(alpha: 0.6)
-                  : theme.colorScheme.surfaceContainerHighest
-                      .withValues(alpha: immersive ? 0.85 : 0.6),
-              boxShadow: pressed
-                  ? [
-                      BoxShadow(
-                          blurRadius: 8,
-                          color:
-                              theme.colorScheme.shadow.withValues(alpha: 0.3))
-                    ]
-                  : null,
-              borderRadius: BorderRadius.only(
-                topLeft: const Radius.circular(AppRadius.lg),
-                topRight: const Radius.circular(AppRadius.lg),
-                bottomLeft: Radius.circular(mine ? 16 : 4),
-                bottomRight: Radius.circular(mine ? 4 : 16),
-              ),
-            ),
-            child: content,
-          );
+        : noBubble
+            ? Padding(
+                key: const Key('chat-bubble-none'),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: content,
+              )
+            : AnimatedContainer(
+                key: const Key('chat-bubble-native'),
+                duration: Motion.fast,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: nativeStyle.background,
+                  border: Border.all(
+                    color: nativeStyle.borderColor,
+                    width: 1,
+                  ),
+                  boxShadow: nativeStyle.shadows,
+                  borderRadius: BorderRadius.only(
+                    topLeft: const Radius.circular(AppRadius.lg),
+                    topRight: const Radius.circular(AppRadius.lg),
+                    bottomLeft: Radius.circular(mine ? 16 : 4),
+                    bottomRight: Radius.circular(mine ? 4 : 16),
+                  ),
+                ),
+                child: content,
+              );
 
     final bubble = _FlashWrapper(
       flashTick: flashTick,
@@ -1358,28 +1429,47 @@ class _PendingBubbleRow extends ConsumerWidget {
     required this.me,
     required this.row,
     required this.skin,
+    required this.mode,
     required this.immersive,
+    required this.darkBackdrop,
     required this.onRetry,
   });
   final MeData me;
   final ChatPendingRow row;
   final ChatSkin skin;
+  final ChatBubbleMode mode;
   final bool immersive;
+  final bool darkBackdrop;
   final VoidCallback onRetry;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final base = ref.watch(chatBaseProvider).value;
-    final useSkin = skin.enabled && base != null;
+    final useSkin = mode == ChatBubbleMode.skin && skin.enabled && base != null;
+    final noBubble = mode == ChatBubbleMode.none;
     final lightText = skin.fg == 'light';
     final summaryLines = <String>[
       if (row.content.isNotEmpty) row.content,
       if (row.mediaFiles.isNotEmpty) '[附件] ${row.mediaFiles.length} 个',
     ];
+    final nativeStyle = defaultChatBubbleStyle(
+      theme,
+      mine: true,
+      immersive: immersive,
+      darkBackdrop: darkBackdrop,
+      failed: row.failed,
+    );
     final textStyle = useSkin
         ? skinTextStyle(theme.textTheme.bodyMedium, fgLight: lightText)
-        : theme.textTheme.bodyMedium;
+        : noBubble
+            ? noBubbleTextStyle(
+                theme,
+                immersive: immersive,
+                darkBackdrop: darkBackdrop,
+              )
+            : (theme.textTheme.bodyMedium ?? const TextStyle())
+                .copyWith(color: nativeStyle.textColor);
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.end,
       mainAxisSize: MainAxisSize.min,
@@ -1397,21 +1487,32 @@ class _PendingBubbleRow extends ConsumerWidget {
             fgLight: lightText,
             child: content,
           )
-        : Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: row.failed
-                  ? theme.colorScheme.errorContainer.withValues(alpha: 0.78)
-                  : theme.colorScheme.primaryContainer.withValues(alpha: 0.6),
-              borderRadius: const BorderRadius.only(
-                topLeft: Radius.circular(AppRadius.lg),
-                topRight: Radius.circular(AppRadius.lg),
-                bottomLeft: Radius.circular(AppRadius.lg),
-                bottomRight: Radius.circular(4),
-              ),
-            ),
-            child: content,
-          );
+        : noBubble
+            ? Padding(
+                key: const Key('chat-bubble-none'),
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                child: content,
+              )
+            : Container(
+                key: const Key('chat-bubble-native'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: nativeStyle.background,
+                  border: Border.all(
+                    color: nativeStyle.borderColor,
+                    width: 1,
+                  ),
+                  boxShadow: nativeStyle.shadows,
+                  borderRadius: const BorderRadius.only(
+                    topLeft: Radius.circular(AppRadius.lg),
+                    topRight: Radius.circular(AppRadius.lg),
+                    bottomLeft: Radius.circular(AppRadius.lg),
+                    bottomRight: Radius.circular(4),
+                  ),
+                ),
+                child: content,
+              );
     final Widget status;
     if (row.failed) {
       status = Row(mainAxisSize: MainAxisSize.min, children: [

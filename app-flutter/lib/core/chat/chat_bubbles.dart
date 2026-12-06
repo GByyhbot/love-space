@@ -11,6 +11,68 @@
 library;
 
 import 'package:dio/dio.dart';
+import 'package:flutter_riverpod/legacy.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// 气泡显示三档：无气泡（纯文字）/ 默认气泡（高对比原生轮廓）/ 自定义皮肤。
+/// 服务端 PUT /api/profile 的 bubble_skin 仅接受 '<组>/<名>.png' 或 ''（不部署后端），
+/// 因此本地按 userId 持久化「无气泡 / 默认 / 皮肤」偏好，并在无气泡/默认态阻断
+/// space.chat_bubble 空间级回退，使「不使用气泡」与「默认气泡」真正生效。
+enum ChatBubbleMode { none, native, skin }
+
+String _bubbleModePrefKey(String userId) => 'chat_bubble_mode_$userId';
+
+ChatBubbleMode? parseChatBubbleMode(String? raw) => switch (raw) {
+      'none' => ChatBubbleMode.none,
+      'native' => ChatBubbleMode.native,
+      'skin' => ChatBubbleMode.skin,
+      _ => null,
+    };
+
+/// 按 userId 缓存的气泡模式覆盖表（键=userId）。
+final chatBubbleModeMapProvider =
+    StateProvider<Map<String, ChatBubbleMode>>((_) => const {});
+
+/// 从本地持久化读入当前用户的气泡模式覆盖（幂等，读到后写入 provider）。
+Future<ChatBubbleMode?> loadChatBubbleMode(
+  String userId, {
+  void Function(ChatBubbleMode mode)? onLoaded,
+}) async {
+  if (userId.isEmpty) return null;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final mode =
+        parseChatBubbleMode(prefs.getString(_bubbleModePrefKey(userId)));
+    if (mode != null && onLoaded != null) onLoaded(mode);
+    return mode;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// 持久化当前用户的气泡模式覆盖。
+Future<void> saveChatBubbleMode(String userId, ChatBubbleMode mode) async {
+  if (userId.isEmpty) return;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_bubbleModePrefKey(userId), mode.name);
+  } catch (_) {
+    // 测试环境未注册 SharedPreferences 插件时静默降级为内存 provider。
+  }
+}
+
+/// 综合本地模式覆盖与服务端皮肤解析出当前「我」的实际气泡档位：
+/// - `none`：显式不使用气泡（阻断 space.chat_bubble 回退，纯文字无气泡）
+/// - `native`：显式默认气泡（阻断 space.chat_bubble 回退，走高对比默认气泡）
+/// - `skin` / 未覆盖：有有效皮肤走皮肤，否则走默认气泡。
+ChatBubbleMode resolveMyBubbleMode({
+  required ChatBubbleMode? localOverride,
+  required ChatSkin resolvedSkin,
+}) {
+  if (localOverride == ChatBubbleMode.none) return ChatBubbleMode.none;
+  if (localOverride == ChatBubbleMode.native) return ChatBubbleMode.native;
+  return resolvedSkin.enabled ? ChatBubbleMode.skin : ChatBubbleMode.native;
+}
 
 /// 皮肤配置（落库三件套）
 class ChatSkin {

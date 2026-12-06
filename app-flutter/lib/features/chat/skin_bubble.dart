@@ -32,6 +32,126 @@ TextStyle skinTextStyle(TextStyle? base, {required bool fgLight}) =>
       shadows: fgLight ? skinLightShadows : const <Shadow>[],
     );
 
+/// 无气泡态（不使用气泡）正文样式：浅色背景用深字，深色/照片背景用白字+淡投影。
+TextStyle noBubbleTextStyle(
+  ThemeData theme, {
+  required bool immersive,
+  required bool darkBackdrop,
+}) {
+  final base = theme.textTheme.bodyMedium ?? const TextStyle();
+  if (immersive || darkBackdrop) {
+    return base.copyWith(color: skinLightFg, shadows: skinLightShadows);
+  }
+  return base.copyWith(color: theme.colorScheme.onSurface);
+}
+
+/// 原生（默认）气泡样式：高不透明度底色 + 1px 轮廓描边 + 轻投影，
+/// 确保浅色、深色、复杂照片背景下均轮廓清晰、文字对比度 > 4.5（无 BackdropFilter）。
+class DefaultChatBubbleStyle {
+  const DefaultChatBubbleStyle({
+    required this.background,
+    required this.borderColor,
+    required this.textColor,
+    required this.shadows,
+  });
+
+  final Color background;
+  final Color borderColor;
+  final Color textColor;
+  final List<BoxShadow> shadows;
+}
+
+DefaultChatBubbleStyle defaultChatBubbleStyle(
+  ThemeData theme, {
+  required bool mine,
+  required bool immersive,
+  required bool darkBackdrop,
+  bool failed = false,
+  bool pressed = false,
+}) {
+  final cs = theme.colorScheme;
+  if (failed) {
+    return DefaultChatBubbleStyle(
+      background: Color.alphaBlend(
+        cs.errorContainer.withValues(alpha: 0.95),
+        cs.surface,
+      ),
+      borderColor: cs.error.withValues(alpha: 0.55),
+      textColor: cs.onErrorContainer,
+      shadows: [
+        BoxShadow(
+          blurRadius: pressed ? 8 : 4,
+          offset: const Offset(0, 1),
+          color: Colors.black.withValues(alpha: pressed ? 0.28 : 0.14),
+        ),
+      ],
+    );
+  }
+  if (immersive) {
+    return DefaultChatBubbleStyle(
+      background: mine
+          ? Color.alphaBlend(
+              cs.primary.withValues(alpha: 0.28),
+              const Color(0xEE161616),
+            )
+          : const Color(0xEE1A1C22),
+      borderColor: Colors.white.withValues(alpha: mine ? 0.30 : 0.26),
+      textColor: Colors.white,
+      shadows: [
+        BoxShadow(
+          blurRadius: pressed ? 10 : 6,
+          offset: const Offset(0, 2),
+          color: Colors.black.withValues(alpha: pressed ? 0.42 : 0.32),
+        ),
+      ],
+    );
+  }
+  if (darkBackdrop) {
+    final darkTheme = theme.brightness == Brightness.dark;
+    return DefaultChatBubbleStyle(
+      background: mine
+          ? (darkTheme
+                ? Color.alphaBlend(
+                    cs.primaryContainer.withValues(alpha: 0.96),
+                    const Color(0xFF141620),
+                  )
+                : Color.alphaBlend(
+                    cs.primary.withValues(alpha: 0.30),
+                    const Color(0xF01C2032),
+                  ))
+          : const Color(0xF0222634),
+      borderColor: Colors.white.withValues(alpha: mine ? 0.26 : 0.22),
+      textColor: mine && darkTheme ? cs.onPrimaryContainer : const Color(0xFFF5F6FA),
+      shadows: [
+        BoxShadow(
+          blurRadius: pressed ? 10 : 5,
+          offset: const Offset(0, 1.5),
+          color: Colors.black.withValues(alpha: pressed ? 0.38 : 0.28),
+        ),
+      ],
+    );
+  }
+  return DefaultChatBubbleStyle(
+    background: mine
+        ? Color.alphaBlend(
+            cs.primaryContainer.withValues(alpha: 0.96),
+            cs.surface,
+          )
+        : cs.surface.withValues(alpha: 0.97),
+    borderColor: mine
+        ? cs.primary.withValues(alpha: 0.36)
+        : cs.outline.withValues(alpha: 0.34),
+    textColor: mine ? cs.onPrimaryContainer : cs.onSurface,
+    shadows: [
+      BoxShadow(
+        blurRadius: pressed ? 8 : 4,
+        offset: const Offset(0, 1),
+        color: Colors.black.withValues(alpha: pressed ? 0.22 : 0.08),
+      ),
+    ],
+  );
+}
+
 /// CSS 盒模型下的气泡内边距（纯函数，可单测）。
 ///
 /// Web `static/style.css:2517-2531`：
