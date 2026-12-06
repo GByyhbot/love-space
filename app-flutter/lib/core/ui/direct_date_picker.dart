@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'selection_sheet.dart';
+
 Future<DateTime?> showDirectDatePicker({
   required BuildContext context,
   required DateTime initialDate,
@@ -86,30 +88,46 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceEvenly,
               children: [
-                DropdownButton<int>(
+                TextButton.icon(
                   key: const ValueKey('date-picker-year'),
-                  value: _month.year,
-                  onChanged: (year) {
-                    if (year != null) _goTo(year, _month.month);
+                  label: Text(localizations.formatYear(DateTime(_month.year))),
+                  icon: const Icon(Icons.expand_more_rounded, size: 18),
+                  onPressed: () async {
+                    final year = await showSelectionSheet<int>(
+                      context: context,
+                      title: '选择年份',
+                      selected: _month.year,
+                      options: [
+                        for (var year = last.year; year >= first.year; year--)
+                          SelectionOption(
+                            value: year,
+                            label: localizations.formatYear(DateTime(year)),
+                          ),
+                      ],
+                    );
+                    if (mounted && year != null) _goTo(year, _month.month);
                   },
-                  items: [
-                    for (var year = first.year; year <= last.year; year++)
-                      DropdownMenuItem(
-                        value: year,
-                        child: Text(localizations.formatYear(DateTime(year))),
-                      ),
-                  ],
                 ),
-                DropdownButton<int>(
+                TextButton.icon(
                   key: const ValueKey('date-picker-month'),
-                  value: _month.month,
-                  onChanged: (month) {
-                    if (month != null) _goTo(_month.year, month);
+                  label: Text('${_month.month} 月'),
+                  icon: const Icon(Icons.expand_more_rounded, size: 18),
+                  onPressed: () async {
+                    final month = await showSelectionSheet<int>(
+                      context: context,
+                      title: '选择月份',
+                      selected: _month.month,
+                      options: [
+                        for (
+                          var month = firstMonth;
+                          month <= lastMonth;
+                          month++
+                        )
+                          SelectionOption(value: month, label: '$month 月'),
+                      ],
+                    );
+                    if (mounted && month != null) _goTo(_month.year, month);
                   },
-                  items: [
-                    for (var month = firstMonth; month <= lastMonth; month++)
-                      DropdownMenuItem(value: month, child: Text('$month 月')),
-                  ],
                 ),
               ],
             ),

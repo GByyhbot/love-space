@@ -30,11 +30,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('date-picker-year')));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('2024').last);
+    await tester.tap(find.byKey(const Key('selection-2024')));
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const ValueKey('date-picker-month')));
     await tester.pumpAndSettle();
-    final february = find.text('2 月').last;
+    final february = find.byKey(const Key('selection-2'));
     await tester.ensureVisible(february);
     await tester.pumpAndSettle();
     await tester.tap(february);
