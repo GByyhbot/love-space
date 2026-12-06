@@ -23,6 +23,7 @@ import '../../core/theme/app_icons.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/motion_indexed_stack.dart';
 import '../album/album_page.dart';
 import '../home/home_page.dart';
 import '../notify/system_unread_provider.dart';
@@ -294,7 +295,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 topInset: topInset,
                 child: NotificationListener<ScrollNotification>(
                   onNotification: _onTabScroll,
-                  child: IndexedStack(index: _tab, children: pages),
+                  child: MotionIndexedStack(index: _tab, children: pages),
                 ),
               ),
             ),

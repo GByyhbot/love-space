@@ -15,13 +15,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/motion_indexed_stack.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../settings/peer_share_settings_page.dart';
-import '../shell/web_chrome.dart' show ChromeMetrics;
+import '../shell/web_chrome.dart' show ChromeMetrics, DockSelectionTrack;
 import 'peer_phone_page.dart';
 import 'peer_poke_sheet.dart';
 import 'peer_report_page.dart';
@@ -158,8 +158,9 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
             Positioned.fill(
               child: ShellChromeScope(
                 topInset: hideChrome ? 0.0 : topInset,
-                child: IndexedStack(
+                child: MotionIndexedStack(
                   index: _tab,
+                  motion: _tab != 1,
                   children: [for (var i = 0; i < 4; i++) _buildTab(i)],
                 ),
               ),
@@ -214,19 +215,23 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                   key: const Key('peer-hub-tabbar'),
                   radius: ChromeMetrics.dockRadius,
                   padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
-                  child: Row(
-                    children: [
-                      for (var i = 0; i < _tabs.length; i++)
-                        Expanded(
-                          child: _HubTabItem(
-                            key: Key('peer-hub-tab-$i'),
-                            icon: _tabs[i].icon,
-                            label: _tabs[i].label,
-                            selected: _tab == i,
-                            onTap: () => _setTab(i),
+                  child: DockSelectionTrack(
+                    count: _tabs.length,
+                    selection: _tab,
+                    child: Row(
+                      children: [
+                        for (var i = 0; i < _tabs.length; i++)
+                          Expanded(
+                            child: _HubTabItem(
+                              key: Key('peer-hub-tab-$i'),
+                              icon: _tabs[i].icon,
+                              label: _tabs[i].label,
+                              selected: _tab == i,
+                              onTap: () => _setTab(i),
+                            ),
                           ),
-                        ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -266,24 +271,8 @@ class _HubTabItem extends StatelessWidget {
       child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: onTap,
-        child: AnimatedContainer(
-          duration: Motion.base,
-          curve: Motion.springCurve,
+        child: SizedBox(
           height: ChromeMetrics.navItemHeight,
-          decoration: BoxDecoration(
-            color: selected
-                ? (dark
-                      ? const Color(0x36FFFFFF)
-                      : cs.primaryContainer.withValues(alpha: 0.72))
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
-            border: selected
-                ? Border.all(
-                    color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
-                    width: 0.8,
-                  )
-                : null,
-          ),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [

@@ -488,67 +488,15 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
   /// 单个 nav 项：46 高、radius 14、图标 20 + 11px 文字，选中 primary 字 +
   /// soft 胶囊衬底（胶囊色 220ms / 内容 scale 120ms 双 tween 近似水滴动效）。
   Widget _navigation(BuildContext context, bool reduceMotion) {
-    final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
     final tabs = WebDock._tabs;
-    final selection = tabs.indexWhere((tab) => tab.$1 == widget.currentIndex);
-    final duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 380);
-    return LayoutBuilder(builder: (context, constraints) {
-      final slot = constraints.maxWidth / tabs.length;
-      final target = selection * slot;
-      return Stack(
-        children: [
-          if (selection >= 0)
-            Positioned.fill(
-              child: IgnorePointer(
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: target),
-                  duration: duration,
-                  curve: const Cubic(0.17, 0.8, 0.24, 1),
-                  builder: (context, leading, child) =>
-                      TweenAnimationBuilder<double>(
-                    tween: Tween(end: target),
-                    duration: duration,
-                    curve: Curves.easeInOutCubic,
-                    builder: (context, trailing, child) {
-                      final delta = (leading - trailing).abs();
-                      final inset = 3 * (delta / slot).clamp(0.0, 1.0);
-                      return Stack(children: [
-                        Positioned(
-                          left: leading < trailing ? leading : trailing,
-                          width: slot + delta,
-                          top: inset,
-                          bottom: inset,
-                          child: child!,
-                        ),
-                      ]);
-                    },
-                    child: child,
-                  ),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: dark
-                          ? const Color(0x36FFFFFF)
-                          : theme.colorScheme.primaryContainer.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
-                        width: GlassStrokeTokens.borderWidth,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          Row(children: [
-            for (final tab in tabs)
-              Expanded(child: _navItem(context, tab, reduceMotion)),
-          ]),
-        ],
-      );
-    });
+    return DockSelectionTrack(
+      count: tabs.length,
+      selection: tabs.indexWhere((tab) => tab.$1 == widget.currentIndex),
+      child: Row(children: [
+        for (final tab in tabs)
+          Expanded(child: _navItem(context, tab, reduceMotion)),
+      ]),
+    );
   }
 
   Widget _navItem(
@@ -598,6 +546,81 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       ),
     );
   }
+}
+
+class DockSelectionTrack extends StatelessWidget {
+  const DockSelectionTrack({
+    super.key,
+    required this.count,
+    required this.selection,
+    required this.child,
+  });
+
+  final int count;
+  final int selection;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = !context.motionOn;
+    final duration = reduceMotion
+        ? Duration.zero
+        : const Duration(milliseconds: 340);
+    return LayoutBuilder(builder: (context, constraints) {
+      final slot = constraints.maxWidth / count;
+      final target = selection * slot;
+      return Stack(
+        children: [
+          if (selection >= 0)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: TweenAnimationBuilder<double>(
+                  tween: Tween(end: target),
+                  duration: duration,
+                  curve: const Cubic(0.13, 0.88, 0.26, 1),
+                  builder: (context, leading, child) =>
+                      TweenAnimationBuilder<double>(
+                    tween: Tween(end: target),
+                    duration: duration,
+                    curve: const Cubic(0.32, 0.1, 0.28, 1),
+                    builder: (context, trailing, child) {
+                      final delta = (leading - trailing).abs();
+                      final inset = 3 * (delta / slot).clamp(0.0, 1.0);
+                      return Stack(children: [
+                        Positioned(
+                          left: leading < trailing ? leading : trailing,
+                          width: slot + delta,
+                          top: inset,
+                          bottom: inset,
+                          child: child!,
+                        ),
+                      ]);
+                    },
+                    child: child,
+                  ),
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: dark
+                          ? const Color(0x36FFFFFF)
+                          : theme.colorScheme.primaryContainer.withValues(alpha: 0.72),
+                      borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
+                        width: GlassStrokeTokens.borderWidth,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          child,
+        ],
+      );
+    });
+  }
+
 }
 
 /// ── 顶栏 42×42 圆形图标钮（style.css:278-284）────────────────────
