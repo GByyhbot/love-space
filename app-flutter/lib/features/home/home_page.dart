@@ -81,6 +81,151 @@ const dailyQuotes = [
   '明天也一起吃早饭吧。',
 ];
 
+/// 首页冷启动卡片错峰入场步进（`ui-motion` #41 Splash → Home：60ms 间隔）。
+const Duration kHomeStaggerStep = Duration(milliseconds: 60);
+
+/// 首页冷启动单卡片入场时长（`ui-motion` #41：350ms ease-out）。
+const Duration kHomeStaggerItemDuration = Duration(milliseconds: 350);
+
+/// 首页冷启动卡片错峰入场一次性门控：
+/// 仅冷启动或重新登录后首次进入首页数据就绪时为 `true`，播过即消费为 `false`；
+/// 切 Tab 返回、下拉刷新或 SSE 重拉均不再重复播放；登出（[AuthPhase.out]）时复位。
+class HomeColdStartStaggerNotifier extends Notifier<bool> {
+  @override
+  bool build() {
+    ref.listen<AuthPhase>(authProvider, (prev, next) {
+      if (next == AuthPhase.out) {
+        state = true;
+      }
+    });
+    return true;
+  }
+
+  void consume() {
+    if (state) state = false;
+  }
+}
+
+final homeColdStartStaggerProvider =
+    NotifierProvider<HomeColdStartStaggerNotifier, bool>(
+  HomeColdStartStaggerNotifier.new,
+);
+
+/// 首页 7 个主区块的共享错峰控制器（单 Ticker，无 Future.delayed）。
+class _HomeStaggerHost extends ConsumerStatefulWidget {
+  const _HomeStaggerHost({
+    required this.itemCount,
+    required this.builder,
+  });
+
+  final int itemCount;
+  final Widget Function(BuildContext context, Animation<double> animation)
+      builder;
+
+  @override
+  ConsumerState<_HomeStaggerHost> createState() => _HomeStaggerHostState();
+}
+
+class _HomeStaggerHostState extends ConsumerState<_HomeStaggerHost>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _ctrl;
+  bool _decided = false;
+
+  Duration get _totalDuration {
+    final steps = widget.itemCount > 1 ? widget.itemCount - 1 : 0;
+    return kHomeStaggerStep * steps + kHomeStaggerItemDuration;
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _ctrl = AnimationController(vsync: this, duration: _totalDuration);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_decided) return;
+    _decided = true;
+    final pending = ref.read(homeColdStartStaggerProvider);
+    if (pending && context.motionOn) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          ref.read(homeColdStartStaggerProvider.notifier).consume();
+        }
+      });
+      _ctrl.forward(from: 0.0);
+    } else {
+      if (pending) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) {
+            ref.read(homeColdStartStaggerProvider.notifier).consume();
+          }
+        });
+      }
+      _ctrl.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.builder(context, _ctrl);
+}
+
+class _HomeStaggerItem extends StatelessWidget {
+  const _HomeStaggerItem({
+    required this.animation,
+    required this.index,
+    required this.totalCount,
+    required this.child,
+  });
+
+  final Animation<double> animation;
+  final int index;
+  final int totalCount;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    if (!context.motionOn || animation.value >= 1.0) {
+      return child;
+    }
+    final totalMs =
+        ((totalCount > 1 ? totalCount - 1 : 0) * kHomeStaggerStep.inMilliseconds +
+                kHomeStaggerItemDuration.inMilliseconds)
+            .toDouble();
+    final start =
+        (index * kHomeStaggerStep.inMilliseconds / totalMs).clamp(0.0, 1.0);
+    final end =
+        ((index * kHomeStaggerStep.inMilliseconds +
+                    kHomeStaggerItemDuration.inMilliseconds) /
+                totalMs)
+            .clamp(start, 1.0);
+    final curve = Interval(start, end, curve: Curves.easeOutCubic);
+
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, child) {
+        if (animation.value >= 1.0) return child!;
+        final t = curve.transform(animation.value);
+        return Opacity(
+          opacity: t.clamp(0.0, 1.0),
+          child: Transform.translate(
+            offset: Offset(0, 16.0 * (1.0 - t)),
+            child: child,
+          ),
+        );
+      },
+      child: child,
+    );
+  }
+}
+
 class HomePage extends ConsumerWidget {
   const HomePage({super.key, this.onGoTab});
 
@@ -133,51 +278,89 @@ class HomePage extends ConsumerWidget {
           ref.invalidate(onThisDayProvider);
           ref.invalidate(yearbookProvider);
         },
-        child: ListView(
-          // 2.4.2 第 4 项：左右 18→16（五页标题行同线）；顶部归零——
-          // 由标题行 PageHeading embedded 模式供 pageHeadingTopGap(8)
-          // （原 18，与四页不一致的根因；embedded 组件不再叠加左右 16，
-          // 防双重内边距把左缘挤成 32）。
-          padding: EdgeInsets.fromLTRB(
-              16, topInset, 16, ChromeMetrics.contentBottom),
-          children: [
-            // 页头：h1 + 副题（文案逐字 app.js:725）
-            // 2.4.2 第 4 项：删私有 _PageHeading（距顶 18/副题间距 5 的
-            // 私有数值），改走共享 PageHeading 同一套常量。
-            const PageHeading(
-              title: '我们的每一天',
-              subtitle: '一半是生活，一半是你。',
-              embedded: true,
-            ),
-            const SizedBox(height: ChromeMetrics.headingMargin),
-            _Hero(
-              me: me,
-              list: list,
-              dashboard: ref.watch(dashboardProvider).value,
-              onGoTab: onGoTab,
-            ),
-            const SizedBox(height: 12), // hero margin-bottom 12（:1407）
-            // 2.3.4（推广段一重做）：摘除 stats-grid 三格——试点段误补回，
-            // 真 Web 手机端并无此区（index.html/app.js 全库无 stats-grid 引用，
-            // 盘点偏差，主人已裁定摘除）。首页构成与真 Web 1:1：
-            // 页头→hero→today 双格→每日一句→最近动态。
-            _TodayCells(me: me, list: list),
-            const SizedBox(height: 14), // today-card margin-bottom 14（:1414）
-            _DailyQuote(theme: theme),
-            const SizedBox(height: 14), // 胶囊条上移 4（机主 2026-12-03：与下卡拉开、免视觉重合）；原 daily-quote margin-bottom 18（:1906）
-            // 2.8.0 报备入口 P0：快捷报备胶囊条（每日一句之下、历史上的今天
-            // 之上）。普通布局子组件，禁 overlay/悬浮层（2.3.2 手势事故红线）。
-            const ReportCapsuleBar(),
-            const SizedBox(height: 18), // 胶囊条上移补偿：与下卡间距 14→18，总高不变
-            const OnThisDayCard(),
-            const SizedBox(height: 14),
-            // 2.4.3 第 2 项：今年的我们卡（恒渲染，全零也显示）。
-            const YearbookCard(),
-            const SizedBox(height: 18),
-            // 2.3.5：「最近的小美好」动态卡区摘除（主人裁定吞首页手势）——
-            // 完整动态与互动仍在时光页；_recentPosts 保留待复用。
-            // ListView 尾部留白保持 104（Dock 让位）.
-          ],
+        child: _HomeStaggerHost(
+          itemCount: 7,
+          builder: (context, staggerAnim) => ListView(
+            // 2.4.2 第 4 项：左右 18→16（五页标题行同线）；顶部归零——
+            // 由标题行 PageHeading embedded 模式供 pageHeadingTopGap(8)
+            // （原 18，与四页不一致的根因；embedded 组件不再叠加左右 16，
+            // 防双重内边距把左缘挤成 32）。
+            padding: EdgeInsets.fromLTRB(
+                16, topInset, 16, ChromeMetrics.contentBottom),
+            children: [
+              // 页头：h1 + 副题（文案逐字 app.js:725）
+              // 2.4.2 第 4 项：删私有 _PageHeading（距顶 18/副题间距 5 的
+              // 私有数值），改走共享 PageHeading 同一套常量。
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 0,
+                totalCount: 7,
+                child: const PageHeading(
+                  title: '我们的每一天',
+                  subtitle: '一半是生活，一半是你。',
+                  embedded: true,
+                ),
+              ),
+              const SizedBox(height: ChromeMetrics.headingMargin),
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 1,
+                totalCount: 7,
+                child: _Hero(
+                  me: me,
+                  list: list,
+                  dashboard: ref.watch(dashboardProvider).value,
+                  onGoTab: onGoTab,
+                ),
+              ),
+              const SizedBox(height: 12), // hero margin-bottom 12（:1407）
+              // 2.3.4（推广段一重做）：摘除 stats-grid 三格——试点段误补回，
+              // 真 Web 手机端并无此区（index.html/app.js 全库无 stats-grid 引用，
+              // 盘点偏差，主人已裁定摘除）。首页构成与真 Web 1:1：
+              // 页头→hero→today 双格→每日一句→最近动态。
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 2,
+                totalCount: 7,
+                child: _TodayCells(me: me, list: list),
+              ),
+              const SizedBox(height: 14), // today-card margin-bottom 14（:1414）
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 3,
+                totalCount: 7,
+                child: _DailyQuote(theme: theme),
+              ),
+              const SizedBox(height: 14), // 胶囊条上移 4（机主 2026-12-03：与下卡拉开、免视觉重合）；原 daily-quote margin-bottom 18（:1906）
+              // 2.8.0 报备入口 P0：快捷报备胶囊条（每日一句之下、历史上的今天
+              // 之上）。普通布局子组件，禁 overlay/悬浮层（2.3.2 手势事故红线）。
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 4,
+                totalCount: 7,
+                child: const ReportCapsuleBar(),
+              ),
+              const SizedBox(height: 18), // 胶囊条上移补偿：与下卡间距 14→18，总高不变
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 5,
+                totalCount: 7,
+                child: const OnThisDayCard(),
+              ),
+              const SizedBox(height: 14),
+              // 2.4.3 第 2 项：今年的我们卡（恒渲染，全零也显示）。
+              _HomeStaggerItem(
+                animation: staggerAnim,
+                index: 6,
+                totalCount: 7,
+                child: const YearbookCard(),
+              ),
+              const SizedBox(height: 18),
+              // 2.3.5：「最近的小美好」动态卡区摘除（主人裁定吞首页手势）——
+              // 完整动态与互动仍在时光页；_recentPosts 保留待复用。
+              // ListView 尾部留白保持 104（Dock 让位）.
+            ],
+          ),
         ),
       ),
     );
