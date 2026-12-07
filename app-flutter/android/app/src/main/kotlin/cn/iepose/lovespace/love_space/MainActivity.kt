@@ -33,6 +33,7 @@ class MainActivity : AudioServiceActivity() {
         // 高德 3D 地图配置与轨迹大图 PlatformView（仅轨迹页签大图使用）
         AmapConfigChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         VideoPosterChannel.register(flutterEngine.dartExecutor.binaryMessenger)
+        HomeWidgetChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             AmapConfigChannel.VIEW_TYPE,
             AmapTrackViewFactory(flutterEngine.dartExecutor.binaryMessenger)

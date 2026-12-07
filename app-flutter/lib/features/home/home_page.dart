@@ -20,6 +20,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/home/home_widget_bridge.dart' show syncHomeScreenWidget;
 import '../../core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import '../../core/sse/sse_client.dart';
@@ -266,7 +267,28 @@ class HomePage extends ConsumerWidget {
           onRetry: () => ref.invalidate(recordsProvider),
         ),
       ),
-      data: (list) => RefreshIndicator(
+      data: (list) {
+        final today = todayStr();
+        String statusLine = dailyQuotes[DateTime.now().day % dailyQuotes.length];
+        for (final r in list) {
+          if (r.kind == 'mood' &&
+              r.author != me.user.id &&
+              (r.body['date']?.toString() ?? '') == today) {
+            final label = r.body['mood']?.toString() ?? '';
+            final note = r.body['note']?.toString() ?? '';
+            final partnerName = me.byId(r.author)?.name ?? 'Ta';
+            if (label.isNotEmpty || note.isNotEmpty) {
+              statusLine = '$partnerName今日：$label${note.isNotEmpty ? ' · $note' : ''}';
+              break;
+            }
+          }
+        }
+        syncHomeScreenWidget(
+          spaceName: me.spaceName,
+          spaceSince: me.spaceSince,
+          statusText: statusLine,
+        );
+        return RefreshIndicator(
         edgeOffset: topInset,
         color: theme.colorScheme.primary,
         backgroundColor: theme.brightness == Brightness.dark
@@ -362,7 +384,8 @@ class HomePage extends ConsumerWidget {
             ],
           ),
         ),
-      ),
+        );
+      },
     );
   }
 
