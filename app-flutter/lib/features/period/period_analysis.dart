@@ -607,13 +607,36 @@ class PaSvgElement {
       };
 }
 
+/// 折线图采样点元数据（供 Line Draw + Scrub 动效与手势擦洗读取；不进入 [PaSvg.toJson]）。
+class PaLinePointMeta {
+  const PaLinePointMeta({
+    required this.x,
+    required this.y,
+    required this.value,
+    required this.label,
+    required this.formatted,
+  });
+
+  final double x;
+  final double y;
+  final double value;
+  final String label;
+  final String formatted;
+}
+
 /// 一张手画图（`:540` `viewBox="0 0 320 h" width="100%"`）。
 class PaSvg {
-  const PaSvg(this.aria, this.height, this.els);
+  const PaSvg(
+    this.aria,
+    this.height,
+    this.els, {
+    this.linePoints = const <PaLinePointMeta>[],
+  });
 
   final String aria;
   final int height;
   final List<PaSvgElement> els;
+  final List<PaLinePointMeta> linePoints;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
         'aria': aria,
@@ -866,7 +889,17 @@ PaSvg? paLine(List<PaSeriesPoint> pts,
     'text-anchor': 'end',
     'class': 'pa-tick',
   }, _esc(list.last.label)));
-  return PaSvg(aria, h, els);
+  final linePoints = <PaLinePointMeta>[
+    for (var k = 0; k < list.length; k++)
+      PaLinePointMeta(
+        x: x(k),
+        y: y(list[k].v.toDouble()),
+        value: list[k].v.toDouble(),
+        label: list[k].label,
+        formatted: fmt == null ? _jsNum(list[k].v) : fmt(list[k].v),
+      ),
+  ];
+  return PaSvg(aria, h, els, linePoints: linePoints);
 }
 
 /// `:583-587` paDotRows 的一个格子。
