@@ -23,6 +23,8 @@ import 'package:image_picker/image_picker.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
+import '../../core/chat/local_video_poster.dart'
+    show extractAndCacheLocalVideoPoster;
 import '../../core/media/photo_loc_permission.dart';
 import 'photo_loc_gate.dart';
 import '../../core/chat/chat_models.dart' show ChatLocalFile, ChatMedia;
@@ -92,6 +94,7 @@ class ComposerMedia {
   double progress = 0; // 0..1（上传中展示进度）
   bool uploadAnimating = false;
   bool uploadVisualComplete = false;
+  bool uploadFailed = false;
 }
 
 /// 2.9.2/2.9.4 原图入口：
@@ -569,6 +572,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
         setState(() {
           m.uploadAnimating = true;
           m.uploadVisualComplete = false;
+          m.uploadFailed = false;
           m.progress = 0;
         });
       }
@@ -596,7 +600,14 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             },
           );
           m.uploadedId = id;
+          m.uploadFailed = false;
           ids[idx] = id;
+          if (mime.startsWith('video/')) {
+            unawaited(extractAndCacheLocalVideoPoster(
+              mid: id,
+              localPath: m.localFile.path,
+            ));
+          }
           if (mounted) {
             setState(() {
               m.uploadAnimating = false;
@@ -608,6 +619,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             setState(() {
               m.uploadAnimating = false;
               m.uploadVisualComplete = false;
+              m.uploadFailed = true;
               m.progress = 0;
             });
           }

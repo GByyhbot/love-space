@@ -20,6 +20,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart';
+import '../../core/chat/local_video_poster.dart' show LocalVideoPosterCache;
 import '../../core/sse/sse_client.dart' show sseEventsProvider;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/chat/map_launcher.dart';
@@ -204,17 +205,29 @@ class _VideoCardViewState extends ConsumerState<VideoCardView> {
     _retryTimer = Timer(_delays[_attempt], () => _triggerRetry(url));
   }
 
-  Widget _darkVideoFallback() => Container(
+  Widget _posterFallback() {
+    final localBytes = LocalVideoPosterCache.get(widget.mid);
+    if (localBytes != null) {
+      return Image.memory(
+        localBytes,
         width: widget.size,
         height: widget.size,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topCenter,
-            end: Alignment.bottomCenter,
-            colors: <Color>[Color(0xFF28282D), Color(0xFF151518)],
-          ),
-        ),
+        fit: BoxFit.cover,
+        gaplessPlayback: true,
       );
+    }
+    return Container(
+      width: widget.size,
+      height: widget.size,
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xFF28282D), Color(0xFF151518)],
+        ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -240,7 +253,10 @@ class _VideoCardViewState extends ConsumerState<VideoCardView> {
     if (posterUrl == null) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(AppRadius.sm),
-        child: _darkVideoFallback(),
+        child: ValueListenableBuilder<int>(
+          valueListenable: LocalVideoPosterCache.revision,
+          builder: (_, _, _) => _posterFallback(),
+        ),
       );
     }
 
@@ -251,23 +267,26 @@ class _VideoCardViewState extends ConsumerState<VideoCardView> {
       child: Stack(children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: headers == null
-              ? _darkVideoFallback()
-              : CachedNetworkImage(
-                  key: ValueKey('video-poster-${widget.mid}-$_attempt'),
-                  imageUrl: posterUrl,
-                  cacheKey: '$posterUrl#$_attempt',
-                  httpHeaders: headers,
-                  width: widget.size,
-                  height: widget.size,
-                  memCacheWidth: cacheW,
-                  fit: BoxFit.cover,
-                  placeholder: (_, _) => _darkVideoFallback(),
-                  errorWidget: (_, _, _) {
-                    _scheduleRetryIfNeeded(posterUrl);
-                    return _darkVideoFallback();
-                  },
-                ),
+          child: ValueListenableBuilder<int>(
+            valueListenable: LocalVideoPosterCache.revision,
+            builder: (_, _, _) => headers == null
+                ? _posterFallback()
+                : CachedNetworkImage(
+                    key: ValueKey('video-poster-${widget.mid}-$_attempt'),
+                    imageUrl: posterUrl,
+                    cacheKey: '$posterUrl#$_attempt',
+                    httpHeaders: headers,
+                    width: widget.size,
+                    height: widget.size,
+                    memCacheWidth: cacheW,
+                    fit: BoxFit.cover,
+                    placeholder: (_, _) => _posterFallback(),
+                    errorWidget: (_, _, _) {
+                      _scheduleRetryIfNeeded(posterUrl);
+                      return _posterFallback();
+                    },
+                  ),
+          ),
         ),
         Positioned.fill(
           child: Center(

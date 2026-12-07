@@ -9,6 +9,7 @@
 /// client_id 幂等（失败重试复用同一 id）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
+import '../../core/chat/local_video_poster.dart'
+    show extractAndCacheLocalVideoPoster;
 import '../../core/chat/chat_models.dart' show ChatLocalFile;
 import 'photo_loc_gate.dart';
 import '../../core/chat/chat_repository.dart' show newChatClientId;
@@ -168,6 +171,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
           setState(() {
             m.uploadAnimating = true;
             m.uploadVisualComplete = false;
+            m.uploadFailed = false;
             m.progress = 0;
           });
         }
@@ -195,7 +199,14 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
               },
             );
             m.uploadedId = id;
+            m.uploadFailed = false;
             ids[idx] = id;
+            if (_isVideo(m.localFile.name)) {
+              unawaited(extractAndCacheLocalVideoPoster(
+                mid: id,
+                localPath: m.localFile.path,
+              ));
+            }
             if (mounted) {
               setState(() {
                 m.uploadAnimating = false;
@@ -207,6 +218,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
               setState(() {
                 m.uploadAnimating = false;
                 m.uploadVisualComplete = false;
+                m.uploadFailed = true;
                 m.progress = 0;
               });
             }
@@ -409,7 +421,11 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
           onCancel: () {
             if (!_uploading) Navigator.of(context).pop();
           },
-          saveLabel: _uploading ? '上传中…' : '上传 ${_media.length} 项',
+          saveLabel: _uploading
+              ? '上传中…'
+              : _media.any((m) => m.uploadFailed)
+                  ? '重试失败（${_media.where((m) => m.uploadFailed).length} 项）'
+                  : '上传 ${_media.length} 项',
           onSave: _submit,
           saveEnabled: !_uploading && _media.isNotEmpty,
         ),
@@ -464,6 +480,26 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                   key: ValueKey(item.localFile.path),
                   progress: item.progress,
                   complete: item.uploadVisualComplete,
+                )
+              else if (item.uploadFailed && !_uploading)
+                Container(
+                  color: Colors.black.withValues(alpha: 0.48),
+                  alignment: Alignment.center,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.error,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: const Text(
+                      '失败·重试',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontSize: 10,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
                 ),
             ]),
           ),
