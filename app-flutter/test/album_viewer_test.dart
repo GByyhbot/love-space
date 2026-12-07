@@ -48,6 +48,34 @@ void main() {
       );
     });
 
+    test('横图/竖图/方图三种宽高比：Hero 直线插值 + BoxFit.cover 全程无黑边且两端无缝对齐', () {
+      expect(kAlbumHeroFlightFit, BoxFit.cover);
+      const thumbRect = Rect.fromLTWH(20, 420, 96, 96);
+      final cases = <(String, Size, Rect)>[
+        ('横图 16:9', const Size(1600, 900), const Rect.fromLTWH(0, 287.5, 400, 225)),
+        ('竖图 9:16', const Size(900, 1600), const Rect.fromLTWH(50, 133, 300, 533.3333)),
+        ('方图 1:1', const Size(1000, 1000), const Rect.fromLTWH(20, 220, 360, 360)),
+      ];
+      for (final (label, imgSize, viewerRect) in cases) {
+        final tween = albumHeroRectTween(thumbRect, viewerRect);
+        for (final t in [0.0, 0.25, 0.5, 0.75, 1.0]) {
+          final rect = tween.lerp(t)!;
+          final fitted = applyBoxFit(kAlbumHeroFlightFit, imgSize, rect.size);
+          // BoxFit.cover 铺满整个插值矩形，无留白/黑边
+          expect(fitted.destination.width, closeTo(rect.width, 0.5),
+              reason: '$label t=$t 宽必须铺满');
+          expect(fitted.destination.height, closeTo(rect.height, 0.5),
+              reason: '$label t=$t 高必须铺满');
+        }
+        // 展开落点（t=1.0）：源图零裁切，与静态 BoxFit.contain 完全一致
+        final atViewer = applyBoxFit(kAlbumHeroFlightFit, imgSize, viewerRect.size);
+        expect(atViewer.source.width, closeTo(imgSize.width, 1.0),
+            reason: '$label 展开终点不裁宽');
+        expect(atViewer.source.height, closeTo(imgSize.height, 1.0),
+            reason: '$label 展开终点不裁高');
+      }
+    });
+
     test('网格落点偏移：第 0 行归零、后面按行递进、夹在可滚范围', () {
       const cell = 100.0, spacing = 8.0, viewport = 400.0, max = 1000.0;
       expect(albumGridScrollOffset(0,

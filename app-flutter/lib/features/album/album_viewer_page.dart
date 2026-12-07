@@ -53,6 +53,15 @@ const Duration kAlbumViewerReverseTransitionDuration = Duration(
   milliseconds: 460,
 );
 
+/// Hero 飞行裁切方式：全程用 BoxFit.cover 铺满插值矩形，
+/// 在缩略图端（1:1 正方）与 _Thumb 完全一致、在大图端（图片真实宽高比盒）
+/// 零裁切全显，横图/竖图/方图展开与收起均无黑边与落点跳帧。
+const BoxFit kAlbumHeroFlightFit = BoxFit.cover;
+
+/// 直线 RectTween（对齐 iOS 相册直飞路径，避免 MaterialRectArcTween 对非方图产生弧线晃动）。
+RectTween albumHeroRectTween(Rect? begin, Rect? end) =>
+    RectTween(begin: begin, end: end);
+
 /// Hero 飞行圆角同心插值：progress 0=缩略图圆角，1=查看器大图圆角。
 double albumHeroFlightRadius(
   double thumbnailRadius,
@@ -607,6 +616,24 @@ class _PhotoPage extends StatelessWidget {
       borderRadius: BorderRadius.circular(kAlbumViewerPhotoRadius),
       child: rawImage,
     );
+    // Hero 飞行态专用图：BoxFit.cover 铺满动态插值矩形 + fadeInDuration=zero，
+    // 消除非方图（横图/竖图）在飞行中露黑边与落回 1:1 缩略图瞬间的裁切跳帧。
+    final flightImage = CachedNetworkImage(
+      imageUrl: mediaUrl(base, photo.id),
+      httpHeaders: headers,
+      fit: kAlbumHeroFlightFit,
+      width: double.infinity,
+      height: double.infinity,
+      fadeInDuration: Duration.zero,
+      placeholder: (_, _) => const ColoredBox(color: Colors.black),
+      errorWidget: (_, _, _) => const Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: Colors.white54,
+          size: 44,
+        ),
+      ),
+    );
     return InteractiveViewer(
       transformationController: active ? zoom : null,
       minScale: 1,
@@ -622,10 +649,11 @@ class _PhotoPage extends StatelessWidget {
                 enabled: heroEnabled,
                 child: Hero(
                   tag: albumHeroTag(photo.id),
+                  createRectTween: albumHeroRectTween,
                   flightShuttleBuilder: (_, animation, _, _, _) {
                     return AnimatedBuilder(
                       animation: animation,
-                      child: rawImage,
+                      child: flightImage,
                       builder: (context, child) {
                         // The route animation reverses automatically when popping.
                         final radius = albumHeroFlightRadius(

@@ -16,6 +16,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/album/album_data.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/sse/sse_client.dart';
+import 'album_viewer_page.dart' show albumHeroRectTween;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
@@ -1487,6 +1488,7 @@ class _Thumb extends ConsumerWidget {
       duration: Motion.fast,
       child: Hero(
         tag: albumHeroTag(item.id),
+        createRectTween: albumHeroRectTween,
         child: GestureDetector(
           onLongPress: coverPicking ? null : () => onLongPress(context, item),
           onTap: () async {
