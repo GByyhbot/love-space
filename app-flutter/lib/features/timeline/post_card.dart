@@ -366,10 +366,10 @@ class _OwnMenu extends ConsumerWidget {
       ),
     );
     if (ok != true) return; // 误删防护：确认弹层可取消
-    final err = await ref
-        .read(timelineControllerProvider.notifier)
-        .deleteRecord(record.id);
-    ref.read(chatToastProvider.notifier).show(
+    final controller = ref.read(timelineControllerProvider.notifier);
+    final toast = ref.read(chatToastProvider.notifier);
+    final err = await controller.deleteRecord(record.id);
+    toast.show(
         err ?? '已删除（可在回收站恢复，回收站不会自动删除）',
         tone: err == null
             ? ChatToastTone.success
@@ -421,6 +421,7 @@ class _CommentRow extends ConsumerWidget {
   String _name(MeData me, String id) => me.byId(id)?.name ?? '?';
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref, String cid) async {
+    final controller = ref.read(timelineControllerProvider.notifier);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
@@ -437,8 +438,7 @@ class _CommentRow extends ConsumerWidget {
       ),
     );
     if (ok != true) return;
-    await ref.read(timelineControllerProvider.notifier).deleteComment(
-        rid, cid, me.user.id);
+    await controller.deleteComment(rid, cid, me.user.id);
   }
 }
 

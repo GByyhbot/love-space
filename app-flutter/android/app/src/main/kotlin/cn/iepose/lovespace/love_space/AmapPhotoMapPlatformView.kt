@@ -96,14 +96,21 @@ class AmapPhotoMapPlatformView(
         idlePosted = false
         val map = aMap ?: return@Runnable
         if (disposed.get() || !mapLoaded) return@Runnable
-        val b = map.projection.visibleRegion.latLngBounds ?: return@Runnable
-        channel.invokeMethod("onCameraIdle", mapOf(
-            "minLat" to b.southwest.latitude,
-            "maxLat" to b.northeast.latitude,
-            "minLng" to b.southwest.longitude,
-            "maxLng" to b.northeast.longitude,
-            "zoom" to map.cameraPosition.zoom.toDouble(),
-        ))
+        try {
+            val b = map.projection?.visibleRegion?.latLngBounds ?: return@Runnable
+            val sw = b.southwest ?: return@Runnable
+            val ne = b.northeast ?: return@Runnable
+            val zoom = map.cameraPosition?.zoom?.toDouble() ?: return@Runnable
+            channel.invokeMethod("onCameraIdle", mapOf(
+                "minLat" to sw.latitude,
+                "maxLat" to ne.latitude,
+                "minLng" to sw.longitude,
+                "maxLng" to ne.longitude,
+                "zoom" to zoom,
+            ))
+        } catch (_: Throwable) {
+            // 销毁竞态或高德投影未就绪时忽略本次空闲回调
+        }
     }
 
     init {
@@ -276,13 +283,18 @@ class AmapPhotoMapPlatformView(
                     duration = 360L
                     interpolator = DecelerateInterpolator(2.0f)
                     addUpdateListener { anim ->
-                        if (disposed.get()) return@addUpdateListener
+                        if (disposed.get() || anim !== clusterAnimator) return@addUpdateListener
                         val t = anim.animatedValue as Float
                         for ((mk, start, end) in animatedMoves) {
-                            mk.position = LatLng(
-                                PhotoMapMarkerLogic.lerpCoord(start.latitude, end.latitude, t),
-                                PhotoMapMarkerLogic.lerpCoord(start.longitude, end.longitude, t),
-                            )
+                            try {
+                                if (!mk.isRemoved) {
+                                    mk.position = LatLng(
+                                        PhotoMapMarkerLogic.lerpCoord(start.latitude, end.latitude, t),
+                                        PhotoMapMarkerLogic.lerpCoord(start.longitude, end.longitude, t),
+                                    )
+                                }
+                            } catch (_: Throwable) {
+                            }
                         }
                     }
                     start()
@@ -328,11 +340,16 @@ class AmapPhotoMapPlatformView(
                                     if (disposed.get()) return@post
                                     activeRefs.forEach { ref ->
                                         if (ref.coverId == coverId) {
-                                            ref.marker.setIcon(
-                                                BitmapDescriptorFactory.fromBitmap(
-                                                    photoPinBitmap(square, ref.count),
-                                                ),
-                                            )
+                                            try {
+                                                if (!ref.marker.isRemoved) {
+                                                    ref.marker.setIcon(
+                                                        BitmapDescriptorFactory.fromBitmap(
+                                                            photoPinBitmap(square, ref.count),
+                                                        ),
+                                                    )
+                                                }
+                                            } catch (_: Throwable) {
+                                            }
                                         }
                                     }
                                 }
@@ -367,11 +384,23 @@ class AmapPhotoMapPlatformView(
         val maxLat = (fit["max_lat"] as? Number)?.toDouble() ?: return
         val minLng = (fit["min_lng"] as? Number)?.toDouble() ?: return
         val maxLng = (fit["max_lng"] as? Number)?.toDouble() ?: return
-        if (PhotoMapMarkerLogic.isSinglePointBounds(minLat, maxLat, minLng, maxLng)) {
-            map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(minLat, minLng), 15f))
-        } else {
-            val bounds = LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng))
-            map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, 120))
+        if (!minLat.isFinite() || !maxLat.isFinite() || !minLng.isFinite() || !maxLng.isFinite()) return
+        if (minLat > maxLat || minLng > maxLng) return
+        try {
+            if (PhotoMapMarkerLogic.isSinglePointBounds(minLat, maxLat, minLng, maxLng)) {
+                map.moveCamera(CameraUpdateFactory.newLatLngZoom(LatLng(minLat, minLng), 15f))
+            } else {
+                val mv = mapView
+                val pad = if (mv != null && mv.width > 0 && mv.height > 0) {
+                    minOf(120, mv.width / 4, mv.height / 4)
+                } else {
+                    48
+                }
+                val bounds = LatLngBounds(LatLng(minLat, minLng), LatLng(maxLat, maxLng))
+                map.moveCamera(CameraUpdateFactory.newLatLngBounds(bounds, pad))
+            }
+        } catch (_: Throwable) {
+            // 地图尚未完成布局时忽略异常，避免崩溃
         }
     }
 
@@ -467,7 +496,7 @@ class AmapPhotoMapPlatformView(
         if (!disposed.compareAndSet(false, true)) return
         clusterAnimator?.cancel()
         clusterAnimator = null
-        mainHandler.removeCallbacks(idleRunnable)
+        mainHandler.removeCallbacksAndMessages(null)
         channel.setMethodCallHandler(null)
         fetchPool.shutdownNow()
         inFlight.clear()

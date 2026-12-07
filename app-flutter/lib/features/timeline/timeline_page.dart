@@ -49,7 +49,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   final _qController = TextEditingController();
   final _qFocus = FocusNode();
   Timer? _qDebounce;
-  bool _firstRevealDone = false;
   String? _refreshedTopId;
 
   Future<void> _refresh() async {
@@ -142,14 +141,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       return const Center(child: CircularProgressIndicator());
     }
 
-    // 骨架 → 内容的错开浮现只做一次（后续更新不重播）
     final chat = ref.watch(timelineControllerProvider);
-    if (chat.skeleton == false && chat.posts.isNotEmpty && !_firstRevealDone) {
-      _firstRevealDone = true;
-      Future.delayed(const Duration(seconds: 1), () {
-        if (mounted) setState(() {}); // 浮现完成后清 reveal 延迟
-      });
-    }
 
     // 3.1 第一轮 P0：搜索态 Dock 已收起 → 列表底部占位同步回收（由 88 收到
     // 常规呼吸留白），使结果区多出完整可滚动空间；关键词与滚动位置不受影响。
@@ -227,7 +219,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               child: AnimatedAlign(
                 duration: Motion.base,
                 curve: Motion.springCurve,
-                alignment: Alignment(_activeFilterSlot(f) * 2.0 - 1.0, 0),
+                alignment: Alignment(_activeFilterSlot(f) - 1.0, 0),
                 child: FractionallySizedBox(
                   widthFactor: 1 / 3,
                   child: Container(
@@ -486,7 +478,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               key: ValueKey(record.id),
               record: record,
               me: me,
-              revealDelayMs: _firstRevealDone ? 0 : (i * 40).clamp(0, 600),
             );
             final highlight = context.motionOn &&
                 i == 0 &&

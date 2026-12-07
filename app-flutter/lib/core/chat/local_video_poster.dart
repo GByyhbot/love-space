@@ -2,7 +2,8 @@
 /// 1) 新视频上传拿到 `mid` 后立即从本地文件抽首帧写入内存 + 磁盘缓存；
 /// 2) 服务端 `?poster=true` 返回 404 时，时光页 `VideoCardView` 与相册页
 ///    `_VideoThumb` 自动通过 Android 原生 `MediaMetadataRetriever` 带 Cookie
-///    从远端视频抽真实彩色首帧并持久化到临时缓存目录，一次抽取永久复用。
+///    从远端视频抽真实彩色首帧并持久化到临时缓存目录，一次抽取永久复用；
+/// 3) 失败冷却仅保留 45s（不永久拉黑），且仅允许完整 http(s) URL 发起抽取。
 library;
 
 import 'dart:collection';
@@ -20,10 +21,11 @@ class LocalVideoPosterCache {
   LocalVideoPosterCache._();
 
   static const int _maxEntries = 48;
+  static const Duration _failedCooldown = Duration(seconds: 45);
   static final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
   static final Set<String> _inFlight = <String>{};
-  static final Set<String> _failedRemote = <String>{};
+  static final Map<String, DateTime> _failedUntil = <String, DateTime>{};
 
   /// 缓存变动版本号，供 [VideoCardView] 与相册 `_VideoThumb` 监听即时刷新。
   static final ValueNotifier<int> revision = ValueNotifier<int>(0);
@@ -39,18 +41,20 @@ class LocalVideoPosterCache {
     if (mid.isEmpty || bytes.isEmpty) return;
     _entries.remove(mid);
     _entries[mid] = bytes;
-    _failedRemote.remove(mid);
+    _failedUntil.remove(mid);
     while (_entries.length > _maxEntries) {
       _entries.remove(_entries.keys.first);
     }
     revision.value++;
   }
 
+  static void clearFailed() => _failedUntil.clear();
+
   @visibleForTesting
   static void clear() {
     _entries.clear();
     _inFlight.clear();
-    _failedRemote.clear();
+    _failedUntil.clear();
     revision.value++;
   }
 }
@@ -60,7 +64,7 @@ Future<File?> _diskCacheFile(String mid) async {
     final safe = mid.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
     final tmp = await getTemporaryDirectory();
     final dir = Directory('${tmp.path}${Platform.pathSeparator}video_poster_cache');
-    if (!dir.existsSync()) dir.createSync(recursive: true);
+    if (!await dir.exists()) await dir.create(recursive: true);
     return File('${dir.path}${Platform.pathSeparator}$safe.jpg');
   } catch (_) {
     return null;
@@ -96,24 +100,28 @@ Future<Uint8List?> extractAndCacheLocalVideoPoster({
 }
 
 /// 服务端 `?poster=true` 缺失时，先查本地磁盘缓存，未命中则带 Cookie 从远端
-/// 视频流抽取真实首帧并落盘（按 `mid` 去重，防重复并发抽取）。
+/// 视频流抽取真实首帧并落盘（按 `mid` 去重，失败冷却 45s 后可重试）。
 Future<Uint8List?> extractAndCacheRemoteVideoPoster({
   required String mid,
   required String videoUrl,
   required Map<String, String> headers,
   int maxSize = 640,
 }) async {
-  if (mid.isEmpty || videoUrl.isEmpty) return null;
+  if (mid.isEmpty) return null;
+  if (!videoUrl.startsWith('http://') && !videoUrl.startsWith('https://')) {
+    return null;
+  }
   final cached = LocalVideoPosterCache.get(mid);
   if (cached != null) return cached;
-  if (LocalVideoPosterCache._inFlight.contains(mid) ||
-      LocalVideoPosterCache._failedRemote.contains(mid)) {
+  if (LocalVideoPosterCache._inFlight.contains(mid)) return null;
+  final cooldownUntil = LocalVideoPosterCache._failedUntil[mid];
+  if (cooldownUntil != null && DateTime.now().isBefore(cooldownUntil)) {
     return null;
   }
   LocalVideoPosterCache._inFlight.add(mid);
   try {
     final file = await _diskCacheFile(mid);
-    if (file != null && file.existsSync()) {
+    if (file != null && await file.exists()) {
       final diskBytes = await file.readAsBytes();
       if (diskBytes.isNotEmpty) {
         LocalVideoPosterCache.put(mid, diskBytes);
@@ -137,9 +145,11 @@ Future<Uint8List?> extractAndCacheRemoteVideoPoster({
       }
       return bytes;
     }
-    LocalVideoPosterCache._failedRemote.add(mid);
+    LocalVideoPosterCache._failedUntil[mid] =
+        DateTime.now().add(LocalVideoPosterCache._failedCooldown);
   } catch (_) {
-    LocalVideoPosterCache._failedRemote.add(mid);
+    LocalVideoPosterCache._failedUntil[mid] =
+        DateTime.now().add(LocalVideoPosterCache._failedCooldown);
   } finally {
     LocalVideoPosterCache._inFlight.remove(mid);
   }

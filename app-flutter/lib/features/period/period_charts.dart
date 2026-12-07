@@ -42,14 +42,18 @@ class PaScrubSample {
   final String unitSuffix;
   final int decimals;
 
-  String formatValue(double v) =>
-      '${decimals > 0 ? v.toStringAsFixed(decimals) : v.round()}$unitSuffix';
+  String formatValue(double v) {
+    final safe = v.isFinite ? v : 0.0;
+    return '${decimals > 0 ? safe.toStringAsFixed(decimals) : safe.round()}$unitSuffix';
+  }
 }
 
 /// 在 [points] 折线上按 viewBox `viewX` 做线性插值，返回紧贴曲线的点位与数值。
 PaScrubSample? interpolateLineScrub(List<PaLinePointMeta> points, double viewX) {
-  if (points.length < 2) return null;
-  final clampedX = viewX.clamp(points.first.x, points.last.x);
+  if (points.length < 2 || !viewX.isFinite) return null;
+  final loX = math.min(points.first.x, points.last.x);
+  final hiX = math.max(points.first.x, points.last.x);
+  final clampedX = viewX.clamp(loX, hiX).toDouble();
 
   var segIdx = points.length - 2;
   for (var i = 0; i < points.length - 1; i++) {
@@ -64,15 +68,16 @@ PaScrubSample? interpolateLineScrub(List<PaLinePointMeta> points, double viewX) 
   final t = span <= 0 ? 0.0 : ((clampedX - a.x) / span).clamp(0.0, 1.0);
   final nearest = t < 0.5 ? a : b;
 
-  // 提取单位后缀与小数位数（如 `36.5°` -> suffix `°`, decimals 1；`52.3kg` -> `kg`, 1）。
+  // 提取单位后缀与小数位数（如 `36.5°` -> suffix `°`, decimals 1；`52kg` -> `kg`, 0）。
   final m = RegExp(r'^-?\d+(?:\.(\d+))?(.*)$').firstMatch(nearest.formatted);
-  final decimals = m?.group(1)?.length ?? 1;
+  final decimals = m == null ? 1 : (m.group(1)?.length ?? 0);
   final suffix = m?.group(2) ?? '';
+  final interpVal = a.value + (b.value - a.value) * t;
 
   return PaScrubSample(
     x: clampedX,
     y: a.y + (b.y - a.y) * t,
-    value: a.value + (b.value - a.value) * t,
+    value: interpVal.isFinite ? interpVal : 0.0,
     label: nearest.label,
     unitSuffix: suffix,
     decimals: decimals,
@@ -168,6 +173,7 @@ class PaChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (size.isEmpty || svg.height <= 0) return;
     final sx = size.width / 320.0;
     final sy = size.height / svg.height.toDouble();
     Offset p(double x, double y) => Offset(x * sx, y * sy);
@@ -535,13 +541,37 @@ class _PaChartState extends State<PaChart> with TickerProviderStateMixin {
     }
   }
 
+  bool _sameLineData(PaSvg a, PaSvg b) {
+    if (identical(a, b)) return true;
+    if (a.aria != b.aria || a.height != b.height) return false;
+    final pa = a.linePoints;
+    final pb = b.linePoints;
+    if (pa.length != pb.length) return false;
+    for (var i = 0; i < pa.length; i++) {
+      if (pa[i].x != pb[i].x ||
+          pa[i].y != pb[i].y ||
+          pa[i].value != pb[i].value ||
+          pa[i].label != pb[i].label) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   @override
   void didUpdateWidget(covariant PaChart oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (_isLineChart && _drawCtrl == null) {
       _initLineControllers();
     }
-    if (_isLineChart && oldWidget.svg != widget.svg) {
+    if (!_isLineChart) {
+      _drawCtrl?.stop();
+      _pulseCtrl?.stop();
+      _scrubFadeCtrl?.stop();
+      return;
+    }
+    if (!_sameLineData(oldWidget.svg, widget.svg)) {
+      _startedDraw = true;
       _scrubViewX = null;
       _releaseStartX = null;
       _scrubFadeCtrl?.value = 0.0;
@@ -623,8 +653,7 @@ class _PaChartState extends State<PaChart> with TickerProviderStateMixin {
               : 320.0;
           return GestureDetector(
             behavior: HitTestBehavior.opaque,
-            onHorizontalDragDown: (d) =>
-                _updateScrubFromLocalX(d.localPosition.dx, width),
+            // 仅在横向拖动胜出后再启动擦洗，避免页面纵向滚动或误触时闪烁浮窗。
             onHorizontalDragStart: (d) =>
                 _updateScrubFromLocalX(d.localPosition.dx, width),
             onHorizontalDragUpdate: (d) =>

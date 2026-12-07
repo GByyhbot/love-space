@@ -26,6 +26,8 @@ final albumPhotoRevisionProvider = StateProvider<int>((ref) => 0);
 
 enum AlbumView { byAlbum, byTime }
 
+const Object _unset = Object();
+
 class AlbumState {
   const AlbumState({
     this.photos = const [],
@@ -88,7 +90,7 @@ class AlbumState {
     bool? loading,
     bool? skeleton,
     String? error,
-    String? nextCursor,
+    Object? nextCursor = _unset,
     bool? hasMore,
     int? total,
     bool? loadingMore,
@@ -107,7 +109,9 @@ class AlbumState {
         loading: loading ?? this.loading,
         skeleton: skeleton ?? this.skeleton,
         error: error,
-        nextCursor: nextCursor,
+        nextCursor: identical(nextCursor, _unset)
+            ? this.nextCursor
+            : nextCursor as String?,
         hasMore: hasMore ?? this.hasMore,
         total: total ?? this.total,
         loadingMore: loadingMore ?? this.loadingMore,

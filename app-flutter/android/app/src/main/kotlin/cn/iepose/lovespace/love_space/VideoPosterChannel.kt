@@ -2,24 +2,29 @@ package cn.iepose.lovespace.love_space
 
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
  * 视频首帧抽取通道（MethodChannel `love_space/video_poster`）：
- * · `extractFirstFrame`: 从本地视频文件抽首帧 JPEG（刚上传发布时秒出封面）；
- * · `extractRemoteFirstFrame`: 服务端 `?poster=true` 缺失/404 时，直接带 Cookie
- *   头从远端视频 URL 抽真实彩色首帧，彻底解决黑白占位或白底图标问题。
+ * · 本地与远端线程池严格隔离：远端慢请求绝不饿死本地上传首帧抽取；
+ * · API 27+ 使用 `getScaledFrameAtTime` 直接按目标尺寸解码，避免 4K 全尺寸 33MB OOM；
+ * · 优先取 0.5s 处关键帧避开片头黑帧，短片自动回退 0s / 默认帧；
+ * · Bitmap 在 `finally` 中回收，远端请求受 12s 超时保护。
  */
 object VideoPosterChannel {
     private const val CHANNEL = "love_space/video_poster"
-    private val executor = Executors.newFixedThreadPool(2)
+    private val localExecutor = Executors.newSingleThreadExecutor()
+    private val remoteDispatchExecutor = Executors.newFixedThreadPool(2)
+    private val remoteWorkerExecutor = Executors.newCachedThreadPool()
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun register(messenger: BinaryMessenger) {
@@ -32,7 +37,7 @@ object VideoPosterChannel {
                         result.success(null)
                         return@setMethodCallHandler
                     }
-                    executor.execute {
+                    localExecutor.execute {
                         val bytes = extractLocalJpeg(path, maxSize)
                         mainHandler.post { result.success(bytes) }
                     }
@@ -47,12 +52,20 @@ object VideoPosterChannel {
                             headers[k] = v
                         }
                     }
-                    if (url.isEmpty()) {
+                    if (!url.startsWith("http://") && !url.startsWith("https://")) {
                         result.success(null)
                         return@setMethodCallHandler
                     }
-                    executor.execute {
-                        val bytes = extractRemoteJpeg(url, headers, maxSize)
+                    remoteDispatchExecutor.execute {
+                        val future = remoteWorkerExecutor.submit<ByteArray?> {
+                            extractRemoteJpeg(url, headers, maxSize)
+                        }
+                        val bytes = try {
+                            future.get(12, TimeUnit.SECONDS)
+                        } catch (_: Throwable) {
+                            future.cancel(true)
+                            null
+                        }
                         mainHandler.post { result.success(bytes) }
                     }
                 }
@@ -90,15 +103,48 @@ object VideoPosterChannel {
     }
 
     private fun encodeFirstFrame(retriever: MediaMetadataRetriever, maxSize: Int): ByteArray? {
-        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-            ?: retriever.frameAtTime
-            ?: return null
-        val scaled = scaleDown(frame, maxSize)
-        val out = ByteArrayOutputStream()
-        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-        if (scaled !== frame) scaled.recycle()
-        frame.recycle()
-        return out.toByteArray()
+        var frame: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            frame = extractScaledBitmap(retriever, 500_000L, maxSize)
+                ?: extractScaledBitmap(retriever, 0L, maxSize)
+                ?: retriever.frameAtTime
+                ?: return null
+            scaled = scaleDown(frame, maxSize)
+            val out = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+            out.toByteArray()
+        } catch (_: Throwable) {
+            null
+        } finally {
+            if (scaled != null && scaled !== frame && !scaled.isRecycled) {
+                scaled.recycle()
+            }
+            if (frame != null && !frame.isRecycled) {
+                frame.recycle()
+            }
+        }
+    }
+
+    private fun extractScaledBitmap(
+        retriever: MediaMetadataRetriever,
+        timeUs: Long,
+        maxSize: Int,
+    ): Bitmap? {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                retriever.getScaledFrameAtTime(
+                    timeUs,
+                    MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+                    maxSize,
+                    maxSize,
+                )
+            } else {
+                retriever.getFrameAtTime(timeUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     private fun safeRelease(retriever: MediaMetadataRetriever) {

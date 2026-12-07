@@ -94,6 +94,7 @@ void main() {
     final gesture = await tester.startGesture(
       Offset(rect.left + rect.width * 0.25, rect.center.dy),
     );
+    await gesture.moveBy(const Offset(24, 0));
     await tester.pump();
 
     expect(find.byKey(const Key('pa_line_scrub_bubble')), findsOneWidget);
@@ -136,6 +137,7 @@ void main() {
     // 降动效模式下擦洗功能仍可用。
     final rect = tester.getRect(find.byType(PaChart));
     final gesture = await tester.startGesture(rect.center);
+    await gesture.moveBy(const Offset(24, 0));
     await tester.pump();
     expect(find.byKey(const Key('pa_line_scrub_bubble')), findsOneWidget);
     await gesture.up();

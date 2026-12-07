@@ -76,9 +76,13 @@ class _ShellPageState extends ConsumerState<ShellPage> {
   }
 
   bool _onTabScroll(ScrollNotification notification) {
+    if (notification.depth != 0) return false;
+    if (notification is ScrollMetricsNotification) return false;
     if (notification.metrics.axis != Axis.vertical) return false;
     final next = ((notification.metrics.pixels - 16) / 36).clamp(0.0, 1.0);
-    if ((next - _collapseByTab[_tab]).abs() > 0.04) {
+    final prev = _collapseByTab[_tab];
+    final atEdge = (next == 0.0 && prev != 0.0) || (next == 1.0 && prev != 1.0);
+    if (atEdge || (next - prev).abs() > 0.04) {
       _collapseByTab[_tab] = next;
       _activeCollapse.value = next;
     }
@@ -193,7 +197,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             avatarId: sender?.avatar ?? '',
             avatarSlotPrefix: 'avatar:${sender?.id ?? r.author}',
             onTap: () {
-              if (mounted) context.push('/chat');
+              if (mounted && !ref.read(chatPageActiveProvider)) {
+                context.push('/chat');
+              }
             },
           );
     } catch (_) {

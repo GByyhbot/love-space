@@ -557,40 +557,45 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     final dio = await ref.read(dioProvider.future);
     final motion = mounted && context.motionOn;
     final ids = List<String?>.filled(_media.length, null);
-    final tasks = <Future<void>>[];
-
+    final pendingIndices = <int>[];
     for (var i = 0; i < _media.length; i++) {
       final m = _media[i];
       if (m.uploadedId != null) {
         ids[i] = m.uploadedId;
         continue;
       }
-      final idx = i;
-      final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
-      final animate = motion && !mime.startsWith('audio/');
-      if (mounted) {
-        setState(() {
-          m.uploadAnimating = true;
-          m.uploadVisualComplete = false;
-          m.uploadFailed = false;
-          m.progress = 0;
-        });
-      }
-      tasks.add(() async {
+      pendingIndices.add(i);
+    }
+    // 并发上限 2 + 流式上传（MultipartFile.fromFile），防多图/大视频堆内存 OOM。
+    const maxConcurrent = 2;
+    var cursor = 0;
+    Object? firstError;
+    StackTrace? firstStack;
+    Future<void> worker() async {
+      while (cursor < pendingIndices.length) {
+        final idx = pendingIndices[cursor++];
+        final m = _media[idx];
+        final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
+        final animate = motion && !mime.startsWith('audio/');
+        if (mounted) {
+          setState(() {
+            m.uploadAnimating = true;
+            m.uploadVisualComplete = false;
+            m.uploadFailed = false;
+            m.progress = 0;
+          });
+        }
         try {
           final id = await runUploadWithMinAnimation<String>(
             motionOn: animate,
-            upload: (onRealProgress) async {
-              final bytes = await File(m.localFile.path).readAsBytes();
-              return uploadChatMedia(
-                dio,
-                m.localFile.name,
-                bytes,
-                gpsLat: m.localFile.gpsLat,
-                gpsLng: m.localFile.gpsLng,
-                onProgress: onRealProgress,
-              );
-            },
+            upload: (onRealProgress) => uploadChatMediaFile(
+              dio,
+              m.localFile.path,
+              m.localFile.name,
+              gpsLat: m.localFile.gpsLat,
+              gpsLng: m.localFile.gpsLng,
+              onProgress: onRealProgress,
+            ),
             onVisualUpdate: (displayProgress, complete) {
               if (!mounted) return;
               setState(() {
@@ -614,7 +619,9 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
               m.uploadVisualComplete = true;
             });
           }
-        } catch (_) {
+        } catch (e, st) {
+          firstError ??= e;
+          firstStack ??= st;
           if (mounted) {
             setState(() {
               m.uploadAnimating = false;
@@ -623,11 +630,19 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
               m.progress = 0;
             });
           }
-          rethrow;
         }
-      }());
+      }
     }
-    await Future.wait(tasks);
+    final workers = List.generate(
+      pendingIndices.length < maxConcurrent
+          ? pendingIndices.length
+          : maxConcurrent,
+      (_) => worker(),
+    );
+    await Future.wait(workers);
+    if (firstError != null) {
+      Error.throwWithStackTrace(firstError!, firstStack!);
+    }
     return ids.whereType<String>().toList(growable: false);
   }
 
@@ -635,7 +650,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   // 成功/失败 toast 与关弹层由本函数内部承担，morph 只看返回值）──
 
   Future<bool> _submit() async {
-    if (_submitting) return false;
+    if (_submitting || _draftSaving) return false;
     final content = _content.text.trim();
     final title = _title.text.trim();
     if (content.isEmpty && _media.isEmpty) {
@@ -658,6 +673,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             song: _song,
           );
       if (err != null) {
+        if (!mounted) return false;
         setState(() { _error = err; _submitting = false; });
         _toast(err, tone: ChatToastTone.error);
         return false;
@@ -666,9 +682,10 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
       await ref.read(timelineControllerProvider.notifier).resetAfterPublish();
       // 发布成功走顶部通知（弹层由 onMorphSuccess 在对勾驻留后关，
       // toast host 接棒链路不变）
-      _toast('这一刻，已经好好收藏', tone: ChatToastTone.success);
+      if (mounted) _toast('这一刻，已经好好收藏', tone: ChatToastTone.success);
       return true;
     } catch (e) {
+      if (!mounted) return false;
       final msg = e is MediaValidationError ? e.message : errorDetail(e);
       setState(() {
         _error = msg;
@@ -728,7 +745,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   // ── 保存草稿 ───────────────────────────────────────────────
 
   Future<void> _saveDraft() async {
-    if (_draftSaving) return;
+    if (_draftSaving || _submitting) return;
     // 草稿允许空内容（仅存结构），但至少给一个可辨识的占位，避免空草稿
     final content = _content.text.trim();
     setState(() { _draftSaving = true; _error = null; });
@@ -742,6 +759,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
             album: _album,
             clientId: _draftClientId,
           );
+      if (!mounted) return;
       if (err != null) {
         setState(() { _error = err; _draftSaving = false; });
         _toast(err, tone: ChatToastTone.error);
@@ -751,6 +769,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
       setState(() { _draftSaving = false; });
       _toast('草稿已保存', tone: ChatToastTone.success);
     } catch (e) {
+      if (!mounted) return;
       final msg = e is MediaValidationError ? e.message : errorDetail(e);
       setState(() {
         _error = msg;

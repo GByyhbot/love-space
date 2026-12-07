@@ -159,37 +159,43 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       final dio = await ref.read(dioProvider.future);
       final motion = mounted && context.motionOn;
       final ids = List<String?>.filled(_media.length, null);
-      final tasks = <Future<void>>[];
+      final pendingIndices = <int>[];
       for (var i = 0; i < _media.length; i++) {
         final m = _media[i];
         if (m.uploadedId != null) {
           ids[i] = m.uploadedId;
           continue;
         }
-        final idx = i;
-        if (mounted) {
-          setState(() {
-            m.uploadAnimating = true;
-            m.uploadVisualComplete = false;
-            m.uploadFailed = false;
-            m.progress = 0;
-          });
-        }
-        tasks.add(() async {
+        pendingIndices.add(i);
+      }
+      // 并发上限 2 + 流式上传（MultipartFile.fromFile），避免多张原图/大视频同时读入堆内存 OOM。
+      const maxConcurrent = 2;
+      var cursor = 0;
+      Object? firstError;
+      StackTrace? firstStack;
+      Future<void> worker() async {
+        while (cursor < pendingIndices.length) {
+          final idx = pendingIndices[cursor++];
+          final m = _media[idx];
+          if (mounted) {
+            setState(() {
+              m.uploadAnimating = true;
+              m.uploadVisualComplete = false;
+              m.uploadFailed = false;
+              m.progress = 0;
+            });
+          }
           try {
             final id = await runUploadWithMinAnimation<String>(
               motionOn: motion,
-              upload: (onRealProgress) async {
-                final bytes = await File(m.localFile.path).readAsBytes();
-                return uploadChatMedia(
-                  dio,
-                  m.localFile.name,
-                  bytes,
-                  gpsLat: m.localFile.gpsLat,
-                  gpsLng: m.localFile.gpsLng,
-                  onProgress: onRealProgress,
-                );
-              },
+              upload: (onRealProgress) => uploadChatMediaFile(
+                dio,
+                m.localFile.path,
+                m.localFile.name,
+                gpsLat: m.localFile.gpsLat,
+                gpsLng: m.localFile.gpsLng,
+                onProgress: onRealProgress,
+              ),
               onVisualUpdate: (displayProgress, complete) {
                 if (!mounted) return;
                 setState(() {
@@ -213,7 +219,9 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 m.uploadVisualComplete = true;
               });
             }
-          } catch (_) {
+          } catch (e, st) {
+            firstError ??= e;
+            firstStack ??= st;
             if (mounted) {
               setState(() {
                 m.uploadAnimating = false;
@@ -222,11 +230,19 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 m.progress = 0;
               });
             }
-            rethrow;
           }
-        }());
+        }
       }
-      await Future.wait(tasks);
+      final workers = List.generate(
+        pendingIndices.length < maxConcurrent
+            ? pendingIndices.length
+            : maxConcurrent,
+        (_) => worker(),
+      );
+      await Future.wait(workers);
+      if (firstError != null) {
+        Error.throwWithStackTrace(firstError!, firstStack!);
+      }
       final uploadedIds = ids.whereType<String>().toList(growable: false);
       // 发布：kind=post，body 只含 media+album（正文空）+ album_only=true
       // （2.4.2 传照片专属标记：服务端按它把记录从一切动态列表里滤掉，
@@ -246,6 +262,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         final msg = (data is Map && data['detail'] != null)
             ? data['detail'].toString()
             : '上传失败，请重试';
+        if (!mounted) return;
         setState(() { _error = msg; _uploading = false; });
         _toast(msg, tone: ChatToastTone.error);
         return;
@@ -254,6 +271,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       _toast('已上传到相册', tone: ChatToastTone.success);
       Navigator.of(context).pop();
     } catch (e) {
+      if (!mounted) return;
       final msg = e is MediaValidationError ? e.message : errorDetail(e);
       setState(() { _error = msg; _uploading = false; });
       _toast(msg, tone: ChatToastTone.error);
@@ -475,13 +493,13 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 ),
               if (item.uploadAnimating ||
                   item.uploadVisualComplete ||
-                  (_uploading && item.uploadedId == null))
+                  (_uploading && item.uploadedId == null && !item.uploadFailed))
                 PhotoUploadFeedback(
-                  key: ValueKey(item.localFile.path),
+                  key: ValueKey('${item.localFile.path}#$i'),
                   progress: item.progress,
                   complete: item.uploadVisualComplete,
                 )
-              else if (item.uploadFailed && !_uploading)
+              else if (item.uploadFailed)
                 Container(
                   color: Colors.black.withValues(alpha: 0.48),
                   alignment: Alignment.center,

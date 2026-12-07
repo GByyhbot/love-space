@@ -71,11 +71,13 @@ Map<String, Object> _imageMedia(String id) =>
     {'id': id, 'name': '$id.jpg', 'mime': 'image/jpeg', 'size': 1,
      'status': 'ready', 'preview': '$id.preview.jpg'};
 
-Map<String, Object> _photoEntry(String id, {String date = '2026-11-13'}) =>
+Map<String, Object> _photoEntry(String id,
+        {String date = '2026-11-13', double created = 2.0}) =>
     {
       'id': id, 'name': '$id.jpg', 'mime': 'image/jpeg',
       'owner': 'u1', 'status': 'ready', 'preview': '$id.preview.jpg',
       'record_id': 'rec-$id', 'date': date, 'caption': '',
+      'created': created,
     };
 
 Future<ProviderContainer> _setup(_FakeAdapter adapter) async {

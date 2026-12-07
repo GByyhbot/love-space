@@ -283,11 +283,13 @@ class HomePage extends ConsumerWidget {
             }
           }
         }
-        syncHomeScreenWidget(
-          spaceName: me.spaceName,
-          spaceSince: me.spaceSince,
-          statusText: statusLine,
-        );
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          syncHomeScreenWidget(
+            spaceName: me.spaceName,
+            spaceSince: me.spaceSince,
+            statusText: statusLine,
+          );
+        });
         return RefreshIndicator(
         edgeOffset: topInset,
         color: theme.colorScheme.primary,

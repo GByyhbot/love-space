@@ -1622,6 +1622,9 @@ class _VideoThumb extends ConsumerWidget {
                   gaplessPlayback: true,
                 );
               }
+              if (base.isEmpty || headers == null) {
+                return _fallback();
+              }
               return CachedNetworkImage(
                 imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
                 httpHeaders: headers,
@@ -1636,7 +1639,7 @@ class _VideoThumb extends ConsumerWidget {
                 fadeInDuration: Motion.base,
                 placeholder: (_, _) => _fallback(),
                 errorWidget: (_, _, _) {
-                  if (!isTest && headers != null) {
+                  if (!isTest && base.isNotEmpty && headers != null) {
                     extractAndCacheRemoteVideoPoster(
                       mid: item.id,
                       videoUrl: mediaUrl(base, item.id, preview: true),

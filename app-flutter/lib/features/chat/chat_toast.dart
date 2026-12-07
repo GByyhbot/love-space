@@ -346,13 +346,23 @@ final chatRecordProvider =
 /// 挂在聊天页 body 顶部，只承载普通提示（已撤回 / 已复制 / 错误等）。
 /// 录音态由单独的 [VoiceRecordOverlay] 全屏呈现，不再挤在顶部卡里
 ///（旧顶部卡会随输入栏被键盘推动，且语义上录音是全屏交互，不该在顶栏）。
-class ChatToastHost extends ConsumerWidget {
+class ChatToastHost extends ConsumerStatefulWidget {
   const ChatToastHost({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<ChatToastHost> createState() => _ChatToastHostState();
+}
+
+class _ChatToastHostState extends ConsumerState<ChatToastHost> {
+  bool _lastWasBanner = false;
+
+  @override
+  Widget build(BuildContext context) {
     final toast = ref.watch(chatToastProvider);
-    final isBanner = toast?.isBanner == true;
+    if (toast != null) {
+      _lastWasBanner = toast.isBanner;
+    }
+    final isBanner = toast?.isBanner ?? _lastWasBanner;
     final motionOn = context.motionOn;
     final enterDuration = !motionOn
         ? Duration.zero
@@ -361,7 +371,7 @@ class ChatToastHost extends ConsumerWidget {
             : Motion.base;
     final exitDuration = !motionOn
         ? Duration.zero
-        : isBanner
+        : _lastWasBanner
             ? kChatBannerExitDuration
             : Motion.base;
 
@@ -371,28 +381,35 @@ class ChatToastHost extends ConsumerWidget {
       switchInCurve: Curves.linear,
       switchOutCurve: Curves.linear,
       transitionBuilder: (child, animation) {
+        // 用无状态 CurveTween 替代每次新建 CurvedAnimation，避免监听器泄漏；
+        // 退场期间（reverse/dismissed）加 IgnorePointer，防拦截顶栏点击或双推 /chat。
         final slideCurve = isBanner ? Curves.easeOutBack : Curves.easeOutCubic;
-        final reverseSlideCurve =
-            isBanner ? Curves.easeIn : Curves.easeInCubic;
-        final slideAnim = CurvedAnimation(
-          parent: animation,
-          curve: slideCurve,
-          reverseCurve: reverseSlideCurve,
-        );
-        final fadeAnim = CurvedAnimation(
-          parent: animation,
-          curve: const Interval(0.0, 0.75, curve: Curves.easeOut),
-          reverseCurve: Curves.easeIn,
-        );
-        return SlideTransition(
-          position: Tween<Offset>(
+        final slideAnim = animation.drive(
+          Tween<Offset>(
             begin: Offset(0, isBanner ? -1.0 : -0.35),
             end: Offset.zero,
-          ).animate(slideAnim),
-          child: FadeTransition(
-            opacity: fadeAnim,
-            child: child,
-          ),
+          ).chain(CurveTween(curve: slideCurve)),
+        );
+        final fadeAnim = animation.drive(
+          CurveTween(curve: const Interval(0.0, 0.75, curve: Curves.easeOut)),
+        );
+        return AnimatedBuilder(
+          animation: animation,
+          builder: (context, inner) {
+            final exiting = animation.status == AnimationStatus.reverse ||
+                animation.status == AnimationStatus.dismissed;
+            return IgnorePointer(
+              ignoring: exiting,
+              child: SlideTransition(
+                position: slideAnim,
+                child: FadeTransition(
+                  opacity: fadeAnim,
+                  child: inner,
+                ),
+              ),
+            );
+          },
+          child: child,
         );
       },
       child: toast == null
@@ -430,6 +447,8 @@ class _MessageBannerCard extends ConsumerStatefulWidget {
 class _MessageBannerCardState extends ConsumerState<_MessageBannerCard> {
   double _dragY = 0;
   bool _dragging = false;
+  bool _tapped = false;
+  int _pointerCount = 0;
 
   void _handleVerticalDragUpdate(DragUpdateDetails details) {
     final next = _dragY + details.delta.dy;
@@ -474,14 +493,19 @@ class _MessageBannerCardState extends ConsumerState<_MessageBannerCard> {
     final sender = (msg.senderName ?? '').trim().isEmpty ? 'Ta' : msg.senderName!;
 
     return Listener(
-      onPointerDown: (_) => ref.read(chatToastProvider.notifier).pauseTimer(),
+      onPointerDown: (_) {
+        _pointerCount++;
+        ref.read(chatToastProvider.notifier).pauseTimer();
+      },
       onPointerUp: (_) {
-        if (!_dragging) {
+        _pointerCount = (_pointerCount - 1).clamp(0, 10);
+        if (_pointerCount == 0 && !_dragging) {
           ref.read(chatToastProvider.notifier).resumeTimer();
         }
       },
       onPointerCancel: (_) {
-        if (!_dragging) {
+        _pointerCount = (_pointerCount - 1).clamp(0, 10);
+        if (_pointerCount == 0 && !_dragging) {
           ref.read(chatToastProvider.notifier).resumeTimer();
         }
       },
@@ -492,6 +516,8 @@ class _MessageBannerCardState extends ConsumerState<_MessageBannerCard> {
         onVerticalDragEnd: _handleVerticalDragEnd,
         onVerticalDragCancel: _handleVerticalDragCancel,
         onTap: () {
+          if (_tapped) return;
+          _tapped = true;
           final tap = msg.onBannerTap;
           ref.read(chatToastProvider.notifier).hide();
           tap?.call();

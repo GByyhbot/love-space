@@ -112,7 +112,39 @@ Future<String> uploadChatMedia(
   });
   final err = writeResponseError(r);
   if (err != null) throw MediaValidationError(err);
-  return ((r.data ?? const {}) as Map)['id'].toString();
+  final rawId = ((r.data ?? const {}) as Map)['id'];
+  final id = rawId == null ? '' : rawId.toString().trim();
+  if (id.isEmpty) throw const MediaValidationError('上传响应缺少媒体 ID');
+  return id;
+}
+
+/// 流式上传本地媒体文件（`MultipartFile.fromFile`，不把整张原图/250MB 视频
+/// 读入 Dart 堆内存，避免多图/大视频并发上传触发 Android OOM）。
+Future<String> uploadChatMediaFile(
+  Dio dio,
+  String filePath,
+  String filename, {
+  void Function(double progress)? onProgress,
+  double? gpsLat,
+  double? gpsLng,
+}) async {
+  final file = await MultipartFile.fromFile(filePath, filename: filename);
+  final fields = <String, dynamic>{'file': file};
+  if (_isValidGpsPair(gpsLat, gpsLng)) {
+    fields['gps_lat'] = gpsLat.toString();
+    fields['gps_lng'] = gpsLng.toString();
+  }
+  final form = FormData.fromMap(fields);
+  final r = await dio.post('/api/media', data: form,
+      onSendProgress: (sent, total) {
+    if (onProgress != null && total > 0) onProgress(sent / total);
+  });
+  final err = writeResponseError(r);
+  if (err != null) throw MediaValidationError(err);
+  final rawId = ((r.data ?? const {}) as Map)['id'];
+  final id = rawId == null ? '' : rawId.toString().trim();
+  if (id.isEmpty) throw const MediaValidationError('上传响应缺少媒体 ID');
+  return id;
 }
 
 /// 服务器媒体库图片列表项（GET /api/media/images）

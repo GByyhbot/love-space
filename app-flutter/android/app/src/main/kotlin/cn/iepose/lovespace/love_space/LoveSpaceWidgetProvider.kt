@@ -52,6 +52,17 @@ class LoveSpaceWidgetProvider : AppWidgetProvider() {
             }
         }
 
+        fun clearAndRefresh(context: Context) {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs.edit().clear().apply()
+            val manager = AppWidgetManager.getInstance(context)
+            val component = ComponentName(context, LoveSpaceWidgetProvider::class.java)
+            val ids = manager.getAppWidgetIds(component)
+            for (id in ids) {
+                updateOne(context, manager, id)
+            }
+        }
+
         private fun updateOne(
             context: Context,
             manager: AppWidgetManager,
@@ -88,23 +99,32 @@ object HomeWidgetChannel {
     fun register(messenger: BinaryMessenger, context: Context) {
         val appContext = context.applicationContext
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method != "update") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val spaceName = call.argument<String>("spaceName")?.trim().orEmpty()
-            val daysText = call.argument<String>("daysText")?.trim().orEmpty()
-            val statusText = call.argument<String>("statusText")?.trim().orEmpty()
-            try {
-                LoveSpaceWidgetProvider.saveAndRefresh(
-                    appContext,
-                    spaceName,
-                    daysText,
-                    statusText,
-                )
-                result.success(true)
-            } catch (_: Throwable) {
-                result.success(false)
+            when (call.method) {
+                "update" -> {
+                    val spaceName = call.argument<String>("spaceName")?.trim().orEmpty()
+                    val daysText = call.argument<String>("daysText")?.trim().orEmpty()
+                    val statusText = call.argument<String>("statusText")?.trim().orEmpty()
+                    try {
+                        LoveSpaceWidgetProvider.saveAndRefresh(
+                            appContext,
+                            spaceName,
+                            daysText,
+                            statusText,
+                        )
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                "clear" -> {
+                    try {
+                        LoveSpaceWidgetProvider.clearAndRefresh(appContext)
+                        result.success(true)
+                    } catch (_: Throwable) {
+                        result.success(false)
+                    }
+                }
+                else -> result.notImplemented()
             }
         }
     }

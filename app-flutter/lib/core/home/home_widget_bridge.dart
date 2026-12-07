@@ -1,6 +1,6 @@
 /// Android 桌面小组件数据同步桥（MethodChannel `love_space/home_widget`）。
 /// 首页数据就绪时把「空间名 / 相恋天数 / 状态副行」推给桌面小组件；
-/// 同内容自动去重，非 Android 或测试环境静默跳过。
+/// 登出时清空桌面小组件隐私数据并复位签名缓存；非 Android 或测试环境静默跳过。
 library;
 
 import 'package:flutter/services.dart';
@@ -23,7 +23,7 @@ int? loveDaysFromSince(String spaceSince, {DateTime? now}) {
   return diff >= 0 ? diff + 1 : null;
 }
 
-/// 同步首页摘要到 Android 桌面小组件（幂等去重，异常静默）。
+/// 同步首页摘要到 Android 桌面小组件（成功后才记录签名去重，异常静默）。
 Future<void> syncHomeScreenWidget({
   required String spaceName,
   required String spaceSince,
@@ -36,13 +36,28 @@ Future<void> syncHomeScreenWidget({
       statusText.trim().isEmpty ? '一半是生活，一半是你。' : statusText.trim();
   final sig = '$cleanSpace|$daysText|$cleanStatus';
   if (sig == _lastSignature) return;
-  _lastSignature = sig;
   try {
-    await _homeWidgetChannel.invokeMethod<bool>('update', <String, String>{
-      'spaceName': cleanSpace,
-      'daysText': daysText,
-      'statusText': cleanStatus,
-    });
+    final ok = await _homeWidgetChannel.invokeMethod<bool>(
+      'update',
+      <String, String>{
+        'spaceName': cleanSpace,
+        'daysText': daysText,
+        'statusText': cleanStatus,
+      },
+    );
+    if (ok == true) {
+      _lastSignature = sig;
+    }
+  } catch (_) {
+    // 非 Android 或测试环境无原生通道时静默跳过。
+  }
+}
+
+/// 登出 / 会话失效时清空桌面小组件数据并复位签名缓存，防止隐私残留。
+Future<void> clearHomeScreenWidget() async {
+  _lastSignature = '';
+  try {
+    await _homeWidgetChannel.invokeMethod<bool>('clear');
   } catch (_) {
     // 非 Android 或测试环境无原生通道时静默跳过。
   }

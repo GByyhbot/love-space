@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
 import '../../core/chat/chat_state.dart' show chatUnreadProvider;
 import '../../core/config.dart';
@@ -298,6 +299,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
     if (!ref.mounted) return; // 3.x：登出期间容器可能已销毁，别再碰 ref/state
     me = null;
     state = AuthPhase.out;
+    unawaited(clearHomeScreenWidget());
     // 🔴 P0-1 ② 换号隐私：根 ProviderScope 跨登录存活、NotifierProvider 非
     // autoDispose，私密列表缓存会带到下一个账号。登出即作废 personal 控制器
     // （timeline 已有 _boundUserId 换号重置；together/聊天态是共享或瞬态数据，
@@ -321,6 +323,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   void forceOut() {
     me = null;
     state = AuthPhase.out;
+    unawaited(clearHomeScreenWidget());
     clearSessionToken();
   }
 }
