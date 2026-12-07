@@ -20,6 +20,7 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart';
+import '../../core/sse/sse_client.dart' show sseEventsProvider;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/chat/map_launcher.dart';
 import 'video_player_page.dart';
@@ -86,14 +87,14 @@ class MediaImageView extends ConsumerWidget {
     final radius =
         borderRadius ?? BorderRadius.circular(AppRadius.sm);
     final base = ref.watch(chatBaseProvider).value;
+    final headers = ref.watch(mediaCookieHeadersProvider).value;
     final Widget imageWidget;
-    if (base == null) {
+    if (base == null || headers == null) {
       final placeholder = MediaPlaceholder(size: w, height: h);
       imageWidget = borderRadius == null
           ? placeholder
           : ClipRRect(borderRadius: radius, child: placeholder);
     } else {
-      final headers = ref.watch(mediaCookieHeadersProvider).value;
       final dpr = MediaQuery.devicePixelRatioOf(context);
       final cacheW = w.isFinite ? (w * dpr).round().clamp(120, 1440) : null;
       imageWidget = ClipRRect(
@@ -120,36 +121,153 @@ class MediaImageView extends ConsumerWidget {
 }
 
 /// 视频卡片：poster 封面 + 播放角标（对齐 Web media-video：poster + play-badge），
-/// 点击进全屏播放页
-class VideoCardView extends ConsumerWidget {
-  const VideoCardView({super.key, required this.mid, this.size = 200});
+/// 点击进全屏播放页。
+///
+/// 新上传视频由服务端 worker 异步转码并抽取 `<mid>.preview.jpg`，刚发布时
+/// `?poster=true` 可能短暂返回 404；本组件在收到 404 时：
+/// 1) 监听 SSE `other`/`refresh`（worker 转码完成会 `bump_shared`）立即驱逐失败缓存并重拉；
+/// 2) 真机环境下按指数退避（3s/6s/10s/15s/25s）自动重试，避免永久卡在占位态；
+/// 3) 加载中/无封面时使用深色视频卡片底，不再在播放按钮背后露出「[视频]」文字。
+class VideoCardView extends ConsumerStatefulWidget {
+  const VideoCardView({
+    super.key,
+    required this.mid,
+    this.size = 200,
+    this.retryDelays,
+  });
+
   final String mid;
   final double size;
 
+  /// 测试可注入短退避序列；生产默认 `[3s, 6s, 10s, 15s, 25s]`。
+  final List<Duration>? retryDelays;
+
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<VideoCardView> createState() => _VideoCardViewState();
+}
+
+class _VideoCardViewState extends ConsumerState<VideoCardView> {
+  static const List<Duration> _defaultRetryDelays = <Duration>[
+    Duration(seconds: 3),
+    Duration(seconds: 6),
+    Duration(seconds: 10),
+    Duration(seconds: 15),
+    Duration(seconds: 25),
+  ];
+
+  int _attempt = 0;
+  bool _posterFailed = false;
+  Timer? _retryTimer;
+
+  List<Duration> get _delays => widget.retryDelays ?? _defaultRetryDelays;
+
+  bool get _autoRetryEnabled {
+    if (widget.retryDelays != null) return true;
+    // 常规 widget 测试树不做后台长定时器，避免未释放 FakeTimer 报错。
+    return !WidgetsBinding.instance.runtimeType.toString().contains('Test');
+  }
+
+  @override
+  void didUpdateWidget(covariant VideoCardView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mid != widget.mid) {
+      _retryTimer?.cancel();
+      _retryTimer = null;
+      _attempt = 0;
+      _posterFailed = false;
+    }
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  void _triggerRetry(String url) {
+    if (!mounted) return;
+    _retryTimer?.cancel();
+    _retryTimer = null;
+    // 驱逐失败的磁盘/内存缓存，确保下一次真正重新请求服务端 poster。
+    final prevKey = '$url#$_attempt';
+    unawaited(CachedNetworkImage.evictFromCache(url, cacheKey: prevKey));
+    setState(() {
+      _posterFailed = false;
+      _attempt++;
+    });
+  }
+
+  void _scheduleRetryIfNeeded(String url) {
+    _posterFailed = true;
+    if (!_autoRetryEnabled || _retryTimer != null) return;
+    if (_attempt >= _delays.length) return;
+    _retryTimer = Timer(_delays[_attempt], () => _triggerRetry(url));
+  }
+
+  Widget _darkVideoFallback() => Container(
+        width: widget.size,
+        height: widget.size,
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: <Color>[Color(0xFF28282D), Color(0xFF151518)],
+          ),
+        ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
     final base = ref.watch(chatBaseProvider).value;
-    if (base == null) return MediaPlaceholder(label: '[视频]', size: size);
     final headers = ref.watch(mediaCookieHeadersProvider).value;
+
+    // 服务端转码完成触发 bump_shared → SSE other/refresh：若封面此前 404，立刻重拉。
+    ref.listen(sseEventsProvider, (prev, next) {
+      final ev = next.value;
+      if (_posterFailed &&
+          base != null &&
+          (ev?.other == true || ev?.refresh == true)) {
+        _triggerRetry(mediaUrl(base, widget.mid, preview: false, poster: true));
+      }
+    });
+
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheW = size.isFinite ? (size * dpr).round().clamp(120, 1080) : null;
+    final cacheW =
+        widget.size.isFinite ? (widget.size * dpr).round().clamp(120, 1080) : null;
+    final posterUrl = base == null
+        ? null
+        : mediaUrl(base, widget.mid, preview: false, poster: true);
+    if (posterUrl == null) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(AppRadius.sm),
+        child: _darkVideoFallback(),
+      );
+    }
+
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.sm),
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
-          builder: (_) => VideoPlayerPage(mid: mid))),
+          builder: (_) => VideoPlayerPage(mid: widget.mid))),
       child: Stack(children: [
         ClipRRect(
           borderRadius: BorderRadius.circular(AppRadius.sm),
-          child: CachedNetworkImage(
-            imageUrl: mediaUrl(base, mid, preview: false, poster: true),
-            httpHeaders: headers,
-            width: size,
-            height: size,
-            memCacheWidth: cacheW,
-            fit: BoxFit.cover,
-            placeholder: (_, _) => MediaPlaceholder(label: '[视频]', size: size),
-            errorWidget: (_, _, _) => MediaPlaceholder(label: '[视频]', size: size),
-          ),
+          child: headers == null
+              ? _darkVideoFallback()
+              : CachedNetworkImage(
+                  key: ValueKey('video-poster-${widget.mid}-$_attempt'),
+                  imageUrl: posterUrl,
+                  cacheKey: '$posterUrl#$_attempt',
+                  httpHeaders: headers,
+                  width: widget.size,
+                  height: widget.size,
+                  memCacheWidth: cacheW,
+                  fit: BoxFit.cover,
+                  placeholder: (_, _) => _darkVideoFallback(),
+                  errorWidget: (_, _, _) {
+                    _scheduleRetryIfNeeded(posterUrl);
+                    return _darkVideoFallback();
+                  },
+                ),
         ),
         Positioned.fill(
           child: Center(
