@@ -35,6 +35,7 @@ import '../chat/voice_recorder.dart';
 import 'composer_store.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/selection_sheet.dart';
@@ -88,7 +89,9 @@ class ComposerMedia {
   /// （图片缩略图 / 视频封面 / 音频试听）；新建时为空，由扩展名兜底。
   final String mime;
   String? uploadedId;
-  double progress = 0; // 0..1（上传中）
+  double progress = 0; // 0..1（上传中展示进度）
+  bool uploadAnimating = false;
+  bool uploadVisualComplete = false;
 }
 
 /// 2.9.2/2.9.4 原图入口：
@@ -548,26 +551,72 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   // ── 上传本机文件 → ids ─────────────────────────────────────
 
   Future<List<String>> _uploadLocals() async {
-    final ids = <String>[];
-    for (final m in _media) {
+    final dio = await ref.read(dioProvider.future);
+    final motion = mounted && context.motionOn;
+    final ids = List<String?>.filled(_media.length, null);
+    final tasks = <Future<void>>[];
+
+    for (var i = 0; i < _media.length; i++) {
+      final m = _media[i];
       if (m.uploadedId != null) {
-        ids.add(m.uploadedId!);
+        ids[i] = m.uploadedId;
         continue;
       }
-      final bytes = await File(m.localFile.path).readAsBytes();
-      final dio = await ref.read(dioProvider.future);
-      final id = await uploadChatMedia(dio, m.localFile.name, bytes,
-          gpsLat: m.localFile.gpsLat,
-          gpsLng: m.localFile.gpsLng,
-          onProgress: (p) {
-        if (!mounted) return;
-        setState(() => m.progress = p);
-      });
-      m.uploadedId = id;
-      ids.add(id);
-      if (mounted) setState(() {});
+      final idx = i;
+      final mime = m.mime.isNotEmpty ? m.mime : _mimeFromName(m.localFile.name);
+      final animate = motion && !mime.startsWith('audio/');
+      if (mounted) {
+        setState(() {
+          m.uploadAnimating = true;
+          m.uploadVisualComplete = false;
+          m.progress = 0;
+        });
+      }
+      tasks.add(() async {
+        try {
+          final id = await runUploadWithMinAnimation<String>(
+            motionOn: animate,
+            upload: (onRealProgress) async {
+              final bytes = await File(m.localFile.path).readAsBytes();
+              return uploadChatMedia(
+                dio,
+                m.localFile.name,
+                bytes,
+                gpsLat: m.localFile.gpsLat,
+                gpsLng: m.localFile.gpsLng,
+                onProgress: onRealProgress,
+              );
+            },
+            onVisualUpdate: (displayProgress, complete) {
+              if (!mounted) return;
+              setState(() {
+                m.progress = displayProgress;
+                m.uploadVisualComplete = complete;
+              });
+            },
+          );
+          m.uploadedId = id;
+          ids[idx] = id;
+          if (mounted) {
+            setState(() {
+              m.uploadAnimating = false;
+              m.uploadVisualComplete = true;
+            });
+          }
+        } catch (_) {
+          if (mounted) {
+            setState(() {
+              m.uploadAnimating = false;
+              m.uploadVisualComplete = false;
+              m.progress = 0;
+            });
+          }
+          rethrow;
+        }
+      }());
     }
-    return ids;
+    await Future.wait(tasks);
+    return ids.whereType<String>().toList(growable: false);
   }
 
   // ── 发布（2.4.10：改返 Future<bool> 供三连变真实请求驱动；
@@ -1120,7 +1169,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     final isVideo = mime.startsWith('video/');
     final uploadingActive = _submitting || _draftSaving;
     final showFeedback =
-        (uploadingActive && id.isEmpty) || (id.isNotEmpty && m.progress > 0);
+        m.uploadAnimating || m.uploadVisualComplete || (uploadingActive && id.isEmpty);
 
     Widget previewChild;
     if (id.isNotEmpty) {
@@ -1179,7 +1228,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                   PhotoUploadFeedback(
                     key: ValueKey('composer-upload-fb-$i'),
                     progress: m.progress,
-                    complete: id.isNotEmpty,
+                    complete: m.uploadVisualComplete,
                   ),
               ],
             ),

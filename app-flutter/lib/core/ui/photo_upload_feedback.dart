@@ -1,6 +1,85 @@
+import 'dart:async';
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/glass_theme.dart' show MotionPolicyX;
+
+/// 每张图片上传进度动画的最低可见时长（不低于 800ms：900ms 进度扫完 + 360ms 完成勾）。
+const Duration kUploadMinProgressDuration = Duration(milliseconds: 900);
+const Duration kUploadCheckHoldDuration = Duration(milliseconds: 360);
+
+/// 真实上传与最小可见动画解耦执行器：
+/// - 网络极快时按 [minProgressDuration] 平滑走完 0→1 进度并打出完成勾（[checkHoldDuration]）；
+/// - 网络慢时跟随真实进度（封顶 0.96），绝不伪造完成；
+/// - 上传失败立即中止动画、重置状态并原样上抛错误（绝不被动画掩盖成成功）；
+/// - 多张图通过 `Future.wait` 并行调用，互不等待，全部走完后调用方才可关层。
+Future<T> runUploadWithMinAnimation<T>({
+  required Future<T> Function(void Function(double progress) onRealProgress)
+      upload,
+  required void Function(double displayProgress, bool complete) onVisualUpdate,
+  required bool motionOn,
+  Duration minProgressDuration = kUploadMinProgressDuration,
+  Duration checkHoldDuration = kUploadCheckHoldDuration,
+}) async {
+  if (!motionOn) {
+    final result = await upload((p) => onVisualUpdate(p.clamp(0.0, 1.0), false));
+    onVisualUpdate(1.0, true);
+    return result;
+  }
+
+  var realProgress = 0.0;
+  var uploadDone = false;
+  Object? uploadError;
+  StackTrace? uploadStack;
+  T? result;
+  final sw = Stopwatch()..start();
+
+  onVisualUpdate(0.0, false);
+
+  final uploadFuture = upload((p) {
+    realProgress = p.clamp(0.0, 1.0);
+  }).then((value) {
+    result = value;
+    uploadDone = true;
+  }).catchError((Object err, StackTrace st) {
+    uploadError = err;
+    uploadStack = st;
+    uploadDone = true;
+  });
+
+  final minMs = minProgressDuration.inMilliseconds;
+  while (true) {
+    if (uploadError != null) {
+      onVisualUpdate(0.0, false);
+      Error.throwWithStackTrace(uploadError!, uploadStack ?? StackTrace.current);
+    }
+    final timeRatio =
+        minMs <= 0 ? 1.0 : (sw.elapsedMilliseconds / minMs).clamp(0.0, 1.0);
+    final easedTime = Curves.easeOutCubic.transform(timeRatio);
+    if (uploadDone && timeRatio >= 1.0) {
+      break;
+    }
+    final display = uploadDone
+        ? easedTime
+        : (realProgress <= 0.0
+              ? 0.0
+              : math.min(easedTime, realProgress.clamp(0.0, 0.96)));
+    onVisualUpdate(display, false);
+    await Future<void>.delayed(const Duration(milliseconds: 33));
+  }
+
+  await uploadFuture;
+  if (uploadError != null) {
+    onVisualUpdate(0.0, false);
+    Error.throwWithStackTrace(uploadError!, uploadStack ?? StackTrace.current);
+  }
+  onVisualUpdate(1.0, true);
+  if (checkHoldDuration > Duration.zero) {
+    await Future<void>.delayed(checkHoldDuration);
+  }
+  return result as T;
+}
 
 class PhotoUploadFeedback extends StatelessWidget {
   const PhotoUploadFeedback({

@@ -152,26 +152,70 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     if (_uploading || _media.isEmpty) return;
     setState(() { _uploading = true; _error = null; });
     try {
-      // 两段式上传（同 composer 链路）：本机文件逐个 POST /api/media 拿 id。
-      final ids = <String>[];
+      // 多张并行上传 + 最低可见时长动画：每张各自播放进度与完成勾，全部走完再发布关层。
       final dio = await ref.read(dioProvider.future);
-      for (final m in _media) {
+      final motion = mounted && context.motionOn;
+      final ids = List<String?>.filled(_media.length, null);
+      final tasks = <Future<void>>[];
+      for (var i = 0; i < _media.length; i++) {
+        final m = _media[i];
         if (m.uploadedId != null) {
-          ids.add(m.uploadedId!);
+          ids[i] = m.uploadedId;
           continue;
         }
-        final bytes = await File(m.localFile.path).readAsBytes();
-        final id = await uploadChatMedia(dio, m.localFile.name, bytes,
-            gpsLat: m.localFile.gpsLat,
-            gpsLng: m.localFile.gpsLng,
-            onProgress: (p) {
-          if (!mounted) return;
-          setState(() => m.progress = p);
-        });
-        m.uploadedId = id;
-        ids.add(id);
-        if (mounted) setState(() {});
+        final idx = i;
+        if (mounted) {
+          setState(() {
+            m.uploadAnimating = true;
+            m.uploadVisualComplete = false;
+            m.progress = 0;
+          });
+        }
+        tasks.add(() async {
+          try {
+            final id = await runUploadWithMinAnimation<String>(
+              motionOn: motion,
+              upload: (onRealProgress) async {
+                final bytes = await File(m.localFile.path).readAsBytes();
+                return uploadChatMedia(
+                  dio,
+                  m.localFile.name,
+                  bytes,
+                  gpsLat: m.localFile.gpsLat,
+                  gpsLng: m.localFile.gpsLng,
+                  onProgress: onRealProgress,
+                );
+              },
+              onVisualUpdate: (displayProgress, complete) {
+                if (!mounted) return;
+                setState(() {
+                  m.progress = displayProgress;
+                  m.uploadVisualComplete = complete;
+                });
+              },
+            );
+            m.uploadedId = id;
+            ids[idx] = id;
+            if (mounted) {
+              setState(() {
+                m.uploadAnimating = false;
+                m.uploadVisualComplete = true;
+              });
+            }
+          } catch (_) {
+            if (mounted) {
+              setState(() {
+                m.uploadAnimating = false;
+                m.uploadVisualComplete = false;
+                m.progress = 0;
+              });
+            }
+            rethrow;
+          }
+        }());
       }
+      await Future.wait(tasks);
+      final uploadedIds = ids.whereType<String>().toList(growable: false);
       // 发布：kind=post，body 只含 media+album（正文空）+ album_only=true
       // （2.4.2 传照片专属标记：服务端按它把记录从一切动态列表里滤掉，
       // 只留相册；正常发动态绝不带此键——差异由 settings_242 护栏钉死）、
@@ -179,7 +223,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       final r = await dio.post('/api/records', data: {
         'kind': 'post',
         'body': {
-          'media': ids,
+          'media': uploadedIds,
           if (_album != null && _album!.isNotEmpty) 'album': _album,
           'album_only': true,
         },
@@ -195,11 +239,6 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         return;
       }
       if (!mounted) return;
-      // 成功：先让最后一张的完成打勾动效可见，再发通知并关闭弹层。
-      if (context.motionOn) {
-        await Future<void>.delayed(const Duration(milliseconds: 380));
-        if (!mounted) return;
-      }
       _toast('已上传到相册', tone: ChatToastTone.success);
       Navigator.of(context).pop();
     } catch (e) {
@@ -418,11 +457,13 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                     ),
                   ),
                 ),
-              if (_uploading || item.uploadedId != null)
+              if (item.uploadAnimating ||
+                  item.uploadVisualComplete ||
+                  (_uploading && item.uploadedId == null))
                 PhotoUploadFeedback(
                   key: ValueKey(item.localFile.path),
                   progress: item.progress,
-                  complete: item.uploadedId != null,
+                  complete: item.uploadVisualComplete,
                 ),
             ]),
           ),
