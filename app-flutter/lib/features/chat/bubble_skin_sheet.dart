@@ -23,7 +23,6 @@ import '../../core/chat/chat_state.dart';
 import '../auth/auth_state.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/jelly_switch.dart' show JellySwitch;
-import '../../core/ui/submit_morph.dart' show SubmitMorphButton;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'skin_bubble.dart';
 import '../../core/theme/tokens.dart';
@@ -236,275 +235,506 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final base = ref.watch(chatBaseProvider).value;
     final total = _groups.fold<int>(0, (n, g) => n + g.count);
-    // sheet 模式固定 68% 屏高；embedded（设置独立页）由 Scaffold body
-    // 有界高度撑满，不固定高（Column + Expanded 直接可用）。
-    final Widget body = Column(children: [
-      if (!widget.embedded)
-        Padding(
-          padding: const EdgeInsets.only(top: 10, bottom: 4),
-          child: Center(
-            child: Container(
-              width: 38,
-              height: 4.5,
-              decoration: BoxDecoration(
-                color: theme.colorScheme.onSurface.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(99),
+    final Widget body = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (!widget.embedded)
+          Padding(
+            padding: const EdgeInsets.only(top: 10, bottom: 4),
+            child: Center(
+              child: Container(
+                width: 38,
+                height: 4.5,
+                decoration: BoxDecoration(
+                  color: cs.onSurface.withValues(alpha: 0.22),
+                  borderRadius: BorderRadius.circular(99),
+                ),
               ),
             ),
           ),
-        ),
-      Padding(
-        padding: const EdgeInsets.fromLTRB(16, 8, 12, 4),
-        child: Row(children: [
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('聊天气泡',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-              // 2.4.6 各发各的：点明写的是「我的」按人皮肤
-              Text('只换你发出的气泡，对方的由对方设置',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-              if (_groups.isNotEmpty)
-                Text('共 $total 张 · 这一组 ${_currentGroup?.count ?? 0} 张',
-                    style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
-            ]),
-          ),
-          // embedded（设置独立页内嵌）不渲染关闭钮：pop 会误关设置页。
-          if (!widget.embedded)
-            AppleSheetCloseButton(
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-        ]),
-      ),
-        // 组 tab（第 N 组，对齐 Web bpPackLabel）
-        SizedBox(
-          height: 40,
-          child: ListView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
+        // 头部：标题 + 副标题 + 关闭圆钮
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+          child: Row(
             children: [
-              for (var i = 0; i < _groups.length; i++)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 3),
-                  child: TextButton(
-                    onPressed: () => _switchPack(_groups[i].id),
-                    style: TextButton.styleFrom(
-                      backgroundColor: _groups[i].id == _pack
-                          ? theme.colorScheme.primaryContainer
-                          : null,
-                      foregroundColor: _groups[i].id == _pack
-                          ? theme.colorScheme.onPrimaryContainer
-                          : theme.colorScheme.outline,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '聊天气泡',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                      ),
                     ),
-                    child: Text('第 ${i + 1} 组 ${_groups[i].count}'),
-                  ),
+                    const SizedBox(height: 2),
+                    Text(
+                      '只换你发出的气泡，对方的由对方设置',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!widget.embedded)
+                AppleSheetCloseButton(
+                  onPressed: () => Navigator.of(context).pop(),
                 ),
             ],
           ),
         ),
-        Divider(height: 1, color: theme.colorScheme.outlineVariant),
-        Expanded(child: _grid(theme, base)),
-        Divider(height: 1, color: theme.colorScheme.outlineVariant),
-        _previewRow(theme, base),
-        // 样式三档 + 字色 + 互换 + 操作行
+        // 三档样式分段器（与 App 分段器口径一致：圆角 14 槽位 + 选中卡描边阴影）
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Wrap(
-              spacing: 6,
-              runSpacing: 4,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                Text('样式', style: theme.textTheme.bodyMedium),
-                ChoiceChip(
-                  key: const Key('bubble-mode-none'),
-                  label: const Text('不使用气泡'),
-                  selected: _mode == ChatBubbleMode.none,
-                  onSelected: _saving
-                      ? null
-                      : (_) => _save(
-                            const ChatSkin(),
-                            clear: true,
-                            targetMode: ChatBubbleMode.none,
-                          ),
-                ),
-                ChoiceChip(
-                  key: const Key('bubble-mode-native'),
-                  label: const Text('默认气泡'),
-                  selected: _mode == ChatBubbleMode.native,
-                  onSelected: _saving
-                      ? null
-                      : (_) => _save(
-                            const ChatSkin(),
-                            clear: true,
-                            targetMode: ChatBubbleMode.native,
-                          ),
-                ),
-                ChoiceChip(
-                  key: const Key('bubble-mode-skin'),
-                  label: const Text('自定义皮肤'),
-                  selected: _mode == ChatBubbleMode.skin,
-                  onSelected: (_) => setState(() => _mode = ChatBubbleMode.skin),
-                ),
-              ],
-            ),
-            const SizedBox(height: 4),
-            Row(children: [
-              Text('字色', style: theme.textTheme.bodyMedium),
-              const SizedBox(width: 10),
-              ChoiceChip(
-                  label: const Text('深色字'),
-                  selected: _fg == 'dark',
-                  onSelected: (_) => setState(() => _fg = 'dark')),
-              const SizedBox(width: 6),
-              ChoiceChip(
-                  label: const Text('浅色字'),
-                  selected: _fg == 'light',
-                  onSelected: (_) => setState(() => _fg = 'light')),
-              const SizedBox(width: 8),
-              Expanded(child: Text('气泡图有深有浅，按这张图选',
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline))),
-            ]),
-            Row(children: [
-              // 2.4.10：开关换果冻开关（取值/保存零改动）。
-              JellySwitch(
-                  value: _swap, onChanged: (v) => setState(() => _swap = v)),
-              const Text('左右互换'),
-              const SizedBox(width: 8),
-              Expanded(child: Text('气泡的装饰朝哪边，看着别扭就勾一下',
-                  maxLines: 1, overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline))),
-            ]),
-            if (widget.embedded)
-              GlassActionBar(
-                staticOnly: true,
-                safeAreaBottom: false,
-                cancelLabel: '不用皮肤',
-                onCancel: _saving
-                    ? null
-                    : () => _save(
-                          const ChatSkin(),
-                          clear: true,
-                          targetMode: ChatBubbleMode.none,
-                        ),
-                saveLabel: '使用这个',
-                onSave: () {},
-                morphOnSave: _pick.isEmpty
-                    ? () async => false
-                    : () => _save(
-                          ChatSkin(skin: _pick, fg: _fg, swap: _swap),
-                          targetMode: ChatBubbleMode.skin,
-                        ),
-                onMorphSuccess: () => Navigator.of(context).pop(),
-              )
-            else
-            Row(children: [
-              Expanded(
-                child: OutlinedButton(
-                  onPressed: _saving
-                      ? null
-                      : () => _save(
-                            const ChatSkin(),
-                            clear: true,
-                            targetMode: ChatBubbleMode.none,
-                            popOnSuccess: true,
-                          ),
-                  child: const Text('不用皮肤'),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                // 2.4.10：使用这个走三连变（对勾驻留后关弹层）。
-                child: SubmitMorphButton(
-                  label: '使用这个',
-                  onSubmit: _pick.isEmpty
-                      ? () async => false
-                      : () => _save(
-                            ChatSkin(skin: _pick, fg: _fg, swap: _swap),
-                            targetMode: ChatBubbleMode.skin,
-                          ),
-                  onSuccess: () => Navigator.of(context).pop(),
-                ),
-              ),
-            ]),
-          ]),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+          child: _buildModeSegmented(theme, cs),
         ),
-      ]);
-    // sheet 模式包回 68% 屏高固定容器；embedded（设置独立页）直接用
-    // 有界 body 撑满（Column + Expanded 布局与 sheet 模式完全一致）。
+        // 中段主体可滚动，确保任意屏高零溢出，同时顶栏三档与底栏操作恒固定
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+              // 实时预览卡片（分组卡片口径：浅底圆角 16 + 细描边）
+              _previewRow(theme, base),
+              const SizedBox(height: 10),
+              // 皮肤素材卡片区（组胶囊 tab + 4 列清爽网格）
+              Container(
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.65),
+                    width: 0.8,
+                  ),
+                ),
+                clipBehavior: Clip.antiAlias,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: SizedBox(
+                              height: 32,
+                              child: ListView.separated(
+                                scrollDirection: Axis.horizontal,
+                                itemCount: _groups.length,
+                                separatorBuilder: (_, _) =>
+                                    const SizedBox(width: 6),
+                                itemBuilder: (_, i) {
+                                  final active = _groups[i].id == _pack;
+                                  return InkWell(
+                                    borderRadius: BorderRadius.circular(99),
+                                    onTap: () => _switchPack(_groups[i].id),
+                                    child: AnimatedContainer(
+                                      duration:
+                                          const Duration(milliseconds: 160),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                      ),
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: active
+                                            ? cs.primary
+                                            : cs.surfaceContainerHighest
+                                                  .withValues(alpha: 0.7),
+                                        borderRadius: BorderRadius.circular(99),
+                                      ),
+                                      child: Text(
+                                        '第 ${i + 1} 组 · ${_groups[i].count}',
+                                        style: theme.textTheme.labelMedium
+                                            ?.copyWith(
+                                              fontWeight: active
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                              color: active
+                                                  ? cs.onPrimary
+                                                  : cs.onSurfaceVariant,
+                                            ),
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            ),
+                          ),
+                          if (_groups.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Text(
+                              '共 $total 张',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: cs.outline,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    Divider(
+                      height: 1,
+                      color: cs.outlineVariant.withValues(alpha: 0.55),
+                    ),
+                    SizedBox(
+                      height: 216,
+                      child: AnimatedOpacity(
+                        duration: const Duration(milliseconds: 180),
+                        opacity: _mode == ChatBubbleMode.skin ? 1.0 : 0.55,
+                        child: _grid(theme, base),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+              // 皮肤细节调节卡（字色分段 + 左右互换果冻开关）
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerLow,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.65),
+                    width: 0.8,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Row(
+                      children: [
+                        Text(
+                          '字色',
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        _fgPill(theme, cs, value: 'dark', label: '深色字'),
+                        const SizedBox(width: 6),
+                        _fgPill(theme, cs, value: 'light', label: '浅色字'),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            '按气泡深浅选',
+                            textAlign: TextAlign.right,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: cs.outline,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Divider(
+                      height: 14,
+                      color: cs.outlineVariant.withValues(alpha: 0.5),
+                    ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '左右互换',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              Text(
+                                '气泡装饰朝向不顺眼就切一下',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: cs.outline,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        JellySwitch(
+                          value: _swap,
+                          onChanged: (v) => setState(() => _swap = v),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
+            ),
+          ),
+        ),
+        // 底部统一操作栏（App 统一玻璃操作栏口径）
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          child: GlassActionBar(
+            staticOnly: true,
+            safeAreaBottom: false,
+            cancelLabel: '不用皮肤',
+            onCancel: _saving
+                ? null
+                : () => _save(
+                      const ChatSkin(),
+                      clear: true,
+                      targetMode: ChatBubbleMode.none,
+                      popOnSuccess: !widget.embedded,
+                    ),
+            saveLabel: '使用这个',
+            onSave: () {},
+            morphOnSave: _pick.isEmpty
+                ? () async => false
+                : () => _save(
+                      ChatSkin(skin: _pick, fg: _fg, swap: _swap),
+                      targetMode: ChatBubbleMode.skin,
+                    ),
+            onMorphSuccess: () => Navigator.of(context).pop(),
+          ),
+        ),
+      ],
+    );
     if (widget.embedded) return body;
     return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.68,
+      height: MediaQuery.of(context).size.height * 0.80,
       child: body,
     );
   }
 
+  Widget _buildModeSegmented(ThemeData theme, ColorScheme cs) {
+    Widget seg({
+      required Key key,
+      required ChatBubbleMode mode,
+      required IconData icon,
+      required String label,
+      required VoidCallback? onTap,
+    }) {
+      final selected = _mode == mode;
+      return Expanded(
+        child: GestureDetector(
+          key: key,
+          behavior: HitTestBehavior.opaque,
+          onTap: onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+            decoration: BoxDecoration(
+              color: selected ? cs.surface : Colors.transparent,
+              borderRadius: BorderRadius.circular(11),
+              border: settingsSelectionBorder(cs, selected: selected),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        blurRadius: 6,
+                        offset: const Offset(0, 1),
+                        color: Colors.black.withValues(alpha: 0.08),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 15,
+                  color: selected ? cs.primary : cs.onSurfaceVariant,
+                ),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelMedium?.copyWith(
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: selected ? cs.primary : cs.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.all(4),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerHighest.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        children: [
+          seg(
+            key: const Key('bubble-mode-none'),
+            mode: ChatBubbleMode.none,
+            icon: Icons.text_fields_rounded,
+            label: '不使用气泡',
+            onTap: _saving
+                ? null
+                : () => _save(
+                      const ChatSkin(),
+                      clear: true,
+                      targetMode: ChatBubbleMode.none,
+                    ),
+          ),
+          const SizedBox(width: 4),
+          seg(
+            key: const Key('bubble-mode-native'),
+            mode: ChatBubbleMode.native,
+            icon: Icons.chat_bubble_outline_rounded,
+            label: '默认气泡',
+            onTap: _saving
+                ? null
+                : () => _save(
+                      const ChatSkin(),
+                      clear: true,
+                      targetMode: ChatBubbleMode.native,
+                    ),
+          ),
+          const SizedBox(width: 4),
+          seg(
+            key: const Key('bubble-mode-skin'),
+            mode: ChatBubbleMode.skin,
+            icon: Icons.auto_awesome_rounded,
+            label: '自定义皮肤',
+            onTap: () => setState(() => _mode = ChatBubbleMode.skin),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _fgPill(
+    ThemeData theme,
+    ColorScheme cs, {
+    required String value,
+    required String label,
+  }) {
+    final selected = _fg == value;
+    return InkWell(
+      borderRadius: BorderRadius.circular(99),
+      onTap: () => setState(() => _fg = value),
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 140),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+        decoration: BoxDecoration(
+          color: selected
+              ? cs.primaryContainer
+              : cs.surfaceContainerHighest.withValues(alpha: 0.6),
+          borderRadius: BorderRadius.circular(99),
+          border: settingsSelectionBorder(cs, selected: selected),
+        ),
+        child: Text(
+          label,
+          style: theme.textTheme.labelMedium?.copyWith(
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            color: selected ? cs.onPrimaryContainer : cs.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _grid(ThemeData theme, String? base) {
+    final cs = theme.colorScheme;
     if (_loading) return const Center(child: CircularProgressIndicator());
     final g = _currentGroup;
     if (g == null || g.items.isEmpty) {
       // 空素材文案对照 Web
       return Center(
-        child: Text('服务器上还没有气泡素材。把图放进数据卷的 bubbles/ 目录，按包分文件夹即可。',
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Text(
+            '服务器上还没有气泡素材。把图放进数据卷的 bubbles/ 目录，按包分文件夹即可。',
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)),
+            style: theme.textTheme.bodyMedium?.copyWith(color: cs.outline),
+          ),
+        ),
       );
     }
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     return GridView.builder(
       controller: _gridController,
-      padding: const EdgeInsets.all(8),
+      padding: const EdgeInsets.all(10),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 5, mainAxisSpacing: 4, crossAxisSpacing: 4),
+        crossAxisCount: 4,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
       itemCount: _shown,
       itemBuilder: (context, i) {
         final name = g.items[i];
         final skinName = '${g.id}/$name';
-        final selected = _pick == skinName;
+        final selected = _mode == ChatBubbleMode.skin && _pick == skinName;
         return InkWell(
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(12),
           onTap: () => setState(() {
             _pick = skinName;
             _mode = ChatBubbleMode.skin;
           }),
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
             decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(8),
-              border: widget.embedded
-                  ? settingsSelectionBorder(theme.colorScheme, selected: selected)
-                  : Border.all(
-                      color: selected ? theme.colorScheme.primary : Colors.transparent,
-                      width: 2,
-                    ),
+              color: selected
+                  ? cs.primaryContainer.withValues(alpha: 0.38)
+                  : cs.surface.withValues(alpha: 0.72),
+              borderRadius: BorderRadius.circular(12),
+              border: settingsSelectionBorder(cs, selected: selected),
             ),
-            padding: const EdgeInsets.all(2),
-            child: base == null
-                ? const SizedBox()
-                : CachedNetworkImage(
+            padding: const EdgeInsets.all(4),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                if (base != null)
+                  CachedNetworkImage(
                     imageUrl: bubbleSkinUrl(base, skinName),
                     fit: BoxFit.contain,
-                    // 皮肤图低频资源：首次取回落盘，后续读本地（通则 item 5）
                     httpHeaders: headers,
                     cacheManager: LowFreqCacheManager.instance,
                     placeholder: (_, _) => const SizedBox(),
-                    errorWidget: (_, _, _) => const SizedBox()),
+                    errorWidget: (_, _, _) => const SizedBox(),
+                  ),
+                if (selected)
+                  Positioned(
+                    right: 2,
+                    top: 2,
+                    child: Container(
+                      width: 16,
+                      height: 16,
+                      decoration: BoxDecoration(
+                        color: cs.primary,
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_rounded,
+                        size: 11,
+                        color: cs.onPrimary,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },
     );
   }
 
-  /// 预览行（2.4.6 各发各的）：与实际气泡同规则——左=对方消息图（对方的
-  /// 实际皮肤：按人→空间回退，作者 swap 定原图/镜像），右=我方消息图（所选
-  /// 皮肤按作者 swap）；任一侧未启用皮肤 → 默认气泡占位，保证「预览=实际」。
+  /// 预览卡片（分组卡片容器 + 左右对比预览，保证「预览=实际」）。
   Widget _previewRow(ThemeData theme, String? base) {
+    final cs = theme.colorScheme;
     final me = ref.read(authProvider.notifier).me;
     final spaceSkin = ChatSkin.fromSpace(me?.spaceRaw ?? const {});
     final partner =
@@ -515,37 +745,90 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
             skin: partner.bubbleSkin,
             fg: partner.bubbleFg,
             swap: partner.bubbleSwap,
-            fallback: spaceSkin);
+            fallback: spaceSkin,
+          );
     final pickSkin = _mode == ChatBubbleMode.skin
         ? ChatSkin(skin: _pick, fg: _fg, swap: _swap)
         : const ChatSkin();
-    if (base == null || (!pickSkin.enabled && !peerSkin.enabled)) {
-      final hint = _mode == ChatBubbleMode.none
-          ? '当前：不使用气泡（纯文字呈现）'
-          : '未选择皮肤（使用默认气泡）';
-      return Padding(
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        child: Center(child: Text(hint,
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline))),
-      );
-    }
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(children: [
-        Expanded(child: _skinBubble(
-            theme, base, peerSkin,
-            mode: peerSkin.enabled ? ChatBubbleMode.skin : ChatBubbleMode.native,
-            mine: false,
-            label: peerSkin.enabled ? '这是对方说的' : '对方未设置（默认气泡）')),
-        const SizedBox(width: 8),
-        Expanded(child: _skinBubble(
-            theme, base, pickSkin,
-            mode: _mode,
-            mine: true,
-            label: _mode == ChatBubbleMode.none
-                ? '无气泡纯文字'
-                : '我们的小气泡')),
-      ]),
+    return Container(
+      key: const Key('bubble-preview-card'),
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+      decoration: BoxDecoration(
+        color: cs.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(
+          color: cs.outlineVariant.withValues(alpha: 0.65),
+          width: 0.8,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Text(
+                '效果预览',
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+              const Spacer(),
+              Text(
+                _mode == ChatBubbleMode.none
+                    ? '当前：不使用气泡'
+                    : _mode == ChatBubbleMode.native
+                        ? '当前：默认气泡'
+                        : (_pick.isEmpty ? '请选择下方皮肤' : '当前：自定义皮肤'),
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: cs.primary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          if (base == null)
+            Center(
+              child: Text(
+                _mode == ChatBubbleMode.none
+                    ? '无气泡纯文字'
+                    : '未选择皮肤（使用默认气泡）',
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              ),
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: _skinBubble(
+                    theme,
+                    base,
+                    peerSkin,
+                    mode: peerSkin.enabled
+                        ? ChatBubbleMode.skin
+                        : ChatBubbleMode.native,
+                    mine: false,
+                    label: peerSkin.enabled ? '这是对方说的' : '对方（默认气泡）',
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: _skinBubble(
+                    theme,
+                    base,
+                    pickSkin,
+                    mode: _mode,
+                    mine: true,
+                    label: _mode == ChatBubbleMode.none
+                        ? '无气泡纯文字'
+                        : '我们的小气泡',
+                  ),
+                ),
+              ],
+            ),
+        ],
+      ),
     );
   }
 
