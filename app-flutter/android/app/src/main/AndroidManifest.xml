@@ -55,7 +55,7 @@
          ARM64 TBI 指针高位 tag，在 Android 14–17 触发 bionic free() SIGABRT；
          与 AmapTrackPlatformView.dispose() 生命周期重排双管齐下根治退出闪退。 -->
     <application
-        android:label="love_space"
+        android:label="恋爱空间"
         android:name="cn.iepose.lovespace.love_space.LoveSpaceApplication"
         android:icon="@mipmap/ic_launcher"
         android:allowNativeHeapPointerTagging="false">
