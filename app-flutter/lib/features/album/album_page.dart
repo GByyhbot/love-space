@@ -15,6 +15,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/album/album_data.dart';
 import '../../core/chat/chat_media.dart';
+import '../../core/chat/local_video_poster.dart'
+    show LocalVideoPosterCache, extractAndCacheRemoteVideoPoster;
 import '../../core/sse/sse_client.dart';
 import 'album_viewer_page.dart' show albumHeroRectTween;
 import '../../core/theme/app_icons.dart';
@@ -1573,9 +1575,32 @@ class _VideoThumb extends ConsumerWidget {
   final bool coverPicking;
   final double radius;
 
+  Widget _fallback() {
+    final localBytes = LocalVideoPosterCache.get(item.id);
+    if (localBytes != null) {
+      return Image.memory(
+        localBytes,
+        fit: BoxFit.cover,
+        width: double.infinity,
+        height: double.infinity,
+        gaplessPlayback: true,
+      );
+    }
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: <Color>[Color(0xFF28282D), Color(0xFF151518)],
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final theme = Theme.of(context);
+    final isTest =
+        WidgetsBinding.instance.runtimeType.toString().contains('Test');
     return GestureDetector(
       onTap: coverPicking
           ? null
@@ -1584,26 +1609,44 @@ class _VideoThumb extends ConsumerWidget {
       child: ClipRRect(
         borderRadius: BorderRadius.circular(radius),
         child: Stack(fit: StackFit.expand, children: [
-          CachedNetworkImage(
-            imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
-            httpHeaders: headers,
-            memCacheWidth:
-                (MediaQuery.sizeOf(context).width / 3 *
-                        MediaQuery.devicePixelRatioOf(context))
-                    .round()
-                    .clamp(180, 540),
-            fit: BoxFit.cover,
-            width: double.infinity,
-            height: double.infinity,
-            fadeInDuration: Motion.base,
-            placeholder: (_, _) => Container(
-                color: theme.colorScheme.surfaceContainerHighest),
-            errorWidget: (_, _, _) => Container(
-              color: theme.colorScheme.surfaceContainerHighest,
-              alignment: Alignment.center,
-              child: Icon(Icons.movie_outlined,
-                  size: 24, color: theme.colorScheme.outline),
-            ),
+          ValueListenableBuilder<int>(
+            valueListenable: LocalVideoPosterCache.revision,
+            builder: (_, _, _) {
+              final localBytes = LocalVideoPosterCache.get(item.id);
+              if (localBytes != null) {
+                return Image.memory(
+                  localBytes,
+                  fit: BoxFit.cover,
+                  width: double.infinity,
+                  height: double.infinity,
+                  gaplessPlayback: true,
+                );
+              }
+              return CachedNetworkImage(
+                imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
+                httpHeaders: headers,
+                memCacheWidth:
+                    (MediaQuery.sizeOf(context).width / 3 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(180, 540),
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                fadeInDuration: Motion.base,
+                placeholder: (_, _) => _fallback(),
+                errorWidget: (_, _, _) {
+                  if (!isTest && headers != null) {
+                    extractAndCacheRemoteVideoPoster(
+                      mid: item.id,
+                      videoUrl: mediaUrl(base, item.id, preview: true),
+                      headers: headers!,
+                    );
+                  }
+                  return _fallback();
+                },
+              );
+            },
           ),
           Center(
             child: Container(

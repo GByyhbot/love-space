@@ -20,7 +20,8 @@ import 'package:video_player/video_player.dart';
 
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart';
-import '../../core/chat/local_video_poster.dart' show LocalVideoPosterCache;
+import '../../core/chat/local_video_poster.dart'
+    show LocalVideoPosterCache, extractAndCacheRemoteVideoPoster;
 import '../../core/sse/sse_client.dart' show sseEventsProvider;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/chat/map_launcher.dart';
@@ -269,23 +270,35 @@ class _VideoCardViewState extends ConsumerState<VideoCardView> {
           borderRadius: BorderRadius.circular(AppRadius.sm),
           child: ValueListenableBuilder<int>(
             valueListenable: LocalVideoPosterCache.revision,
-            builder: (_, _, _) => headers == null
-                ? _posterFallback()
-                : CachedNetworkImage(
-                    key: ValueKey('video-poster-${widget.mid}-$_attempt'),
-                    imageUrl: posterUrl,
-                    cacheKey: '$posterUrl#$_attempt',
-                    httpHeaders: headers,
-                    width: widget.size,
-                    height: widget.size,
-                    memCacheWidth: cacheW,
-                    fit: BoxFit.cover,
-                    placeholder: (_, _) => _posterFallback(),
-                    errorWidget: (_, _, _) {
-                      _scheduleRetryIfNeeded(posterUrl);
-                      return _posterFallback();
-                    },
-                  ),
+            builder: (_, _, _) {
+              if (LocalVideoPosterCache.get(widget.mid) != null) {
+                return _posterFallback();
+              }
+              return headers == null
+                  ? _posterFallback()
+                  : CachedNetworkImage(
+                      key: ValueKey('video-poster-${widget.mid}-$_attempt'),
+                      imageUrl: posterUrl,
+                      cacheKey: '$posterUrl#$_attempt',
+                      httpHeaders: headers,
+                      width: widget.size,
+                      height: widget.size,
+                      memCacheWidth: cacheW,
+                      fit: BoxFit.cover,
+                      placeholder: (_, _) => _posterFallback(),
+                      errorWidget: (_, _, _) {
+                        _scheduleRetryIfNeeded(posterUrl);
+                        if (_autoRetryEnabled) {
+                          unawaited(extractAndCacheRemoteVideoPoster(
+                            mid: widget.mid,
+                            videoUrl: mediaUrl(base!, widget.mid, preview: true),
+                            headers: headers,
+                          ));
+                        }
+                        return _posterFallback();
+                      },
+                    );
+            },
           ),
         ),
         Positioned.fill(

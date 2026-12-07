@@ -12,54 +12,99 @@ import kotlin.math.max
 import kotlin.math.roundToInt
 
 /**
- * 本地视频首帧抽取通道（MethodChannel `love_space/video_poster`）：
- * 新发布视频在服务端异步转码完成前，先从本地视频文件抽一帧 JPEG 作为临时封面，
- * 做到发完秒见画面，不依赖额外原生三方库。
+ * 视频首帧抽取通道（MethodChannel `love_space/video_poster`）：
+ * · `extractFirstFrame`: 从本地视频文件抽首帧 JPEG（刚上传发布时秒出封面）；
+ * · `extractRemoteFirstFrame`: 服务端 `?poster=true` 缺失/404 时，直接带 Cookie
+ *   头从远端视频 URL 抽真实彩色首帧，彻底解决黑白占位或白底图标问题。
  */
 object VideoPosterChannel {
     private const val CHANNEL = "love_space/video_poster"
-    private val executor = Executors.newSingleThreadExecutor()
+    private val executor = Executors.newFixedThreadPool(2)
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun register(messenger: BinaryMessenger) {
         MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
-            if (call.method != "extractFirstFrame") {
-                result.notImplemented()
-                return@setMethodCallHandler
-            }
-            val path = call.argument<String>("path")?.trim().orEmpty()
-            val maxSize = (call.argument<Int>("maxSize") ?: 640).coerceIn(120, 1280)
-            if (path.isEmpty()) {
-                result.success(null)
-                return@setMethodCallHandler
-            }
-            executor.execute {
-                val bytes = extractJpegBytes(path, maxSize)
-                mainHandler.post { result.success(bytes) }
+            when (call.method) {
+                "extractFirstFrame" -> {
+                    val path = call.argument<String>("path")?.trim().orEmpty()
+                    val maxSize = (call.argument<Int>("maxSize") ?: 640).coerceIn(120, 1280)
+                    if (path.isEmpty()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    executor.execute {
+                        val bytes = extractLocalJpeg(path, maxSize)
+                        mainHandler.post { result.success(bytes) }
+                    }
+                }
+                "extractRemoteFirstFrame" -> {
+                    val url = call.argument<String>("url")?.trim().orEmpty()
+                    val maxSize = (call.argument<Int>("maxSize") ?: 640).coerceIn(120, 1280)
+                    val rawHeaders = call.argument<Map<*, *>>("headers")
+                    val headers = HashMap<String, String>()
+                    rawHeaders?.forEach { (k, v) ->
+                        if (k is String && v is String && k.isNotEmpty()) {
+                            headers[k] = v
+                        }
+                    }
+                    if (url.isEmpty()) {
+                        result.success(null)
+                        return@setMethodCallHandler
+                    }
+                    executor.execute {
+                        val bytes = extractRemoteJpeg(url, headers, maxSize)
+                        mainHandler.post { result.success(bytes) }
+                    }
+                }
+                else -> result.notImplemented()
             }
         }
     }
 
-    private fun extractJpegBytes(path: String, maxSize: Int): ByteArray? {
+    private fun extractLocalJpeg(path: String, maxSize: Int): ByteArray? {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(path)
-            val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                ?: retriever.frameAtTime
-                ?: return null
-            val scaled = scaleDown(frame, maxSize)
-            val out = ByteArrayOutputStream()
-            scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
-            if (scaled !== frame) scaled.recycle()
-            frame.recycle()
-            out.toByteArray()
+            encodeFirstFrame(retriever, maxSize)
         } catch (_: Throwable) {
             null
         } finally {
-            try {
-                retriever.release()
-            } catch (_: Throwable) {
-            }
+            safeRelease(retriever)
+        }
+    }
+
+    private fun extractRemoteJpeg(
+        url: String,
+        headers: Map<String, String>,
+        maxSize: Int,
+    ): ByteArray? {
+        val retriever = MediaMetadataRetriever()
+        return try {
+            retriever.setDataSource(url, headers)
+            encodeFirstFrame(retriever, maxSize)
+        } catch (_: Throwable) {
+            null
+        } finally {
+            safeRelease(retriever)
+        }
+    }
+
+    private fun encodeFirstFrame(retriever: MediaMetadataRetriever, maxSize: Int): ByteArray? {
+        val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+            ?: retriever.frameAtTime
+            ?: return null
+        val scaled = scaleDown(frame, maxSize)
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 82, out)
+        if (scaled !== frame) scaled.recycle()
+        frame.recycle()
+        return out.toByteArray()
+    }
+
+    private fun safeRelease(retriever: MediaMetadataRetriever) {
+        try {
+            retriever.release()
+        } catch (_: Throwable) {
         }
     }
 

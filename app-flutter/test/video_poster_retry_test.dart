@@ -4,6 +4,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:love_space/core/album/album_data.dart'
+    show AlbumSort, PhotoItem, mergePhotoVideo, parseVideos;
 import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import 'package:love_space/features/chat/media_bubble_widgets.dart'
@@ -60,5 +62,27 @@ void main() {
     await tester.pump(const Duration(milliseconds: 60));
     expect(find.byKey(const ValueKey('video-poster-v1-1')), findsOneWidget);
     expect(find.text('[视频]'), findsNothing);
+  });
+
+  test('parseVideos preserves created timestamp so videos sort by upload time instead of sinking to bottom', () {
+    final videos = parseVideos([
+      {
+        'id': 'rec-new-vid',
+        'created': 1765000500.0,
+        'body': {'date': '2026-12-07', 'content': '新视频', 'album': ''},
+        'media': [
+          {'id': 'vid-new', 'name': 'a.mp4', 'mime': 'video/mp4'},
+        ],
+      },
+    ]);
+    expect(videos.length, 1);
+    expect(videos.first.created, 1765000500.0);
+
+    final photos = [
+      const PhotoItem(id: 'img-old', mime: 'image/jpeg', created: 1765000100.0),
+      const PhotoItem(id: 'img-newest', mime: 'image/jpeg', created: 1765000900.0),
+    ];
+    final merged = mergePhotoVideo(photos, videos, sort: AlbumSort.upload);
+    expect(merged.map((e) => e.id).toList(), ['img-newest', 'vid-new', 'img-old']);
   });
 }

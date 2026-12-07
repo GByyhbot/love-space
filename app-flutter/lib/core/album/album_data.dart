@@ -370,12 +370,14 @@ List<PhotoItem> parseVideos(Object? data) {
     final date = (body['date'] ?? '').toString();
     final caption = (body['content'] ?? '').toString();
     final album = (body['album'] ?? '').toString();
+    final recordCreated = (e['created'] as num?)?.toDouble() ?? 0;
     for (final m in media) {
       if (m is! Map) continue;
       final mid = (m['id'] ?? '').toString();
       final mime = (m['mime'] ?? '').toString();
       if (mid.isEmpty || !mime.startsWith('video/')) continue;
       if (!seen.add(mid)) continue; // 同一 mid 只出现一次（最新记录优先）
+      final mediaCreated = (m['created'] as num?)?.toDouble();
       out.add(PhotoItem(
         id: mid,
         name: (m['name'] ?? '').toString(),
@@ -386,6 +388,9 @@ List<PhotoItem> parseVideos(Object? data) {
         date: date,
         caption: caption,
         album: album,
+        created: (mediaCreated != null && mediaCreated > 0)
+            ? mediaCreated
+            : recordCreated,
       ));
     }
   }
