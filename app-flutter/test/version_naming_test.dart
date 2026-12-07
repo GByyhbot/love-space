@@ -14,21 +14,23 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 
 /// 公式本体（唯一事实源，pubspec 断言与未来工具共用此推导）
+/// 3.0.0 起统一为百进制镜像：major = VC ~/ 100，minor = (VC ~/ 10) % 10，patch = VC % 10
+/// 例：200=2.0.0、259=2.5.9、260=2.6.0、299=2.9.9、300=3.0.0、301=3.0.1、310=3.1.0。
 String versionNameFor(int vc) {
-  final n = vc - 200;
-  if (n < 0) throw ArgumentError('VC 必须 ≥ 200（2.0.0 起）');
-  return '2.${n ~/ 10}.${n % 10}';
+  if (vc < 200) throw ArgumentError('VC 必须 ≥ 200（2.0.0 起）');
+  final major = vc ~/ 100;
+  final minor = (vc ~/ 10) % 10;
+  final patch = vc % 10;
+  return '$major.$minor.$patch';
 }
 
-/// 里程碑例外（2026-12-04 3.0.0 发版令，既定口径）：VC 每满 100 为一次
-/// 主版本里程碑，允许名称跳主版本（3.0.0 / 4.0.0 …）；公式体系（2.x）
-/// 只约束非里程碑。守卫职责不变：拦两位个位、拦名称不镜像。
+/// 里程碑例外（2026-12-04 3.0.0 发版令，已自然纳入百进制镜像公式）
 bool isMilestone(int vc) => vc >= 300 && vc % 100 == 0;
 
 String milestoneNameFor(int vc) => '${vc ~/ 100}.0.0';
 
 void main() {
-  test('公式自证：既有里程碑版本全部命中', () {
+  test('公式自证：既有里程碑与 3.x 版本全部命中', () {
     expect(versionNameFor(200), '2.0.0');
     expect(versionNameFor(225), '2.2.5');
     expect(versionNameFor(255), '2.5.5');
@@ -36,8 +38,10 @@ void main() {
     expect(versionNameFor(259), '2.5.9');
     expect(versionNameFor(260), '2.6.0', reason: '满 10 进位，个位只有一位');
     expect(versionNameFor(261), '2.6.1');
-    expect(versionNameFor(300), '2.10.0',
-        reason: '铁律只约束个位一位 0–9；十位按 div 10 自然增长');
+    expect(versionNameFor(299), '2.9.9');
+    expect(versionNameFor(300), '3.0.0', reason: '满 100 进主版本');
+    expect(versionNameFor(301), '3.0.1');
+    expect(versionNameFor(310), '3.1.0');
   });
 
   test('pubspec 的 version 严格等于由 VC 推导的结果（不等即红）', () {
@@ -56,12 +60,9 @@ void main() {
     // 名称三段、个位一位：正结构校验（双保险，防止未来公式被改坏）
     final segs = name.split('.');
     expect(segs.length, 3, reason: '名称固定三段');
-    if (isMilestone(vc)) {
-      expect(int.parse(segs[0]), vc ~/ 100,
-          reason: '里程碑主版本 = VC div 100');
-    } else {
-      expect(int.parse(segs[0]), 2);
-    }
+    expect(int.parse(segs[0]), vc ~/ 100,
+        reason: '主版本 = VC div 100');
+    expect(segs[1].length, 1, reason: '次版本一位 0–9');
     expect(segs[2].length, 1, reason: '个位永远一位 0–9，两位个位违规');
   });
 }
