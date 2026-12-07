@@ -1,5 +1,6 @@
 package cn.iepose.lovespace.love_space
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -14,6 +15,7 @@ import android.os.Looper
 import android.util.LruCache
 import android.view.MotionEvent
 import android.view.View
+import android.view.animation.DecelerateInterpolator
 import android.widget.FrameLayout
 import com.amap.api.maps.AMap
 import com.amap.api.maps.CameraUpdateFactory
@@ -49,6 +51,9 @@ object PhotoMapMarkerLogic {
 
     fun isSinglePointBounds(minLat: Double, maxLat: Double, minLng: Double, maxLng: Double): Boolean =
         abs(maxLat - minLat) < 1e-4 && abs(maxLng - minLng) < 1e-4
+
+    fun lerpCoord(from: Double, to: Double, t: Float): Double =
+        from + (to - from) * t.coerceIn(0f, 1f)
 }
 
 /**
@@ -82,6 +87,7 @@ class AmapPhotoMapPlatformView(
     private val markers = mutableListOf<Marker>()
     private val activeRefs = mutableListOf<ClusterMarkerRef>()
     private val clusterIndex = mutableMapOf<String, List<String>>()
+    private var clusterAnimator: ValueAnimator? = null
     private var mapLoaded = false
     private var idlePosted = false
 
@@ -206,11 +212,22 @@ class AmapPhotoMapPlatformView(
         }
         mainHandler.post {
             if (disposed.get()) return@post
+            clusterAnimator?.cancel()
+            clusterAnimator = null
+            // 快照上一轮簇中心，新簇从最近旧簇中心统一平滑展开/聚拢（ui-motion #212）
+            val prevPositions = markers.mapNotNull { mk ->
+                try {
+                    mk.position
+                } catch (_: Throwable) {
+                    null
+                }
+            }
             markers.forEach { it.remove() }
             markers.clear()
             activeRefs.clear()
             clusterIndex.clear()
 
+            val animatedMoves = mutableListOf<Triple<Marker, LatLng, LatLng>>()
             val raw = params["clusters"] as? List<*>
             raw?.forEach { entry ->
                 val m = entry as? Map<*, *> ?: return@forEach
@@ -223,10 +240,20 @@ class AmapPhotoMapPlatformView(
                     ?: ids.firstOrNull().orEmpty()
                 val thumbUrl = (m["thumb_url"] as? String).orEmpty()
 
+                val target = LatLng(lat, lng)
+                val origin = prevPositions.minByOrNull { prev ->
+                    val dLat = prev.latitude - lat
+                    val dLng = prev.longitude - lng
+                    dLat * dLat + dLng * dLng
+                }?.takeIf { prev ->
+                    abs(prev.latitude - lat) < 8.0 && abs(prev.longitude - lng) < 8.0 &&
+                        (abs(prev.latitude - lat) > 1e-5 || abs(prev.longitude - lng) > 1e-5)
+                } ?: target
+
                 val cached = if (coverId.isNotEmpty()) thumbCache.get(coverId) else null
                 val marker = map.addMarker(
                     MarkerOptions()
-                        .position(LatLng(lat, lng))
+                        .position(origin)
                         .icon(BitmapDescriptorFactory.fromBitmap(photoPinBitmap(cached, count)))
                         .anchor(0.5f, 0.94f),
                 )
@@ -235,9 +262,30 @@ class AmapPhotoMapPlatformView(
                     activeRefs.add(ClusterMarkerRef(coverId, count, it))
                     it.setObject(cid)
                     clusterIndex[cid] = ids
+                    if (origin != target) {
+                        animatedMoves.add(Triple(it, origin, target))
+                    }
                 }
                 if (cached == null && coverId.isNotEmpty() && thumbUrl.isNotEmpty()) {
                     fetchThumbnail(coverId, thumbUrl, headers)
+                }
+            }
+
+            if (animatedMoves.isNotEmpty()) {
+                clusterAnimator = ValueAnimator.ofFloat(0f, 1f).apply {
+                    duration = 360L
+                    interpolator = DecelerateInterpolator(2.0f)
+                    addUpdateListener { anim ->
+                        if (disposed.get()) return@addUpdateListener
+                        val t = anim.animatedValue as Float
+                        for ((mk, start, end) in animatedMoves) {
+                            mk.position = LatLng(
+                                PhotoMapMarkerLogic.lerpCoord(start.latitude, end.latitude, t),
+                                PhotoMapMarkerLogic.lerpCoord(start.longitude, end.longitude, t),
+                            )
+                        }
+                    }
+                    start()
                 }
             }
 
@@ -417,6 +465,8 @@ class AmapPhotoMapPlatformView(
 
     override fun dispose() {
         if (!disposed.compareAndSet(false, true)) return
+        clusterAnimator?.cancel()
+        clusterAnimator = null
         mainHandler.removeCallbacks(idleRunnable)
         channel.setMethodCallHandler(null)
         fetchPool.shutdownNow()

@@ -20,7 +20,9 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_report_api.dart'
     show PeerEventItem, fetchPeerEvents;
 import '../../core/peer/peer_report_data.dart' show PeerReport, fetchPeerReport;
+import '../../core/peer/map_cluster_motion.dart';
 import '../../core/peer/peer_track_data.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -700,6 +702,8 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           gridColor: cs.outlineVariant,
           labelColor: cs.onSurface,
           bgLabel: cs.surface,
+          zoomScale: MapZoomScaleScope.of(ctx),
+          motionOn: ctx.motionOn,
         ),
       ),
     );
@@ -1326,6 +1330,8 @@ class _FootprintPainter extends CustomPainter {
     required this.gridColor,
     required this.labelColor,
     required this.bgLabel,
+    this.zoomScale = 1.0,
+    this.motionOn = true,
   });
 
   final PeerTrackSide side;
@@ -1335,6 +1341,8 @@ class _FootprintPainter extends CustomPainter {
   final Color gridColor;
   final Color labelColor;
   final Color bgLabel;
+  final double zoomScale;
+  final bool motionOn;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -1379,17 +1387,47 @@ class _FootprintPainter extends CustomPainter {
       );
     }
 
-    for (final marker in trackMapMarkers(side)) {
-      final point = marker.point;
-      final p = mapper.toOffset(point.lat, point.lng);
-      canvas.drawCircle(p, 6.5, Paint()..color = bgLabel);
-      canvas.drawCircle(p, 4.5, Paint()..color = pinColor);
+    final rawTrackPoints = [
+      for (final marker in trackMapMarkers(side))
+        mapper.toOffset(marker.point.lat, marker.point.lng),
+    ];
+    final clusteredTrack = computeZoomClusterPositions(
+      rawTrackPoints,
+      zoom: zoomScale,
+      motionOn: motionOn,
+    );
+    for (final pt in clusteredTrack) {
+      canvas.drawCircle(
+        pt.position,
+        6.5 * pt.scale,
+        Paint()..color = bgLabel,
+      );
+      canvas.drawCircle(
+        pt.position,
+        4.5 * pt.scale,
+        Paint()..color = pinColor,
+      );
     }
 
-    for (final s in side.stays) {
-      final p = mapper.toOffset(s.lat, s.lng);
-      canvas.drawCircle(p, 7.5, Paint()..color = bgLabel);
-      canvas.drawCircle(p, 5.5, Paint()..color = stayColor);
+    final rawStayPoints = [
+      for (final s in side.stays) mapper.toOffset(s.lat, s.lng),
+    ];
+    final clusteredStays = computeZoomClusterPositions(
+      rawStayPoints,
+      zoom: zoomScale,
+      motionOn: motionOn,
+    );
+    for (final pt in clusteredStays) {
+      canvas.drawCircle(
+        pt.position,
+        7.5 * pt.scale,
+        Paint()..color = bgLabel,
+      );
+      canvas.drawCircle(
+        pt.position,
+        5.5 * pt.scale,
+        Paint()..color = stayColor,
+      );
     }
     final labelStyle = TextStyle(
       fontSize: 10,
@@ -1403,21 +1441,30 @@ class _FootprintPainter extends CustomPainter {
       textStyle: labelStyle,
     );
     final maxLabelW = math.max(48.0, size.width * 0.38);
-    for (final item in placements) {
+    for (var idx = 0; idx < placements.length; idx++) {
+      final item = placements[idx];
+      final alpha = mapLabelOpacity(idx, zoomScale, motionOn: motionOn);
+      if (alpha <= 0.02) continue;
       final rrect = RRect.fromRectAndRadius(
         item.rect,
         const Radius.circular(8),
       );
-      canvas.drawRRect(rrect, Paint()..color = bgLabel.withValues(alpha: 0.90));
+      canvas.drawRRect(
+        rrect,
+        Paint()..color = bgLabel.withValues(alpha: 0.90 * alpha),
+      );
       canvas.drawRRect(
         rrect,
         Paint()
-          ..color = stayColor.withValues(alpha: 0.55)
+          ..color = stayColor.withValues(alpha: 0.55 * alpha)
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1.0,
       );
       final tp = TextPainter(
-        text: TextSpan(text: item.text, style: labelStyle),
+        text: TextSpan(
+          text: item.text,
+          style: labelStyle.copyWith(color: labelColor.withValues(alpha: alpha)),
+        ),
         textDirection: TextDirection.ltr,
         maxLines: 1,
         ellipsis: '…',
@@ -1437,5 +1484,7 @@ class _FootprintPainter extends CustomPainter {
       old.replayPosition != replayPosition ||
       old.side != side ||
       old.pinColor != pinColor ||
-      old.bgLabel != bgLabel;
+      old.bgLabel != bgLabel ||
+      old.zoomScale != zoomScale ||
+      old.motionOn != motionOn;
 }

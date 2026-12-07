@@ -13,6 +13,7 @@ import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/peer/map_cluster_motion.dart' show MapZoomScaleScope;
 import '../../core/peer/peer_track_data.dart';
 import '../../core/peer/peer_report_data.dart' show haversineMeters;
 import '../../core/theme/tokens.dart';
@@ -279,7 +280,13 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
                   onInteractionUpdate: (_) {
                     if (!_freeBrowse) setState(() => _freeBrowse = true);
                   },
-                  child: widget.fallbackBuilder(context),
+                  child: ValueListenableBuilder<Matrix4>(
+                    valueListenable: _fallbackTransform,
+                    builder: (context, matrix, _) => MapZoomScaleScope(
+                      scale: matrix.getMaxScaleOnAxis().clamp(1.0, 3.5),
+                      child: widget.fallbackBuilder(context),
+                    ),
+                  ),
                 ),
         ),
         if (_freeBrowse)
