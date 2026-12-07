@@ -18,12 +18,8 @@ import com.amap.api.maps.model.BitmapDescriptorFactory
 import com.amap.api.maps.model.LatLng
 import com.amap.api.maps.model.LatLngBounds
 import com.amap.api.maps.model.Marker
-import com.amap.api.maps.model.Polyline
 import com.amap.api.maps.model.PolylineOptions
 import com.amap.api.maps.model.MarkerOptions
-import com.amap.api.trace.LBSTraceClient
-import com.amap.api.trace.TraceListener
-import com.amap.api.trace.TraceLocation
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -483,17 +479,14 @@ class AmapTrackPlatformView(
     }
 
     private var replayMarker: Marker? = null
-    private var traceSessionSeq: Int = 0
 
     private fun applyTrackData(map: AMap, data: Map<String, Any?>) {
         map.clear()
         replayMarker = null
         lastBounds = null
         lastSinglePoint = null
-        val sessionSeq = ++traceSessionSeq
 
         val isStreet = data["isStreet"] == true
-        val alreadySnapped = data["snapped"] == true
         // 地图可读性优先于跟随主题：高德 3D 夜间样式底图极暗，深浅双模式统一采用标准日图。
         map.mapType = AMap.MAP_TYPE_NORMAL
 
@@ -523,32 +516,15 @@ class AmapTrackPlatformView(
 
         if (!isStreet) {
             val lines = data["lines"] as? List<*> ?: emptyList<Any>()
-            val snappedDistances = HashMap<Int, Double>()
-            val rawLineDistances = HashMap<Int, Double>()
-            for ((lineIdx, entry) in lines.withIndex()) {
+            for (entry in lines) {
                 val line = entry as? Map<*, *> ?: continue
                 val points = line["points"] as? List<*> ?: continue
                 val color = (line["color"] as? Number)?.toInt() ?: continue
-                val coords = ArrayList<LatLng>()
-                val traceLocs = ArrayList<TraceLocation>()
-                for (raw in points) {
-                    val point = raw as? Map<*, *> ?: continue
-                    val lat = (point["lat"] as? Number)?.toDouble() ?: continue
-                    val lng = (point["lng"] as? Number)?.toDouble() ?: continue
-                    val tsSec = (point["ts"] as? Number)?.toDouble() ?: 0.0
-                    val speedMps = (point["speed"] as? Number)?.toDouble() ?: 0.0
-                    coords.add(LatLng(lat, lng))
-                    if (tsSec > 0.0) {
-                        traceLocs.add(
-                            TraceLocation(
-                                lat,
-                                lng,
-                                (speedMps * 3.6).toFloat().coerceAtLeast(0f),
-                                0f,
-                                (tsSec * 1000.0).toLong(),
-                            )
-                        )
-                    }
+                val coords = points.mapNotNull { raw ->
+                    val point = raw as? Map<*, *> ?: return@mapNotNull null
+                    val lat = (point["lat"] as? Number)?.toDouble() ?: return@mapNotNull null
+                    val lng = (point["lng"] as? Number)?.toDouble() ?: return@mapNotNull null
+                    LatLng(lat, lng)
                 }
                 val dashed = line["dashed"] == true
                 if (coords.size < 2) continue
@@ -561,62 +537,7 @@ class AmapTrackPlatformView(
                     opts.setDottedLine(true)
                         .setDottedLineType(PolylineOptions.DOTTEDLINE_TYPE_CIRCLE)
                 }
-                val drawnPoly: Polyline? = map.addPolyline(opts)
-                rawLineDistances[lineIdx] = polylineMeters(coords)
-
-                // 后端未贴合道路时，端侧调用高德 LBSTraceClient 自动贴合道路并重算路程。
-                if (!alreadySnapped && traceLocs.size >= 2) {
-                    try {
-                        val client = LBSTraceClient.getInstance(container.context.applicationContext)
-                        client.queryProcessedTrace(
-                            sessionSeq * 1000 + lineIdx,
-                            traceLocs,
-                            LBSTraceClient.TYPE_AMAP,
-                            object : TraceListener {
-                                override fun onRequestFailed(lineID: Int, errorInfo: String?) {}
-                                override fun onTraceProcessing(
-                                    lineID: Int,
-                                    index: Int,
-                                    segments: MutableList<LatLng>?,
-                                ) {}
-
-                                override fun onFinished(
-                                    lineID: Int,
-                                    linepoints: MutableList<LatLng>?,
-                                    distance: Int,
-                                    waitingtime: Int,
-                                ) {
-                                    if (disposed.get() || sessionSeq != traceSessionSeq) return
-                                    if (linepoints == null || linepoints.size < 2 || distance <= 0) return
-                                    mainHandler.post {
-                                        if (disposed.get() || sessionSeq != traceSessionSeq) return@post
-                                        try {
-                                            drawnPoly?.apply {
-                                                setPoints(linepoints)
-                                                setDottedLine(false)
-                                                width = 9f
-                                            }
-                                            snappedDistances[lineIdx] = distance.toDouble()
-                                            var totalDist = 0.0
-                                            for ((idx, rawD) in rawLineDistances) {
-                                                totalDist += snappedDistances[idx] ?: rawD
-                                            }
-                                            if (totalDist > 0.0) {
-                                                channel.invokeMethod(
-                                                    "onTrackSnapped",
-                                                    mapOf("distanceM" to totalDist),
-                                                )
-                                            }
-                                        } catch (_: Throwable) {
-                                        }
-                                    }
-                                }
-                            },
-                        )
-                    } catch (_: Throwable) {
-                        // 离线或 SDK 未启用轨迹纠偏时保留原折线，不报错
-                    }
-                }
+                map.addPolyline(opts)
             }
         }
         @Suppress("UNCHECKED_CAST")
@@ -675,25 +596,6 @@ class AmapTrackPlatformView(
         }
         lastSinglePoint = firstCoord
         recenterCamera(map)
-    }
-
-    private fun polylineMeters(coords: List<LatLng>): Double {
-        if (coords.size < 2) return 0.0
-        var sum = 0.0
-        val out = FloatArray(1)
-        for (i in 0 until coords.size - 1) {
-            android.location.Location.distanceBetween(
-                coords[i].latitude,
-                coords[i].longitude,
-                coords[i + 1].latitude,
-                coords[i + 1].longitude,
-                out,
-            )
-            if (out[0].isFinite() && out[0] > 0f) {
-                sum += out[0].toDouble()
-            }
-        }
-        return sum
     }
 
     private fun recenterCamera(map: AMap) {
