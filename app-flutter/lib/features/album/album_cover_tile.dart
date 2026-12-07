@@ -68,12 +68,15 @@ class _AlbumCoverTileState extends ConsumerState<AlbumCoverTile> {
       );
     }
     final url = mediaUrl(widget.base, mid);
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = (240 * dpr).round().clamp(240, 720);
     return ClipRRect(
       borderRadius: BorderRadius.circular(widget.borderRadius),
       child: CachedNetworkImage(
         cacheManager: LowFreqCacheManager.instance, // 单槽位低频缓存（与 retainLatest 同管理器/同键）
         imageUrl: url,
         httpHeaders: widget.headers,
+        memCacheWidth: cacheW,
         fit: BoxFit.cover,
         width: double.infinity,
         height: double.infinity,

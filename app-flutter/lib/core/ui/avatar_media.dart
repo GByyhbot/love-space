@@ -92,6 +92,8 @@ class _AvatarMediaState extends ConsumerState<AvatarMedia> {
     final base = ref.watch(chatBaseProvider).value;
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     if (base == null || base.isEmpty) return _fallback();
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cachePx = (widget.radius * 2 * dpr).round().clamp(64, 256);
     return ClipOval(
       child: SizedBox(
         width: widget.radius * 2,
@@ -102,6 +104,7 @@ class _AvatarMediaState extends ConsumerState<AvatarMedia> {
           cacheManager: LowFreqCacheManager.instance, // 低频缓存强制落盘
           width: widget.radius * 2,
           height: widget.radius * 2,
+          memCacheWidth: cachePx,
           fit: BoxFit.cover,
           placeholder: (_, _) => CircleAvatar(
             radius: widget.radius,

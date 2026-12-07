@@ -1518,6 +1518,11 @@ class _Thumb extends ConsumerWidget {
               CachedNetworkImage(
                 imageUrl: mediaUrl(base, item.id),
                 httpHeaders: headers,
+                memCacheWidth:
+                    (MediaQuery.sizeOf(context).width / 3 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(180, 540),
                 fit: BoxFit.cover,
                 width: double.infinity,
                 height: double.infinity,
@@ -1582,6 +1587,11 @@ class _VideoThumb extends ConsumerWidget {
           CachedNetworkImage(
             imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
             httpHeaders: headers,
+            memCacheWidth:
+                (MediaQuery.sizeOf(context).width / 3 *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(180, 540),
             fit: BoxFit.cover,
             width: double.infinity,
             height: double.infinity,

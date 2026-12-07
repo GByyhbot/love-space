@@ -431,6 +431,11 @@ class PhotoClusterSheet extends ConsumerWidget {
                   child: CachedNetworkImage(
                     imageUrl: mediaUrl(base, item.id),
                     httpHeaders: headers,
+                    memCacheWidth:
+                        (MediaQuery.sizeOf(context).width / 3 *
+                                MediaQuery.devicePixelRatioOf(context))
+                            .round()
+                            .clamp(180, 540),
                     fit: BoxFit.cover,
                     width: double.infinity,
                     height: double.infinity,

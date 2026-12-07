@@ -506,6 +506,8 @@ class _CardAvatar extends ConsumerWidget {
           cacheManager: ref.watch(lowFreqCacheManagerProvider),
           width: size,
           height: size,
+          memCacheWidth:
+              (size * MediaQuery.devicePixelRatioOf(context)).round().clamp(64, 256),
           fit: BoxFit.cover,
           placeholder: (_, _) => _fallback(theme, size),
           errorWidget: (_, _, _) => _fallback(theme, size),
