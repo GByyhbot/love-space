@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/motion.dart';
+import '../../core/ui/avatar_media.dart';
 
 // ── 录音手势意图（纯函数，可单测）──────────────────────────────────────
 
@@ -83,6 +84,14 @@ RecordIntent recordIntentFor({
 
 enum ChatToastTone { info, success, warning, error }
 
+/// 顶部消息横幅停留时长（`ui-motion` #57 In-app Banner：3s 自动收起）。
+const Duration kChatBannerDuration = Duration(milliseconds: 3000);
+
+/// 顶部消息横幅滑入/收起/滚字时长（`ui-motion` #57）。
+const Duration kChatBannerEnterDuration = Duration(milliseconds: 350);
+const Duration kChatBannerExitDuration = Duration(milliseconds: 250);
+const Duration kChatBannerRollDuration = Duration(milliseconds: 250);
+
 class ChatToastMessage {
   const ChatToastMessage({
     required this.id,
@@ -90,6 +99,12 @@ class ChatToastMessage {
     required this.tone,
     this.actionLabel,
     this.onAction,
+    this.isBanner = false,
+    this.senderName,
+    this.avatarId = '',
+    this.avatarSlotPrefix = 'avatar',
+    this.timeLabel = '刚刚',
+    this.onBannerTap,
   });
   final int id;
   final String text;
@@ -100,6 +115,27 @@ class ChatToastMessage {
 
   /// 动作回调（由 [ChatToastController.showAction] 注入，调用前自动收起）。
   final VoidCallback? onAction;
+
+  /// 是否为应用内顶部消息横幅（`ui-motion` #57，并入全局 [ChatToastHost]）。
+  final bool isBanner;
+
+  /// 发送者昵称（横幅模式展示）。
+  final String? senderName;
+
+  /// 发送者头像媒体 id（空串自动回退昵称首字）。
+  final String avatarId;
+
+  /// 低频头像缓存槽位前缀。
+  final String avatarSlotPrefix;
+
+  /// 时间标签（默认「刚刚」）。
+  final String timeLabel;
+
+  /// 点击横幅回调（收起横幅后跳对应会话）。
+  final VoidCallback? onBannerTap;
+
+  /// 是否需要响应手势（纯文字 toast 仍透传点击，横幅与带动作按钮的 toast 可交互）。
+  bool get isInteractive => isBanner || actionLabel != null;
 }
 
 /// 页面级提示控制器：同一时刻只留最新一条，定时器内不访问已释放的 notifier。
@@ -107,6 +143,9 @@ class ChatToastController extends Notifier<ChatToastMessage?> {
   Timer? _timer;
   bool _alive = true;
   int _seq = 0;
+  Duration _remaining = Duration.zero;
+  DateTime? _timerStartedAt;
+  bool _paused = false;
 
   /// 纯文字提示停留时长（历史口径，不动）。
   static const Duration _plainDuration = Duration(milliseconds: 2200);
@@ -141,6 +180,68 @@ class ChatToastController extends Notifier<ChatToastMessage?> {
     _emit(text, tone, actionLabel, onAction, _actionDuration);
   }
 
+  /// 应用内顶部新消息横幅（`ui-motion` #57）：3s 自动收起，长按可暂停计时，
+  /// 连续新消息原地替换预览文案不堆叠多卡。
+  void showBanner({
+    required String senderName,
+    required String text,
+    String avatarId = '',
+    String avatarSlotPrefix = 'avatar',
+    String timeLabel = '刚刚',
+    VoidCallback? onTap,
+  }) {
+    _timer?.cancel();
+    _paused = false;
+    state = ChatToastMessage(
+      id: ++_seq,
+      text: text,
+      tone: ChatToastTone.info,
+      isBanner: true,
+      senderName: senderName,
+      avatarId: avatarId,
+      avatarSlotPrefix: avatarSlotPrefix,
+      timeLabel: timeLabel,
+      onBannerTap: onTap,
+    );
+    _startTimer(kChatBannerDuration);
+  }
+
+  /// 按住横幅时暂停自动收起倒计时。
+  void pauseTimer() {
+    if (_paused || _timer == null) return;
+    _paused = true;
+    final started = _timerStartedAt;
+    if (started != null) {
+      final elapsed = DateTime.now().difference(started);
+      final left = _remaining - elapsed;
+      _remaining = left.isNegative ? Duration.zero : left;
+    }
+    _timer?.cancel();
+    _timer = null;
+  }
+
+  /// 松手后恢复剩余自动收起倒计时。
+  void resumeTimer() {
+    if (!_paused) return;
+    _paused = false;
+    if (!_alive || state == null) return;
+    final resumeFor = _remaining < const Duration(milliseconds: 400)
+        ? const Duration(milliseconds: 400)
+        : _remaining;
+    _startTimer(resumeFor);
+  }
+
+  void _startTimer(Duration duration) {
+    _timer?.cancel();
+    _remaining = duration;
+    _timerStartedAt = DateTime.now();
+    _timer = Timer(duration, () {
+      _timer = null;
+      _timerStartedAt = null;
+      if (_alive) state = null;
+    });
+  }
+
   void _emit(
     String text,
     ChatToastTone tone,
@@ -149,6 +250,7 @@ class ChatToastController extends Notifier<ChatToastMessage?> {
     Duration duration,
   ) {
     _timer?.cancel();
+    _paused = false;
     state = ChatToastMessage(
       id: ++_seq,
       text: text,
@@ -156,13 +258,14 @@ class ChatToastController extends Notifier<ChatToastMessage?> {
       actionLabel: actionLabel,
       onAction: onAction,
     );
-    _timer = Timer(duration, () {
-      if (_alive) state = null;
-    });
+    _startTimer(duration);
   }
 
   void hide() {
     _timer?.cancel();
+    _timer = null;
+    _timerStartedAt = null;
+    _paused = false;
     if (_alive) state = null;
   }
 }
@@ -249,19 +352,269 @@ class ChatToastHost extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final toast = ref.watch(chatToastProvider);
+    final isBanner = toast?.isBanner == true;
+    final motionOn = context.motionOn;
+    final enterDuration = !motionOn
+        ? Duration.zero
+        : isBanner
+            ? kChatBannerEnterDuration
+            : Motion.base;
+    final exitDuration = !motionOn
+        ? Duration.zero
+        : isBanner
+            ? kChatBannerExitDuration
+            : Motion.base;
+
     return AnimatedSwitcher(
-      duration: context.motionOn ? Motion.base : Duration.zero,
-      switchInCurve: Curves.easeOutCubic,
-      switchOutCurve: Curves.easeInCubic,
-      transitionBuilder: (child, animation) => SlideTransition(
-        position: Tween<Offset>(
-                begin: const Offset(0, -0.35), end: Offset.zero)
-            .animate(animation),
-        child: FadeTransition(opacity: animation, child: child),
+      duration: enterDuration,
+      reverseDuration: exitDuration,
+      switchInCurve: Curves.linear,
+      switchOutCurve: Curves.linear,
+      transitionBuilder: (child, animation) {
+        final slideCurve = isBanner ? Curves.easeOutBack : Curves.easeOutCubic;
+        final reverseSlideCurve =
+            isBanner ? Curves.easeIn : Curves.easeInCubic;
+        final slideAnim = CurvedAnimation(
+          parent: animation,
+          curve: slideCurve,
+          reverseCurve: reverseSlideCurve,
+        );
+        final fadeAnim = CurvedAnimation(
+          parent: animation,
+          curve: const Interval(0.0, 0.75, curve: Curves.easeOut),
+          reverseCurve: Curves.easeIn,
+        );
+        return SlideTransition(
+          position: Tween<Offset>(
+            begin: Offset(0, isBanner ? -1.0 : -0.35),
+            end: Offset.zero,
+          ).animate(slideAnim),
+          child: FadeTransition(
+            opacity: fadeAnim,
+            child: child,
+          ),
+        );
+      },
+      child: toast == null
+          ? const IgnorePointer(
+              key: ValueKey('empty'),
+              child: SizedBox.shrink(),
+            )
+          : toast.isBanner
+              // 连续新消息复用同一个 banner key，卡身不动、内部文案上滚替换（不堆叠多卡）。
+              ? _MessageBannerCard(
+                  key: const ValueKey('banner'),
+                  message: toast,
+                )
+              : IgnorePointer(
+                  key: ValueKey('toast-${toast.id}'),
+                  ignoring: !toast.isInteractive,
+                  child: _ToastPill(message: toast),
+                ),
+    );
+  }
+}
+
+/// 应用内顶部消息横幅（`ui-motion` #57 In-app Banner）：
+/// · 顶部滑下带轻过冲、250ms 上滑收起；不压暗、不阻塞下方页面操作；
+/// · 按住暂停 3s 自动收起计时，松手恢复；向上滑动 1:1 跟手关闭；
+/// · 点击收起并进入会话；连续消息原地向上滚动替换预览文案。
+class _MessageBannerCard extends ConsumerStatefulWidget {
+  const _MessageBannerCard({super.key, required this.message});
+  final ChatToastMessage message;
+
+  @override
+  ConsumerState<_MessageBannerCard> createState() => _MessageBannerCardState();
+}
+
+class _MessageBannerCardState extends ConsumerState<_MessageBannerCard> {
+  double _dragY = 0;
+  bool _dragging = false;
+
+  void _handleVerticalDragUpdate(DragUpdateDetails details) {
+    final next = _dragY + details.delta.dy;
+    setState(() {
+      _dragging = true;
+      // 上滑 1:1 跟手，下滑轻橡皮筋阻尼（最多 10px）。
+      _dragY = next < 0 ? next.clamp(-120.0, 0.0) : (next * 0.2).clamp(0.0, 10.0);
+    });
+  }
+
+  void _handleVerticalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    if (_dragY <= -28 || velocity < -240) {
+      setState(() {
+        _dragY = 0;
+        _dragging = false;
+      });
+      ref.read(chatToastProvider.notifier).hide();
+      return;
+    }
+    setState(() {
+      _dragY = 0;
+      _dragging = false;
+    });
+    ref.read(chatToastProvider.notifier).resumeTimer();
+  }
+
+  void _handleVerticalDragCancel() {
+    setState(() {
+      _dragY = 0;
+      _dragging = false;
+    });
+    ref.read(chatToastProvider.notifier).resumeTimer();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final msg = widget.message;
+    final scheme = Theme.of(context).colorScheme;
+    final textTheme = Theme.of(context).textTheme;
+    final motionOn = context.motionOn;
+    final sender = (msg.senderName ?? '').trim().isEmpty ? 'Ta' : msg.senderName!;
+
+    return Listener(
+      onPointerDown: (_) => ref.read(chatToastProvider.notifier).pauseTimer(),
+      onPointerUp: (_) {
+        if (!_dragging) {
+          ref.read(chatToastProvider.notifier).resumeTimer();
+        }
+      },
+      onPointerCancel: (_) {
+        if (!_dragging) {
+          ref.read(chatToastProvider.notifier).resumeTimer();
+        }
+      },
+      child: GestureDetector(
+        key: const Key('chat-message-banner'),
+        behavior: HitTestBehavior.opaque,
+        onVerticalDragUpdate: _handleVerticalDragUpdate,
+        onVerticalDragEnd: _handleVerticalDragEnd,
+        onVerticalDragCancel: _handleVerticalDragCancel,
+        onTap: () {
+          final tap = msg.onBannerTap;
+          ref.read(chatToastProvider.notifier).hide();
+          tap?.call();
+        },
+        child: AnimatedContainer(
+          duration: _dragging || !motionOn
+              ? Duration.zero
+              : const Duration(milliseconds: 180),
+          curve: Curves.easeOutCubic,
+          transform: Matrix4.translationValues(0, _dragY, 0),
+          margin: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+          padding: const EdgeInsets.fromLTRB(12, 10, 14, 8),
+          decoration: BoxDecoration(
+            color: scheme.surfaceContainerHigh,
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+              width: 0.8,
+            ),
+            boxShadow: [
+              BoxShadow(
+                blurRadius: 20,
+                offset: const Offset(0, 6),
+                color: Colors.black.withValues(alpha: 0.14),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  AvatarMedia(
+                    avatarId: msg.avatarId,
+                    name: sender,
+                    radius: 18,
+                    slotPrefix: msg.avatarSlotPrefix,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                sender,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: textTheme.labelLarge?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                  color: scheme.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(
+                              msg.timeLabel,
+                              style: textTheme.labelSmall?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        ClipRect(
+                          child: AnimatedSwitcher(
+                            duration: motionOn
+                                ? kChatBannerRollDuration
+                                : Duration.zero,
+                            switchInCurve: Curves.easeOutCubic,
+                            switchOutCurve: Curves.easeInCubic,
+                            layoutBuilder: (currentChild, previousChildren) =>
+                                Stack(
+                              alignment: Alignment.centerLeft,
+                              children: [
+                                ...previousChildren,
+                                ?currentChild,
+                              ],
+                            ),
+                            transitionBuilder: (child, animation) =>
+                                SlideTransition(
+                              position: Tween<Offset>(
+                                begin: const Offset(0, 0.75),
+                                end: Offset.zero,
+                              ).animate(animation),
+                              child: FadeTransition(
+                                opacity: animation,
+                                child: child,
+                              ),
+                            ),
+                            child: Text(
+                              msg.text,
+                              key: ValueKey('banner-msg-${msg.id}'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: textTheme.bodyMedium?.copyWith(
+                                color: scheme.onSurfaceVariant,
+                                height: 1.3,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: 28,
+                height: 3,
+                decoration: BoxDecoration(
+                  color: scheme.outlineVariant.withValues(alpha: 0.7),
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ],
+          ),
+        ),
       ),
-      child: toast != null
-          ? _ToastPill(key: ValueKey('toast-${toast.id}'), message: toast)
-          : const SizedBox.shrink(key: ValueKey('empty')),
     );
   }
 }
@@ -281,7 +634,7 @@ Color _toneAccent(ChatToastTone tone, ColorScheme scheme) => switch (tone) {
     };
 
 class _ToastPill extends ConsumerWidget {
-  const _ToastPill({super.key, required this.message});
+  const _ToastPill({required this.message});
   final ChatToastMessage message;
 
   @override

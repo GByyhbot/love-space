@@ -15,7 +15,10 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../auth/auth_state.dart';
+import '../../core/api/api_client.dart' show dioProvider;
+import '../../core/chat/chat_repository.dart' show fetchLatestChats;
 import '../../core/chat/chat_state.dart';
+import '../../core/notify/notify_decision.dart' show chatNotifySnippet;
 import '../../core/notify/notify_service.dart' show NotifyCoordinator, onAppResumedReload;
 import '../../core/peer/peer_permissions.dart';
 import '../../core/sse/sse_client.dart';
@@ -25,6 +28,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
 import '../album/album_page.dart';
+import '../chat/chat_toast.dart' show chatToastProvider;
 import '../home/home_page.dart';
 import '../notify/system_unread_provider.dart';
 import '../personal/personal_page.dart';
@@ -50,6 +54,7 @@ class ShellPage extends ConsumerStatefulWidget {
 class _ShellPageState extends ConsumerState<ShellPage> {
   int _tab = 0;
   bool _drawerOpen = false;
+  String _lastBannerChatId = '';
 
   /// 各 Tab 的滚动收起进度（0.0 = 顶部展开，1.0 = 滚过页头后紧凑标题淡入顶栏）。
   final List<double> _collapseByTab = <double>[0, 0, 0, 0, 0];
@@ -159,6 +164,34 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     }
   }
 
+  Future<void> _showInAppChatBanner() async {
+    final me = ref.read(authProvider.notifier).me;
+    if (me == null) return;
+    try {
+      final dio = await ref.read(dioProvider.future);
+      final latest = await fetchLatestChats(dio, limit: 1);
+      if (!mounted || ref.read(chatPageActiveProvider) || latest.isEmpty) return;
+      final r = latest.first;
+      if (r.author == me.user.id || r.id == _lastBannerChatId) return;
+      _lastBannerChatId = r.id;
+      final sender = me.byId(r.author);
+      final senderName = (sender?.name ?? '').trim().isNotEmpty
+          ? sender!.name
+          : 'Ta';
+      ref.read(chatToastProvider.notifier).showBanner(
+            senderName: senderName,
+            text: chatNotifySnippet(r),
+            avatarId: sender?.avatar ?? '',
+            avatarSlotPrefix: 'avatar:${sender?.id ?? r.author}',
+            onTap: () {
+              if (mounted) context.push('/chat');
+            },
+          );
+    } catch (_) {
+      // 网络失败或测试桩未挂载聊天列表时静默跳过，不干扰角标刷新。
+    }
+  }
+
   @override
   void dispose() {
     // 2.4.5 甲组：退出主框架（登出/会话失效被 redirect 走）→ 停服务（未登录不空跑）
@@ -177,11 +210,13 @@ class _ShellPageState extends ConsumerState<ShellPage> {
         setState(() => _tab = next.tab);
       }
     });
-    // SSE chat 事件（聊天页未打开时）→ 重拉 me 更新未读角标（Web syncBadge 同口径）；
-    // 页面已打开时由聊天页自己对账 + 清未读，不需要动角标
+    // SSE chat 事件（聊天页未打开时）→ 重拉 me 更新未读角标（Web syncBadge 同口径），
+    // 并通过全局 ChatToastHost 弹出顶部消息横幅（ui-motion #57）；
+    // 页面已打开时由聊天页自己对账 + 清未读，不需要动角标也不弹横幅。
     ref.listen(sseEventsProvider, (prev, next) {
       if (next.value?.chat == true && !ref.read(chatPageActiveProvider)) {
         ref.read(authProvider.notifier).reload();
+        _showInAppChatBanner();
       }
     });
     // 2.5.9 条目二时机②：SSE 每次（重）连接成功 → 补一次 reload，

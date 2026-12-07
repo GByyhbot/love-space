@@ -704,7 +704,7 @@ class LoveApp extends ConsumerWidget {
         top: 0,
         left: 0,
         right: 0,
-        child: IgnorePointer(child: SafeArea(child: ChatToastHost())),
+        child: SafeArea(child: ChatToastHost()),
       ),
     ],
   );

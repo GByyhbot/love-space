@@ -234,4 +234,128 @@ void main() {
       expect(bg.top, 0, reason: '背景始终贴顶，不往上偏移');
     });
   });
+
+  group('④ 顶部消息横幅（ui-motion #57，并入全局 ChatToastHost）', () {
+    testWidgets('展示发送者/预览/刚刚，3s 自动收起，连续消息原地替换不堆叠', (
+      tester,
+    ) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(child: ChatToastHost()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      container.read(chatToastProvider.notifier).showBanner(
+            senderName: '小鱼',
+            text: '晚上吃什么呀',
+          );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const Key('chat-message-banner')), findsOneWidget);
+      expect(find.text('小鱼'), findsOneWidget);
+      expect(find.text('晚上吃什么呀'), findsOneWidget);
+      expect(find.text('刚刚'), findsOneWidget);
+
+      // 连续新消息原地替换预览文案，不堆叠多张横幅卡。
+      container.read(chatToastProvider.notifier).showBanner(
+            senderName: '小鱼',
+            text: '想吃火锅！',
+          );
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byKey(const Key('chat-message-banner')), findsOneWidget);
+      expect(find.text('想吃火锅！'), findsOneWidget);
+
+      // 3s 后自动收起。
+      await tester.pump(const Duration(milliseconds: 3100));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-message-banner')), findsNothing);
+    });
+
+    testWidgets('按住暂停计时、松手恢复；上滑关闭；点击触发回调并收起', (
+      tester,
+    ) async {
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      var tapped = false;
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 0,
+                    left: 0,
+                    right: 0,
+                    child: SafeArea(child: ChatToastHost()),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+
+      // 1) 按住暂停 3s 计时，超过 3s 仍停留；松手后恢复收起。
+      container.read(chatToastProvider.notifier).showBanner(
+            senderName: '小鱼',
+            text: '按住我试试',
+          );
+      await tester.pumpAndSettle();
+
+      final bannerCenter =
+          tester.getCenter(find.byKey(const Key('chat-message-banner')));
+      final hold = await tester.startGesture(bannerCenter);
+      await tester.pump(const Duration(milliseconds: 3500));
+      expect(find.byKey(const Key('chat-message-banner')), findsOneWidget);
+      await hold.up();
+      await tester.pump(const Duration(milliseconds: 3200));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-message-banner')), findsNothing);
+
+      // 2) 向上滑动关闭。
+      container.read(chatToastProvider.notifier).showBanner(
+            senderName: '小鱼',
+            text: '上滑关闭测试',
+          );
+      await tester.pumpAndSettle();
+      await tester.drag(
+        find.byKey(const Key('chat-message-banner')),
+        const Offset(0, -60),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('chat-message-banner')), findsNothing);
+
+      // 3) 点击收起并触发 onTap。
+      container.read(chatToastProvider.notifier).showBanner(
+            senderName: '小鱼',
+            text: '点我进聊天',
+            onTap: () => tapped = true,
+          );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chat-message-banner')));
+      await tester.pumpAndSettle();
+      expect(tapped, isTrue);
+      expect(find.byKey(const Key('chat-message-banner')), findsNothing);
+    });
+  });
 }
