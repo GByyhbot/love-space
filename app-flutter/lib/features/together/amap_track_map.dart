@@ -28,6 +28,7 @@ class AmapTrackMapWidget extends StatefulWidget {
     required this.pathColor,
     required this.fallbackBuilder,
     this.bottomOverlayInset = 8.0,
+    this.onSnappedDistanceChanged,
     this.forceAndroidForTest,
   });
 
@@ -38,6 +39,9 @@ class AmapTrackMapWidget extends StatefulWidget {
   final WidgetBuilder fallbackBuilder;
 
   final double bottomOverlayInset;
+
+  /// 原生高德轨迹贴合道路后回调重算后的路程（米）。
+  final ValueChanged<double>? onSnappedDistanceChanged;
 
   @visibleForTesting
   final bool? forceAndroidForTest;
@@ -117,17 +121,56 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
     final key = (widget.side, widget.pathColor, dark);
     if (_trackPayloadKey == key) return _trackPayload!;
     final markers = trackMapMarkers(widget.side);
+    final spans = trackPolylineSpans(widget.side);
+    // 今日多为稀疏触发点位（trigger 非空）时，连续段 spans 为空；
+    // 非街区档且足迹 ≥2 时补绘按时间串联的虚线轨迹，让今日对象动线一目了然，
+    // 同时保持连续段（实线）与稀疏段（虚线）的诚实语义区分。
+    final sparseChrono = (!widget.side.isStreet &&
+            spans.isEmpty &&
+            markers.length >= 2)
+        ? ([...markers]..sort((a, b) => a.point.ts.compareTo(b.point.ts)))
+        : const <({PeerTrackPoint point, String label})>[];
+    final latestTs = markers.isEmpty
+        ? null
+        : markers
+            .map((m) => m.point.ts)
+            .reduce((a, b) => a >= b ? a : b);
     _trackPayloadKey = key;
     return _trackPayload = <String, Object?>{
       'isStreet': widget.side.isStreet,
+      'snapped': widget.side.snapped,
       'dark': dark,
       'pathColor': widget.pathColor.toARGB32(),
       'lines': [
-        for (final line in trackPolylineSpans(widget.side))
+        for (final line in spans)
           {
             'color': line.color(widget.pathColor).toARGB32().toSigned(32),
+            'dashed': false,
             'points': [
-              for (final p in line.points) {'lat': p.lat, 'lng': p.lng},
+              for (final p in line.points)
+                {
+                  'lat': p.lat,
+                  'lng': p.lng,
+                  'ts': p.ts,
+                  'speed': p.speed ?? 0.0,
+                },
+            ],
+          },
+        if (sparseChrono.length >= 2)
+          {
+            'color': widget.pathColor
+                .withValues(alpha: 0.78)
+                .toARGB32()
+                .toSigned(32),
+            'dashed': true,
+            'points': [
+              for (final m in sparseChrono)
+                {
+                  'lat': m.point.lat,
+                  'lng': m.point.lng,
+                  'ts': m.point.ts,
+                  'speed': m.point.speed ?? 0.0,
+                },
             ],
           },
       ],
@@ -138,6 +181,7 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
             'lng': marker.point.lng,
             'title': marker.label,
             'snippet': _hhmm(marker.point.ts),
+            'isLatest': latestTs != null && marker.point.ts == latestTs,
           },
       ],
       'stays': [
@@ -223,6 +267,14 @@ class _AmapTrackMapWidgetState extends State<AmapTrackMapWidget> {
       switch (call.method) {
         case 'onUserDrag':
           if (!_freeBrowse) setState(() => _freeBrowse = true);
+        case 'onTrackSnapped':
+          final args = call.arguments;
+          if (args is Map) {
+            final dist = args['distanceM'];
+            if (dist is num && dist.isFinite && dist > 0) {
+              widget.onSnappedDistanceChanged?.call(dist.toDouble());
+            }
+          }
         case 'onMapError':
           String code = '';
           String callback = '';
@@ -384,6 +436,7 @@ Iterable<TrackPolylineSpan> _buildTrackPolylineSpans(PeerTrackSide side) sync* {
   }
 
   for (final run in trackPresentation(side).runs) {
+    if (run.length < 2) continue;
     var mode = modeBetween(run[0], run[1]);
     var points = [run.first];
     for (var i = 1; i < run.length - 1; i++) {

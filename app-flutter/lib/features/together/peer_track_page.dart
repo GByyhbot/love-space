@@ -674,6 +674,16 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         ),
       );
 
+  double? _snappedDistanceM;
+  PeerTrackSide? _snappedDistanceSide;
+
+  double? _effectiveDisplayDistanceM(PeerTrackSide side) {
+    if (identical(_snappedDistanceSide, side) && _snappedDistanceM != null) {
+      return _snappedDistanceM;
+    }
+    return side.continuousDistanceM;
+  }
+
   Widget _buildMapWidget(
     ColorScheme cs,
     PeerTrackSide side, {
@@ -692,6 +702,13 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
       replayPosition: replay,
       pathColor: cs.primary,
       bottomOverlayInset: bottomOverlayInset,
+      onSnappedDistanceChanged: (distanceM) {
+        if (!mounted) return;
+        setState(() {
+          _snappedDistanceSide = side;
+          _snappedDistanceM = distanceM;
+        });
+      },
       fallbackBuilder: (ctx) => CustomPaint(
         key: const Key('track-canvas'),
         painter: _FootprintPainter(
@@ -926,10 +943,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                       ),
                     ),
                   ),
-                  if (side.continuousDistanceM != null) ...[
+                  if (_effectiveDisplayDistanceM(side) != null) ...[
                     const SizedBox(width: 8),
                     Text(
-                      '已移动 ${_km(side.continuousDistanceM!)}',
+                      '已移动 ${_km(_effectiveDisplayDistanceM(side)!)}',
                       style: tabularStyle(
                         theme.textTheme.labelSmall?.copyWith(color: cs.outline),
                       ),
@@ -1016,10 +1033,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                               ),
                             ),
                           ),
-                          if (side.continuousDistanceM != null) ...[
+                          if (_effectiveDisplayDistanceM(side) != null) ...[
                             const SizedBox(width: 8),
                             Text(
-                              '已移动 ${_km(side.continuousDistanceM!)}',
+                              '已移动 ${_km(_effectiveDisplayDistanceM(side)!)}',
                               style: tabularStyle(
                                 theme.textTheme.labelSmall?.copyWith(
                                   color: cs.outline,
@@ -1368,7 +1385,8 @@ class _FootprintPainter extends CustomPainter {
     );
     if (!mapper.valid) return;
 
-    for (final line in trackPolylineSpans(side)) {
+    final spans = trackPolylineSpans(side);
+    for (final line in spans) {
       final path = Path();
       final a = mapper.toOffset(line.points.first.lat, line.points.first.lng);
       path.moveTo(a.dx, a.dy);
@@ -1387,8 +1405,35 @@ class _FootprintPainter extends CustomPainter {
       );
     }
 
+    final mapMarkers = trackMapMarkers(side);
+    if (!side.isStreet && spans.isEmpty && mapMarkers.length >= 2) {
+      final ordered = [...mapMarkers]
+        ..sort((a, b) => a.point.ts.compareTo(b.point.ts));
+      final dashPaint = Paint()
+        ..color = pinColor.withValues(alpha: 0.72)
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.6
+        ..strokeCap = StrokeCap.round;
+      for (var i = 0; i < ordered.length - 1; i++) {
+        final p0 = mapper.toOffset(ordered[i].point.lat, ordered[i].point.lng);
+        final p1 = mapper.toOffset(
+          ordered[i + 1].point.lat,
+          ordered[i + 1].point.lng,
+        );
+        final dist = (p1 - p0).distance;
+        if (dist <= 0) continue;
+        final dir = (p1 - p0) / dist;
+        var pos = 0.0;
+        while (pos < dist) {
+          final end = math.min(pos + 6.0, dist);
+          canvas.drawLine(p0 + dir * pos, p0 + dir * end, dashPaint);
+          pos = end + 5.0;
+        }
+      }
+    }
+
     final rawTrackPoints = [
-      for (final marker in trackMapMarkers(side))
+      for (final marker in mapMarkers)
         mapper.toOffset(marker.point.lat, marker.point.lng),
     ];
     final clusteredTrack = computeZoomClusterPositions(
