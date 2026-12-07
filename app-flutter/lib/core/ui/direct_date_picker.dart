@@ -1,6 +1,11 @@
 import 'package:flutter/material.dart';
 
-import 'selection_sheet.dart';
+/// 日历主体固定高度（按 6 行月份定死：表头 20 + 间距 8 + 6×40 + 5×4 = 288dp），
+/// 5 行月与 6 行月、日/月/年三视图切换均保持零高度跳动。
+const double kDirectCalendarBodyHeight = 288.0;
+const int kDirectCalendarFixedRows = 6;
+const int kDirectCalendarYearColumns = 4;
+const int kDirectCalendarMonthColumns = 3;
 
 Future<DateTime?> showDirectDatePicker({
   required BuildContext context,
@@ -24,10 +29,13 @@ Future<DateTime?> showDirectDatePicker({
   );
 }
 
+enum _PickerMode { day, year, month }
+
 /// Web 版日历（static/app.js miniCalHtml + static/style.css .mini-cal）对齐版日期选择器：
-/// 单一顶栏（‹ / 年份直选 / 月份直选 / ›），不再嵌套 Material CalendarDatePicker，
-/// 彻底消除两套重叠选年路径；周一至周日七列圆角方格（9px 圆角），今天 1.5px 描边环，
-/// 选中日主色实心填充，严格遵守 firstDate..lastDate 可选范围。
+/// - 单一顶栏（‹ / YYYY 年 ▾ / M 月 ▾ / ›），不嵌套 Material CalendarDatePicker；
+/// - 固定 6 行高度（[kDirectCalendarBodyHeight] = 288dp），翻月/切换年月网格零跳动；
+/// - 年份（4 列可上下滚动）与月份（3 列×4 行）均在同高度容器内以行式网格展开；
+/// - 周一起始、9px 圆角方格、今天 1.5px 主色描边环、选中日主色实心填充。
 class DirectDatePicker extends StatefulWidget {
   const DirectDatePicker({
     super.key,
@@ -64,6 +72,7 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
   late DateTime _anchor = _bounded(widget.initialDate);
   late DateTime _month = DateTime(_anchor.year, _anchor.month);
   late DateTime? _selected = _anchor;
+  _PickerMode _mode = _PickerMode.day;
 
   DateTime _bounded(DateTime date) {
     if (date.isBefore(widget.firstDate)) return widget.firstDate;
@@ -87,11 +96,13 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
 
   void _goTo(int year, int month, {bool clearSelection = true}) {
     final target = _bounded(DateTime(year, month));
-    if (target.year == _month.year && target.month == _month.month) return;
     setState(() {
-      _anchor = target;
-      _month = DateTime(target.year, target.month);
-      if (clearSelection) _selected = null;
+      _mode = _PickerMode.day;
+      if (target.year != _month.year || target.month != _month.month) {
+        _anchor = target;
+        _month = DateTime(target.year, target.month);
+        if (clearSelection) _selected = null;
+      }
     });
   }
 
@@ -99,6 +110,7 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
     final next = DateTime(_month.year, _month.month + delta, 1);
     final clamped = _bounded(next);
     setState(() {
+      _mode = _PickerMode.day;
       _month = DateTime(clamped.year, clamped.month);
       if (_selected != null &&
           (_selected!.year != _month.year ||
@@ -113,34 +125,25 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final localizations = MaterialLocalizations.of(context);
-    final first = widget.firstDate;
-    final last = widget.lastDate;
-    final today = DateUtils.dateOnly(DateTime.now());
-    final firstMonth = _month.year == first.year ? first.month : 1;
-    final lastMonth = _month.year == last.year ? last.month : 12;
-
-    final daysInMonth = DateUtils.getDaysInMonth(_month.year, _month.month);
-    // 周一为首列（DateTime.monday == 1 -> offset 0），对齐 Web miniCalHtml
-    final leadingBlanks = DateTime(_month.year, _month.month, 1).weekday - 1;
-    final totalCells = ((leadingBlanks + daysInMonth + 6) ~/ 7) * 7;
 
     return AlertDialog(
       title: Text(widget.helpText ?? localizations.datePickerHelpText),
-      scrollable: true,
       contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
       content: SizedBox(
         width: 320,
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            // 单一顶栏：‹  [YYYY 年 ▾] [M 月 ▾]  ›（唯一选年/选月入口，无重叠路径）
+            // 单一顶栏：‹  [YYYY 年 ▾] [M 月 ▾]  ›
             Row(
               children: [
                 IconButton(
                   key: const ValueKey('date-picker-prev-month'),
                   tooltip: '上个月',
                   visualDensity: VisualDensity.compact,
-                  onPressed: _canPrevMonth ? () => _stepMonth(-1) : null,
+                  onPressed: _mode == _PickerMode.day && _canPrevMonth
+                      ? () => _stepMonth(-1)
+                      : null,
                   icon: const Icon(Icons.chevron_left_rounded, size: 22),
                 ),
                 Expanded(
@@ -152,6 +155,9 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           visualDensity: VisualDensity.compact,
+                          backgroundColor: _mode == _PickerMode.year
+                              ? cs.primaryContainer.withValues(alpha: 0.65)
+                              : null,
                         ),
                         label: Text(
                           '${_month.year} 年',
@@ -159,31 +165,28 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        icon: Icon(
+                          _mode == _PickerMode.year
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 18,
+                        ),
                         iconAlignment: IconAlignment.end,
-                        onPressed: () async {
-                          final year = await showSelectionSheet<int>(
-                            context: context,
-                            title: '选择年份',
-                            selected: _month.year,
-                            options: [
-                              for (var y = last.year; y >= first.year; y--)
-                                SelectionOption(
-                                  value: y,
-                                  label: '$y 年',
-                                ),
-                            ],
-                          );
-                          if (mounted && year != null) {
-                            _goTo(year, _month.month);
-                          }
-                        },
+                        onPressed: () => setState(() {
+                          _mode = _mode == _PickerMode.year
+                              ? _PickerMode.day
+                              : _PickerMode.year;
+                        }),
                       ),
+                      const SizedBox(width: 2),
                       TextButton.icon(
                         key: const ValueKey('date-picker-month'),
                         style: TextButton.styleFrom(
                           padding: const EdgeInsets.symmetric(horizontal: 8),
                           visualDensity: VisualDensity.compact,
+                          backgroundColor: _mode == _PickerMode.month
+                              ? cs.primaryContainer.withValues(alpha: 0.65)
+                              : null,
                         ),
                         label: Text(
                           '${_month.month} 月',
@@ -191,22 +194,18 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
-                        icon: const Icon(Icons.expand_more_rounded, size: 18),
+                        icon: Icon(
+                          _mode == _PickerMode.month
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 18,
+                        ),
                         iconAlignment: IconAlignment.end,
-                        onPressed: () async {
-                          final month = await showSelectionSheet<int>(
-                            context: context,
-                            title: '选择月份',
-                            selected: _month.month,
-                            options: [
-                              for (var m = firstMonth; m <= lastMonth; m++)
-                                SelectionOption(value: m, label: '$m 月'),
-                            ],
-                          );
-                          if (mounted && month != null) {
-                            _goTo(_month.year, month);
-                          }
-                        },
+                        onPressed: () => setState(() {
+                          _mode = _mode == _PickerMode.month
+                              ? _PickerMode.day
+                              : _PickerMode.month;
+                        }),
                       ),
                     ],
                   ),
@@ -215,118 +214,23 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                   key: const ValueKey('date-picker-next-month'),
                   tooltip: '下个月',
                   visualDensity: VisualDensity.compact,
-                  onPressed: _canNextMonth ? () => _stepMonth(1) : null,
+                  onPressed: _mode == _PickerMode.day && _canNextMonth
+                      ? () => _stepMonth(1)
+                      : null,
                   icon: const Icon(Icons.chevron_right_rounded, size: 22),
                 ),
               ],
             ),
             const SizedBox(height: 6),
-            // 周一至周日表头（对齐 Web .mc-week）
-            Row(
-              children: [
-                for (final w in _weekdays)
-                  Expanded(
-                    child: Center(
-                      child: Text(
-                        w,
-                        style: theme.textTheme.labelSmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-            const SizedBox(height: 6),
-            // 七列圆角方格日历（对齐 Web .mc-grid / .mc-day：9px 圆角、今天 1.5px 环）
-            Column(
-              key: const ValueKey('date-picker-grid'),
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (var row = 0; row < totalCells ~/ 7; row++)
-                  Padding(
-                    padding: EdgeInsets.only(top: row == 0 ? 0 : 4),
-                    child: Row(
-                      children: [
-                        for (var col = 0; col < 7; col++)
-                          Expanded(
-                            child: Padding(
-                              padding: EdgeInsets.only(left: col == 0 ? 0 : 4),
-                              child: AspectRatio(
-                                aspectRatio: 1,
-                                child: () {
-                                  final dayNum =
-                                      row * 7 + col - leadingBlanks + 1;
-                                  if (dayNum < 1 || dayNum > daysInMonth) {
-                                    return const SizedBox.shrink();
-                                  }
-                                  final day = DateTime(
-                                    _month.year,
-                                    _month.month,
-                                    dayNum,
-                                  );
-                                  final allowed = _isAllowed(day);
-                                  final isToday = DateUtils.isSameDay(
-                                    day,
-                                    today,
-                                  );
-                                  final isSelected = _selected != null &&
-                                      DateUtils.isSameDay(day, _selected);
-                                  return Material(
-                                    color: Colors.transparent,
-                                    child: InkWell(
-                                      key: ValueKey('date-picker-day-$dayNum'),
-                                      borderRadius: BorderRadius.circular(9),
-                                      onTap: allowed
-                                          ? () => setState(() => _selected = day)
-                                          : null,
-                                      child: AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 140),
-                                        alignment: Alignment.center,
-                                        decoration: BoxDecoration(
-                                          color: isSelected
-                                              ? cs.primary
-                                              : Colors.transparent,
-                                          borderRadius:
-                                              BorderRadius.circular(9),
-                                          border: isToday && !isSelected
-                                              ? Border.all(
-                                                  color: cs.primary,
-                                                  width: 1.5,
-                                                )
-                                              : null,
-                                        ),
-                                        child: Text(
-                                          '$dayNum',
-                                          style: theme.textTheme.bodyMedium
-                                              ?.copyWith(
-                                            fontWeight: isSelected || isToday
-                                                ? FontWeight.w700
-                                                : FontWeight.w500,
-                                            color: isSelected
-                                                ? cs.onPrimary
-                                                : allowed
-                                                    ? (isToday
-                                                          ? cs.primary
-                                                          : cs.onSurface)
-                                                    : cs.onSurface.withValues(
-                                                        alpha: 0.28,
-                                                      ),
-                                          ),
-                                        ),
-                                      ),
-                                    ),
-                                  );
-                                }(),
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
-                  ),
-              ],
+            // 固定 6 行高度的主体槽位：日/年/月三态同高，绝不跳动
+            SizedBox(
+              key: const ValueKey('date-picker-body'),
+              height: kDirectCalendarBodyHeight,
+              child: switch (_mode) {
+                _PickerMode.day => _buildDayGrid(theme, cs),
+                _PickerMode.year => _buildYearGrid(theme, cs),
+                _PickerMode.month => _buildMonthGrid(theme, cs),
+              },
             ),
           ],
         ),
@@ -342,6 +246,249 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
               : () => Navigator.pop(context, _selected),
           child: Text(widget.confirmText ?? localizations.okButtonLabel),
         ),
+      ],
+    );
+  }
+
+  Widget _buildDayGrid(ThemeData theme, ColorScheme cs) {
+    final today = DateUtils.dateOnly(DateTime.now());
+    final daysInMonth = DateUtils.getDaysInMonth(_month.year, _month.month);
+    // 周一为首列（DateTime.monday == 1 -> offset 0），对齐 Web miniCalHtml
+    final leadingBlanks = DateTime(_month.year, _month.month, 1).weekday - 1;
+
+    return Column(
+      key: const ValueKey('date-picker-grid'),
+      children: [
+        SizedBox(
+          height: 20,
+          child: Row(
+            children: [
+              for (final w in _weekdays)
+                Expanded(
+                  child: Center(
+                    child: Text(
+                      w,
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+        // 固定渲染 6 行（5 行月第 6 行留空不缩高），彻底消除翻月高度跳动
+        for (var row = 0; row < kDirectCalendarFixedRows; row++)
+          Padding(
+            padding: EdgeInsets.only(top: row == 0 ? 0 : 4),
+            child: SizedBox(
+              height: 40,
+              child: Row(
+                children: [
+                  for (var col = 0; col < 7; col++)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(left: col == 0 ? 0 : 4),
+                        child: () {
+                          final dayNum = row * 7 + col - leadingBlanks + 1;
+                          if (dayNum < 1 || dayNum > daysInMonth) {
+                            return const SizedBox.shrink();
+                          }
+                          final day = DateTime(
+                            _month.year,
+                            _month.month,
+                            dayNum,
+                          );
+                          final allowed = _isAllowed(day);
+                          final isToday = DateUtils.isSameDay(day, today);
+                          final isSelected = _selected != null &&
+                              DateUtils.isSameDay(day, _selected);
+                          return Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              key: ValueKey('date-picker-day-$dayNum'),
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: allowed
+                                  ? () => setState(() => _selected = day)
+                                  : null,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: isSelected
+                                      ? cs.primary
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: isToday && !isSelected
+                                      ? Border.all(
+                                          color: cs.primary,
+                                          width: 1.5,
+                                        )
+                                      : null,
+                                ),
+                                child: Text(
+                                  '$dayNum',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: isSelected || isToday
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: isSelected
+                                        ? cs.onPrimary
+                                        : allowed
+                                            ? (isToday
+                                                  ? cs.primary
+                                                  : cs.onSurface)
+                                            : cs.onSurface.withValues(
+                                                alpha: 0.28,
+                                              ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  /// 年份 4 列行式网格（可上下滚动），与日历圆角方格风格统一。
+  Widget _buildYearGrid(ThemeData theme, ColorScheme cs) {
+    final years = <int>[
+      for (var y = widget.lastDate.year; y >= widget.firstDate.year; y--) y,
+    ];
+    final rowCount =
+        (years.length + kDirectCalendarYearColumns - 1) ~/
+        kDirectCalendarYearColumns;
+    return SingleChildScrollView(
+      key: const ValueKey('date-picker-year-grid'),
+      child: Column(
+        children: [
+          for (var r = 0; r < rowCount; r++)
+            Padding(
+              padding: EdgeInsets.only(top: r == 0 ? 0 : 8),
+              child: Row(
+                children: [
+                  for (var c = 0; c < kDirectCalendarYearColumns; c++)
+                    Expanded(
+                      child: Padding(
+                        padding: EdgeInsets.only(left: c == 0 ? 0 : 8),
+                        child: () {
+                          final idx = r * kDirectCalendarYearColumns + c;
+                          if (idx >= years.length) {
+                            return const SizedBox(height: 44);
+                          }
+                          final y = years[idx];
+                          final selected = y == _month.year;
+                          return Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              key: Key('selection-$y'),
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: () => _goTo(y, _month.month),
+                              child: Container(
+                                height: 44,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: selected
+                                      ? cs.primary
+                                      : cs.surfaceContainerHighest
+                                            .withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(9),
+                                ),
+                                child: Text(
+                                  '$y',
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    fontWeight: selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                                    color: selected
+                                        ? cs.onPrimary
+                                        : cs.onSurface,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }(),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  /// 月份 3 列 × 4 行式网格，严格按当前年份的 firstDate..lastDate 禁用越界月。
+  Widget _buildMonthGrid(ThemeData theme, ColorScheme cs) {
+    final firstMonth =
+        _month.year == widget.firstDate.year ? widget.firstDate.month : 1;
+    final lastMonth =
+        _month.year == widget.lastDate.year ? widget.lastDate.month : 12;
+    return Column(
+      key: const ValueKey('date-picker-month-grid'),
+      mainAxisAlignment: MainAxisAlignment.center,
+      children: [
+        for (var r = 0; r < 4; r++)
+          Padding(
+            padding: EdgeInsets.only(top: r == 0 ? 0 : 10),
+            child: Row(
+              children: [
+                for (var c = 0; c < kDirectCalendarMonthColumns; c++)
+                  Expanded(
+                    child: Padding(
+                      padding: EdgeInsets.only(left: c == 0 ? 0 : 10),
+                      child: () {
+                        final m = r * kDirectCalendarMonthColumns + c + 1;
+                        final allowed = m >= firstMonth && m <= lastMonth;
+                        final selected = m == _month.month;
+                        return Material(
+                          color: Colors.transparent,
+                          child: InkWell(
+                            key: Key('selection-$m'),
+                            borderRadius: BorderRadius.circular(9),
+                            onTap: allowed ? () => _goTo(_month.year, m) : null,
+                            child: Container(
+                              height: 52,
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: selected
+                                    ? cs.primary
+                                    : cs.surfaceContainerHighest
+                                          .withValues(alpha: allowed ? 0.55 : 0.25),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Text(
+                                '$m 月',
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: selected
+                                      ? cs.onPrimary
+                                      : allowed
+                                          ? cs.onSurface
+                                          : cs.onSurface.withValues(alpha: 0.28),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
       ],
     );
   }

@@ -33,15 +33,33 @@ void main() {
     expect(find.byKey(const ValueKey('date-picker-grid')), findsOneWidget);
     expect(find.byKey(const ValueKey('date-picker-prev-month')), findsOneWidget);
     expect(find.byKey(const ValueKey('date-picker-next-month')), findsOneWidget);
+
+    // 固定 6 行高度：2025-06（6 行月）与 2025-07（5 行月）及年月网格切态弹窗高度完全一致
+    final dialogHeightJune = tester.getSize(find.byType(AlertDialog)).height;
+    final bodyHeight = tester.getSize(find.byKey(const ValueKey('date-picker-body'))).height;
+    expect(bodyHeight, kDirectCalendarBodyHeight);
+    await tester.tap(find.byKey(const ValueKey('date-picker-next-month')));
+    await tester.pumpAndSettle();
+    expect(
+      tester.getSize(find.byType(AlertDialog)).height,
+      dialogHeightJune,
+      reason: '5 行月与 6 行月弹窗高度必须零变化',
+    );
+
+    // 年份行式 4 列网格（弹窗内展开，不拉起底部一长列列表）
     await tester.tap(find.byKey(const ValueKey('date-picker-year')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('date-picker-year-grid')), findsOneWidget);
+    expect(tester.getSize(find.byType(AlertDialog)).height, dialogHeightJune);
     await tester.tap(find.byKey(const Key('selection-2024')));
     await tester.pumpAndSettle();
+
+    // 月份行式 3 列网格（弹窗内展开）
     await tester.tap(find.byKey(const ValueKey('date-picker-month')));
     await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('date-picker-month-grid')), findsOneWidget);
+    expect(tester.getSize(find.byType(AlertDialog)).height, dialogHeightJune);
     final february = find.byKey(const Key('selection-2'));
-    await tester.ensureVisible(february);
-    await tester.pumpAndSettle();
     await tester.tap(february);
     await tester.pumpAndSettle();
     final confirm = find.widgetWithText(TextButton, 'OK');
