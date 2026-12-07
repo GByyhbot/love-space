@@ -8,6 +8,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -464,6 +465,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       child: ListView.builder(
         controller: _scroll,
         physics: const AlwaysScrollableScrollPhysics(),
+        scrollCacheExtent: const ScrollCacheExtent.pixels(600),
         // 2.8.4 缺陷二：底部留出 Dock（6+14+2+46+6 ≈ 74）+ 常规页边距，
         // 使最后一条能完整滚到 Dock 上沿之上，不再被悬浮栏盖住。
         // 3.1 第一轮 P0：搜索态 Dock 收起时占位同步回收（88 → 常规呼吸留白），
@@ -479,23 +481,20 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
             ((chat.hasMore || chat.posts.isNotEmpty) ? 1 : 0),
         itemBuilder: (context, i) {
           if (i < chat.posts.length) {
-            // 2.4.10 附录 B ③：筛选结果错峰淡入——filtered 态行 key 带
-            // 筛选纪元，筛选变化时重新 mount 重放入场动画；常规滚动不动画。
-            final epoch = chat.filter.isActive
-                ? '\${chat.filter.author}|\${chat.filter.media}|\${chat.filter.date}|\${chat.filter.q}'
-                : '';
             final record = chat.posts[i];
-            final highlight = context.motionOn && i == 0 &&
+            Widget item = PostCard(
+              key: ValueKey(record.id),
+              record: record,
+              me: me,
+              revealDelayMs: _firstRevealDone ? 0 : (i * 40).clamp(0, 600),
+            );
+            final highlight = context.motionOn &&
+                i == 0 &&
                 record.id == _refreshedTopId;
-            return StaggerIn(
-              key: ValueKey('stg-$epoch-${record.id}'),
-              index: i,
-              enable: chat.filter.isActive,
-              child: TweenAnimationBuilder<double>(
-                tween: Tween(begin: highlight ? 0.13 : 0.0, end: 0),
-                duration: highlight
-                    ? const Duration(milliseconds: 540)
-                    : Duration.zero,
+            if (highlight) {
+              item = TweenAnimationBuilder<double>(
+                tween: Tween(begin: 0.13, end: 0),
+                duration: const Duration(milliseconds: 540),
                 builder: (context, opacity, child) => DecoratedBox(
                   position: DecorationPosition.foreground,
                   decoration: BoxDecoration(
@@ -504,14 +503,22 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                   ),
                   child: child,
                 ),
-                child: PostCard(
-                  key: ValueKey(record.id),
-                  record: record,
-                  me: me,
-                  revealDelayMs: _firstRevealDone ? 0 : (i * 40).clamp(0, 600),
-                ),
-              ),
-            );
+                child: item,
+              );
+            }
+            // 2.4.10 附录 B ③：筛选结果错峰淡入——仅在筛选激活时挂载 StaggerIn，
+            // 常规滚动免去每张卡片创建 StaggerIn + AnimationController 的开销。
+            if (chat.filter.isActive) {
+              final epoch =
+                  '${chat.filter.author}|${chat.filter.media}|${chat.filter.date}|${chat.filter.q}';
+              item = StaggerIn(
+                key: ValueKey('stg-$epoch-${record.id}'),
+                index: i,
+                enable: true,
+                child: item,
+              );
+            }
+            return item;
           }
           if (!chat.hasMore && chat.posts.isNotEmpty) {
             // G19（必改）：原 Colors.grey 未走主题、夜间不可控；

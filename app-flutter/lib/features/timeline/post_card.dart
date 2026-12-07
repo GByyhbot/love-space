@@ -28,7 +28,7 @@ import 'image_viewer.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart';
-import '../../core/theme/glass_tokens.dart';
+import '../../core/theme/glass_tokens.dart' show GlassTier;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -57,19 +57,25 @@ class PostCard extends ConsumerWidget {
     final voices = media.where((m) => m.mime.startsWith('audio/')).toList();
     final liked = record.likes.contains(me.user.id);
 
-    // 2.4.9（主人看图选定，2026-11-19）：动态卡背景换半透明磨砂（方案 A）
-    // ——卡内底层 BackdropFilter（blur 14 + saturate 1.3）+ 62% 不透明白填充
-    // （夜档 surface 60%）+ 1px 半透明白亮边 + 柔和双影；磨砂层长在卡片
-    // Stack 底层、由外层 ClipRRect(radius 17) 自裁剪（冻结教训：不许在
-    // 列表内容之上另铺覆盖层），点按/滚动手势不受影响。圆角/内边距/
-    // 排版/内容/交互零改动；页面底色不动（磨砂需要底色透出）。
+    // 滚动性能修复：动态卡位于可滚动 ListView.builder 内，禁用逐卡动态实时模糊
+    // （原每张卡一次 saveLayer + sigma=14 模糊，同屏 3–5 张卡叠加顶/底栏模糊
+    // 导致 Android 滚动明显掉帧）。改用静态轻透表面色 + 1px 亮边 + 顶部内高光
+    // + 柔和双影，视觉轻透感与圆角/内缩几何口径保持一致，滚动零额外模糊开销。
     const cardRadius = 17.0;
     final brightness = theme.brightness;
     final light = brightness == Brightness.light;
+    final glass = GlassThemeExtension.of(context);
+    final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final cardSurfaceColor = reduceTransparency
+        ? glass.fallbackColor(theme.colorScheme, GlassTier.thin)
+        : (light
+            ? Colors.white.withValues(alpha: 0.84)
+            : theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.86));
 
     Widget card = Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
+        color: cardSurfaceColor,
         borderRadius: BorderRadius.circular(cardRadius),
         // 透明 border 占位：Container 的 decoration.padding 会给内容贡献
         // 1px 内缩（几何口径不变，单图 334 断言依赖它）；可见亮边在
@@ -78,7 +84,7 @@ class PostCard extends ConsumerWidget {
         boxShadow: appleCardShadows(!light),
       ),
       // 1px 半透明白亮边（浅 .55 / 夜 .12）：foregroundDecoration 盖在
-      // 内容之上，保证亮边不被磨砂半透明填充压暗。
+      // 内容之上，保证亮边不被表面色压暗。
       foregroundDecoration: BoxDecoration(
         borderRadius: BorderRadius.circular(cardRadius),
         border: Border.all(
@@ -91,41 +97,6 @@ class PostCard extends ConsumerWidget {
         borderRadius: BorderRadius.circular(cardRadius),
         child: Stack(
           children: [
-            // 半透明磨砂背景层：复用 GlassTier.thin（sigma=14 + 轻量饱和度 compose 链）；
-            // 当用户或系统开启透明降级时直接退化为高不透明纯色，免去 BackdropFilter 开销。
-            Positioned.fill(
-              child: Builder(
-                builder: (context) {
-                  final glass = GlassThemeExtension.of(context);
-                  final reduceTransparency =
-                      glass.effectiveReduceTransparency(context);
-                  final spec = GlassTierSpec.of(GlassTier.thin);
-                  final filter = buildGlassImageFilter(
-                    sigma: spec.sigma,
-                    saturation: spec.saturation,
-                    reduceTransparency: reduceTransparency,
-                  );
-                  final surface = DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: reduceTransparency
-                          ? glass.fallbackColor(
-                              theme.colorScheme,
-                              GlassTier.thin,
-                            )
-                          : (light
-                              ? Colors.white.withValues(alpha: 0.62)
-                              : theme.colorScheme.surface
-                                  .withValues(alpha: 0.60)),
-                    ),
-                  );
-                  if (filter == null) return surface;
-                  return BackdropFilter(
-                    filter: filter,
-                    child: surface,
-                  );
-                },
-              ),
-            ),
             // 顶部 1px 内高光（--hairline，浅 .72 / 夜 .05）
             Positioned(
               left: 0,

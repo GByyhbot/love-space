@@ -94,6 +94,8 @@ class MediaImageView extends ConsumerWidget {
           : ClipRRect(borderRadius: radius, child: placeholder);
     } else {
       final headers = ref.watch(mediaCookieHeadersProvider).value;
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      final cacheW = w.isFinite ? (w * dpr).round().clamp(120, 1440) : null;
       imageWidget = ClipRRect(
         borderRadius: radius,
         child: CachedNetworkImage(
@@ -101,6 +103,7 @@ class MediaImageView extends ConsumerWidget {
           httpHeaders: headers,
           width: w,
           height: h,
+          memCacheWidth: cacheW,
           fit: BoxFit.cover,
           placeholder: (_, _) => MediaPlaceholder(size: w, height: h),
           errorWidget: (_, _, _) => MediaPlaceholder(size: w, height: h),
@@ -128,6 +131,8 @@ class VideoCardView extends ConsumerWidget {
     final base = ref.watch(chatBaseProvider).value;
     if (base == null) return MediaPlaceholder(label: '[视频]', size: size);
     final headers = ref.watch(mediaCookieHeadersProvider).value;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheW = size.isFinite ? (size * dpr).round().clamp(120, 1080) : null;
     return InkWell(
       borderRadius: BorderRadius.circular(AppRadius.sm),
       onTap: () => Navigator.of(context).push(MaterialPageRoute<void>(
@@ -140,6 +145,7 @@ class VideoCardView extends ConsumerWidget {
             httpHeaders: headers,
             width: size,
             height: size,
+            memCacheWidth: cacheW,
             fit: BoxFit.cover,
             placeholder: (_, _) => MediaPlaceholder(label: '[视频]', size: size),
             errorWidget: (_, _, _) => MediaPlaceholder(label: '[视频]', size: size),

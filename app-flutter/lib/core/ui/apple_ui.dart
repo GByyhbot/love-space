@@ -14,6 +14,7 @@
 /// 滚动列表组件 [AppleGroupedSection] 零 `BackdropFilter`。
 library;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
@@ -466,6 +467,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     super.key,
     this.collapsedTitle,
     this.collapseProgress = 0.0,
+    this.collapseListenable,
     this.leading,
     this.actions = const <Widget>[],
     this.toolbarHeight = kToolbarHeight,
@@ -474,6 +476,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   final String? collapsedTitle;
   final double collapseProgress;
+  final ValueListenable<double>? collapseListenable;
   final Widget? leading;
   final List<Widget> actions;
   final double toolbarHeight;
@@ -484,6 +487,17 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   @override
   Widget build(BuildContext context) {
+    final listenable = collapseListenable;
+    if (listenable == null) {
+      return _buildBar(context, collapseProgress);
+    }
+    return ValueListenableBuilder<double>(
+      valueListenable: listenable,
+      builder: (context, progress, _) => _buildBar(context, progress),
+    );
+  }
+
+  Widget _buildBar(BuildContext context, double progress) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
@@ -491,7 +505,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
     final spec = GlassTierSpec.of(GlassTier.regular);
-    final t = collapseProgress.clamp(0.0, 1.0);
+    final t = progress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
     // Regular Liquid Glass：稳定透底基底（浅 0.52–0.60 / 暗 0.48–0.56）+ 高饱和模糊。

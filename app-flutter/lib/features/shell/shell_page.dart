@@ -57,7 +57,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
   String _lastBannerChatId = '';
 
   /// 各 Tab 的滚动收起进度（0.0 = 顶部展开，1.0 = 滚过页头后紧凑标题淡入顶栏）。
+  /// 通过 [_activeCollapse] 局部驱动顶栏，避免滚动期间触发整棵 ShellPage 重建。
   final List<double> _collapseByTab = <double>[0, 0, 0, 0, 0];
+  final ValueNotifier<double> _activeCollapse = ValueNotifier<double>(0.0);
 
   static const List<String> _tabTitles = <String>[
     '首页',
@@ -67,11 +69,18 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     '角落',
   ];
 
+  void _selectTab(int tab) {
+    if (tab == _tab) return;
+    _activeCollapse.value = _collapseByTab[tab];
+    setState(() => _tab = tab);
+  }
+
   bool _onTabScroll(ScrollNotification notification) {
     if (notification.metrics.axis != Axis.vertical) return false;
     final next = ((notification.metrics.pixels - 16) / 36).clamp(0.0, 1.0);
     if ((next - _collapseByTab[_tab]).abs() > 0.04) {
-      setState(() => _collapseByTab[_tab] = next);
+      _collapseByTab[_tab] = next;
+      _activeCollapse.value = next;
     }
     return false;
   }
@@ -194,6 +203,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   @override
   void dispose() {
+    _activeCollapse.dispose();
     // 2.4.5 甲组：退出主框架（登出/会话失效被 redirect 走）→ 停服务（未登录不空跑）
     NotifyCoordinator.instance.leaveShell();
     super.dispose();
@@ -207,7 +217,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
           next.tab >= 0 &&
           next.tab <= 4 &&
           next.tab != _tab) {
-        setState(() => _tab = next.tab);
+        _selectTab(next.tab);
       }
     });
     // SSE chat 事件（聊天页未打开时）→ 重拉 me 更新未读角标（Web syncBadge 同口径），
@@ -249,7 +259,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     // IndexedStack 常驻五个 tab：时光列表/筛选状态切页不丢（时光页状态
     // 挂 keepAlive controller，双保险）；条目 7 段 7-A 新增「角落」第 5 页。
     final pages = [
-      HomePage(onGoTab: (tab) => setState(() => _tab = tab)),
+      HomePage(onGoTab: _selectTab),
       TimelinePage(active: _tab == 1, dockHidden: dockHidden),
       AlbumPage(active: _tab == 2),
       // 条目 6 段 B：hub 宫格（纪念日展示卡直达管理页 /together/anniversary）
@@ -270,7 +280,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       extendBodyBehindAppBar: true,
       appBar: AppleGlassAppBar(
         collapsedTitle: _tabTitles[_tab],
-        collapseProgress: _collapseByTab[_tab],
+        collapseListenable: _activeCollapse,
         actions: [
           // 「数据管理与通知渠道」章 段 A：通知中心铃铛（对齐 Web 顶栏
           // 「通知」图标 `app.js:325`）。角标用 me.unread（系统未读总数，
@@ -375,7 +385,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                     onTab: (tab) {
                       // 展开态点导航：先收起面板再切页（同一手势完成）。
                       if (_drawerOpen) _closeComposerDrawer();
-                      setState(() => _tab = tab);
+                      _selectTab(tab);
                     },
                     onOpenDrawer: _openComposerDrawer,
                     onCloseDrawer: _closeComposerDrawer,
