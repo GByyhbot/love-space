@@ -2,6 +2,8 @@ import asyncio
 import base64
 import contextlib
 import datetime as dt
+import hashlib
+import hmac
 import io
 import ipaddress
 import json
@@ -1061,7 +1063,7 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'category', 'done', 'emoji', 'target', 'completion_post', 'sticker', 'amount',
                  'start', 'cycle', 'length', 'flow', 'symptoms',
                  'color', 'pain', 'sex', 'mood', 'weight', 'discharge', 'temp',
-                 'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur'}
+                 'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur', 'lock_mode'}
     body = {k: v for k, v in data.items() if k in permitted}
     # 2.4.12 裁定1：顶层 dur（秒）= 投放文件夹入库的本地歌曲时长。
     # 非负数校验、非法直接丢弃（不报错——手造请求的脏值不该毁掉整条记录）。
@@ -1075,6 +1077,19 @@ def clean_body(c, kind, data, user_id, previous=None):
             body.pop('dur', None)
         else:
             body['dur'] = min(dur_val, 86400)
+    if kind == 'album':
+        if 'lock_mode' in body:
+            raw_mode = str(body.get('lock_mode') or 'none').strip().lower()
+            if raw_mode not in {'none', 'shared', 'personal'}:
+                raise HTTPException(422, '加密相册类型不正确')
+            if raw_mode == 'none':
+                body.pop('lock_mode', None)
+            else:
+                body['lock_mode'] = raw_mode
+        elif previous and previous.get('lock_mode') in {'shared', 'personal'}:
+            body['lock_mode'] = previous['lock_mode']
+    else:
+        body.pop('lock_mode', None)
     if 'album_only' in body:
         # 传照片专属动态的显式标记（2.4.2）：只有 body 里带这个键的 post 才
         # 会被动态列表收口过滤（见 GET /api/records）；禁止按"正文为空"之类
@@ -1273,10 +1288,10 @@ def clean_body(c, kind, data, user_id, previous=None):
         # 附件随记录保存，脱离"未使用"状态，不再被孤儿清理
         # （原来靠 AFTER UPDATE ON media 触发器顺带推进共享 revision，已改为显式调用）
         # 2.4.11：按记录 kind 首次定区（album 按 timeline 引用计——裁定1）
-        db.mark_attached(c, mids, zone=db.zone_for_kind(kind))
+        db.mark_attached(c, mids, zone=db.zone_for_kind(kind, body))
     if body.get('album'):
         album = c.execute('SELECT * FROM records WHERE id=? AND kind=\'album\' AND deleted IS NULL', (body['album'],)).fetchone()
-        if not album:
+        if not album or not db.visible(album, user_id):
             raise HTTPException(422, '相册不存在')
     if kind == 'surprise':
         value = body.get('publish_at')
@@ -1295,7 +1310,7 @@ def clean_body(c, kind, data, user_id, previous=None):
 @app.get('/api/records')
 def records(kind: str = '', q: str = '', author: str = '', date: str = '', media_type: str = '',
             trash: bool = False, limit: int = 0, before: float = 0, before_id: str = '',
-            exclude: str = '', user=Depends(current_user)):
+            exclude: str = '', include_album_only: bool = False, user=Depends(current_user)):
     with connect() as c:
         # 上限 1000：首屏要把「除聊天外」的记录一次拿全（纪念日、清单、账本这些增长很慢），
         # 聊天自己有独立的 200 条窗口。原来卡在 200，聊天一多就把老纪念日挤出窗口。
@@ -1317,7 +1332,7 @@ def records(kind: str = '', q: str = '', author: str = '', date: str = '', media
         # 站内搜索全部覆盖；回收站（trash）不过滤，删除/恢复链路照常。
         # SQLite `x IS NOT 1`：键不存在（NULL）与非 1 值都算未标记。
         # 只在可能含 post 的查询上加条件（未指定 kind 或显式含 post）。
-        if not trash and (not kinds or 'post' in kinds):
+        if not trash and not include_album_only and (not kinds or 'post' in kinds):
             clauses.append("json_extract(body,'$.album_only') IS NOT 1")
         # 独立的排除列表：比让前端把十几个类型名拼进 kind 更好读，也不会漏
         excluded = [value for value in exclude.split(',') if value]
@@ -1340,6 +1355,15 @@ def records(kind: str = '', q: str = '', author: str = '', date: str = '', media
         if date and not date_in_python:
             clauses.append("json_extract(body,'$.date')=?")
             params.append(date)
+        other_personal_albums = set()
+        if not trash:
+            for arow in c.execute("SELECT id,author,body FROM records WHERE kind='album' AND deleted IS NULL"):
+                try:
+                    abody = json.loads(arow['body']) if isinstance(arow['body'], str) else {}
+                except Exception:
+                    abody = {}
+                if abody.get('lock_mode') == 'personal' and arow['author'] != user['id']:
+                    other_personal_albums.add(arow['id'])
         result, cursor_time, cursor_id = [], before, before_id
         while True:
             page_clauses, page_params = list(clauses), list(params)
@@ -1357,6 +1381,8 @@ def records(kind: str = '', q: str = '', author: str = '', date: str = '', media
                 if not trash and not db.visible(row, user['id']):
                     continue
                 body = db.body_decode(row)
+                if not trash and other_personal_albums and body.get('album') in other_personal_albums:
+                    continue
                 if date_in_python and body.get('date') != date:
                     continue
                 if q.lower() not in (body.get('content', '') + body.get('title', '')).lower():
@@ -2515,17 +2541,42 @@ def _conditional(response: FileResponse, request: Request, path: Path):
     return response
 
 
-def _photo_candidates(c, album: str = '', include_gps: bool = False) -> list[dict]:
+def _album_lock_sets(c, user_id: str = '') -> tuple[set[str], set[str]]:
+    """返回 (所有加密相册 id 集合, 对当前用户不可见的伴侣个人私密相册 id 集合)。"""
+    locked_albums: set[str] = set()
+    other_personal: set[str] = set()
+    for arow in c.execute("SELECT id,author,body FROM records WHERE kind='album' AND deleted IS NULL"):
+        try:
+            abody = json.loads(arow['body']) if isinstance(arow['body'], str) else {}
+        except Exception:
+            abody = {}
+        mode = abody.get('lock_mode')
+        if mode in {'shared', 'personal'}:
+            locked_albums.add(arow['id'])
+            if mode == 'personal' and user_id and arow['author'] != user_id:
+                other_personal.add(arow['id'])
+    return locked_albums, other_personal
+
+
+def _photo_candidates(c, album: str = '', include_gps: bool = False, user_id: str = '') -> list[dict]:
     """相册候选集：记录引用 → 媒体行，同 mid 只留首次出现（归属口径不变）。
 
-    返回未排序的条目列表，每项含 media 原字段 + record_id/date/caption + created/
-    taken_at/has_gps。排序与分页由调用方统一做（规格 §2.1：先在全量候选集上排序再切片）。
+    加密相册规则：
+    · 未指定 album（全部照片 / 按时间 / 照片地图）时，彻底隐藏所有加密相册（shared / personal）内的照片；
+    · 指定 album 时，若为伴侣的个人私密相册直接返回空列表。
     """
+    locked_albums, other_personal = _album_lock_sets(c, user_id)
+    if album and album in other_personal:
+        return []
     refs = []  # [(mid, record_id, date, caption)]，按记录时间倒序，同一媒体只留首次出现
     seen = set()
     for row in c.execute("SELECT id,body FROM records WHERE kind='post' AND deleted IS NULL ORDER BY created DESC"):
         body = json.loads(row['body'])
-        if album and body.get('album') != album:
+        post_album = body.get('album') or ''
+        if album:
+            if post_album != album:
+                continue
+        elif post_album and post_album in locked_albums:
             continue
         for mid in body.get('media', []):
             if mid in seen:
@@ -2626,7 +2677,7 @@ def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = 
         raise HTTPException(422, 'sort 只支持 upload / taken')
     limit = max(0, min(200, limit))
     with connect() as c:
-        items = _photo_candidates(c, album)
+        items = _photo_candidates(c, album, user_id=user['id'])
     if not items:
         return [] if limit == 0 else {'items': [], 'next_cursor': None, 'has_more': False, 'total': 0}
     items.sort(key=lambda it: _photo_sort_key(it, sort))
@@ -2665,7 +2716,7 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
     """
     zoom = max(1.0, min(20.0, float(zoom)))
     with connect() as c:
-        items = _photo_candidates(c, album, include_gps=True)
+        items = _photo_candidates(c, album, include_gps=True, user_id=user['id'])
     with_gps = []
     for it in items:
         lat, lng = it.get('_gps_lat'), it.get('_gps_lng')
@@ -2747,7 +2798,7 @@ def photos_by_ids(body: dict = Body(default=...), user=Depends(current_user)):
     if not ids:
         return []
     with connect() as c:
-        items = _photo_candidates(c, '')
+        items = _photo_candidates(c, '', user_id=user['id'])
     index = {it['id']: it for it in items}
     picked = [index[i] for i in ids if i in index]
     picked.sort(key=lambda it: (
@@ -2755,6 +2806,85 @@ def photos_by_ids(body: dict = Body(default=...), user=Depends(current_user)):
         -(it['taken_at'] if it['taken_at'] is not None else -1.0),
         -it['created'], it['id']))
     return picked
+
+
+def _album_lock_hash(password: str) -> str:
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac('sha256', password.encode('utf-8'), salt, 200_000)
+    return f'pbkdf2_sha256$200000${salt.hex()}${dk.hex()}'
+
+
+def _album_lock_verify_hash(password: str, stored: str) -> bool:
+    try:
+        scheme, iters, salt_hex, dk_hex = stored.split('$', 3)
+        if scheme != 'pbkdf2_sha256':
+            return False
+        dk = hashlib.pbkdf2_hmac(
+            'sha256', password.encode('utf-8'), bytes.fromhex(salt_hex), int(iters)
+        )
+        return hmac.compare_digest(dk.hex(), dk_hex)
+    except Exception:
+        return False
+
+
+def _album_lock_setting_key(scope: str, user_id: str) -> str:
+    s = (scope or '').strip().lower()
+    if s == 'shared':
+        return 'album_lock_shared_hash'
+    if s == 'personal':
+        return f'album_lock_personal_hash_{user_id}'
+    raise HTTPException(422, '加密作用域只支持 shared 或 personal')
+
+
+@app.get('/api/album-lock/status')
+def album_lock_status(user=Depends(current_user)):
+    """查询共享加密相册与当前用户个人私密相册是否已设置密码（绝不返回哈希）。"""
+    with connect() as c:
+        shared_set = bool(db.setting(c, _album_lock_setting_key('shared', user['id'])))
+        personal_set = bool(db.setting(c, _album_lock_setting_key('personal', user['id'])))
+    return {
+        'shared_configured': shared_set,
+        'personal_configured': personal_set,
+    }
+
+
+@app.post('/api/album-lock/password')
+def album_lock_set_password(body: dict = Body(default=...), user=Depends(current_user)):
+    """设置或修改加密相册密码（共享 / 个人私密分作用域独立管理）。"""
+    scope = str(body.get('scope') or '').strip().lower()
+    key = _album_lock_setting_key(scope, user['id'])
+    password = str(body.get('password') or '')
+    old_password = str(body.get('old_password') or '')
+    if len(password) < 4 or len(password) > 32:
+        raise HTTPException(422, '密码长度需在 4 到 32 位之间')
+    with connect() as c:
+        existing = db.setting(c, key)
+        if existing:
+            if not old_password or not _album_lock_verify_hash(old_password, existing):
+                raise HTTPException(403, '原密码不正确')
+        db.set_setting(c, key, _album_lock_hash(password))
+        shared_set = bool(db.setting(c, _album_lock_setting_key('shared', user['id'])))
+        personal_set = bool(db.setting(c, _album_lock_setting_key('personal', user['id'])))
+    return {
+        'ok': True,
+        'shared_configured': shared_set,
+        'personal_configured': personal_set,
+    }
+
+
+@app.post('/api/album-lock/verify')
+def album_lock_verify(body: dict = Body(default=...), user=Depends(current_user)):
+    """校验共享或个人私密相册密码。"""
+    scope = str(body.get('scope') or '').strip().lower()
+    key = _album_lock_setting_key(scope, user['id'])
+    password = str(body.get('password') or '')
+    with connect() as c:
+        existing = db.setting(c, key)
+    if not existing:
+        raise HTTPException(422, '尚未设置加密密码')
+    if not password or not _album_lock_verify_hash(password, existing):
+        return {'ok': False, 'detail': '密码不正确'}
+    return {'ok': True}
 
 
 @app.get('/api/media/images')

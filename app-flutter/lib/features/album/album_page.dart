@@ -14,6 +14,7 @@ import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/album/album_data.dart';
+import '../../core/album/album_lock_service.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/local_video_poster.dart'
     show LocalVideoPosterCache, extractAndCacheRemoteVideoPoster;
@@ -37,6 +38,7 @@ import '../settings/settings_widgets.dart'
 import '../timeline/photo_upload_sheet.dart';
 import 'album_controller.dart';
 import 'album_cover_tile.dart';
+import 'album_lock_sheets.dart';
 
 const String _kLongPressHintPrefKey = 'album_longpress_hint_dismissed';
 const double _kControlsHeaderHeight = 52;
@@ -69,6 +71,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
       final ctrl = ref.read(albumControllerProvider.notifier);
       ctrl.bootstrap();
       ctrl.initGridColumns();
+      ref.read(albumLockProvider.notifier).refreshStatus();
     });
     _loadHintPref();
   }
@@ -154,6 +157,19 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(albumControllerProvider);
+    final lockState = ref.watch(albumLockProvider);
+    AlbumInfo? currentAlbum;
+    if (st.selectedAlbum.isNotEmpty) {
+      for (final a in st.albums) {
+        if (a.id == st.selectedAlbum) {
+          currentAlbum = a;
+          break;
+        }
+      }
+    }
+    final showUnlockedBar = currentAlbum != null &&
+        currentAlbum.isLocked &&
+        lockState.isUnlocked(currentAlbum.lockMode);
     ref.listen(sseEventsProvider, (prev, next) {
       final ev = next.value;
       if (widget.active && (ev?.other == true || ev?.refresh == true)) {
@@ -246,6 +262,10 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                           SliverToBoxAdapter(
                             child: _pickBanner(context, st),
                           ),
+                        if (showUnlockedBar)
+                          SliverToBoxAdapter(
+                            child: _unlockedLockBanner(context, currentAlbum),
+                          ),
                         if (showHint)
                           SliverToBoxAdapter(
                             child: _longPressHint(context),
@@ -337,22 +357,23 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     final theme = Theme.of(context);
     final base = ref.watch(chatBaseProvider).value ?? '';
     final headers = ref.watch(mediaCookieHeadersProvider).value;
+    final lockState = ref.watch(albumLockProvider);
     final controller = ref.read(albumControllerProvider.notifier);
     final cards = <Widget>[
       _allPhotosCard(
           theme, st.selectedAlbum.isEmpty, () => controller.selectAlbum('')),
     ];
     for (final a in st.albums) {
+      final lockedHidden = a.isLocked && !lockState.isUnlocked(a.lockMode);
       cards.add(_albumCoverCard(
         theme,
         album: a,
         base: base,
         headers: headers,
         selected: st.selectedAlbum == a.id,
-        onTap: () => controller.selectAlbum(a.id),
-        onSetCover: () => controller.startCoverPick(a.id),
-        onRename: () => _showRenameDialog(context, a),
-        onDelete: () => _showDeleteConfirm(context, a),
+        lockedHidden: lockedHidden,
+        onTap: () => _selectAlbumWithLockCheck(context, a),
+        onAction: (action) => _handleAlbumMenuAction(context, a, action),
       ));
     }
     cards.add(_createCard(theme, () => _showCreateAlbumDialog(context)));
@@ -365,6 +386,81 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         separatorBuilder: (_, _) => const SizedBox(width: 10),
         itemBuilder: (_, i) => cards[i],
       ),
+    );
+  }
+
+  Future<void> _selectAlbumWithLockCheck(
+      BuildContext context, AlbumInfo album) async {
+    if (album.isLocked) {
+      final ok = await ensureAlbumLockUnlocked(
+        context,
+        ref,
+        scope: album.lockMode,
+        albumTitle: album.title,
+      );
+      if (!ok || !mounted) return;
+    }
+    await ref.read(albumControllerProvider.notifier).selectAlbum(album.id);
+  }
+
+  Widget _unlockedLockBanner(BuildContext context, AlbumInfo album) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Container(
+      key: const Key('album-unlocked-banner'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+      decoration: BoxDecoration(
+        color: cs.secondaryContainer.withValues(alpha: 0.45),
+        border: Border(
+          bottom: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.35)),
+        ),
+      ),
+      child: Row(children: [
+        Icon(
+          album.isPersonal ? Icons.lock_person_rounded : Icons.lock_open_rounded,
+          size: 16,
+          color: cs.primary,
+        ),
+        const SizedBox(width: 6),
+        Expanded(
+          child: Text(
+            '已解锁 · ${album.lockMode.scopeTitle}（照片已从全部照片隐藏）',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
+          ),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: () => showAlbumLockSettingsSheet(
+            context,
+            ref,
+            scope: album.lockMode,
+            onLocked: () =>
+                ref.read(albumControllerProvider.notifier).selectAlbum(''),
+          ),
+          child: const Text('安全设置'),
+        ),
+        TextButton(
+          style: TextButton.styleFrom(
+            minimumSize: const Size(44, 32),
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+          onPressed: () {
+            ref.read(albumLockProvider.notifier).lockScope(album.lockMode);
+            ref.read(albumControllerProvider.notifier).selectAlbum('');
+            ref.read(chatToastProvider.notifier).show(
+                '已上锁「${album.title}」',
+                tone: ChatToastTone.info);
+          },
+          child: const Text('上锁'),
+        ),
+      ]),
     );
   }
 
@@ -416,26 +512,103 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     );
   }
 
+  List<SelectionOption<String>> _albumMenuOptions(AlbumInfo album) => [
+        if (!album.isLocked) ...const [
+          SelectionOption(value: 'lock_shared', label: '设为共享加密相册'),
+          SelectionOption(value: 'lock_personal', label: '设为个人私密相册'),
+        ] else ...[
+          const SelectionOption(value: 'lock_settings', label: '密码与指纹/人脸设置'),
+          const SelectionOption(value: 'unlock_off', label: '取消加密（转为普通相册）'),
+        ],
+        const SelectionOption(value: 'cover', label: '设为封面'),
+        const SelectionOption(value: 'rename', label: '改名'),
+        const SelectionOption(value: 'delete', label: '删除'),
+      ];
+
+  Future<void> _handleAlbumMenuAction(
+    BuildContext context,
+    AlbumInfo album,
+    String action,
+  ) async {
+    final ctrl = ref.read(albumControllerProvider.notifier);
+    if (action == 'cover') {
+      if (album.isLocked) {
+        final ok = await ensureAlbumLockUnlocked(
+          context,
+          ref,
+          scope: album.lockMode,
+          albumTitle: album.title,
+        );
+        if (!ok || !mounted) return;
+      }
+      await ctrl.startCoverPick(album.id);
+    } else if (action == 'rename') {
+      await _showRenameDialog(context, album);
+    } else if (action == 'delete') {
+      if (album.isLocked) {
+        final ok = await ensureAlbumLockUnlocked(
+          context,
+          ref,
+          scope: album.lockMode,
+          albumTitle: album.title,
+        );
+        if (!ok || !mounted) return;
+      }
+      if (!context.mounted) return;
+      await _showDeleteConfirm(context, album);
+    } else if (action == 'lock_shared' || action == 'lock_personal') {
+      final mode = action == 'lock_shared'
+          ? AlbumLockMode.shared
+          : AlbumLockMode.personal;
+      final ok = await ensureAlbumLockUnlocked(
+        context,
+        ref,
+        scope: mode,
+        albumTitle: album.title,
+      );
+      if (!ok || !mounted) return;
+      final err = await ctrl.setAlbumLockMode(album.id, mode);
+      if (!mounted) return;
+      ref.read(chatToastProvider.notifier).show(
+          err == null ? '已设为${mode.scopeTitle}' : '设置失败：$err',
+          tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+    } else if (action == 'lock_settings') {
+      await showAlbumLockSettingsSheet(
+        context,
+        ref,
+        scope: album.lockMode,
+        onLocked: () {
+          if (ref.read(albumControllerProvider).selectedAlbum == album.id) {
+            ctrl.selectAlbum('');
+          }
+        },
+      );
+    } else if (action == 'unlock_off') {
+      final ok = await ensureAlbumLockUnlocked(
+        context,
+        ref,
+        scope: album.lockMode,
+        albumTitle: album.title,
+        forceVerify: true,
+      );
+      if (!ok || !mounted) return;
+      final err = await ctrl.setAlbumLockMode(album.id, AlbumLockMode.none);
+      if (!mounted) return;
+      ref.read(chatToastProvider.notifier).show(
+          err == null ? '已取消加密，转为普通相册' : '操作失败：$err',
+          tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+    }
+  }
+
   void _openAlbumMenu(BuildContext context, AlbumInfo album) async {
     final chosen = await showSelectionSheet<String>(
       context: context,
       title: album.title,
       selected: '',
-      options: const [
-        SelectionOption(value: 'cover', label: '设为封面'),
-        SelectionOption(value: 'rename', label: '改名'),
-        SelectionOption(value: 'delete', label: '删除'),
-      ],
+      options: _albumMenuOptions(album),
     );
     if (!context.mounted || chosen == null) return;
-    final ctrl = ref.read(albumControllerProvider.notifier);
-    if (chosen == 'cover') {
-      await ctrl.startCoverPick(album.id);
-    } else if (chosen == 'rename') {
-      await _showRenameDialog(context, album);
-    } else if (chosen == 'delete') {
-      await _showDeleteConfirm(context, album);
-    }
+    await _handleAlbumMenuAction(context, album, chosen);
   }
 
   Widget _albumCoverCard(
@@ -444,16 +617,23 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     required String base,
     required Map<String, String>? headers,
     required bool selected,
+    required bool lockedHidden,
     required VoidCallback onTap,
-    required VoidCallback onSetCover,
-    required VoidCallback onRename,
-    required VoidCallback onDelete,
+    required ValueChanged<String> onAction,
   }) {
     final cs = theme.colorScheme;
     final coverPlaceholder = Container(
-      color: cs.surfaceContainerHighest,
+      color: album.isLocked
+          ? cs.primaryContainer.withValues(alpha: 0.45)
+          : cs.surfaceContainerHighest,
       alignment: Alignment.center,
-      child: Icon(Icons.photo_album_rounded, size: 24, color: cs.outline),
+      child: Icon(
+        lockedHidden
+            ? (album.isPersonal ? Icons.lock_person_rounded : Icons.lock_rounded)
+            : Icons.photo_album_rounded,
+        size: 24,
+        color: lockedHidden ? cs.primary : cs.outline,
+      ),
     );
     return InkWell(
       onTap: onTap,
@@ -477,11 +657,34 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
               AlbumCoverTile(
                 base: base,
                 headers: headers,
-                coverMid: album.cover,
+                coverMid: lockedHidden ? '' : album.cover,
                 slot: 'album_cover_${album.id}',
                 placeholder: coverPlaceholder,
                 borderRadius: 14,
               ),
+              if (album.isLocked)
+                Positioned(
+                  top: 4,
+                  left: 4,
+                  child: Container(
+                    key: Key('album-lock-badge-${album.id}'),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Icon(
+                      lockedHidden
+                          ? (album.isPersonal
+                              ? Icons.lock_person_rounded
+                              : Icons.lock_rounded)
+                          : Icons.lock_open_rounded,
+                      size: 11,
+                      color: Colors.white,
+                    ),
+                  ),
+                ),
               Positioned(
                 top: 4,
                 right: 4,
@@ -499,20 +702,11 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                     constraints: const BoxConstraints(),
                     icon: const Icon(Icons.more_horiz_rounded,
                         size: 15, color: Colors.white),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'cover', child: Text('设为封面')),
-                      PopupMenuItem(value: 'rename', child: Text('改名')),
-                      PopupMenuItem(value: 'delete', child: Text('删除')),
+                    itemBuilder: (_) => [
+                      for (final opt in _albumMenuOptions(album))
+                        PopupMenuItem(value: opt.value, child: Text(opt.label)),
                     ],
-                    onSelected: (v) {
-                      if (v == 'cover') {
-                        onSetCover();
-                      } else if (v == 'rename') {
-                        onRename();
-                      } else if (v == 'delete') {
-                        onDelete();
-                      }
-                    },
+                    onSelected: onAction,
                   ),
                 ),
               ),
@@ -928,38 +1122,91 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
     }
   }
 
-  /// 新建相册弹层（可取消）：标题必填，确认走 createAlbum。
+  /// 新建相册弹层（可取消）：标题必填，可选普通 / 共享加密 / 个人私密，确认走 createAlbum。
   Future<void> _showCreateAlbumDialog(BuildContext context) async {
     final ctrl = TextEditingController();
     final formKey = GlobalKey<FormState>();
+    var lockMode = AlbumLockMode.none;
     final submitted = await showFormSheet(
       context,
       title: '新建相册',
       saveLabel: '创建',
       cancelLabel: '取消',
-      builder: (_) => Form(
-        key: formKey,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('相册名称', style: Theme.of(context).textTheme.labelSmall),
-          const SizedBox(height: 6),
-          TextFormField(
-            controller: ctrl,
-            autofocus: true,
-            maxLength: 100,
-            decoration: filledFieldDecoration(counterText: ''),
-            validator: (v) =>
-                (v ?? '').trim().isEmpty ? '相册名称不能为空' : null,
-          ),
-        ]),
+      builder: (_) => StatefulBuilder(
+        builder: (sctx, setLocal) {
+          final theme = Theme.of(sctx);
+          final cs = theme.colorScheme;
+          return Form(
+            key: formKey,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('相册名称', style: theme.textTheme.labelSmall),
+                const SizedBox(height: 6),
+                TextFormField(
+                  controller: ctrl,
+                  autofocus: true,
+                  maxLength: 100,
+                  decoration: filledFieldDecoration(counterText: ''),
+                  validator: (v) =>
+                      (v ?? '').trim().isEmpty ? '相册名称不能为空' : null,
+                ),
+                const SizedBox(height: Spacing.md),
+                Text('相册类型', style: theme.textTheme.labelSmall),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final m in AlbumLockMode.values)
+                      ChoiceChip(
+                        key: Key('create-album-mode-${m.wire}'),
+                        label: Text(m.label),
+                        selected: lockMode == m,
+                        onSelected: (_) => setLocal(() => lockMode = m),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  switch (lockMode) {
+                    AlbumLockMode.none => '公开可见，照片会同步展示在「全部照片」和照片地图。',
+                    AlbumLockMode.shared =>
+                      '双方可见入口，共用一套加密密码（可开本机指纹/人脸），照片隐藏于全部照片与地图。',
+                    AlbumLockMode.personal =>
+                      '仅自己可见入口与照片，伴侣看不到，使用个人独立密码（可开本机指纹/人脸）。',
+                  },
+                  style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                ),
+              ],
+            ),
+          );
+        },
       ),
       onSave: (closeOk, _) {},
       asyncSave: () async {
         if (!(formKey.currentState?.validate() ?? false)) return false;
         final title = ctrl.text.trim();
         if (title.isEmpty) return false;
+        if (lockMode.isLocked) {
+          final lockCtrl = ref.read(albumLockProvider.notifier);
+          if (!ref.read(albumLockProvider).loaded) {
+            await lockCtrl.refreshStatus();
+          }
+          if (!context.mounted) return false;
+          if (!ref.read(albumLockProvider).isConfigured(lockMode)) {
+            final setOk = await showSetAlbumLockPasswordSheet(
+              context,
+              ref,
+              scope: lockMode,
+              isChange: false,
+            );
+            if (!setOk || !mounted) return false;
+          }
+        }
         final err = await ref
             .read(albumControllerProvider.notifier)
-            .createAlbum(title);
+            .createAlbum(title, lockMode: lockMode);
         if (!mounted) return false;
         ref.read(chatToastProvider.notifier).show(
             err == null ? '已新建相册' : '新建失败：$err',

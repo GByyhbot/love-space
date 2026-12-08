@@ -34,6 +34,7 @@ class MainActivity : AudioServiceActivity() {
         AmapConfigChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         VideoPosterChannel.register(flutterEngine.dartExecutor.binaryMessenger)
         HomeWidgetChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        BiometricAuthChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             AmapConfigChannel.VIEW_TYPE,
             AmapTrackViewFactory(flutterEngine.dartExecutor.binaryMessenger)

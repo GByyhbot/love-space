@@ -110,15 +110,67 @@ class PhotoItem {
       );
 }
 
+/// 加密相册类型：
+/// · [none]     普通相册（公开可见，进「全部照片」「按时间」「照片地图」）；
+/// · [shared]   共享加密相册（双人可见入口、共用一套共享密码，隐藏于全部照片/地图）；
+/// · [personal] 个人私密相册（仅创建者可见入口与内容、独立个人密码，隐藏于全部照片/地图）。
+enum AlbumLockMode {
+  none,
+  shared,
+  personal;
+
+  String get wire => switch (this) {
+        AlbumLockMode.none => 'none',
+        AlbumLockMode.shared => 'shared',
+        AlbumLockMode.personal => 'personal',
+      };
+
+  String get label => switch (this) {
+        AlbumLockMode.none => '普通相册',
+        AlbumLockMode.shared => '共享加密',
+        AlbumLockMode.personal => '个人私密',
+      };
+
+  String get scopeTitle => switch (this) {
+        AlbumLockMode.none => '普通相册',
+        AlbumLockMode.shared => '共享加密相册',
+        AlbumLockMode.personal => '个人私密相册',
+      };
+
+  bool get isLocked => this != AlbumLockMode.none;
+
+  static AlbumLockMode fromWire(Object? raw) {
+    final s = (raw ?? '').toString().trim().toLowerCase();
+    return switch (s) {
+      'shared' => AlbumLockMode.shared,
+      'personal' => AlbumLockMode.personal,
+      _ => AlbumLockMode.none,
+    };
+  }
+}
+
 /// 相册分类（kind='album' 记录）
 /// · [title] 来自 body.title（必填）；
 /// · [cover] 来自 body.media[0]（封面照片 mid，方案③：mid 存于 body.media[0]）；
-///   空串表示尚未设置封面（UI 走占位回退）。
+///   空串表示尚未设置封面（UI 走占位回退）；
+/// · [lockMode] 来自 body.lock_mode（none / shared / personal）。
 class AlbumInfo {
-  const AlbumInfo({required this.id, this.title = '', this.cover = ''});
+  const AlbumInfo({
+    required this.id,
+    this.title = '',
+    this.cover = '',
+    this.lockMode = AlbumLockMode.none,
+    this.author = '',
+  });
   final String id;
   final String title;
   final String cover;
+  final AlbumLockMode lockMode;
+  final String author;
+
+  bool get isLocked => lockMode.isLocked;
+  bool get isSharedLocked => lockMode == AlbumLockMode.shared;
+  bool get isPersonal => lockMode == AlbumLockMode.personal;
 
   factory AlbumInfo.fromRecord(Map<String, dynamic> j) {
     final body = (j['body'] ?? {}) as Map;
@@ -130,6 +182,8 @@ class AlbumInfo {
       id: (j['id'] ?? '').toString(),
       title: (body['title'] ?? '').toString(),
       cover: cover,
+      lockMode: AlbumLockMode.fromWire(body['lock_mode']),
+      author: (j['author'] ?? '').toString(),
     );
   }
 }
@@ -398,11 +452,19 @@ List<PhotoItem> parseVideos(Object? data) {
 }
 
 /// 按当前相册筛视频（照片由服务端 /api/photos?album= 筛，视频客户端按
-/// body.album 筛——/api/records 无 album 参数）。空 albumId=全部照片视图。
-List<PhotoItem> videosForAlbum(List<PhotoItem> videos, String albumId) =>
-    albumId.isEmpty
-        ? videos
-        : videos.where((v) => v.album == albumId).toList();
+/// body.album 筛——/api/records 无 album 参数）。空 albumId=全部照片视图，
+/// 自动隐藏属于加密相册（[hiddenAlbums]）的视频。
+List<PhotoItem> videosForAlbum(
+  List<PhotoItem> videos,
+  String albumId, {
+  Set<String> hiddenAlbums = const {},
+}) {
+  if (albumId.isEmpty) {
+    if (hiddenAlbums.isEmpty) return videos;
+    return videos.where((v) => !hiddenAlbums.contains(v.album)).toList();
+  }
+  return videos.where((v) => v.album == albumId).toList();
+}
 
 /// 合并照片与视频为统一网格列表（与照片在同一网格按日期统一排序）：
 /// · date 倒序；date 相同保持原相对序（照片先于视频，稳定）；

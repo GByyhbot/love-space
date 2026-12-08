@@ -20,9 +20,9 @@ def uid():
 
 # ── 媒体库隔离（2.4.11）────────────────────────────────────────────
 # 顶层按来源分区（zone），里层保留类型/月份。六个 zone 逐字来自主人定版目录树。
-ZONES = ('chat', 'timeline', 'music', 'private', 'space', 'inbox')
-# 三个「按类型再分目录」的区：音频子目录统一叫 voice（不再用 audio）。
-TYPED_ZONES = ('chat', 'timeline', 'private')
+ZONES = ('chat', 'timeline', 'album', 'music', 'private', 'space', 'inbox')
+# 四个「按类型再分目录」的区：音频子目录统一叫 voice（不再用 audio）。
+TYPED_ZONES = ('chat', 'timeline', 'album', 'private')
 
 
 def media_dir(zone, mime, created):
@@ -700,11 +700,13 @@ KIND_ZONE = {
     'anniversary': 'timeline', 'wish': 'timeline', 'personal_wish': 'timeline',
     'habit': 'timeline', 'quest': 'timeline', 'ledger': 'timeline',
 }
-# 多 kind 引用同一媒体时的定区优先级（裁定：private > chat > timeline > music）
-ZONE_PRIORITY = {'private': 0, 'chat': 1, 'timeline': 2, 'music': 3, 'space': 4}
+# 多 kind 引用同一媒体时的定区优先级（private > chat > album > timeline > music）
+ZONE_PRIORITY = {'private': 0, 'chat': 1, 'album': 2, 'timeline': 3, 'music': 4, 'space': 5}
 
 
-def zone_for_kind(kind):
+def zone_for_kind(kind, body=None):
+    if kind == 'post' and isinstance(body, dict) and body.get('album_only') is True:
+        return 'album'
     return KIND_ZONE.get(kind, 'timeline')
 
 
@@ -793,8 +795,9 @@ def media_zone_evidence(c, mid):
     placeholders = ','.join('?' * len(PRIVATE))
     for row in c.execute(f"SELECT id,kind,body FROM records WHERE kind NOT IN ({placeholders})", tuple(PRIVATE)):
         try:
-            if mid in json.loads(row['body']).get('media', []):
-                zones.add(zone_for_kind(row['kind']))
+            body = json.loads(row['body'])
+            if mid in body.get('media', []):
+                zones.add(zone_for_kind(row['kind'], body))
         except (ValueError, TypeError):
             continue
     for row in c.execute(f"SELECT id,kind,body FROM records WHERE kind IN ({placeholders})", tuple(PRIVATE)):
@@ -885,6 +888,13 @@ def visible(row, user_id):
         return False
     if row['kind'] in PRIVATE:
         return row['author'] == user_id
+    if row['kind'] == 'album':
+        try:
+            body = json.loads(row['body']) if isinstance(row['body'], str) else (row['body'] or {})
+        except Exception:
+            body = {}
+        if isinstance(body, dict) and body.get('lock_mode') == 'personal':
+            return row['author'] == user_id
     return True
 
 

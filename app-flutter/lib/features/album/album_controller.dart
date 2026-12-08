@@ -204,18 +204,28 @@ class AlbumController extends Notifier<AlbumState> {
       final videosR = await dio.get('/api/records', queryParameters: {
         'kind': 'post',
         'media_type': 'video',
+        'include_album_only': 'true',
         'limit': 1000,
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
       final page = parsePhotoPage(photosR.data);
       final photos = page.items;
       final videos = parseVideos(videosR.data);
+      final albums = parseAlbumRecords(albumsR.data);
+      final lockedIds = {
+        for (final a in albums)
+          if (a.isLocked) a.id,
+      };
       _skeletonSeen = true;
       state = state.copyWith(
         photos: photos,
         videos: videos,
-        albums: parseAlbumRecords(albumsR.data),
-        items: mergePhotoVideo(photos, videosForAlbum(videos, album), sort: sort),
+        albums: albums,
+        items: mergePhotoVideo(
+          photos,
+          videosForAlbum(videos, album, hiddenAlbums: lockedIds),
+          sort: sort,
+        ),
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         total: page.total,
@@ -264,9 +274,17 @@ class AlbumController extends Notifier<AlbumState> {
         for (final p in page.items)
           if (seen.add(p.id)) p,
       ];
+      final lockedIds = {
+        for (final a in state.albums)
+          if (a.isLocked) a.id,
+      };
       state = state.copyWith(
         photos: appended,
-        items: mergePhotoVideo(appended, videosForAlbum(state.videos, album), sort: sort),
+        items: mergePhotoVideo(
+          appended,
+          videosForAlbum(state.videos, album, hiddenAlbums: lockedIds),
+          sort: sort,
+        ),
         nextCursor: page.nextCursor,
         hasMore: page.hasMore,
         total: page.total,
@@ -322,9 +340,12 @@ class AlbumController extends Notifier<AlbumState> {
   // DELETE album 服务端自动清掉引用该相册的记录的 body.album（软删）。
   // 全部方法返回 null=成功，否则为错误文案。
 
-  /// 新建相册：POST kind='album'，title 必填（服务端亦校验）。
+  /// 新建相册：POST kind='album'，title 必填，可选 lockMode（普通 / 共享加密 / 个人私密）。
   /// 成功后重拉分类列表（新 chip 出现）。返回 null=成功。
-  Future<String?> createAlbum(String title) async {
+  Future<String?> createAlbum(
+    String title, {
+    AlbumLockMode lockMode = AlbumLockMode.none,
+  }) async {
     final t = title.trim();
     if (t.isEmpty) return '相册名称不能为空';
     if (_disposed) return null;
@@ -332,7 +353,10 @@ class AlbumController extends Notifier<AlbumState> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.post('/api/records', data: {
         'kind': 'album',
-        'body': {'title': t},
+        'body': {
+          'title': t,
+          if (lockMode.isLocked) 'lock_mode': lockMode.wire,
+        },
       });
       if ((r.statusCode ?? 500) >= 400) {
         final d = r.data;
@@ -340,6 +364,30 @@ class AlbumController extends Notifier<AlbumState> {
         return '创建失败，请重试';
       }
       await _reloadAlbums(); // 新相册入列表，chip 立即出现
+      return null;
+    } catch (e) {
+      return api.errorDetail(e);
+    }
+  }
+
+  /// 切换相册加密类型（普通 / 共享加密 / 个人私密），严格走回填铁律并重拉照片与相册。
+  Future<String?> setAlbumLockMode(String id, AlbumLockMode lockMode) async {
+    if (_disposed) return null;
+    final original = await _fetchAlbumBody(id);
+    if (original == null) return '相册不存在或已删除';
+    final body = mergeAlbumBody(original, {'lock_mode': lockMode.wire});
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.put('/api/records/$id', data: {
+        'kind': 'album',
+        'body': body,
+      });
+      if ((r.statusCode ?? 500) >= 400) {
+        final d = r.data;
+        if (d is Map && d['detail'] != null) return d['detail'].toString();
+        return '保存失败，请重试';
+      }
+      await load();
       return null;
     } catch (e) {
       return api.errorDetail(e);
