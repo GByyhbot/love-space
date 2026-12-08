@@ -1,21 +1,15 @@
-/// 生理期主页（条目 8 · 段 8-B · 2.2.2/VC222）。
+/// 生理期主页（条目 8 · 段 8-B · 全面视觉与交互优化）。
 ///
-/// 主页顺序逐字对齐 `periodPage :518`：
+/// 主页顺序保持清晰递进：
 /// `headBar → hero → warnBlock → entry(数据分析入口卡) → top(整月日历) →
 ///  log(当天记录) → symBlock(症状统计) → hist(历史卡)`。
-/// · **🔴 数据分析入口（段 C 已落地，活入口非死卡）**：对齐 Web
-///   `period.js:517` 的 `<button class="card analysis-entry" data-action=
-///   "period-analysis">数据分析</button>`，文案「数据分析 / 周期、流量、痛经、
-///   体温的变化」；点击 `context.push('/period/analysis')` 进独立二级页。
+/// · **数据分析入口**：点击 `context.push('/period/analysis')` 进独立二级页。
 /// · **提醒不做**（D3 定案）：本页不碰通知渠道 / 提醒 UI。
-/// · **🔴 所有数字与着色只消费 8-A 引擎 [period_engine.dart] + 纯展示层
-///   [period_meta.dart] / [period_grid.dart]**：cycle / length / nextStart /
-///   phases / dayIn / inWindow / dayOfPeriod 一律不在此重算；日期只用引擎
+/// · **所有数字与着色只消费 [period_engine.dart] + 纯展示层
+///   [period_meta.dart] / [period_grid.dart]**；日期只用引擎
 ///   [dayNum] / [dayStr] / [spaceTodayIso]，不用本机时区 `DateTime.now()`
 ///   直接取日历日。
-/// · 经期四动作全程**不出现 `end` 键**（`period.js` 全文无 end）。
-/// · 返回路径：8-A 已有 `/period` 二级页（`context.push`），本页 AppBar
-///   `automaticallyImplyLeading` 不关，返回按钮 + 系统手势都能回 hub。
+/// · 经期四动作全程**不出现 `end` 键**，只走日历交互（无 FAB、无整段手填表单）。
 library;
 
 import 'dart:math' as math;
@@ -25,20 +19,20 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/sse/sse_client.dart';
+import '../../core/theme/tokens.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/liquid_glass.dart';
-import '../../core/sse/sse_client.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../personal/personal_controller.dart';
 import 'period_actions.dart';
 import 'period_colors.dart';
-import 'period_rows.dart';
 import 'period_controller.dart';
 import 'period_engine.dart';
 import 'period_grid.dart';
 import 'period_meta.dart';
+import 'period_rows.dart';
 import 'period_sheets.dart';
-import '../../core/theme/tokens.dart';
 
 /// 生理期页。
 class PeriodPage extends ConsumerStatefulWidget {
@@ -49,8 +43,7 @@ class PeriodPage extends ConsumerStatefulWidget {
 }
 
 class _PeriodPageState extends ConsumerState<PeriodPage> {
-  /// Web `state.periodDay`：选中日期。**切月不丢**（翻月用 [shiftMonth]
-  /// 把选中日夹到目标月，而不是重置回今天）。null = 今天。
+  /// 选中日期。**切月不丢**（翻月用 [shiftMonth] 把选中日夹到目标月）。null = 今天。
   String? _selectedDay;
   bool _busy = false;
 
@@ -61,10 +54,64 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         () => ref.read(periodControllerProvider.notifier).bootstrap());
   }
 
+  /// 按阶段名返回方案 B 语义主色。
+  Color _phaseColor(BuildContext context, String? phase) {
+    switch (phase) {
+      case 'period':
+        return periodStageColor(context);
+      case 'follicular':
+        return follicularStageColor(context);
+      case 'fertile':
+        return fertileStageColor(context);
+      case 'luteal':
+        return lutealStageColor(context);
+      default:
+        return periodStageColor(context);
+    }
+  }
+
+  /// 经期主色调实心按钮样式（玫瑰粉语义色，替代突兀的深蓝）。
+  ButtonStyle _periodPrimaryButtonStyle(BuildContext context,
+      {EdgeInsetsGeometry? padding, double minHeight = 46}) {
+    final pc = periodStageColor(context);
+    return FilledButton.styleFrom(
+      backgroundColor: pc,
+      foregroundColor: Colors.white,
+      disabledBackgroundColor: pc.withValues(alpha: 0.45),
+      disabledForegroundColor: Colors.white.withValues(alpha: 0.8),
+      minimumSize: Size(0, minHeight),
+      padding: padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.medium),
+      ),
+      elevation: 0,
+      textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+    );
+  }
+
+  /// 经期次级描边/柔底按钮样式。
+  ButtonStyle _periodSecondaryButtonStyle(BuildContext context,
+      {EdgeInsetsGeometry? padding, double minHeight = 46}) {
+    final pc = periodStageColor(context);
+    final soft = periodSoftColor(context);
+    final ink = periodInkColor(context);
+    return OutlinedButton.styleFrom(
+      backgroundColor: soft.withValues(alpha: 0.55),
+      foregroundColor: ink,
+      side: BorderSide(color: pc.withValues(alpha: 0.45), width: 1.2),
+      minimumSize: Size(0, minHeight),
+      padding: padding ?? const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(AppRadius.medium),
+      ),
+      textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(periodControllerProvider);
-    // 对方写记录 → 服务端 bump_shared → SSE other/refresh → 重拉（8-A 验收点②）。
+    // 对方写记录 → 服务端 bump_shared → SSE other/refresh → 重拉。
     ref.listen(sseEventsProvider, (prev, next) {
       final ev = next.value;
       if (ev?.other == true || ev?.refresh == true) {
@@ -72,11 +119,11 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
       }
     });
 
-    // 🔴 空间时区（默认 Asia/Shanghai）日历日，不是设备本机时区。
+    // 空间时区（默认 Asia/Shanghai）日历日，不是设备本机时区。
     final utcNow = DateTime.now().toUtc();
     final today = spaceTodayIso(utcNow);
     final nowTime = nowTimeOf(utcNow);
-    // 统一构造（含 updated）：漏传 updated 会让待确认永远关不掉（见 period_rows.dart）
+    // 统一构造（含 updated）：防止漏传 updated 导致待确认无法定稿。
     final rows = periodRowsOf(st.records);
     final d = periodData(rows, today: today);
     final selected = _selectedDay ?? today;
@@ -93,24 +140,24 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     final uid = ref.watch(personalCurrentUserProvider);
 
     return Scaffold(
-      // 🔴 automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
       appBar: AppBar(title: const Text('生理期')),
       body: RefreshIndicator(
+        color: periodStageColor(context),
         onRefresh: () => ref.read(periodControllerProvider.notifier).load(),
         child: ListView(
           padding: const EdgeInsets.fromLTRB(
               Spacing.pagePad, Spacing.md, Spacing.pagePad, Spacing.pageBottom),
           children: [
-            // headBar（heading 的副标题；标题在 AppBar）
+            // headBar 副标题
             Text(periodHeadingSub,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
+                style:
+                    theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
             const SizedBox(height: Spacing.md),
-            // hero（空态走 :489）
+            // hero 状态卡
             _heroCard(context, d, rows, today, utcNow),
             // warnBlock（踩线才提示，正常时整块不存在）
             _warnBlock(context, d),
-            // entry：数据分析入口卡（段 C 活入口，非死卡；对齐 period.js:517）
+            // entry：数据分析入口卡
             const SizedBox(height: Spacing.md),
             _analysisEntry(context),
             const SizedBox(height: Spacing.md),
@@ -126,8 +173,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
             if (st.error != null) ...[
               const SizedBox(height: 10),
               Text(st.error!,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.error)),
+                  style: theme.textTheme.bodySmall?.copyWith(color: cs.error)),
             ],
           ],
         ),
@@ -135,7 +181,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     );
   }
 
-  // ── hero（cycleHero :246-277 + periodPage :487-489） ─────────────────
+  // ── hero 状态卡 ───────────────────────────────────────────────────────
 
   Widget _heroCard(BuildContext context, PeriodData d, List<PeriodRow> rows,
       String today, DateTime utcNow) {
@@ -144,62 +190,141 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     if (d.items.isEmpty) {
       return LiquidGlassCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(periodEmptyTitle,
-              style: theme.textTheme.titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: Spacing.gap),
-          Text(periodEmptyText,
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+          Row(children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: periodSoftColor(context),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              alignment: Alignment.center,
+              child: Icon(Icons.water_drop_rounded,
+                  color: periodStageColor(context), size: 22),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(periodEmptyTitle,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 2),
+                  Text('记下第一天，周期预测和日历就会亮起来',
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: cs.outline)),
+                ],
+              ),
+            ),
+          ]),
+          const SizedBox(height: 12),
+          Text(
+            '点击下方按钮把这次的第一天记下来，也可以在下方日历点选历史日期补录；两个人看到的是同一份周期。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: cs.onSurfaceVariant,
+              height: 1.45,
+            ),
+          ),
+          const SizedBox(height: 14),
+          SizedBox(
+            width: double.infinity,
+            child: FilledButton.icon(
+              key: const Key('period-hero-start'),
+              style: _periodPrimaryButtonStyle(context),
+              onPressed: _busy
+                  ? null
+                  : () => _runAction(
+                        () => planStart(d, today, clientId: api.newClientId()),
+                        '今天来了',
+                      ),
+              icon: const Icon(Icons.water_drop_rounded, size: 18),
+              label: const Text('今天来了'),
+            ),
+          ),
         ]),
       );
     }
 
-    final dayIn = dayInCycle(d);
+    final dayIn = dayInCycleActual(d);
     final cyc = d.cycle < 1 ? 1 : d.cycle;
     final ph = todayPhase(d, today: today);
+    final phaseColor = _phaseColor(context, ph?.phase);
     final fert = fertilityOf(d, today);
-    final segs = phaseSegments(d);
-    final cursor = phaseCursor(d);
+    final segs = accuratePhaseSegments(d);
+    final cursor = phaseCursorActual(d);
     final dayRows = periodDayRowsOf(rows);
+    final isOverdue = d.overdueDays > 0;
+    final titleText =
+        isOverdue ? '预计已推迟 ${d.overdueDays} 天' : heroTitle(d, today);
+    final tipText = isOverdue ? '如果还没来，放轻松多休息；来了随时点下方记录' : heroTip(d, today);
 
     return LiquidGlassCard(
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // 顶部双栏：左状态信息 + 右阶段环形进度
         Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Expanded(
             child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(greetWord(utcNow),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline)),
+                  // 问候 + 阶段状态小胶囊
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(greetWord(utcNow),
+                          style: theme.textTheme.bodySmall
+                              ?.copyWith(color: cs.outline)),
+                      if (ph != null)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: phaseColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(AppRadius.pill),
+                          ),
+                          child: Row(mainAxisSize: MainAxisSize.min, children: [
+                            Container(
+                              width: 6,
+                              height: 6,
+                              decoration: BoxDecoration(
+                                color: phaseColor,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              '${phaseCard[ph.phase] ?? ph.phase}'
+                              '${ph.pending ? ' · 待确认' : ph.predicted ? ' · 预测' : ''}',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: ph.phase == 'period'
+                                    ? periodInkColor(context)
+                                    : ph.phase == 'fertile'
+                                        ? fertileInkColor(context)
+                                        : phaseColor,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ]),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(titleText,
+                      style: theme.textTheme.titleLarge?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        height: 1.2,
+                      )),
                   const SizedBox(height: 4),
-                  Text(heroTitle(d, today),
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700)),
-                  const SizedBox(height: 4),
-                  Text(heroTip(d, today),
-                      style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline)),
+                  Text(tipText,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        height: 1.4,
+                      )),
                   if (fert != null) ...[
-                    const SizedBox(height: Spacing.gap),
-                    Wrap(crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          Text('受孕概率 ',
-                              style: theme.textTheme.bodySmall),
-                          Text(fert[0],
-                              style: theme.textTheme.titleSmall?.copyWith(
-                                  color: cs.primary,
-                                  fontWeight: FontWeight.bold)),
-                          const SizedBox(width: 6),
-                          Text(fert[1],
-                              style: theme.textTheme.bodySmall
-                                  ?.copyWith(color: cs.outline)),
-                        ]),
-                    // 🔴 免责原文逐字（`:228`，**带句号**），不给百分比。
-                    const SizedBox(height: 2),
-                    Text(fertilityNote,
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: cs.outline)),
+                    const SizedBox(height: 10),
+                    _fertilityBadgeRow(context, fert),
                   ],
                 ]),
           ),
@@ -207,63 +332,160 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           Column(children: [
             Semantics(
               label: '周期第 $dayIn 天，共 $cyc 天',
-              child: _CycleRing(dayIn: dayIn, percent: heroPercent(d)),
+              child: _CycleRing(
+                dayIn: dayIn,
+                cycleDays: cyc,
+                percent: heroPercentActual(d),
+                accent: isOverdue ? cs.error : phaseColor,
+              ),
             ),
-            const SizedBox(height: 4),
-            Text('周期第 $dayIn 天',
-                style: tabularStyle(theme.textTheme.labelSmall)),
+            const SizedBox(height: 5),
+            Text(
+              isOverdue ? '已超期 ${d.overdueDays} 天' : '周期第 $dayIn 天',
+              style: tabularStyle(theme.textTheme.labelSmall?.copyWith(
+                color: isOverdue ? cs.error : cs.outline,
+                fontWeight: isOverdue ? FontWeight.w600 : FontWeight.w500,
+              )),
+            ),
           ]),
         ]),
-        const SizedBox(height: 12),
-        // `:488` 下次预计（月/日 + 参考值 + 还有/已推迟）
-        Text(heroNextLine(d),
-            style: tabularStyle(
-                theme.textTheme.bodySmall?.copyWith(color: cs.outline))),
-        // 2.8.2 待确认：经期该结束却没人确认 —— 说清现在算第几天，
-        // 操作入口在下方「今天」日卡（月经走了 / 月经又来了）
+
+        // 下次预计 + 校准依据柔底信息条
+        const SizedBox(height: 14),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+            borderRadius: BorderRadius.circular(AppRadius.small),
+          ),
+          child: Row(children: [
+            Icon(
+              isOverdue
+                  ? Icons.schedule_rounded
+                  : Icons.event_available_rounded,
+              size: 18,
+              color: isOverdue ? cs.error : periodStageColor(context),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    heroNextLine(d),
+                    style: tabularStyle(theme.textTheme.bodySmall?.copyWith(
+                      color: cs.onSurface,
+                      fontWeight: FontWeight.w600,
+                    )),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    _predictionBasis(d),
+                    key: const Key('period-prediction-basis'),
+                    style: tabularStyle(theme.textTheme.labelSmall
+                        ?.copyWith(color: cs.outline)),
+                  ),
+                ],
+              ),
+            ),
+          ]),
+        ),
+
+        // 待确认提示条（修正方向文案：操作按钮在下方）
         if (d.pending != null) ...[
           const SizedBox(height: 10),
           Container(
             width: double.infinity,
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
             decoration: BoxDecoration(
-              color: periodStageColor(context).withValues(alpha: 0.10),
-              borderRadius: BorderRadius.circular(kGlassInnerRadius),
-              border: Border.all(color: periodStageColor(context)),
+              color: periodSoftColor(context).withValues(alpha: 0.8),
+              borderRadius: BorderRadius.circular(AppRadius.small),
+              border: Border.all(
+                  color: periodStageColor(context).withValues(alpha: 0.65)),
             ),
-            child: Text(
-                '经期第 ${d.pending!.days} 天（待确认）：走了就点上面「月经走了」，还在就点「还在经期」',
-                style: theme.textTheme.labelSmall?.copyWith(
-                    color: periodStageColor(context),
-                    fontWeight: FontWeight.w700)),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Icon(Icons.info_outline_rounded,
+                  size: 16, color: periodStageColor(context)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  '经期第 ${d.pending!.days} 天（待确认）：走了就点下方「月经走了」，还在就点「还在经期」',
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: periodInkColor(context),
+                    fontWeight: FontWeight.w600,
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ]),
           ),
         ],
-        const SizedBox(height: 12),
-        // phaseBar `:281-289`：四段相对天数权重 + 今天游标
-        _phaseBar(context, segs, cursor, ph?.phase),
-        const SizedBox(height: 10),
-        // 2.8.7 令三·2：预测依据（0 样本默认 / 有样本校准次数 / 超期推迟）
-        Text(
-          _predictionBasis(d),
-          key: const Key('period-prediction-basis'),
-          style: tabularStyle(
-              theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
-        ),
-        const SizedBox(height: 10),
-        // 2.8.7 令三·2：主操作直接放在 Hero 卡内（经期中/待确认 → 走了+还在；否则 → 今天来了）
-        _heroActions(context, d, today),
+
+        // 升级版四阶段进度条（分段胶囊 + 悬浮圆点游标 + 清晰四列标签）
         const SizedBox(height: 14),
-        // `:488` 三联统计（记录天数 = 日记录行数）
+        _phaseBar(context, segs, cursor, ph?.phase),
+
+        // Hero 卡内主操作按钮
+        const SizedBox(height: 14),
+        _heroActions(context, d, today),
+
+        // 三联统计微底色分格
+        const SizedBox(height: 14),
         Row(children: [
           _heroStat(context, '平均周期', '${d.cycle}', '天'),
+          const SizedBox(width: 8),
           _heroStat(context, '平均经期', '${d.length}', '天'),
+          const SizedBox(width: 8),
           _heroStat(context, '记录天数', '${dayRows.length}', '天'),
         ]),
       ]),
     );
   }
 
-  /// 预测依据一句话（令三·2）：超期 > 0 样本 > 默认估算。
+  Widget _fertilityBadgeRow(BuildContext context, List<String> fert) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final level = fert[0];
+    final badgeColor = level == '高'
+        ? fertileStageColor(context)
+        : level == '中'
+            ? follicularStageColor(context)
+            : cs.outline;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+            decoration: BoxDecoration(
+              color: badgeColor.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Text(
+              '受孕概率 $level',
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: badgeColor,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+          Text(fert[1],
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+        ],
+      ),
+      const SizedBox(height: 3),
+      Text(fertilityNote,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: cs.outline.withValues(alpha: 0.85),
+            fontSize: 10.5,
+          )),
+    ]);
+  }
+
+  /// 预测依据一句话：超期 > 0 样本 > 默认估算。
   String _predictionBasis(PeriodData d) {
     if (d.overdueDays > 0) return '预计已推迟 ${d.overdueDays} 天';
     if (d.predictionSampleCount <= 0) return '默认估算 · 周期 ${d.cycle} 天';
@@ -271,7 +493,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     return '基于近 ${d.predictionSampleCount} 次校准 · 周期 ${d.cycle} 天$spread';
   }
 
-  /// Hero 卡内主操作（复用 _runAction / _busy 防连点）。
+  /// Hero 卡内主操作（玫瑰粉语义色 + 图标 + 准确反馈文案）。
   Widget _heroActions(BuildContext context, PeriodData d, String today) {
     final inPeriod = d.inWindow || d.pending != null;
     if (!inPeriod) {
@@ -279,13 +501,14 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         width: double.infinity,
         child: FilledButton.icon(
           key: const Key('period-hero-start'),
+          style: _periodPrimaryButtonStyle(context),
           onPressed: _busy
               ? null
               : () => _runAction(
                     () => planStart(d, today, clientId: api.newClientId()),
                     '今天来了',
                   ),
-          icon: const Icon(Icons.water_drop, size: 18),
+          icon: const Icon(Icons.water_drop_rounded, size: 18),
           label: const Text('今天来了'),
         ),
       );
@@ -295,111 +518,209 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         : (d.dayOfPeriod > 0 ? d.dayOfPeriod : 1);
     return Row(children: [
       Expanded(
-        child: FilledButton(
+        child: FilledButton.icon(
           key: const Key('period-hero-end'),
+          style: _periodPrimaryButtonStyle(context),
           onPressed: _busy
               ? null
-              : () => _runActionWithMessage(
-                    () => planEnd(d, today),
-                    '已结束本次经期（共 $days 天）',
-                  ),
-          child: const Text('月经走了'),
+              : () {
+                  final plan = planEnd(d, today);
+                  // 首日删除走 plan.message（「已撤掉这次经期」），非首日截到昨天报真实天数
+                  final okMsg = plan.kind == PeriodWriteKind.delete
+                      ? plan.message
+                      : '已结束本次经期（共 ${math.max(1, days - 1)} 天）';
+                  _runActionWithMessage(() => plan, okMsg);
+                },
+          icon: const Icon(Icons.check_circle_outline_rounded, size: 18),
+          label: const Text('月经走了'),
         ),
       ),
-      const SizedBox(width: 8),
+      const SizedBox(width: 10),
       Expanded(
-        child: OutlinedButton(
+        child: OutlinedButton.icon(
           key: const Key('period-hero-more'),
+          style: _periodSecondaryButtonStyle(context),
           onPressed: _busy
               ? null
               : () => _runAction(() => planMore(d, today), '还在经期'),
-          child: const Text('还在经期'),
+          icon: const Icon(Icons.water_drop_outlined, size: 17),
+          label: const Text('还在经期'),
         ),
       ),
     ]);
   }
 
   Widget _heroStat(
-          BuildContext context, String label, String value, String unit) =>
-      Expanded(
+      BuildContext context, String label, String value, String unit) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(AppRadius.small),
+        ),
         child: Column(children: [
           Text(label,
-              style: Theme.of(context)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline)),
-          const SizedBox(height: 2),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(
-              value,
-              style: tabularStyle(Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(fontWeight: FontWeight.w700)),
-            ),
-            Text(unit, style: Theme.of(context).textTheme.labelSmall),
-          ]),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          const SizedBox(height: 3),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(
+                value,
+                style: tabularStyle(theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                )),
+              ),
+              const SizedBox(width: 2),
+              Text(unit,
+                  style:
+                      theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+            ],
+          ),
         ]),
-      );
+      ),
+    );
+  }
 
-  Widget _phaseBar(BuildContext context, List<PhaseSegment> segs,
-      double cursor, String? current) {
-    // 2.3.9：阶段色走语义表（period_colors.dart，明暗两档），
-    // 删除写死四色（原 0xFFEF3F68/0xFF81C784/0xFF9575CD/0xFFFFB74D）。
-    // 2.4.8：语义表换「方案 B · 清透柔和」（主人裁定，与 Web 分道）。
+  /// 升级版四阶段进度条：
+  /// 上方 12dp 精致分段胶囊 + 带白环的圆点游标（绝不遮挡文字）；
+  /// 下方整齐阶段标签行（当前阶段高亮，小屏也绝不挤压变形）。
+  Widget _phaseBar(BuildContext context, List<PhaseSegment> segs, double cursor,
+      String? current) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final colors = <String, Color>{
       'period': periodStageColor(context),
       'follicular': follicularStageColor(context),
       'fertile': fertileStageColor(context),
       'luteal': lutealStageColor(context),
     };
-    return LayoutBuilder(builder: (ctx, constraints) {
-      final width = constraints.maxWidth;
-      final left = (cursor / 100 * width).clamp(0.0, width);
-      return SizedBox(
-        height: 34,
-        child: Stack(clipBehavior: Clip.none, children: [
-          Row(children: [
-            for (final s in segs)
-              Expanded(
-                flex: s.days,
-                child: Container(
-                  height: 34,
-                  margin: const EdgeInsets.symmetric(horizontal: 1),
-                  decoration: BoxDecoration(
-                    color: (colors[s.phase] ?? Colors.grey)
-                        // 2.4.8：非当前段 0.45→0.72——方案 B 浅色偏亮，
-                        // 0.45 下白字读不清（回执已注明）；当前段 0.95 不变。
-                        .withValues(alpha: s.phase == current ? 0.95 : 0.72),
-                    borderRadius: BorderRadius.circular(5),
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      LayoutBuilder(builder: (ctx, constraints) {
+        final width = constraints.maxWidth;
+        const dotSize = 14.0;
+        final centerX = (cursor / 100 * width).clamp(dotSize / 2, width - dotSize / 2);
+        return SizedBox(
+          height: 20,
+          child: Stack(
+            clipBehavior: Clip.none,
+            alignment: Alignment.centerLeft,
+            children: [
+              Row(children: [
+                for (var i = 0; i < segs.length; i++)
+                  Expanded(
+                    flex: segs[i].days,
+                    child: Container(
+                      height: 10,
+                      margin: EdgeInsets.only(
+                          right: i == segs.length - 1 ? 0 : 2.5),
+                      decoration: BoxDecoration(
+                        color: (colors[segs[i].phase] ?? Colors.grey)
+                            .withValues(
+                                alpha: segs[i].phase == current ? 0.96 : 0.42),
+                        borderRadius: BorderRadius.horizontal(
+                          left: Radius.circular(i == 0 ? 5 : 2.5),
+                          right: Radius.circular(
+                              i == segs.length - 1 ? 5 : 2.5),
+                        ),
+                      ),
+                    ),
                   ),
-                  alignment: Alignment.center,
-                  child: FittedBox(
-                    child: Text('${s.name} ${s.days}天',
-                        style: Theme.of(ctx)
-                            .textTheme
-                            .labelSmall
-                            ?.copyWith(color: Colors.white)),
+              ]),
+              Positioned(
+                left: centerX - dotSize / 2,
+                child: Container(
+                  width: dotSize,
+                  height: dotSize,
+                  decoration: BoxDecoration(
+                    color: _phaseColor(ctx, current),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: cs.surface, width: 2.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.22),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1),
+                      ),
+                    ],
                   ),
                 ),
               ),
-          ]),
-          Positioned(
-            left: (left - 1).clamp(0.0, width - 2),
-            top: -2,
-            bottom: -2,
-            // G10（必改）：「今天」竖线原来是 Colors.black87，深色 surface 上
-            // 不可见；onSurface 随 fromSeed 双亮度自适应（浅=近黑、深=近白）。
-            child: Container(
-                width: 2,
-                color: Theme.of(ctx).colorScheme.onSurface),
+            ],
           ),
-        ]),
-      );
-    });
+        );
+      }),
+      const SizedBox(height: 8),
+      Row(children: [
+        for (final s in segs)
+          Expanded(
+            child: Container(
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+              decoration: BoxDecoration(
+                color: s.phase == current
+                    ? (colors[s.phase] ?? Colors.grey).withValues(alpha: 0.14)
+                    : Colors.transparent,
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(children: [
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Container(
+                      width: 6,
+                      height: 6,
+                      decoration: BoxDecoration(
+                        color: colors[s.phase] ?? Colors.grey,
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Text(
+                        s.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontSize: 10.5,
+                          fontWeight: s.phase == current
+                              ? FontWeight.w700
+                              : FontWeight.w500,
+                          color: s.phase == current
+                              ? cs.onSurface
+                              : cs.outline,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  '${s.days}天',
+                  style: tabularStyle(theme.textTheme.labelSmall?.copyWith(
+                    fontSize: 10.5,
+                    color: s.phase == current
+                        ? (colors[s.phase] ?? cs.onSurface)
+                        : cs.outline,
+                    fontWeight: s.phase == current
+                        ? FontWeight.w700
+                        : FontWeight.normal,
+                  )),
+                ),
+              ]),
+            ),
+          ),
+      ]),
+    ]);
   }
 
-  // ── warnBlock（periodWarnings :232-245 + periodPage :515-516） ────────
+  // ── warnBlock ─────────────────────────────────────────────────────────
 
   Widget _warnBlock(BuildContext context, PeriodData d) {
     final warns = periodWarnings(d);
@@ -414,9 +735,13 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(warnBlockTitle,
-                  style: theme.textTheme.titleSmall?.copyWith(
-                      color: cs.error, fontWeight: FontWeight.w700)),
+              Row(children: [
+                Icon(Icons.warning_amber_rounded, size: 18, color: cs.error),
+                const SizedBox(width: 6),
+                Text(warnBlockTitle,
+                    style: theme.textTheme.titleSmall?.copyWith(
+                        color: cs.error, fontWeight: FontWeight.w700)),
+              ]),
               const SizedBox(height: Spacing.gap),
               for (final w in warns)
                 Padding(
@@ -424,13 +749,9 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                   child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // G11（必改）：项目符号原 Colors.black54 深色下
-                        // 对比不足；与相邻 bodySmall 同源 onSurface。
-                        Text('· ',
-                            style: TextStyle(color: cs.onSurface)),
+                        Text('· ', style: TextStyle(color: cs.onSurface)),
                         Expanded(
-                            child: Text(w,
-                                style: theme.textTheme.bodySmall)),
+                            child: Text(w, style: theme.textTheme.bodySmall)),
                       ]),
                 ),
               const SizedBox(height: 4),
@@ -442,17 +763,28 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     );
   }
 
-  // ── entry：数据分析入口卡（period.js:517 逐字） ───────────────────
+  // ── entry：数据分析入口卡 ────────────────────────────────────────────
+
   Widget _analysisEntry(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
     return LiquidGlassCard(
       key: const Key('period-analysis-entry'),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       onTap: () => context.push('/period/analysis'),
       child: Row(children: [
-        const Text('📊', style: TextStyle(fontSize: 24)),
-        const SizedBox(width: 14),
+        Container(
+          width: 42,
+          height: 42,
+          decoration: BoxDecoration(
+            color: periodSoftColor(context),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          alignment: Alignment.center,
+          child: Icon(Icons.insights_rounded, color: pc, size: 22),
+        ),
+        const SizedBox(width: 12),
         Expanded(
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -466,118 +798,153 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                         ?.copyWith(color: cs.outline)),
               ]),
         ),
-        Icon(Icons.chevron_right_rounded, color: cs.outline),
-      ]),
-    );
-  }
-
-  // ── top：整月日历（periodMonthGrid :174-193 / periodTopCard :292-295） ──
-
-  Widget _calendarCard(BuildContext context, PeriodMonthGridData grid,
-      String today, String selected) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return LiquidGlassCard(
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        // 月份栏：‹ / 今天 / ›
-        Row(children: [
-          Expanded(
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Flexible(
-                child: Text('${grid.month} 月',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: tabularStyle(theme.textTheme.titleSmall
-                        ?.copyWith(fontWeight: FontWeight.w700))),
-              ),
-              const SizedBox(width: 6),
-              Text('${grid.year} 年',
-                  maxLines: 1,
-                  style: tabularStyle(theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.outline))),
-            ]),
+        Container(
+          width: 28,
+          height: 28,
+          decoration: BoxDecoration(
+            color: cs.surfaceContainerHighest.withValues(alpha: 0.6),
+            shape: BoxShape.circle,
           ),
-          IconButton(
-            tooltip: '上个月',
-            visualDensity: VisualDensity.compact,
-            icon: const Text('‹', style: TextStyle(fontSize: 24)),
-            onPressed: () => _shiftMonth(-1, selected),
-          ),
-          TextButton(
-            style: TextButton.styleFrom(
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-            onPressed: () => setState(() => _selectedDay = today),
-            child: const Text('今天'),
-          ),
-          IconButton(
-            tooltip: '下个月',
-            visualDensity: VisualDensity.compact,
-            icon: const Text('›', style: TextStyle(fontSize: 24)),
-            onPressed: () => _shiftMonth(1, selected),
-          ),
-        ]),
-        const SizedBox(height: Spacing.gap),
-        // 星期行
-        Row(children: [
-          for (var i = 0; i < 7; i++)
-            Expanded(
-              child: Center(
-                child: Text(const ['日', '一', '二', '三', '四', '五', '六'][i],
-                    style: theme.textTheme.labelSmall?.copyWith(
-                        color: (i == 0 || i == 6) ? cs.error : cs.outline)),
-              ),
-            ),
-        ]),
-        const SizedBox(height: Spacing.gap),
-        // 整月网格（lead 个空格 + 逐日格子）。
-        // 🔴 不用嵌套 GridView(shrinkWrap)：外层已是 ListView（viewport），
-        // 嵌套 shrinkWrap viewport 会让首帧布局反复震荡；按周切 Row 最稳。
-        _calendarRows(context, grid),
-        const SizedBox(height: 10),
-        // 2.8.7 令三·1 + 界面适配优化令：一行紧凑四态图例，FittedBox 保证 360dp 绝不换行溢出
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            alignment: Alignment.centerLeft,
-            child: Row(
-              key: const Key('period-legend'),
-              children: [
-                _legendChip(context, cs, _LegendKind.actual, '实记'),
-                const SizedBox(width: 12),
-                _legendChip(context, cs, _LegendKind.pending, '待确认'),
-                const SizedBox(width: 12),
-                _legendChip(context, cs, _LegendKind.predicted, '预测'),
-                const SizedBox(width: 12),
-                _legendChip(context, cs, _LegendKind.fertile, '排卵易孕'),
-              ],
-            ),
-          ),
+          alignment: Alignment.center,
+          child: Icon(Icons.chevron_right_rounded,
+              size: 18, color: cs.onSurfaceVariant),
         ),
       ]),
     );
   }
 
+  // ── top：整月日历 ─────────────────────────────────────────────────────
+
+  Widget _calendarCard(BuildContext context, PeriodMonthGridData grid,
+      String today, String selected) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
+    final isTodaySelected = selected == today;
+    return LiquidGlassCard(
+      child: GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragEnd: (details) {
+          final vx = details.primaryVelocity ?? 0;
+          if (vx > 240) {
+            _shiftMonth(-1, selected);
+          } else if (vx < -240) {
+            _shiftMonth(1, selected);
+          }
+        },
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          // 月份栏：月份 + ‹ / 今天 / ›
+          Row(children: [
+            Expanded(
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Flexible(
+                  child: Text('${grid.month} 月',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tabularStyle(theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700))),
+                ),
+                const SizedBox(width: 6),
+                Text('${grid.year} 年',
+                    maxLines: 1,
+                    style: tabularStyle(theme.textTheme.bodySmall
+                        ?.copyWith(color: cs.outline))),
+              ]),
+            ),
+            IconButton(
+              tooltip: '上个月',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_left_rounded, size: 24),
+              onPressed: () => _shiftMonth(-1, selected),
+            ),
+            TextButton(
+              style: TextButton.styleFrom(
+                visualDensity: VisualDensity.compact,
+                foregroundColor: isTodaySelected ? cs.outline : periodInkColor(context),
+                backgroundColor: isTodaySelected
+                    ? Colors.transparent
+                    : periodSoftColor(context),
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+              ),
+              onPressed: () => setState(() => _selectedDay = today),
+              child: const Text('今天',
+                  style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
+            ),
+            IconButton(
+              tooltip: '下个月',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.chevron_right_rounded, size: 24),
+              onPressed: () => _shiftMonth(1, selected),
+            ),
+          ]),
+          const SizedBox(height: 8),
+          // 星期行
+          Row(children: [
+            for (var i = 0; i < 7; i++)
+              Expanded(
+                child: Center(
+                  child: Text(
+                      const ['日', '一', '二', '三', '四', '五', '六'][i],
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: (i == 0 || i == 6)
+                            ? pc.withValues(alpha: 0.85)
+                            : cs.outline,
+                      )),
+                ),
+              ),
+          ]),
+          const SizedBox(height: 6),
+          // 整月网格（按周切 Row，44dp 舒适触控高度）
+          _calendarRows(context, grid),
+          const SizedBox(height: 10),
+          // 一行紧凑四态图例（FittedBox 保证 360dp 绝不换行溢出）
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Row(
+                key: const Key('period-legend'),
+                children: [
+                  _legendChip(context, cs, _LegendKind.actual, '实记'),
+                  const SizedBox(width: 12),
+                  _legendChip(context, cs, _LegendKind.pending, '待确认'),
+                  const SizedBox(width: 12),
+                  _legendChip(context, cs, _LegendKind.predicted, '预测'),
+                  const SizedBox(width: 12),
+                  _legendChip(context, cs, _LegendKind.fertile, '排卵易孕'),
+                ],
+              ),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
   /// 把 [PeriodMonthGridData] 铺成 7 列的行（周日起），无嵌套 viewport。
   Widget _calendarRows(BuildContext context, PeriodMonthGridData grid) {
+    const cellHeight = 44.0;
     final cells = <Widget>[
       for (var i = 0; i < grid.lead; i++)
-        const Expanded(child: SizedBox(height: 38)),
+        const Expanded(child: SizedBox(height: cellHeight)),
       for (final cell in grid.cells)
         Expanded(
           child: SizedBox(
-            height: 38,
+            height: cellHeight,
             child: Padding(
-              padding: const EdgeInsets.all(1.5),
+              padding: const EdgeInsets.all(2),
               child: _dayCell(context, cell),
             ),
           ),
         ),
     ];
     while (cells.length % 7 != 0) {
-      cells.add(const Expanded(child: SizedBox(height: 38)));
+      cells.add(const Expanded(child: SizedBox(height: cellHeight)));
     }
     final rows = <Widget>[];
     for (var i = 0; i < cells.length; i += 7) {
@@ -600,7 +967,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-              color: pc, borderRadius: BorderRadius.circular(3)),
+              color: pc, borderRadius: BorderRadius.circular(3.5)),
         );
         break;
       case _LegendKind.pending:
@@ -608,12 +975,12 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-            color: pc.withValues(alpha: 0.20),
-            borderRadius: BorderRadius.circular(3),
+            color: pc.withValues(alpha: 0.16),
+            borderRadius: BorderRadius.circular(3.5),
           ),
           child: CustomPaint(
             painter: _DashedBorderPainter(
-                color: pc, radius: 3, dash: 2.5, gap: 1.8, strokeWidth: 1.2),
+                color: pc, radius: 3.5, dash: 2.5, gap: 1.8, strokeWidth: 1.2),
           ),
         );
         break;
@@ -622,13 +989,13 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-            color: pc.withValues(alpha: 0.24),
-            borderRadius: BorderRadius.circular(3),
+            color: pc.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(3.5),
           ),
           child: CustomPaint(
             painter: _DashedBorderPainter(
-                color: pc.withValues(alpha: 0.45),
-                radius: 3,
+                color: pc.withValues(alpha: 0.55),
+                radius: 3.5,
                 dash: 1.2,
                 gap: 2.4,
                 strokeWidth: 1.0),
@@ -640,24 +1007,29 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
+            color: fc.withValues(alpha: 0.22),
             shape: BoxShape.circle,
-            border: Border.all(color: fc, width: 2),
+            border: Border.all(color: fc, width: 1.8),
           ),
         );
         break;
     }
     return Row(mainAxisSize: MainAxisSize.min, children: [
       swatch,
-      const SizedBox(width: 4),
+      const SizedBox(width: 5),
       Text(label,
           style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
     ]);
   }
 
-
   Widget _dayCell(BuildContext context, PeriodDayCell cell) {
     final cs = Theme.of(context).colorScheme;
+    final pc = periodStageColor(context);
+    final fc = fertileStageColor(context);
     final base = _cellColor(cell, cs);
+    final showDashed =
+        cell.pending || (cell.predicted && cell.phase == 'period');
+
     return Tooltip(
       message: cell.tip,
       child: Semantics(
@@ -665,95 +1037,103 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         button: true,
         child: InkWell(
           key: Key('period-day-${cell.iso}'),
-          borderRadius: BorderRadius.circular(8),
+          borderRadius: BorderRadius.circular(10),
           onTap: () => setState(() => _selectedDay = cell.iso),
-          child: Container(
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOutCubic,
             decoration: BoxDecoration(
               color: base,
-              borderRadius: BorderRadius.circular(8),
-              // 四态辨识（令三·1）：
-              //  · 待确认 = 浅粉底 + **虚线**边框（虚线单独用 painter 画在下面）
-              //  · 预测   = 极浅底 + 淡虚线边
-              //  · 排卵   = 独立色相**圆环**
-              //  · 实记   = 高饱和实心（_cellColor 承担）+ 加粗数字
-              border: (cell.pending || cell.predicted)
-                  ? null
-                  : Border.all(
-                      color: cell.picked
-                          ? cs.primary
+              borderRadius: BorderRadius.circular(10),
+              border: cell.picked
+                  ? Border.all(color: pc, width: 2.2)
+                  : showDashed
+                      ? null
+                      : cell.ovu
+                          ? Border.all(color: fc, width: 1.8)
                           : cell.isToday
-                              ? cs.onSurface
-                              : cell.ovu
-                                  ? fertileStageColor(context)
-                                  : cell.isStart
-                                      ? cs.primary.withValues(alpha: 0.55)
-                                      : Colors.transparent,
-                      width: cell.picked ? 2.5 : (cell.isToday || cell.ovu ? 2 : 1),
-                    ),
+                              ? Border.all(
+                                  color: cs.onSurface.withValues(alpha: 0.75),
+                                  width: 1.5,
+                                )
+                              : null,
             ),
             child: Stack(alignment: Alignment.center, children: [
-              // 虚线边框（待确认实线不用：它是"还没定稿"的状态，虚一点才对）
-              if (cell.pending || cell.predicted)
+              if (showDashed && !cell.picked)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: _DashedBorderPainter(
-                      color: cell.pending
-                          ? periodStageColor(context)
-                          : periodStageColor(context).withValues(alpha: 0.45),
-                      radius: 8,
-                      // 预测用更疏的点状，跟待确认的虚线再拉开一档
+                      color: cell.pending ? pc : pc.withValues(alpha: 0.55),
+                      radius: 10,
                       dash: cell.predicted ? 1.5 : 3.0,
-                      gap: cell.predicted ? 3.5 : 2.5,
+                      gap: cell.predicted ? 3.2 : 2.4,
                       strokeWidth: cell.pending ? 1.4 : 1.0,
                     ),
                   ),
                 ),
-              Text('${cell.day}',
-                  style: tabularStyle(Theme.of(context).textTheme.bodySmall?.copyWith(
-                    fontWeight: cell.isToday || cell.isStart
-                        ? FontWeight.bold
-                        : FontWeight.normal,
-                    color: _cellText(cell, cs),
-                  ))),
-              if (cell.pending)
+              Text(
+                '${cell.day}',
+                style: tabularStyle(Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(
+                      fontSize: 13.5,
+                      fontWeight: (cell.isToday ||
+                              cell.picked ||
+                              (cell.phase == 'period' && !cell.predicted) ||
+                              cell.ovu)
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                      color: _cellText(cell, cs),
+                    )),
+              ),
+              // 排卵日顶角小圆点
+              if (cell.ovu)
                 Positioned(
                   top: 3,
                   right: 4,
                   child: Container(
-                    width: 4,
-                    height: 4,
-                    decoration: BoxDecoration(
-                        color: periodStageColor(context),
-                        shape: BoxShape.circle),
-                  ),
-                ),
-              if (cell.ovu)
-                Positioned(
-                  top: 2,
-                  right: 3,
-                  child: Container(
                     width: 5,
                     height: 5,
-                    decoration: const BoxDecoration(
-                        color: Colors.white, shape: BoxShape.circle),
+                    decoration: BoxDecoration(
+                      color: fc,
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
-              if (cell.hasRec)
-                const Positioned(
-                  bottom: 2,
-                  left: 4,
-                  child: Icon(Icons.circle, size: 5, color: Colors.white),
+              // 今日底部小横杠（清晰区分今日与选中日）
+              if (cell.isToday)
+                Positioned(
+                  bottom: 3,
+                  child: Container(
+                    width: 12,
+                    height: 2,
+                    decoration: BoxDecoration(
+                      color: (cell.phase == 'period' &&
+                              !cell.pending &&
+                              !cell.predicted)
+                          ? Colors.white.withValues(alpha: 0.9)
+                          : pc,
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                  ),
                 ),
+              // 有日记录：右下角小圆点
               if (cell.hasLog)
                 Positioned(
-                  bottom: 2,
-                  right: 4,
+                  bottom: 3.5,
+                  right: 4.5,
                   child: Container(
-                    width: 4,
-                    height: 4,
+                    width: 4.5,
+                    height: 4.5,
                     decoration: BoxDecoration(
-                        color: cs.onSurface.withValues(alpha: 0.65),
-                        shape: BoxShape.circle),
+                      color: (cell.phase == 'period' &&
+                              !cell.pending &&
+                              !cell.predicted)
+                          ? Colors.white.withValues(alpha: 0.9)
+                          : cs.onSurface.withValues(alpha: 0.55),
+                      shape: BoxShape.circle,
+                    ),
                   ),
                 ),
             ]),
@@ -763,42 +1143,48 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     );
   }
 
+  /// 清透柔和的日历底色层次：
+  /// 实记经期饱和凸显；卵泡/排卵/黄体使用轻透微底色，避免整月日历花哨刺眼。
   Color _cellColor(PeriodDayCell cell, ColorScheme cs) {
-    if (cell.phase == null) return cs.surfaceContainerHighest;
-    // 2.3.9：格子色走主题变量语义表（同 _phaseBar/_legend 出处）；
-    // 排卵日格原写死 0xFF7E57C2 与排卵期 0xFF9575CD 双紫并存，统一为
-    // --fertile 单一变量（Web 排卵日圆点即 var(--fertile)，:1643）。
-    if (cell.ovu) return fertileStageColor(context);
-    // 待确认=浅粉、预测=极浅（令三·1：四态必须一眼分得开）
-    final alpha = cell.pending ? 0.20 : (cell.predicted ? 0.24 : 0.9);
+    if (cell.phase == null) {
+      return cs.surfaceContainerHighest.withValues(alpha: 0.35);
+    }
+    if (cell.ovu) return fertileStageColor(context).withValues(alpha: 0.22);
     switch (cell.phase) {
       case 'period':
-        return periodStageColor(context).withValues(alpha: alpha);
-      case 'follicular':
-        return follicularStageColor(context).withValues(alpha: alpha);
+        if (cell.pending) return periodStageColor(context).withValues(alpha: 0.16);
+        if (cell.predicted) return periodStageColor(context).withValues(alpha: 0.12);
+        return periodStageColor(context);
       case 'fertile':
-        return fertileStageColor(context).withValues(alpha: alpha);
+        return fertileStageColor(context)
+            .withValues(alpha: cell.predicted ? 0.10 : 0.16);
+      case 'follicular':
+        return follicularStageColor(context)
+            .withValues(alpha: cell.predicted ? 0.08 : 0.13);
       case 'luteal':
-        return lutealStageColor(context).withValues(alpha: alpha);
+        return lutealStageColor(context)
+            .withValues(alpha: cell.predicted ? 0.08 : 0.13);
       default:
-        return cs.surfaceContainerHighest;
+        return cs.surfaceContainerHighest.withValues(alpha: 0.35);
     }
   }
 
   Color _cellText(PeriodDayCell cell, ColorScheme cs) {
-    if (cell.ovu) return Colors.white;
-    // 待确认/预测都是浅底，必须用深色字（否则白字看不见）
-    if (cell.pending || cell.predicted) return periodStageColor(context);
-    if (cell.phase == 'period') return Colors.white;
+    if (cell.ovu) return fertileInkColor(context);
+    if (cell.phase == 'period') {
+      if (cell.pending || cell.predicted) return periodInkColor(context);
+      return Colors.white;
+    }
+    if (cell.phase == 'fertile') return fertileInkColor(context);
     return cs.onSurface;
   }
 
-  /// `:195-201` 翻月夹到目标月最后一天；**选中日期状态保留**（只挪日期）。
+  /// 翻月夹到目标月最后一天；**选中日期状态保留**（只挪日期）。
   void _shiftMonth(int delta, String selected) {
     setState(() => _selectedDay = shiftMonth(selected, delta));
   }
 
-  // ── log：当天记录卡（periodLogCard :298-315） ─────────────────────────
+  // ── log：当天记录卡 ───────────────────────────────────────────────────
 
   Widget _logCard(BuildContext context, PeriodData d, List<PeriodRow> rows,
       String day, String today, String nowTime) {
@@ -806,20 +1192,35 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     final cs = theme.colorScheme;
     final log = periodDayLogOf(rows, day);
     final n = dayNum(day);
+    final todayN = dayNum(today);
     final hit = periodEpisodeOf(d, n);
     final on = hit != null;
-    // 2.8.7 令三·4：顶部标明所选日期**身份**——「11 月 26 日 · 今天」
-    // 或「11 月 12 日 · 历史记录」。历史日期弱化主按钮，避免误以为在改今天。
+    final dayPhase = cyclePhases(d)[day];
+
     final dateLabel = '${int.parse(day.substring(5, 7))} 月 '
         '${int.parse(day.substring(8, 10))} 日';
     final isToday = day == today;
-    final head = isToday ? '$dateLabel · 今天' : '$dateLabel · 历史记录';
+    final isFuture = n > todayN;
+    final head = isToday
+        ? '$dateLabel · 今天'
+        : isFuture
+            ? '$dateLabel · 未来预测'
+            : '$dateLabel · 历史记录';
+
+    final stageColor = _phaseColor(context, dayPhase?.phase);
+    final stageLabel = on
+        ? '经期第 ${n - hit.ep.start + 1} 天${hit.pending ? '（待确认）' : ''}'
+        : dayPhase != null
+            ? '${phaseNames[dayPhase.phase] ?? dayPhase.phase}'
+                '${dayPhase.ovu ? ' · 排卵日' : ''}'
+                '${dayPhase.predicted ? '（预测）' : ''}'
+            : '记下这一天，周期会更准';
 
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: LiquidGlassCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.center, children: [
             Expanded(
               child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -827,139 +1228,319 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     Text(head,
                         style: theme.textTheme.titleSmall
                             ?.copyWith(fontWeight: FontWeight.w700)),
-                    const SizedBox(height: 2),
-                    Text(on
-                        ? '经期第 ${n - hit.ep.start + 1} 天'
-                            '${hit.pending ? '（待确认）' : ''}'
-                        : '记下这一天，周期会更准',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: cs.outline)),
+                    const SizedBox(height: 3),
+                    Text(stageLabel,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: on ? periodInkColor(context) : cs.outline,
+                          fontWeight: on ? FontWeight.w600 : FontWeight.normal,
+                        )),
                   ]),
             ),
+            if (dayPhase != null)
+              Container(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                decoration: BoxDecoration(
+                  color: stageColor.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(AppRadius.pill),
+                ),
+                child: Text(
+                  phaseCard[dayPhase.phase] ?? dayPhase.phase,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: dayPhase.phase == 'period'
+                        ? periodInkColor(context)
+                        : dayPhase.phase == 'fertile'
+                            ? fertileInkColor(context)
+                            : stageColor,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
           ]),
-          const SizedBox(height: Spacing.gap),
-          // 经期四动作（走了 / 又来了 / 来了）—— 全程无 end 键。
-          Row(children: [
-            const Text('🩸', style: TextStyle(fontSize: 18)),
-            const SizedBox(width: 8),
-            const Text('经期'),
-            const SizedBox(width: 8),
-            // 历史日期弱化主按钮（令三·4）：今天用实心主按钮，历史一律降一档，
-            // 但补录/修改仍然可用（不删功能，只降视觉权重）。
-            // 小屏（360dp）下用 Expanded + Wrap 防右侧溢出。
-            Expanded(
-              child: Wrap(
-                alignment: WrapAlignment.end,
-                spacing: 6,
-                runSpacing: 6,
-                children: [
-                  if (on) ...[
-                    OutlinedButton(
-                      key: const Key('period-log-end'),
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                      ),
-                      onPressed: _busy
-                          ? null
-                          : () => _runAction(
-                              () => planEnd(d, day), '月经走了'),
-                      child: const Text('月经走了'),
-                    ),
-                    if (isToday)
-                      FilledButton.tonal(
-                        key: const Key('period-log-more'),
-                        style: FilledButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                        ),
-                        onPressed: _busy
-                            ? null
-                            : () => _runAction(
-                                () => planMore(d, day), '月经又来了'),
-                        child: const Text('月经又来了'),
+          const SizedBox(height: 12),
+          // 经期快捷操作条（未来日期不允许误补录）
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: on
+                  ? periodSoftColor(context).withValues(alpha: 0.55)
+                  : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppRadius.small),
+            ),
+            child: Row(children: [
+              Icon(
+                Icons.water_drop_rounded,
+                size: 18,
+                color: periodStageColor(context),
+              ),
+              const SizedBox(width: 8),
+              Text('经期',
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(fontWeight: FontWeight.w600)),
+              const SizedBox(width: 8),
+              Expanded(
+                child: isFuture && !on
+                    ? Text(
+                        '未来日期暂不支持记录经期',
+                        textAlign: TextAlign.right,
+                        style: theme.textTheme.bodySmall
+                            ?.copyWith(color: cs.outline),
                       )
-                    else
-                      TextButton(
-                        key: const Key('period-log-more'),
-                        onPressed: _busy
-                            ? null
-                            : () => _runAction(
-                                () => planMore(d, day), '月经又来了'),
-                        child: const Text('月经又来了'),
+                    : Wrap(
+                        alignment: WrapAlignment.end,
+                        spacing: 8,
+                        runSpacing: 6,
+                        children: [
+                          if (on) ...[
+                            OutlinedButton(
+                              key: const Key('period-log-end'),
+                              style: _periodSecondaryButtonStyle(context,
+                                  minHeight: 38,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 6)),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _runAction(
+                                      () => planEnd(d, day), '月经走了'),
+                              child: const Text('月经走了'),
+                            ),
+                            if (isToday)
+                              FilledButton(
+                                key: const Key('period-log-more'),
+                                style: _periodPrimaryButtonStyle(context,
+                                    minHeight: 38,
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 14, vertical: 6)),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _runAction(
+                                        () => planMore(d, day), '月经又来了'),
+                                child: const Text('月经又来了'),
+                              )
+                            else
+                              TextButton(
+                                key: const Key('period-log-more'),
+                                style: TextButton.styleFrom(
+                                  foregroundColor: periodInkColor(context),
+                                  minimumSize: const Size(0, 38),
+                                ),
+                                onPressed: _busy
+                                    ? null
+                                    : () => _runAction(
+                                        () => planMore(d, day), '月经又来了'),
+                                child: const Text('月经又来了'),
+                              ),
+                          ] else if (isToday)
+                            FilledButton.icon(
+                              key: const Key('period-log-start'),
+                              style: _periodPrimaryButtonStyle(context,
+                                  minHeight: 38,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 6)),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _runAction(
+                                      () => planStart(d, day,
+                                          clientId: api.newClientId()),
+                                      '月经来了'),
+                              icon: const Icon(Icons.water_drop_rounded,
+                                  size: 16),
+                              label: const Text('月经来了'),
+                            )
+                          else
+                            OutlinedButton.icon(
+                              key: const Key('period-log-start'),
+                              style: _periodSecondaryButtonStyle(context,
+                                  minHeight: 38,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 6)),
+                              onPressed: _busy
+                                  ? null
+                                  : () => _runAction(
+                                      () => planStart(d, day,
+                                          clientId: api.newClientId()),
+                                      '月经来了'),
+                              icon: const Icon(Icons.add_rounded, size: 16),
+                              label: const Text('补录月经来了'),
+                            ),
+                        ],
                       ),
-                  ] else if (isToday)
-                    FilledButton(
-                      key: const Key('period-log-start'),
-                      onPressed: _busy
-                          ? null
-                          : () => _runAction(
-                              () => planStart(d, day,
-                                  clientId: api.newClientId()),
-                              '月经来了'),
-                      child: const Text('月经来了'),
-                    )
-                  else
-                    OutlinedButton(
-                      key: const Key('period-log-start'),
-                      onPressed: _busy
-                          ? null
-                          : () => _runAction(
-                              () => planStart(d, day,
-                                  clientId: api.newClientId()),
-                              '月经来了'),
-                      child: const Text('补录月经来了'),
+              ),
+            ]),
+          ),
+          const SizedBox(height: 12),
+          // 9 字段快捷磁贴网格（3 列，大幅压缩纵向高度且已填态一目了然）
+          _logFieldGrid(context, log, day, today, nowTime),
+          const SizedBox(height: 10),
+          // 日记通栏卡片
+          _diaryTile(context, _contentPreview(log), day, today, nowTime),
+        ]),
+      ),
+    );
+  }
+
+  /// 3×3 紧凑日记录网格（不嵌套滚动 viewport，按行排布）。
+  Widget _logFieldGrid(BuildContext context, Map<String, dynamic> log,
+      String day, String today, String nowTime) {
+    final rows = <Widget>[];
+    for (var i = 0; i < periodLogFields.length; i += 3) {
+      final slice = periodLogFields.sublist(
+          i, math.min(i + 3, periodLogFields.length));
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(bottom: i + 3 < periodLogFields.length ? 8 : 0),
+          child: Row(children: [
+            for (var j = 0; j < 3; j++) ...[
+              if (j > 0) const SizedBox(width: 8),
+              Expanded(
+                child: j < slice.length
+                    ? _logFieldTile(
+                        context,
+                        slice[j][0],
+                        slice[j][1],
+                        slice[j][2],
+                        periodValueText(slice[j][0], log),
+                        day,
+                        today,
+                        nowTime,
+                      )
+                    : const SizedBox.shrink(),
+              ),
+            ],
+          ]),
+        ),
+      );
+    }
+    return Column(children: rows);
+  }
+
+  Widget _logFieldTile(BuildContext context, String key, String name,
+      String icon, String value, String day, String today, String nowTime) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
+    final filled = value.isNotEmpty;
+    return Material(
+      color: filled
+          ? periodSoftColor(context).withValues(alpha: 0.72)
+          : cs.surfaceContainerHighest.withValues(alpha: 0.42),
+      borderRadius: BorderRadius.circular(AppRadius.small),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        onTap: () => showPeriodLogSheet(context,
+            field: key, day: day, today: today, nowTime: nowTime),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.small),
+            border: Border.all(
+              color: filled
+                  ? pc.withValues(alpha: 0.45)
+                  : cs.outlineVariant.withValues(alpha: 0.35),
+              width: filled ? 1.2 : 0.8,
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(children: [
+                Text(icon, style: const TextStyle(fontSize: 15)),
+                const SizedBox(width: 5),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: filled ? periodInkColor(context) : cs.onSurface,
                     ),
-                ],
+                  ),
+                ),
+                Icon(
+                  filled ? Icons.check_circle_rounded : Icons.add_rounded,
+                  size: 14,
+                  color: filled ? pc : cs.outline.withValues(alpha: 0.7),
+                ),
+              ]),
+              const SizedBox(height: 5),
+              Text(
+                filled ? value : '点击记录',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: filled
+                      ? periodInkColor(context)
+                      : cs.outline.withValues(alpha: 0.75),
+                  fontWeight: filled ? FontWeight.w600 : FontWeight.normal,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _diaryTile(BuildContext context, String value, String day,
+      String today, String nowTime) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
+    final filled = value.isNotEmpty;
+    return Material(
+      color: filled
+          ? periodSoftColor(context).withValues(alpha: 0.55)
+          : cs.surfaceContainerHighest.withValues(alpha: 0.42),
+      borderRadius: BorderRadius.circular(AppRadius.small),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(AppRadius.small),
+        onTap: () => showPeriodLogSheet(context,
+            field: periodDiaryKey, day: day, today: today, nowTime: nowTime),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.small),
+            border: Border.all(
+              color: filled
+                  ? pc.withValues(alpha: 0.4)
+                  : cs.outlineVariant.withValues(alpha: 0.35),
+            ),
+          ),
+          child: Row(children: [
+            const Text(periodDiaryIcon, style: TextStyle(fontSize: 16)),
+            const SizedBox(width: 8),
+            Text(periodDiaryName,
+                style: theme.textTheme.bodyMedium
+                    ?.copyWith(fontWeight: FontWeight.w600)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                filled ? value : '写一句今天的小感受…',
+                textAlign: TextAlign.right,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: filled ? periodInkColor(context) : cs.outline,
+                ),
               ),
             ),
+            const SizedBox(width: 6),
+            Icon(
+              filled ? Icons.chevron_right_rounded : Icons.add_circle_outline,
+              size: 16,
+              color: filled ? pc : cs.outline,
+            ),
           ]),
-          const Divider(height: 14),
-          // 9 字段行
-          for (final f in periodLogFields)
-            _logRow(context, f[0], f[1], f[2],
-                periodValueText(f[0], log), day, today, nowTime),
-          // 日记行（`:313`）
-          _logRow(context, periodDiaryKey, periodDiaryName, periodDiaryIcon,
-              _contentPreview(log), day, today, nowTime),
-        ]),
+        ),
       ),
     );
   }
 
   String _contentPreview(Map<String, dynamic> log) {
     final s = (log['content'] ?? '').toString();
-    return s.length > 16 ? s.substring(0, 16) : s;
+    return s.length > 24 ? s.substring(0, 24) : s;
   }
-
-  Widget _logRow(BuildContext context, String key, String name, String icon,
-      String value, String day, String today, String nowTime) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    return InkWell(
-      onTap: () => showPeriodLogSheet(context,
-          field: key, day: day, today: today, nowTime: nowTime),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 9),
-        child: Row(children: [
-          Text(icon, style: const TextStyle(fontSize: 17)),
-          const SizedBox(width: 10),
-          SizedBox(width: 44, child: Text(name, style: theme.textTheme.bodyMedium)),
-          Expanded(
-            child: Text(value,
-                textAlign: TextAlign.right,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
-          ),
-          const SizedBox(width: 6),
-          value.isEmpty
-              ? Icon(Icons.add_circle_outline, size: 16, color: cs.primary)
-              : Icon(Icons.chevron_right, size: 16, color: cs.outline),
-        ]),
-      ),
-    );
-  }
-
 
   Future<void> _runAction(
       PeriodWritePlan Function() build, String actionName) async {
@@ -976,12 +1557,11 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           .read(chatToastProvider.notifier)
           .show('操作失败：$err', tone: ChatToastTone.error);
     } else {
-      // Web `toast(...)` 是普通提示；成功语义也走 info，不冒充成功通知。
       ref.read(chatToastProvider.notifier).show(plan.message);
     }
   }
 
-  /// 与 [_runAction] 同一条错误通道，成功文案由调用方给（令三·3：不许静默刷新）。
+  /// 与 [_runAction] 同一条错误通道，成功文案由调用方给（不许静默刷新）。
   Future<void> _runActionWithMessage(
       PeriodWritePlan Function() build, String okMessage) async {
     if (_busy) return;
@@ -1000,6 +1580,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     }
   }
 
+  // ── symBlock：症状统计 ────────────────────────────────────────────────
 
   Widget _symptomBlock(
       BuildContext context, PeriodData d, List<PeriodRow> rows) {
@@ -1007,6 +1588,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     if (summary.items.isEmpty) return const SizedBox.shrink();
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
     return Padding(
       padding: const EdgeInsets.only(top: 12),
       child: LiquidGlassCard(
@@ -1014,42 +1596,52 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           Text('常出现的症状',
               style: theme.textTheme.titleSmall
                   ?.copyWith(fontWeight: FontWeight.w700)),
-          const SizedBox(height: Spacing.gap),
+          const SizedBox(height: 10),
           for (final s in summary.items)
             Padding(
-              padding: const EdgeInsets.only(bottom: 6),
+              padding: const EdgeInsets.only(bottom: 8),
               child: Row(children: [
-                SizedBox(width: 88, child: Text(s.name, style: theme.textTheme.bodySmall)),
+                SizedBox(
+                    width: 84,
+                    child: Text(s.name, style: theme.textTheme.bodySmall)),
                 Expanded(
                   child: ClipRRect(
-                    borderRadius: BorderRadius.circular(4),
+                    borderRadius: BorderRadius.circular(5),
                     child: LinearProgressIndicator(
                       value: (s.count / summary.total).clamp(0.0, 1.0),
                       minHeight: 8,
-                      backgroundColor: cs.surfaceContainerHighest,
+                      color: pc,
+                      backgroundColor: periodSoftColor(context),
                     ),
                   ),
                 ),
-                const SizedBox(width: 8),
-                Text('${s.count} 次',
-                    style: tabularStyle(theme.textTheme.labelSmall)),
+                const SizedBox(width: 10),
+                SizedBox(
+                  width: 36,
+                  child: Text('${s.count} 次',
+                      textAlign: TextAlign.right,
+                      style: tabularStyle(theme.textTheme.labelSmall
+                          ?.copyWith(fontWeight: FontWeight.w600))),
+                ),
               ]),
             ),
-          const SizedBox(height: 4),
+          const SizedBox(height: 2),
           Text(summary.note,
-              style: theme.textTheme.labelSmall
-                  ?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
         ]),
       ),
     );
   }
 
-  // ── hist：一次月经一张卡（periodPage :502-510） ───────────────────────
+  // ── hist：一次月经一张卡 ──────────────────────────────────────────────
 
   List<Widget> _historyCards(BuildContext context, PeriodData d,
       List<PeriodRow> rows, String today, String uid) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
+    final soft = periodSoftColor(context);
+    final ink = periodInkColor(context);
     final out = <Widget>[];
     for (final ep in d.episodes.reversed) {
       final startIso = dayStr(ep.start);
@@ -1060,7 +1652,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
       final chips = episodeSymptoms(ep);
       final words = episodeWords(ep);
       final subtitle = <String>[
-        '共 ${ep.length} 天 · ${endIso.substring(5)} 结束',
+        '${endIso.substring(5)} 结束',
         if (details > 0) '记了 $details 天细节',
         if (ep.frags.length > 1) '分 ${ep.frags.length} 段记的',
         '$authorLabel 记录',
@@ -1069,25 +1661,51 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
       out.add(Padding(
         padding: const EdgeInsets.only(top: 12),
         child: LiquidGlassCard(
-          padding: const EdgeInsets.fromLTRB(16, 14, 10, 14),
+          padding: const EdgeInsets.fromLTRB(14, 12, 8, 12),
           child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Row(children: [
                   CircleAvatar(
-                      radius: 14,
+                      radius: 16,
+                      backgroundColor: soft,
+                      foregroundColor: ink,
                       child: Text(authorLabel,
-                          style: theme.textTheme.labelSmall)),
-                  const SizedBox(width: 8),
+                          style: theme.textTheme.labelSmall
+                              ?.copyWith(fontWeight: FontWeight.w700))),
+                  const SizedBox(width: 10),
                   Expanded(
                     child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Text('${int.parse(startIso.substring(5, 7))} 月 '
+                          Row(children: [
+                            Text(
+                              '${int.parse(startIso.substring(5, 7))} 月 '
                               '${int.parse(startIso.substring(8, 10))} 日开始',
                               style: theme.textTheme.titleSmall
-                                  ?.copyWith(fontWeight: FontWeight.w700)),
-                          const SizedBox(height: 2),
+                                  ?.copyWith(fontWeight: FontWeight.w700),
+                            ),
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 7, vertical: 2),
+                              decoration: BoxDecoration(
+                                color: pc.withValues(alpha: 0.14),
+                                borderRadius:
+                                    BorderRadius.circular(AppRadius.pill),
+                              ),
+                              child: Text(
+                                '共 ${ep.length} 天',
+                                style: tabularStyle(
+                                    theme.textTheme.labelSmall?.copyWith(
+                                  color: ink,
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 11,
+                                )),
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 3),
                           Text(subtitle,
                               style: tabularStyle(theme.textTheme.labelSmall
                                   ?.copyWith(color: cs.outline))),
@@ -1095,11 +1713,8 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                   ),
                   PopupMenuButton<String>(
                     tooltip: '更多操作',
-                    // 2.8.7 段四：整段编辑表单已删，「编辑」入口一并去掉；
-                    // 只保留删整次（令：点段内沿用走了/还在 + 删段）。
                     itemBuilder: (_) => const [
-                      PopupMenuItem(
-                          value: 'delete', child: Text('删除这次')),
+                      PopupMenuItem(value: 'delete', child: Text('删除这次')),
                     ],
                     onSelected: (v) {
                       if (v == 'delete') _confirmDeleteEpisode(ep);
@@ -1114,8 +1729,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     children: [
                       for (final s in chips)
                         Chip(
-                            label: Text(s,
-                                style: theme.textTheme.labelSmall),
+                            label: Text(s, style: theme.textTheme.labelSmall),
                             visualDensity: VisualDensity.compact),
                     ],
                   ),
@@ -1136,13 +1750,12 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dctx) => AlertDialog(
-        title: Text(periodDeleteEpisodeTitle),
+        title: const Text(periodDeleteEpisodeTitle),
         content: Text(periodDeleteEpisodeText(ids.length)),
         actions: [
           TextButton(
               onPressed: () => Navigator.of(dctx).pop(false),
               child: const Text('取消')),
-          // 2.4.10 第 04 项：删除确认改长按确认。
           HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
         ],
       ),
@@ -1153,45 +1766,58 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         .deleteEpisode(ids);
     if (!mounted) return;
     ref.read(chatToastProvider.notifier).show(
-        err == null
-            ? '已删除，可在个人角落 · 回收站恢复'
-            : '删除失败：$err',
+        err == null ? '已删除，可在个人角落 · 回收站恢复' : '删除失败：$err',
         tone: err == null ? ChatToastTone.info : ChatToastTone.error);
   }
 }
 
-/// 环形进度（对齐 `cycleHero :269-274` 的 SVG：R=31、C=194.8、
-/// `stroke-dashoffset=C*(1-pct/100)`、从 -90° 起画、中心写 dayIn）。
-/// [percent] 只取 [heroPercent]（引擎结果换算，Web 实跑对拍过的展示值）。
+/// 升级版阶段环形进度：弧线颜色随当前阶段动态匹配，中心双层展示「天数 / 总周期」。
 class _CycleRing extends StatelessWidget {
-  const _CycleRing({required this.dayIn, required this.percent});
+  const _CycleRing({
+    required this.dayIn,
+    required this.cycleDays,
+    required this.percent,
+    required this.accent,
+  });
 
   final int dayIn;
+  final int cycleDays;
   final int percent;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
-    // 2.3.9：描边走 --period 主题变量纯色（style.css:1699 fill=var(--period)
-    // 无渐变；track=rgba(var(--period-rgb),.2) :1698），不再用 cs.primary
-    // （fromSeed 派生色，非 Web 周期色）；环内字 period-ink（:1700）。
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     return SizedBox(
-      width: 72,
-      height: 72,
-      child: CustomPaint(
-        painter: _RingPainter(
-          track: periodStageColor(context).withValues(alpha: 0.2),
-          fill: periodStageColor(context),
-          fraction: (percent / 100).clamp(0.0, 1.0),
+      width: 82,
+      height: 82,
+      child: TweenAnimationBuilder<double>(
+        tween: Tween<double>(end: (percent / 100).clamp(0.0, 1.0)),
+        duration: const Duration(milliseconds: 420),
+        curve: Curves.easeOutCubic,
+        builder: (context, fraction, child) => CustomPaint(
+          painter: _RingPainter(
+            track: accent.withValues(alpha: 0.16),
+            fill: accent,
+            fraction: fraction,
+          ),
+          child: child,
         ),
         child: Center(
-          child: Text('$dayIn',
-              style: tabularStyle(Theme.of(context)
-                  .textTheme
-                  .titleMedium
-                  ?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: periodInkColor(context),
-                  ))),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text('$dayIn',
+                style: tabularStyle(theme.textTheme.titleLarge?.copyWith(
+                  fontWeight: FontWeight.w800,
+                  height: 1.05,
+                  color: cs.onSurface,
+                ))),
+            Text('/ $cycleDays天',
+                style: tabularStyle(theme.textTheme.labelSmall?.copyWith(
+                  fontSize: 10,
+                  color: cs.outline,
+                ))),
+          ]),
         ),
       ),
     );
@@ -1211,17 +1837,16 @@ class _RingPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    const r = 31.0;
+    final r = math.min(size.width, size.height) / 2 - 6;
     final center = Offset(size.width / 2, size.height / 2);
     final trackPaint = Paint()
       ..color = track
       ..style = PaintingStyle.stroke
-      // 2.3.9：线宽 9（style.css:1698-1699 stroke-width:9，原 6 为旧值）。
-      ..strokeWidth = 9;
+      ..strokeWidth = 8.5;
     final fillPaint = Paint()
       ..color = fill
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 9
+      ..strokeWidth = 8.5
       ..strokeCap = StrokeCap.round;
     canvas.drawCircle(center, r, trackPaint);
     canvas.drawArc(
@@ -1240,10 +1865,7 @@ class _RingPainter extends CustomPainter {
       oldDelegate.fill != fill;
 }
 
-/// 虚线/点状边框（Flutter 没有内置 dashed Border，自己画一条闭合虚线圈）。
-///
-/// 只服务生理期日历的「待确认 / 预测」两态，参数全暴露便于两态拉开差异：
-/// 待确认用较实、较粗的虚线；预测用更疏的点状。
+/// 虚线/点状边框（服务生理期日历的「待确认 / 预测」两态）。
 class _DashedBorderPainter extends CustomPainter {
   const _DashedBorderPainter({
     required this.color,

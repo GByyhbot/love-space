@@ -151,12 +151,14 @@ function periodData(){
  const lastEp=episodes[episodes.length-1]||null;
  const recentGaps=gaps.slice().reverse();      /* gaps 原本按时间升序 → 反转成近→远 */
  const cycSamples=_dropOutliers(recentGaps);
- const _wCycle=cycSamples.length?_weightedRecent(cycSamples):null;
+ /* 只取实际参与加权的近 6 个样本，避免样本数与波动幅度掺入不参与加权的陈旧周期 */
+ const usedCycSamples=cycSamples.slice(0,6);
+ const _wCycle=usedCycSamples.length?_weightedRecent(usedCycSamples):null;
  const avg=_wCycle!=null?_wCycle:(lastEp?.rec.body.cycle||28);
  /* 三元预测元信息（供 UI 显示「基于近 N 次校准 · 周期 X 天（±Y 天）」） */
- const predictionSampleCount=cycSamples.length;
- const cycleSpread=cycSamples.length>=2
-   ?Math.max(...cycSamples.map(v=>Math.abs(v-avg))):null;
+ const predictionSampleCount=usedCycSamples.length;
+ const cycleSpread=usedCycSamples.length>=2
+   ?Math.max(...usedCycSamples.map(v=>Math.abs(v-avg))):null;
  const todayN=dayNum(today());
  /* 2.8.2 待确认模型（无数据结构改动，全部靠既有字段推断）：
     length 从此只代表「已确认天数」，不再代表结束事实。定稿判据：
@@ -178,9 +180,12 @@ function periodData(){
    ?Math.floor((Number(lastEp.rec.updated)+8*3600)/86400):null;
  const lastEdited=updDay!=null&&confirmedEnd!=null&&updDay>confirmedEnd;
  const lastFresh=!!lastEp&&!lastEdited&&todayN>confirmedEnd&&todayN<=confirmedEnd+PENDING_MAX_DAYS;
+ /* 有历史记录且今天刚点「今天来了」（新建 length=1、尚未定稿）时，
+    不把这第 1 天算进平均经期，避免刚开启经期就把历史平均经期瞬间拉低。 */
+ const lastInProgress=!!lastEp&&!lastEdited&&episodes.length>1&&lastEp.length===1&&todayN===lastEp.start;
  const pending=lastFresh?{start:lastEp.start,confirmedEnd,end:todayN,
    days:todayN-lastEp.start+1,ep:lastEp}:null;
- const settled=episodes.filter(e=>e!==lastEp||!lastFresh);
+ const settled=episodes.filter(e=>e!==lastEp||(!lastFresh&&!lastInProgress));
  const _lenSamples=_dropOutliers(settled.map(e=>e.length).reverse());
  const _wLen=_lenSamples.length?_weightedRecent(_lenSamples):null;
  const length=_wLen!=null?_wLen:5;

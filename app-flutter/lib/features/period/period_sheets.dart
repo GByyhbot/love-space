@@ -23,6 +23,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart' as api;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'period_actions.dart';
+import 'period_colors.dart';
 import 'period_controller.dart';
 import 'period_meta.dart';
 import '../../core/theme/tokens.dart';
@@ -325,31 +326,34 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
     bool Function(_Option)? selected,
     bool multi = false,
   }) {
+    final pc = periodStageColor(context);
+    final soft = periodSoftColor(context);
     bool isOn(_Option o) =>
         selected != null ? selected(o) : cur?.toString() == o.value.toString();
     return GridView.builder(
       shrinkWrap: true,
       physics: const NeverScrollableScrollPhysics(),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 5, childAspectRatio: 0.82, mainAxisSpacing: 6,
-          crossAxisSpacing: 6),
+          crossAxisCount: 5, childAspectRatio: 0.80, mainAxisSpacing: 8,
+          crossAxisSpacing: 8),
       itemCount: options.length,
       itemBuilder: (ctx, i) {
         final o = options[i];
         final on = isOn(o);
         return Material(
           key: Key('ps-opt-${o.value}'),
-          color: on ? cs.primaryContainer : cs.surfaceContainerHighest,
+          color: on ? soft : cs.surfaceContainerHighest.withValues(alpha: 0.55),
           borderRadius: BorderRadius.circular(AppRadius.card),
           child: InkWell(
             borderRadius: BorderRadius.circular(AppRadius.card),
             onTap: _saving ? null : () => onTap(o),
-            child: Container(
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 140),
               decoration: BoxDecoration(
                 borderRadius: BorderRadius.circular(AppRadius.card),
                 border: Border.all(
-                    color: on ? cs.primary : cs.outlineVariant,
-                    width: on ? 2 : 1),
+                    color: on ? pc : cs.outlineVariant.withValues(alpha: 0.5),
+                    width: on ? 1.8 : 0.8),
               ),
               padding: const EdgeInsets.all(4),
               child: Column(
@@ -361,12 +365,15 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
                         textAlign: TextAlign.center,
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.labelSmall),
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: on ? FontWeight.w700 : FontWeight.normal,
+                          color: on ? periodInkColor(context) : cs.onSurface,
+                        )),
                     if (on)
                       Icon(multi ? Icons.check_rounded : Icons.circle,
                           key: Key('ps-on-${o.value}'),
                           size: 10,
-                          color: cs.primary),
+                          color: pc),
                   ]),
             ),
           ),
@@ -380,35 +387,74 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
       return Container(
           width: 22,
           height: 22,
-          decoration: BoxDecoration(color: o.swatch, shape: BoxShape.circle));
+          decoration: BoxDecoration(
+            color: o.swatch,
+            shape: BoxShape.circle,
+            border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.4)),
+          ));
     }
     if (widget.field == 'flow') {
       final size = (7 + o.value * 3).toDouble();
       return Container(
           width: size,
           height: size,
-          decoration: const BoxDecoration(
-              color: Color(0xFFEF3F68), shape: BoxShape.circle));
+          decoration: BoxDecoration(
+              color: periodStageColor(context), shape: BoxShape.circle));
     }
     return Text(o.visual, style: const TextStyle(fontSize: 20));
   }
 
-  // ── 白带（periodLogSheet :476-482） ──────────────────────────────────
+  // ── 白带（支持再点已选项清除） ──────────────────────────────────────
   Widget _dischargeSheet(ThemeData theme, ColorScheme cs) {
     final cur = _body['discharge'];
+    final pc = periodStageColor(context);
+    final soft = periodSoftColor(context);
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      for (final e in periodDischarge.entries)
-        ListTile(
-          leading: const Text('💧', style: TextStyle(fontSize: 20)),
-          title: Text(e.value[0]),
-          subtitle: Text(e.value[1], style: theme.textTheme.bodySmall),
-          trailing: cur?.toString() == e.key.toString()
-              ? Icon(Icons.radio_button_checked, color: cs.primary)
-              : const Icon(Icons.radio_button_unchecked),
-          onTap: _saving
-              ? null
-              : () => _save(<String, dynamic>{'discharge': e.key}),
-        ),
+      for (final e in periodDischarge.entries) ...[
+        Builder(builder: (context) {
+          final isSelected = cur?.toString() == e.key.toString();
+          return Container(
+            margin: const EdgeInsets.only(bottom: 6),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? soft.withValues(alpha: 0.7)
+                  : cs.surfaceContainerHighest.withValues(alpha: 0.4),
+              borderRadius: BorderRadius.circular(AppRadius.small),
+              border: Border.all(
+                color: isSelected
+                    ? pc.withValues(alpha: 0.65)
+                    : cs.outlineVariant.withValues(alpha: 0.35),
+              ),
+            ),
+            child: ListTile(
+              dense: true,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(AppRadius.small),
+              ),
+              leading: const Text('💧', style: TextStyle(fontSize: 20)),
+              title: Text(e.value[0],
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
+                    color: isSelected ? periodInkColor(context) : cs.onSurface,
+                  )),
+              subtitle: Text(e.value[1],
+                  style: theme.textTheme.labelSmall
+                      ?.copyWith(color: cs.outline)),
+              trailing: isSelected
+                  ? Icon(Icons.check_circle_rounded, color: pc)
+                  : Icon(Icons.radio_button_unchecked, color: cs.outline),
+              onTap: _saving
+                  ? null
+                  : () => _save(<String, dynamic>{
+                        'discharge': isSelected ? null : e.key,
+                      }),
+            ),
+          );
+        }),
+      ],
+      const SizedBox(height: 4),
+      Text('再点一次已选项可清除。',
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
       TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('取消')),
@@ -489,55 +535,100 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
         ],
       );
 
-  // ── 体重 / 体温（periodNumberSheet :430-450） ────────────────────────
+  // ── 体重 / 体温（periodNumberSheet :430-450，新增清空能力） ──────────
   Widget _numberSheet(ThemeData theme, ColorScheme cs) {
     final isWeight = widget.field == 'weight';
     final unit = isWeight ? '公斤' : '℃';
     final low = isWeight ? 20 : 30;
     final high = isWeight ? 300 : 45;
     final title = periodSheetTitle(widget.field);
+    final hasExisting = _body[widget.field] != null;
+    final pc = periodStageColor(context);
     return Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Container(
-            padding: const EdgeInsets.symmetric(vertical: 18),
+            padding: const EdgeInsets.symmetric(vertical: 16, horizontal: 16),
+            margin: const EdgeInsets.only(bottom: 10),
+            decoration: BoxDecoration(
+              color: periodSoftColor(context).withValues(alpha: 0.45),
+              borderRadius: BorderRadius.circular(AppRadius.medium),
+            ),
             alignment: Alignment.center,
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Text(_numBuf.isEmpty ? '0' : _numBuf,
-                  style: theme.textTheme.headlineMedium),
-              const SizedBox(width: 8),
-              Text(unit, style: theme.textTheme.bodyMedium),
-            ]),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.baseline,
+              textBaseline: TextBaseline.alphabetic,
+              children: [
+                Text(
+                  _numBuf.isEmpty ? '0' : _numBuf,
+                  style: theme.textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: _numBuf.isEmpty ? cs.outline : cs.onSurface,
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Text(unit,
+                    style: theme.textTheme.bodyMedium
+                        ?.copyWith(color: cs.outline)),
+              ],
+            ),
           ),
           GridView.builder(
             shrinkWrap: true,
             physics: const NeverScrollableScrollPhysics(),
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3, childAspectRatio: 1.8),
+                crossAxisCount: 3, childAspectRatio: 1.9, mainAxisSpacing: 6, crossAxisSpacing: 6),
             itemCount: 12,
             itemBuilder: (ctx, i) {
               const keys = <String>[
                 '1', '2', '3', '4', '5', '6', '7', '8', '9', '.', '0', 'del',
               ];
               final k = keys[i];
-              return Padding(
-                padding: const EdgeInsets.all(3),
-                child: OutlinedButton(
-                  onPressed: _saving ? null : () => _onNumKey(k),
-                  child: Text(k == 'del' ? '⌫' : k,
-                      style: const TextStyle(fontSize: 18)),
+              return FilledButton.tonal(
+                style: FilledButton.styleFrom(
+                  backgroundColor: k == 'del'
+                      ? cs.surfaceContainerHighest
+                      : cs.surfaceContainerHighest.withValues(alpha: 0.55),
+                  foregroundColor: cs.onSurface,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.small),
+                  ),
+                  padding: EdgeInsets.zero,
                 ),
+                onPressed: _saving ? null : () => _onNumKey(k),
+                child: k == 'del'
+                    ? const Icon(Icons.backspace_outlined, size: 20)
+                    : Text(k,
+                        style: const TextStyle(
+                            fontSize: 19, fontWeight: FontWeight.w600)),
               );
             },
           ),
-          const SizedBox(height: 10),
-          Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+          const SizedBox(height: 12),
+          Row(children: [
+            if (hasExisting)
+              TextButton(
+                onPressed: _saving
+                    ? null
+                    : () => _save(<String, dynamic>{widget.field: null}),
+                child: Text('清除记录', style: TextStyle(color: cs.error)),
+              ),
+            const Spacer(),
             TextButton(
                 onPressed: _saving ? null : () => Navigator.of(context).pop(),
                 child: const Text('取消')),
             const SizedBox(width: 8),
             FilledButton(
+              style: FilledButton.styleFrom(
+                backgroundColor: pc,
+                foregroundColor: Colors.white,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(AppRadius.small),
+                ),
+              ),
               onPressed: _saving
                   ? null
                   : () => _submitNumber(low, high, title),
@@ -641,11 +732,34 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
           const SizedBox(height: 10),
           Text('时间', style: theme.textTheme.labelLarge),
           const SizedBox(height: Spacing.gap),
-          Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-            _timeWheel(_hours, _hourCtrl, true, theme),
-            const Text(':', style: TextStyle(fontSize: 22)),
-            _timeWheel(_minutes, _minuteCtrl, false, theme),
-          ]),
+          Container(
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(AppRadius.medium),
+            ),
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                IgnorePointer(
+                  child: Container(
+                    height: 36,
+                    margin: const EdgeInsets.symmetric(horizontal: 24),
+                    decoration: BoxDecoration(
+                      color: periodSoftColor(context).withValues(alpha: 0.75),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+                Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                  _timeWheel(_hours, _hourCtrl, true, theme),
+                  const Text(':',
+                      style:
+                          TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
+                  _timeWheel(_minutes, _minuteCtrl, false, theme),
+                ]),
+              ],
+            ),
+          ),
           const SizedBox(height: 12),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             TextButton(

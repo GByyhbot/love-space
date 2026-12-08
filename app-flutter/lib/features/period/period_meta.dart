@@ -484,6 +484,49 @@ double phaseCursor(PeriodData d) {
   return pos;
 }
 
+/// 与 [cyclePhases]（2.8.8 防重叠口径）1:1 对齐的精确阶段段长：
+/// 排卵日不侵入经期、卵泡期/黄体期可为 0（短周期不强行凑 1 天），
+/// 且返回的所有段天数之和严格等于 `max(1, d.cycle)`。
+List<PhaseSegment> accuratePhaseSegments(PeriodData d) {
+  final cyc = d.cycle < 1 ? 1 : d.cycle;
+  final len = d.length < 1 ? 1 : (d.length > cyc ? cyc : d.length);
+  final ovuRaw = cyc - 14;
+  final ovuRel = ovuRaw < len ? len : ovuRaw;
+  final fertStart = (ovuRel - 5) < len ? len : (ovuRel - 5);
+  final fertEnd = (ovuRel + 1) >= cyc ? cyc - 1 : (ovuRel + 1);
+  final follDays = fertStart - len;
+  final fertDays = fertEnd >= fertStart ? (fertEnd - fertStart + 1) : 0;
+  final lutStart = fertEnd + 1;
+  final lutDays = lutStart < cyc ? (cyc - lutStart) : 0;
+  return <PhaseSegment>[
+    PhaseSegment('period', '月经期', len),
+    if (follDays > 0) PhaseSegment('follicular', '卵泡期', follDays),
+    if (fertDays > 0) PhaseSegment('fertile', '排卵期', fertDays),
+    if (lutDays > 0) PhaseSegment('luteal', '黄体期', lutDays),
+  ];
+}
+
+/// 锚定合并段 `lastEp.start` 的精确阶段条游标（0..100），
+/// 使用 `(day - 0.5) / cyc * 100` 让第 1 天指向第 1 格中点、第 N 天指向第 N 格中点。
+double phaseCursorActual(PeriodData d) {
+  final ep = d.lastEp;
+  if (ep == null) return 0;
+  final cyc = d.cycle < 1 ? 1 : d.cycle;
+  final day = d.todayN - ep.start + 1;
+  final pos = ((day - 0.5) / cyc) * 100;
+  if (pos < 0) return 0;
+  if (pos > 100) return 100;
+  return pos;
+}
+
+/// 锚定合并段 `lastEp.start` 的精确环形进度（4..100）。
+int heroPercentActual(PeriodData d) {
+  final cyc = d.cycle < 1 ? 1 : d.cycle;
+  final day = dayInCycleActual(d);
+  final pct = _jsRound((day > cyc ? cyc : day) / cyc * 100);
+  return pct < 4 ? 4 : (pct > 100 ? 100 : pct);
+}
+
 // ── 症状统计 `periodPage :493-499` ────────────────────────────────────
 
 class SymptomCount {

@@ -372,13 +372,18 @@ PeriodData periodData(List<PeriodRow> records, {required String today}) {
   // ≥4 个先剔离群（中位数 ±7）再算；样本为 0 时回落 body.cycle||28。
   final recentGaps = gaps.reversed.toList(growable: false);
   final cycSamples = _dropOutliers(recentGaps);
-  final wCycle = cycSamples.isEmpty ? null : _weightedRecent(cycSamples);
+  // 只取实际参与加权的近 6 个样本，确保 predictionSampleCount 与 cycleSpread 口径严格一致
+  final usedCycSamples = cycSamples.length > 6
+      ? cycSamples.sublist(0, 6)
+      : cycSamples;
+  final wCycle =
+      usedCycSamples.isEmpty ? null : _weightedRecent(usedCycSamples);
   final int avg = wCycle ?? _cycleFallback(lastEp);
   // 三元预测元信息（UI 显示「基于近 N 次校准 · 周期 X 天（±Y 天）」）
-  final int predictionSampleCount = cycSamples.length;
-  final int? cycleSpread = cycSamples.length < 2
+  final int predictionSampleCount = usedCycSamples.length;
+  final int? cycleSpread = usedCycSamples.length < 2
       ? null
-      : cycSamples
+      : usedCycSamples
           .map((v) => (v - avg).abs())
           .reduce((a, b) => a > b ? a : b);
 
@@ -399,6 +404,13 @@ PeriodData periodData(List<PeriodRow> records, {required String today}) {
       !settledLast &&
       todayN > confirmedEnd! &&
       todayN <= confirmedEnd + pendingMaxDays;
+  // 有历史记录且今天刚点「今天来了」（新建 length=1、尚未定稿）时，
+  // 不把这第 1 天算进平均经期，避免刚开启经期就把历史平均经期瞬间拉低。
+  final lastInProgress = lastEp != null &&
+      !settledLast &&
+      episodes.length > 1 &&
+      lastEp.length == 1 &&
+      todayN == lastEp.start;
   final pending = lastFresh
       ? PeriodPending(
           start: lastEp.start,
@@ -409,7 +421,7 @@ PeriodData periodData(List<PeriodRow> records, {required String today}) {
       : null;
   // :129 平均经期：只统计**已定稿**段（未定稿的最后一段排除，杜绝自猜自统计）。
   final settled = episodes
-      .where((e) => !identical(e, lastEp) || !lastFresh)
+      .where((e) => !identical(e, lastEp) || (!lastFresh && !lastInProgress))
       .toList(growable: false);
   final lenSamples = _dropOutliers(
       settled.map((e) => e.length).toList(growable: false).reversed.toList(growable: false));
@@ -615,4 +627,14 @@ int dayInCycle(PeriodData d) {
   final raw = d.todayN - startN + 1;
   final lo = raw < 1 ? 1 : raw;
   return lo < cyc ? lo : cyc;
+}
+
+/// 真实「周期第 N 天」：锚定**合并后**的最后一次经期开始日 `lastEp.start`
+/// （避免同次经期拆成多条碎片时周期天数回退），且超期时不截断在 `cycle`，
+/// 供页面精确展示「周期第 30 天」等真实进度。
+int dayInCycleActual(PeriodData d) {
+  final ep = d.lastEp;
+  if (ep == null) return 1;
+  final raw = d.todayN - ep.start + 1;
+  return raw < 1 ? 1 : raw;
 }

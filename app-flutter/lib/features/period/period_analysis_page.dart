@@ -16,11 +16,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/liquid_glass.dart';
 import '../../core/sse/sse_client.dart';
 import 'period_analysis.dart';
 import 'period_charts.dart';
+import 'period_colors.dart';
 import 'period_controller.dart';
 import 'period_engine.dart';
+import 'period_rows.dart';
 import '../../core/theme/tokens.dart';
 
 /// 生理数据分析二级页。
@@ -52,10 +55,8 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
 
     // 空间时区（默认 Asia/Shanghai）日历日，不是设备本机时区。
     final today = spaceTodayIso(DateTime.now().toUtc());
-    final rows = <PeriodRow>[
-      for (final r in st.records)
-        PeriodRow(id: r.id, author: r.author, body: r.body),
-    ];
+    // 🔴 统一走 periodRowsOf 透传 updated，避免分析页与主页的 pending/平均经期不一致。
+    final rows = periodRowsOf(st.records);
     final d = periodData(rows, today: today);
     final a = periodAnalysis(d, rows, today: today);
     final view = buildAnalysisView(a, d);
@@ -99,124 +100,144 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
   }
 
   // ── `:678` 空态 ───────────────────────────────────────────────────
-  Widget _emptyCard(BuildContext context, ColorScheme cs) => Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(Spacing.cardPad),
-          child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(analysisEmptyText,
-                    style: Theme.of(context)
-                        .textTheme
-                        .bodySmall
-                        ?.copyWith(color: cs.outline)),
-                const SizedBox(height: 12),
-                FilledButton(
-                  onPressed: () => Navigator.of(context).maybePop(),
-                  child: const Text(analysisBackButton),
+  Widget _emptyCard(BuildContext context, ColorScheme cs) => LiquidGlassCard(
+        child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(analysisEmptyText,
+                  style: Theme.of(context)
+                      .textTheme
+                      .bodySmall
+                      ?.copyWith(color: cs.outline)),
+              const SizedBox(height: 12),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: periodStageColor(context),
+                  foregroundColor: Colors.white,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(AppRadius.small),
+                  ),
                 ),
-              ]),
-        ),
+                onPressed: () => Navigator.of(context).maybePop(),
+                child: const Text(analysisBackButton),
+              ),
+            ]),
       );
 
   // ── ① `:688-702` 概览 ────────────────────────────────────────────
   Widget _overview(BuildContext context, AnalysisOverview o) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
     final deg = double.tryParse(o.ringDeg) ?? 0;
-    return Card(
-      margin: EdgeInsets.zero,
-      child: Padding(
-        padding: const EdgeInsets.all(Spacing.cardPad),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            _ScoreRing(degrees: deg, label: o.ringLabel),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(o.grade, style: theme.textTheme.titleMedium),
-                    const SizedBox(height: 4),
-                    Text(o.note,
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: cs.outline)),
-                    const SizedBox(height: Spacing.gap),
-                    ClipRRect(
-                      borderRadius: BorderRadius.circular(4),
-                      child: LinearProgressIndicator(
-                        value: (_num(o.meterWidth) / 100).clamp(0.0, 1.0),
-                        minHeight: 7,
-                        backgroundColor: cs.surfaceContainerHighest,
-                      ),
+    return LiquidGlassCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          _ScoreRing(degrees: deg, label: o.ringLabel, accent: pc),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(o.grade,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Text(o.note,
+                      style: theme.textTheme.bodySmall
+                          ?.copyWith(color: cs.outline)),
+                  const SizedBox(height: Spacing.gap),
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(4),
+                    child: LinearProgressIndicator(
+                      value: (_num(o.meterWidth) / 100).clamp(0.0, 1.0),
+                      minHeight: 7,
+                      color: pc,
+                      backgroundColor: periodSoftColor(context),
                     ),
-                    const SizedBox(height: 4),
-                    Text(o.completeLine,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(o.completeLine,
+                      style: tabularStyle(theme.textTheme.labelSmall
+                          ?.copyWith(color: cs.outline))),
+                ]),
+          ),
+        ]),
+        const SizedBox(height: 14),
+        Row(children: [
+          _stat(context, '平均周期', o.stats[0]),
+          const SizedBox(width: 8),
+          _stat(context, '平均经期', o.stats[1]),
+          const SizedBox(width: 8),
+          _stat(context, '记录天数', o.stats[2]),
+        ]),
+        if (o.warns.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: cs.errorContainer.withValues(alpha: 0.35),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('需要留意',
+                      style: theme.textTheme.titleSmall
+                          ?.copyWith(color: cs.error)),
+                  const SizedBox(height: 4),
+                  for (final w in o.warns)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 2),
+                      child: Text('· $w', style: theme.textTheme.bodySmall),
+                    ),
+                  if (o.warnsNote != null)
+                    Text(o.warnsNote!,
                         style: theme.textTheme.labelSmall
                             ?.copyWith(color: cs.outline)),
-                  ]),
-            ),
-          ]),
-          const SizedBox(height: 14),
-          Row(children: [
-            _stat(context, '平均周期', o.stats[0]),
-            _stat(context, '平均经期', o.stats[1]),
-            _stat(context, '记录天数', o.stats[2]),
-          ]),
-          if (o.warns.isNotEmpty) ...[
-            const SizedBox(height: 12),
-            Container(
-              width: double.infinity,
-              padding: const EdgeInsets.all(10),
-              decoration: BoxDecoration(
-                color: cs.errorContainer.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text('需要留意',
-                        style: theme.textTheme.titleSmall
-                            ?.copyWith(color: cs.error)),
-                    const SizedBox(height: 4),
-                    for (final w in o.warns)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 2),
-                        child: Text('· $w',
-                            style: theme.textTheme.bodySmall),
-                      ),
-                    if (o.warnsNote != null)
-                      Text(o.warnsNote!,
-                          style: theme.textTheme.labelSmall
-                              ?.copyWith(color: cs.outline)),
-                  ]),
-            ),
-          ],
-          const SizedBox(height: 10),
-          Text(o.mini,
-              style: theme.textTheme.labelSmall
-                  ?.copyWith(color: cs.outline)),
+                ]),
+          ),
+        ],
+        const SizedBox(height: 10),
+        Text(o.mini,
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+      ]),
+    );
+  }
+
+  Widget _stat(BuildContext context, String label, String value) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 9, horizontal: 6),
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(AppRadius.small),
+        ),
+        child: Column(children: [
+          Text(label,
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          const SizedBox(height: 2),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.baseline,
+            textBaseline: TextBaseline.alphabetic,
+            children: [
+              Text(value,
+                  style: tabularStyle(theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700))),
+              const SizedBox(width: 2),
+              Text('天',
+                  style:
+                      theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+            ],
+          ),
         ]),
       ),
     );
   }
-
-  Widget _stat(BuildContext context, String label, String value) => Expanded(
-        child: Column(children: [
-          Text(label,
-              style: Theme.of(context)
-                  .textTheme
-                  .labelSmall
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline)),
-          const SizedBox(height: 2),
-          Row(mainAxisSize: MainAxisSize.min, children: [
-            Text(value, style: Theme.of(context).textTheme.titleMedium),
-            Text('天',
-                style: Theme.of(context).textTheme.labelSmall),
-          ]),
-        ]),
-      );
 
   // ── `sec()` 卡片分发（13 板块） ───────────────────────────────────
   Widget _section(BuildContext context, AnalysisSection s, AnalysisView view) {
@@ -262,19 +283,17 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
       default:
         body = const SizedBox.shrink();
     }
-    return Card.filled(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.large),
-      ),
-      margin: const EdgeInsets.only(top: 12),
-      child: Padding(
-        padding: const EdgeInsets.all(Spacing.cardPad),
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: LiquidGlassCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Expanded(
                 child: Text(s.title,
-                    style: Theme.of(context).textTheme.titleSmall)),
+                    style: Theme.of(context)
+                        .textTheme
+                        .titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700))),
             if (s.sub.isNotEmpty)
               Text(s.sub,
                   style: Theme.of(context)
@@ -289,48 +308,53 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
     );
   }
 
-  // ② `:705-719` 经期预测
+  // ② `:705-719` 经期预测（统一玫瑰粉语义色，格子与图例一一对应）
   Widget _prediction(BuildContext context, AnalysisPrediction p) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final pc = periodStageColor(context);
+    final soft = periodSoftColor(context);
+    final ink = periodInkColor(context);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text.rich(TextSpan(
         style: theme.textTheme.bodySmall,
-        children: _leadSpans(p.lead, cs),
+        children: _leadSpans(p.lead, pc),
       )),
       const SizedBox(height: 12),
       Row(children: [
         for (final c in p.cells)
           Expanded(
             child: Container(
-              margin: const EdgeInsets.symmetric(horizontal: 1.5),
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              margin: const EdgeInsets.symmetric(horizontal: 2),
+              padding: const EdgeInsets.symmetric(vertical: 9),
               decoration: BoxDecoration(
                 color: c.cls == 'on'
-                    ? cs.primary
+                    ? pc
                     : c.cls == 'soft'
-                        ? cs.primaryContainer
-                        : cs.surfaceContainerHighest,
-                borderRadius: BorderRadius.circular(9),
+                        ? soft
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                borderRadius: BorderRadius.circular(10),
+                border: c.cls == 'soft'
+                    ? Border.all(color: pc.withValues(alpha: 0.35))
+                    : null,
               ),
               child: Column(children: [
-                // 段 C 字阶收编：图表日标签 15px → bodyLarge（bold 语义保留）
                 Text('${c.day}',
-                    style: theme.textTheme.bodyLarge?.copyWith(
+                    style: tabularStyle(theme.textTheme.bodyLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: c.cls == 'on'
-                          ? cs.onPrimary
+                          ? Colors.white
                           : c.cls == 'soft'
-                              ? cs.onPrimaryContainer
+                              ? ink
                               : cs.onSurface,
-                    )),
+                    ))),
                 const SizedBox(height: 2),
                 Text(c.wd,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: c.cls == 'on'
-                          ? cs.onPrimary
+                          ? Colors.white.withValues(alpha: 0.9)
                           : c.cls == 'soft'
-                              ? cs.onPrimaryContainer
+                              ? ink.withValues(alpha: 0.85)
                               : cs.outline,
                     )),
               ]),
@@ -338,12 +362,18 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
           ),
       ]),
       const SizedBox(height: Spacing.gap),
-      _legendChips(context, const ['预测开始日', '可能的开始日']),
+      _legendChips(
+        context,
+        const ['预测开始日', '可能的开始日'],
+        customColors: [pc, soft],
+        borderIndex: 1,
+        borderColor: pc.withValues(alpha: 0.55),
+      ),
     ]);
   }
 
   /// 把 Web `lead`（含 `<b>`）转成富文本，文案与 Web 实跑逐字一致。
-  List<InlineSpan> _leadSpans(String lead, ColorScheme cs) {
+  List<InlineSpan> _leadSpans(String lead, Color accent) {
     final out = <InlineSpan>[];
     final re = RegExp(r'<b>(.*?)</b>');
     var pos = 0;
@@ -351,7 +381,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
       if (m.start > pos) out.add(TextSpan(text: lead.substring(pos, m.start)));
       out.add(TextSpan(
         text: m.group(1),
-        style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary),
+        style: TextStyle(fontWeight: FontWeight.bold, color: accent),
       ));
       pos = m.end;
     }
@@ -611,9 +641,16 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
     ]);
   }
 
-  Widget _legendChips(BuildContext context, List<String> labels) {
+  Widget _legendChips(
+    BuildContext context,
+    List<String> labels, {
+    List<Color>? customColors,
+    int? borderIndex,
+    Color? borderColor,
+  }) {
     final cs = Theme.of(context).colorScheme;
-    final colors = <Color>[cs.primary, const Color(0xFFA98BD8), cs.outlineVariant];
+    final colors = customColors ??
+        <Color>[cs.primary, const Color(0xFFA98BD8), cs.outlineVariant];
     return Wrap(spacing: 12, children: [
       for (var i = 0; i < labels.length; i++)
         Row(mainAxisSize: MainAxisSize.min, children: [
@@ -623,7 +660,9 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
             decoration: BoxDecoration(
               color: i < colors.length ? colors[i] : Colors.transparent,
               shape: BoxShape.circle,
-              border: i == 2 ? Border.all(color: cs.outlineVariant) : null,
+              border: (i == (borderIndex ?? 2))
+                  ? Border.all(color: borderColor ?? cs.outlineVariant)
+                  : null,
             ),
           ),
           const SizedBox(width: 4),
@@ -641,10 +680,15 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
 
 /// `:690` 规律度 conic 环（`(score||0)*3.6` 度，中心写分数或 `--`）。
 class _ScoreRing extends StatelessWidget {
-  const _ScoreRing({required this.degrees, required this.label});
+  const _ScoreRing({
+    required this.degrees,
+    required this.label,
+    required this.accent,
+  });
 
   final double degrees;
   final String label;
+  final Color accent;
 
   @override
   Widget build(BuildContext context) {
@@ -654,17 +698,17 @@ class _ScoreRing extends StatelessWidget {
       height: 84,
       child: CustomPaint(
         painter: _RingPainter(
-          track: cs.surfaceContainerHighest,
-          fill: cs.primary,
+          track: accent.withValues(alpha: 0.16),
+          fill: accent,
           fraction: (degrees / 360).clamp(0.0, 1.0),
         ),
         child: Center(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(label,
-                style: Theme.of(context)
+                style: tabularStyle(Theme.of(context)
                     .textTheme
                     .titleMedium
-                    ?.copyWith(fontWeight: FontWeight.bold)),
+                    ?.copyWith(fontWeight: FontWeight.bold))),
             Text('规律度',
                 style: Theme.of(context)
                     .textTheme
