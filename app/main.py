@@ -88,6 +88,16 @@ async def lifespan(app):
             logging.getLogger('love').error('媒体 zone 迁移前后文件总数不平——停手核对 manifest，勿回滚镜像')
     except Exception:
         logging.getLogger('love').exception('媒体 zone 迁移失败，未归类的附件仍在 inbox')
+    try:
+        alb_rep = db.migrate_album_only_media()
+        if alb_rep['moved_rows'] or alb_rep['moved_files']:
+            logging.getLogger('love').info(
+                '直传相册媒体迁移：%d 条记录、%d 个文件迁入 album 目录，缺失 %d，文件数 %d→%d（对账%s）',
+                alb_rep['moved_rows'], alb_rep['moved_files'], alb_rep['missing'],
+                alb_rep['total_before'], alb_rep['total_after'],
+                '平' if alb_rep['balanced'] else '不平！停报')
+    except Exception:
+        logging.getLogger('love').exception('直传相册媒体迁移失败，既有文件仍保留在 timeline')
     stop = threading.Event()
     from .worker import run
     worker = None

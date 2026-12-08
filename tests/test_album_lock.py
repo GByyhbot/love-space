@@ -176,3 +176,49 @@ def test_album_only_video_visible_in_album_and_uses_album_zone(client_a):
     ).json()
     assert any(x['id'] == vid_rid for x in alb_vids)
 
+
+def test_migrate_album_only_media_from_timeline_to_album(client_a):
+    """存量处于 timeline 目录的直传相册图片/视频，经 migrate_album_only_media 自动迁入 album 目录且对账平。"""
+    from app import db
+
+    # 创建一条普通时光图（应留在 timeline）和一条直传相册图（模拟老版本落在 timeline）
+    m_tl = _upload(client_a, 'tl.png')
+    assert client_a.post('/api/records', headers=HEADERS, json={
+        'kind': 'post', 'body': {'content': '普通动态', 'media': [m_tl]},
+    }).status_code == 200
+
+    m_alb = _upload(client_a, 'legacy_alb.png')
+    assert client_a.post('/api/records', headers=HEADERS, json={
+        'kind': 'post', 'body': {'media': [m_alb], 'album_only': True},
+    }).status_code == 200
+
+    # 手工把 m_alb 放回 timeline 模拟旧版本存量
+    with connect() as c:
+        row = c.execute('SELECT * FROM media WHERE id=?', (m_alb,)).fetchone()
+        alb_dir = db.media_dir('album', row['mime'], row['created'])
+        tl_dir = db.media_dir('timeline', row['mime'], row['created'])
+        tl_dir.mkdir(parents=True, exist_ok=True)
+        for name in db._media_file_names(row):
+            src = alb_dir / name
+            if src.is_file():
+                src.rename(tl_dir / name)
+        c.execute("UPDATE media SET zone='timeline' WHERE id=?", (m_alb,))
+
+    rep = db.migrate_album_only_media()
+    assert rep['balanced'] is True
+    assert rep['moved_rows'] >= 1
+    assert rep['moved_files'] >= 1
+
+    with connect() as c:
+        r_tl = c.execute('SELECT * FROM media WHERE id=?', (m_tl,)).fetchone()
+        r_alb = c.execute('SELECT * FROM media WHERE id=?', (m_alb,)).fetchone()
+    assert r_tl['zone'] == 'timeline'
+    assert r_alb['zone'] == 'album'
+    assert (db.media_dir('album', r_alb['mime'], r_alb['created']) / (m_alb + r_alb['ext'])).is_file()
+
+    # 幂等重跑：不再搬移
+    rep2 = db.migrate_album_only_media()
+    assert rep2['moved_rows'] == 0
+    assert rep2['balanced'] is True
+
+

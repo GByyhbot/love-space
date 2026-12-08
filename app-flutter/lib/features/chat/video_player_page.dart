@@ -11,9 +11,21 @@ import 'package:video_player/video_player.dart';
 import '../../core/chat/chat_media.dart';
 
 class VideoPlayerPage extends ConsumerStatefulWidget {
-  const VideoPlayerPage({super.key, this.mid = '', this.localPath});
+  const VideoPlayerPage({
+    super.key,
+    this.mid = '',
+    this.localPath,
+    this.canDelete,
+    this.onDelete,
+  });
   final String mid;
   final String? localPath;
+
+  /// 可选异步权限检测（如相册直传视频需校验 album_only && 作者本人）。
+  final Future<bool> Function()? canDelete;
+
+  /// 可选删除回调：返回 true 表示已删除并自动退出播放页。
+  final Future<bool> Function()? onDelete;
 
   @override
   ConsumerState<VideoPlayerPage> createState() => _VideoPlayerPageState();
@@ -22,10 +34,20 @@ class VideoPlayerPage extends ConsumerStatefulWidget {
 class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   VideoPlayerController? _controller;
   String? _error;
+  bool _allowDelete = false;
 
   @override
   void initState() {
     super.initState();
+    _allowDelete = widget.onDelete != null && widget.canDelete == null;
+    if (widget.onDelete != null && widget.canDelete != null) {
+      Future.microtask(() async {
+        try {
+          final ok = await widget.canDelete!.call();
+          if (mounted && ok) setState(() => _allowDelete = true);
+        } catch (_) {}
+      });
+    }
     _setup();
   }
 
@@ -71,6 +93,27 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         backgroundColor: Colors.black,
         foregroundColor: Colors.white,
         title: const Text('视频播放'),
+        actions: [
+          if (_allowDelete && widget.onDelete != null)
+            IconButton(
+              key: const Key('video-player-delete'),
+              tooltip: '删除视频',
+              icon: const Icon(Icons.delete_outline_rounded),
+              onPressed: () async {
+                final wasPlaying = _controller?.value.isPlaying ?? false;
+                if (wasPlaying) {
+                  await _controller?.pause();
+                }
+                final deleted = await widget.onDelete!.call();
+                if (!context.mounted) return;
+                if (deleted) {
+                  Navigator.of(context).pop();
+                } else if (wasPlaying) {
+                  await _controller?.play();
+                }
+              },
+            ),
+        ],
       ),
       body: Center(
         child: _error != null

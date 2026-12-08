@@ -604,11 +604,17 @@ class AlbumController extends Notifier<AlbumState> {
       final removedCount = state.photos.length - nextPhotos.length;
       final nextMeta = Map<String, AlbumRecordMeta>.from(state.recordMeta)
         ..remove(recordId);
+      final lockedIds = {
+        for (final a in state.albums)
+          if (a.isLocked) a.id,
+      };
       state = state.copyWith(
         photos: nextPhotos,
         videos: nextVideos,
         items: mergePhotoVideo(
-            nextPhotos, videosForAlbum(nextVideos, state.selectedAlbum),
+            nextPhotos,
+            videosForAlbum(nextVideos, state.selectedAlbum,
+                hiddenAlbums: lockedIds),
             sort: state.sort),
         total: (state.total - removedCount).clamp(0, 1 << 30),
         recordMeta: nextMeta,

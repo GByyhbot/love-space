@@ -872,6 +872,75 @@ def migrate_media_zones():
             'total_before': total_before, 'total_after': total_after, 'balanced': balanced}
 
 
+def migrate_album_only_media():
+    """把存量直传相册（album_only=true）的图片/视频从 timeline 目录迁到独立 album 目录。
+
+    幂等可重入：仅处理当前 zone='timeline' 且归属证据为 'album' 的媒体行；
+    搬移原图/原视频 + 预览图 + 视频首帧 poster，并同步更新 media.zone='album'；
+    只做 rename，前后文件总数严格对账。
+    """
+    manifest_path = DATA / ('album-media-migration-' + dt.datetime.now().strftime('%Y%m%d') + '.json')
+    manifest = []
+    if manifest_path.is_file():
+        try:
+            manifest = json.loads(manifest_path.read_text(encoding='utf-8'))
+            if not isinstance(manifest, list):
+                manifest = []
+        except (OSError, ValueError):
+            manifest = []
+    media_root = DATA / 'media'
+    def _file_count():
+        return sum(1 for p in media_root.rglob('*') if p.is_file()) if media_root.is_dir() else 0
+    total_before = _file_count()
+    moved_files = 0
+    moved_rows = 0
+    missing = 0
+    with connect() as c:
+        rows = c.execute(
+            "SELECT * FROM media WHERE zone='timeline' ORDER BY created"
+        ).fetchall()
+        for row in rows:
+            mid = row['id']
+            if media_zone_evidence(c, mid) != 'album':
+                continue
+            src_dir = media_dir('timeline', row['mime'], row['created'])
+            dst_dir = media_dir('album', row['mime'], row['created'])
+            row_moved = 0
+            for name in _media_file_names(row):
+                src = src_dir / name
+                if not src.is_file():
+                    continue
+                dst = dst_dir / name
+                if dst.exists():
+                    continue
+                dst_dir.mkdir(parents=True, exist_ok=True)
+                src.rename(dst)
+                row_moved += 1
+                moved_files += 1
+                manifest.append({
+                    'id': mid,
+                    'name': name,
+                    'from': src.relative_to(DATA).as_posix(),
+                    'to': dst.relative_to(DATA).as_posix(),
+                })
+            if row_moved == 0 and not (dst_dir / (row['id'] + row['ext'])).is_file():
+                missing += 1
+            c.execute("UPDATE media SET zone='album' WHERE id=?", (mid,))
+            moved_rows += 1
+        if moved_rows and manifest:
+            manifest_path.write_text(dumps(manifest), encoding='utf-8')
+    total_after = _file_count()
+    return {
+        'moved_rows': moved_rows,
+        'moved_files': moved_files,
+        'missing': missing,
+        'manifest': str(manifest_path),
+        'total_before': total_before,
+        'total_after': total_after,
+        'balanced': total_before == total_after,
+    }
+
+
 def purge_media_files(c, mid):
     """彻底删除：删媒体行与其全部物理文件（原图 + preview + poster），按 zone 解析。"""
     row = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()

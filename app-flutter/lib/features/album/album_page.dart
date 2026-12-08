@@ -1077,49 +1077,55 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
   Future<void> _handlePhotoLongPress(
       BuildContext context, PhotoItem item) async {
     final st = ref.read(albumControllerProvider);
-    if (st.coverPickAlbum.isNotEmpty ||
-        item.isVideo ||
-        item.recordId.isEmpty) {
+    if (st.coverPickAlbum.isNotEmpty || item.recordId.isEmpty) {
       return;
     }
     HapticFeedback.mediumImpact();
     _dismissHint();
     if (mounted) setState(() => _activeLongPressId = item.id);
     try {
-      final myUserId = ref.read(albumCurrentUserIdProvider);
-      final meta = await ref
-          .read(albumControllerProvider.notifier)
-          .ensureRecordMeta(item.recordId);
-      if (!context.mounted) return;
-      if (!canDeleteAlbumPhoto(meta, myUserId)) return;
-      final msg = meta!.mediaCount > 1
-          ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
-          : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
-      final confirmed = await showDialog<bool>(
-        context: context,
-        builder: (dctx) => AlertDialog(
-          title: const Text('删除照片'),
-          content: Text(msg),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dctx).pop(false),
-              child: const Text('取消'),
-            ),
-            HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
-          ],
-        ),
-      );
-      if (confirmed != true || !context.mounted) return;
-      final err = await ref
-          .read(albumControllerProvider.notifier)
-          .deleteAlbumOnlyPhoto(item.recordId);
-      if (!context.mounted) return;
-      ref.read(chatToastProvider.notifier).show(
-          err ?? '已移入回收站（可在回收站随时恢复）',
-          tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+      await _confirmDeleteAlbumItem(context, item);
     } finally {
       if (mounted) setState(() => _activeLongPressId = null);
     }
+  }
+
+  /// 确认并软删相册直传照片或视频（限 album_only=true 且作者本人）。
+  Future<bool> _confirmDeleteAlbumItem(
+      BuildContext context, PhotoItem item) async {
+    final myUserId = ref.read(albumCurrentUserIdProvider);
+    final meta = await ref
+        .read(albumControllerProvider.notifier)
+        .ensureRecordMeta(item.recordId);
+    if (!context.mounted) return false;
+    if (!canDeleteAlbumPhoto(meta, myUserId)) return false;
+    final kindLabel = item.isVideo ? '视频' : '照片';
+    final msg = meta!.mediaCount > 1
+        ? '这个$kindLabel与同批直传的共 ${meta.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
+        : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dctx) => AlertDialog(
+        title: Text('删除$kindLabel'),
+        content: Text(msg),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dctx).pop(false),
+            child: const Text('取消'),
+          ),
+          HoldToConfirmButton(onConfirm: () => Navigator.of(dctx).pop(true)),
+        ],
+      ),
+    );
+    if (confirmed != true || !context.mounted) return false;
+    final err = await ref
+        .read(albumControllerProvider.notifier)
+        .deleteAlbumOnlyPhoto(item.recordId);
+    if (!context.mounted) return false;
+    ref.read(chatToastProvider.notifier).show(
+        err ?? '已移入回收站（可在回收站随时恢复）',
+        tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+    return err == null;
   }
 
   /// 新建相册弹层（可取消）：标题必填，可选普通 / 共享加密 / 个人私密，确认走 createAlbum。
@@ -1735,6 +1741,8 @@ class _Thumb extends ConsumerWidget {
         headers: headers,
         coverPicking: coverPicking,
         radius: radius,
+        activeLongPress: activeLongPress,
+        onLongPress: onLongPress,
       );
     }
     final cs = Theme.of(context).colorScheme;
@@ -1820,6 +1828,8 @@ class _VideoThumb extends ConsumerWidget {
     required this.headers,
     required this.coverPicking,
     required this.radius,
+    required this.activeLongPress,
+    required this.onLongPress,
   });
 
   final PhotoItem item;
@@ -1827,6 +1837,8 @@ class _VideoThumb extends ConsumerWidget {
   final Map<String, String>? headers;
   final bool coverPicking;
   final double radius;
+  final bool activeLongPress;
+  final void Function(BuildContext context, PhotoItem item) onLongPress;
 
   Widget _fallback() {
     final localBytes = LocalVideoPosterCache.get(item.id);
@@ -1854,66 +1866,140 @@ class _VideoThumb extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isTest =
         WidgetsBinding.instance.runtimeType.toString().contains('Test');
-    return GestureDetector(
-      onTap: coverPicking
-          ? null
-          : () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => VideoPlayerPage(mid: item.id))),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(radius),
-        child: Stack(fit: StackFit.expand, children: [
-          ValueListenableBuilder<int>(
-            valueListenable: LocalVideoPosterCache.revision,
-            builder: (_, _, _) {
-              final localBytes = LocalVideoPosterCache.get(item.id);
-              if (localBytes != null) {
-                return Image.memory(
-                  localBytes,
+    final cs = Theme.of(context).colorScheme;
+    return AnimatedScale(
+      scale: activeLongPress ? 0.94 : 1.0,
+      duration: Motion.fast,
+      child: GestureDetector(
+        onLongPress: coverPicking ? null : () => onLongPress(context, item),
+        onTap: coverPicking
+            ? null
+            : () => Navigator.of(context).push(MaterialPageRoute<void>(
+                  builder: (pctx) => VideoPlayerPage(
+                    mid: item.id,
+                    canDelete: item.recordId.isEmpty
+                        ? null
+                        : () async {
+                            final myUserId =
+                                ref.read(albumCurrentUserIdProvider);
+                            final meta = await ref
+                                .read(albumControllerProvider.notifier)
+                                .ensureRecordMeta(item.recordId);
+                            return canDeleteAlbumPhoto(meta, myUserId);
+                          },
+                    onDelete: item.recordId.isEmpty
+                        ? null
+                        : () async {
+                            final meta = ref
+                                .read(albumControllerProvider)
+                                .recordMeta[item.recordId];
+                            final msg = (meta?.mediaCount ?? 1) > 1
+                                ? '这个视频与同批直传的共 ${meta!.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
+                                : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+                            final confirmed = await showDialog<bool>(
+                              context: pctx,
+                              builder: (dctx) => AlertDialog(
+                                title: const Text('删除视频'),
+                                content: Text(msg),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(dctx).pop(false),
+                                    child: const Text('取消'),
+                                  ),
+                                  HoldToConfirmButton(
+                                    onConfirm: () =>
+                                        Navigator.of(dctx).pop(true),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true || !pctx.mounted) {
+                              return false;
+                            }
+                            final err = await ref
+                                .read(albumControllerProvider.notifier)
+                                .deleteAlbumOnlyPhoto(item.recordId);
+                            if (!pctx.mounted) return false;
+                            ref.read(chatToastProvider.notifier).show(
+                                err ?? '已移入回收站（可在回收站随时恢复）',
+                                tone: err == null
+                                    ? ChatToastTone.success
+                                    : ChatToastTone.error);
+                            return err == null;
+                          },
+                  ),
+                )),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(radius),
+          child: Stack(fit: StackFit.expand, children: [
+            ValueListenableBuilder<int>(
+              valueListenable: LocalVideoPosterCache.revision,
+              builder: (_, _, _) {
+                final localBytes = LocalVideoPosterCache.get(item.id);
+                if (localBytes != null) {
+                  return Image.memory(
+                    localBytes,
+                    fit: BoxFit.cover,
+                    width: double.infinity,
+                    height: double.infinity,
+                    gaplessPlayback: true,
+                  );
+                }
+                if (base.isEmpty || headers == null) {
+                  return _fallback();
+                }
+                return CachedNetworkImage(
+                  imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
+                  httpHeaders: headers,
+                  memCacheWidth:
+                      (MediaQuery.sizeOf(context).width / 3 *
+                              MediaQuery.devicePixelRatioOf(context))
+                          .round()
+                          .clamp(180, 540),
                   fit: BoxFit.cover,
                   width: double.infinity,
                   height: double.infinity,
-                  gaplessPlayback: true,
+                  fadeInDuration: Motion.base,
+                  placeholder: (_, _) => _fallback(),
+                  errorWidget: (_, _, _) {
+                    if (!isTest && base.isNotEmpty && headers != null) {
+                      extractAndCacheRemoteVideoPoster(
+                        mid: item.id,
+                        videoUrl: mediaUrl(base, item.id, preview: true),
+                        headers: headers!,
+                      );
+                    }
+                    return _fallback();
+                  },
                 );
-              }
-              if (base.isEmpty || headers == null) {
-                return _fallback();
-              }
-              return CachedNetworkImage(
-                imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
-                httpHeaders: headers,
-                memCacheWidth:
-                    (MediaQuery.sizeOf(context).width / 3 *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .round()
-                        .clamp(180, 540),
-                fit: BoxFit.cover,
-                width: double.infinity,
-                height: double.infinity,
-                fadeInDuration: Motion.base,
-                placeholder: (_, _) => _fallback(),
-                errorWidget: (_, _, _) {
-                  if (!isTest && base.isNotEmpty && headers != null) {
-                    extractAndCacheRemoteVideoPoster(
-                      mid: item.id,
-                      videoUrl: mediaUrl(base, item.id, preview: true),
-                      headers: headers!,
-                    );
-                  }
-                  return _fallback();
-                },
-              );
-            },
-          ),
-          Center(
-            child: Container(
-              padding: const EdgeInsets.all(6),
-              decoration: const BoxDecoration(
-                  color: Colors.black45, shape: BoxShape.circle),
-              child: const Icon(Icons.play_arrow_rounded,
-                  color: Colors.white, size: 24),
+              },
             ),
-          ),
-        ]),
+            Center(
+              child: Container(
+                padding: const EdgeInsets.all(6),
+                decoration: const BoxDecoration(
+                    color: Colors.black45, shape: BoxShape.circle),
+                child: const Icon(Icons.play_arrow_rounded,
+                    color: Colors.white, size: 24),
+              ),
+            ),
+            if (activeLongPress) ...[
+              DecoratedBox(
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(radius),
+                  border: Border.all(color: cs.primary, width: 2),
+                ),
+              ),
+              Positioned(
+                top: 6,
+                right: 6,
+                child: Icon(Icons.check_circle_rounded,
+                    size: 20, color: cs.primary),
+              ),
+            ],
+          ]),
+        ),
       ),
     );
   }
