@@ -35,20 +35,28 @@ import '../settings/settings_widgets.dart' show GlassActionBar;
 import 'composer_sheet.dart' show AlbumChoice, ComposerMedia, fetchAlbumList,
     pickOriginalImageFiles, pickVideoFile;
 
-/// 打开传照片 sheet（发布抽屉「传照片」入口）。
-Future<void> showPhotoUploadSheet(BuildContext context) {
-  return showModalBottomSheet<void>(
+/// 打开传照片 sheet（发布抽屉「传照片」与相册页上传入口共用）。
+/// [initialAlbum] 非空时预选对应相册分类；上传成功返回 true。
+Future<bool?> showPhotoUploadSheet(
+  BuildContext context, {
+  String? initialAlbum,
+}) {
+  return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
     shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
-    builder: (_) => const PhotoUploadSheet(),
+    builder: (_) => PhotoUploadSheet(initialAlbum: initialAlbum),
   );
 }
 
 class PhotoUploadSheet extends ConsumerStatefulWidget {
-  const PhotoUploadSheet({super.key});
+  const PhotoUploadSheet({super.key, this.initialAlbum});
+
+  /// 非空时预选对应相册分类（如相册页当前相册 / 空相册「上传到本相册」）。
+  final String? initialAlbum;
+
   @override
   ConsumerState<PhotoUploadSheet> createState() => _PhotoUploadSheetState();
 }
@@ -68,6 +76,10 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
   @override
   void initState() {
     super.initState();
+    final init = widget.initialAlbum?.trim();
+    if (init != null && init.isNotEmpty) {
+      _album = init;
+    }
     Future.microtask(_fetchAlbums);
   }
 
@@ -269,7 +281,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       }
       if (!mounted) return;
       _toast('已上传到相册', tone: ChatToastTone.success);
-      Navigator.of(context).pop();
+      Navigator.of(context).pop(true);
     } catch (e) {
       if (!mounted) return;
       final msg = e is MediaValidationError ? e.message : errorDetail(e);
@@ -582,7 +594,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
 
   String _albumLabel() {
     if (_albumsLoading) return '加载中…';
-    if (_album == null) return '暂不分类';
+    if (_album == null || _album!.isEmpty) return '暂不分类';
     for (final a in _albums) {
       if (a.id == _album) return a.title;
     }

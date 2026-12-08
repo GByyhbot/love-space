@@ -456,6 +456,41 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('上传到本相册'), findsOneWidget);
       expect(find.text('查看全部照片'), findsOneWidget);
+
+      // 点「上传到本相册」走传照片专属 sheet 并预选当前相册（不走发动态 composer）
+      await tester.tap(find.text('上传到本相册'));
+      await tester.pumpAndSettle();
+      expect(find.text('传照片'), findsOneWidget);
+      expect(find.byKey(const Key('photo-upload-grid')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('photo-album-field')),
+          matching: find.text('空画册'),
+        ),
+        findsOneWidget,
+      );
+      Navigator.of(tester.element(find.text('传照片'))).pop();
+      await tester.pumpAndSettle();
+
+      // 点右上角相机按钮同样走传照片专属 sheet 并预选当前相册
+      await tester.tap(find.byKey(const Key('album-upload-entry')));
+      await tester.pumpAndSettle();
+      expect(find.text('传照片'), findsOneWidget);
+      expect(find.byKey(const Key('photo-upload-grid')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('photo-album-field')),
+          matching: find.text('空画册'),
+        ),
+        findsOneWidget,
+      );
+    });
+
+    test('源码护栏：album_page 上传入口统一走 showPhotoUploadSheet，不走 showComposerSheet',
+        () {
+      final src = File('lib/features/album/album_page.dart').readAsStringSync();
+      expect(src.contains('showPhotoUploadSheet('), isTrue);
+      expect(src.contains('showComposerSheet('), isFalse);
     });
 
     test('源码护栏：lib/features/album/ 全部文件零 BackdropFilter', () {

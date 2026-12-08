@@ -34,7 +34,7 @@ import '../chat/video_player_page.dart';
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
 import '../settings/settings_widgets.dart'
     show SettingsSegmented, filledFieldDecoration, showFormSheet;
-import '../timeline/composer_sheet.dart';
+import '../timeline/photo_upload_sheet.dart';
 import 'album_controller.dart';
 import 'album_cover_tile.dart';
 
@@ -283,8 +283,14 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
     );
   }
 
-  void _openUpload(BuildContext context, String selectedAlbum) {
-    showComposerSheet(context, initialAlbum: selectedAlbum);
+  Future<void> _openUpload(BuildContext context, String selectedAlbum) async {
+    final uploaded = await showPhotoUploadSheet(
+      context,
+      initialAlbum: selectedAlbum.isEmpty ? null : selectedAlbum,
+    );
+    if (uploaded == true && mounted) {
+      await ref.read(albumControllerProvider.notifier).load();
+    }
   }
 
   Widget _longPressHint(BuildContext context) {
