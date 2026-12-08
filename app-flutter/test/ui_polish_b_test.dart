@@ -293,20 +293,22 @@ void main() {
     final Brightness schemeB = cs.brightness;
     expect(schemeB, brightness, reason: '夹具主题亮度必须生效');
 
-    // G10：「今天」竖线 Container(width:2, color: …) —— 颜色必须来自
-    // colorScheme.onSurface（SDK 将 width 折进 constraints，color 是
-    // 独立字段不经 decoration，按属性断言）。
-    final lines = tester
+    // G10：阶段进度条「今天」悬浮圆点游标（14×14 圆形 + 2.5dp Theme.surface 描边，
+    // 取代旧版 2dp 竖线；描边必须来自 colorScheme.surface，禁用写死白/黑）。
+    final dots = tester
         .widgetList<Container>(find.byWidgetPredicate((Widget w) =>
             w is Container &&
-            w.constraints?.minWidth == 2 &&
-            w.constraints?.maxWidth == 2))
-        .where((c) => c.color != null)
+            w.constraints?.minWidth == 14 &&
+            w.constraints?.maxWidth == 14 &&
+            w.decoration is BoxDecoration &&
+            (w.decoration as BoxDecoration).shape == BoxShape.circle))
         .toList();
-    expect(lines, isNotEmpty, reason: '周期条「今天」竖线必须渲染');
-    for (final c in lines) {
-      expect(c.color, cs.onSurface,
-          reason: 'G10($brightness)：竖线色 = Theme.onSurface（禁 Colors.black87）');
+    expect(dots, isNotEmpty, reason: '周期条「今天」游标圆点必须渲染');
+    for (final c in dots) {
+      final dec = c.decoration as BoxDecoration;
+      final border = dec.border as Border?;
+      expect(border?.top.color, cs.surface,
+          reason: 'G10($brightness)：游标描边色 = Theme.surface（禁写死色）');
     }
 
     // G11：warnBlock 项目符号 `·` —— 颜色必须来自 colorScheme.onSurface

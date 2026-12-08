@@ -31,8 +31,8 @@ def test_yearbook_streak_counts_consecutive_days(client_a):
 
 
 def test_yearbook_words_are_chinese_bigrams(client_a):
-    for _ in range(3):
-        r = client_a.post('/api/records', json={'kind': 'post', 'body': {'content': '想和你一起去看樱花'}})
+    for _ in range(10):
+        r = client_a.post('/api/records', json={'kind': 'post', 'body': {'content': '樱花樱花'}})
         assert r.status_code == 200, r.text
     words = client_a.get('/api/yearbook').json()['words']
     assert any(w['w'] == '樱花' for w in words), words

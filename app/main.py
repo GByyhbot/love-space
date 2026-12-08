@@ -2686,8 +2686,9 @@ def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = 
     if sort not in ('upload', 'taken'):
         raise HTTPException(422, 'sort 只支持 upload / taken')
     limit = max(0, min(200, limit))
+    uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:
-        items = _photo_candidates(c, album, user_id=user['id'])
+        items = _photo_candidates(c, album, user_id=uid_val) if uid_val else _photo_candidates(c, album)
     if not items:
         return [] if limit == 0 else {'items': [], 'next_cursor': None, 'has_more': False, 'total': 0}
     items.sort(key=lambda it: _photo_sort_key(it, sort))
@@ -2725,8 +2726,13 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
       禁止使用算术平均质心或网格几何中心，彻底消除跨公里偏差。
     """
     zoom = max(1.0, min(20.0, float(zoom)))
+    uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:
-        items = _photo_candidates(c, album, include_gps=True, user_id=user['id'])
+        items = (
+            _photo_candidates(c, album, include_gps=True, user_id=uid_val)
+            if uid_val
+            else _photo_candidates(c, album, include_gps=True)
+        )
     with_gps = []
     for it in items:
         lat, lng = it.get('_gps_lat'), it.get('_gps_lng')
@@ -2807,8 +2813,9 @@ def photos_by_ids(body: dict = Body(default=...), user=Depends(current_user)):
     ids = [str(i) for i in ids][:500]
     if not ids:
         return []
+    uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:
-        items = _photo_candidates(c, '', user_id=user['id'])
+        items = _photo_candidates(c, '', user_id=uid_val) if uid_val else _photo_candidates(c, '')
     index = {it['id']: it for it in items}
     picked = [index[i] for i in ids if i in index]
     picked.sort(key=lambda it: (
