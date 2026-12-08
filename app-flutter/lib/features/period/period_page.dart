@@ -281,7 +281,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                           padding: const EdgeInsets.symmetric(
                               horizontal: 8, vertical: 2),
                           decoration: BoxDecoration(
-                            color: phaseColor.withValues(alpha: 0.14),
+                            color: phaseColor.withValues(alpha: 0.22),
                             borderRadius: BorderRadius.circular(AppRadius.pill),
                           ),
                           child: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -616,17 +616,17 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                   Expanded(
                     flex: segs[i].days,
                     child: Container(
-                      height: 10,
+                      height: 12,
                       margin: EdgeInsets.only(
                           right: i == segs.length - 1 ? 0 : 2.5),
                       decoration: BoxDecoration(
                         color: (colors[segs[i].phase] ?? Colors.grey)
                             .withValues(
-                                alpha: segs[i].phase == current ? 0.96 : 0.42),
+                                alpha: segs[i].phase == current ? 1.0 : 0.72),
                         borderRadius: BorderRadius.horizontal(
-                          left: Radius.circular(i == 0 ? 5 : 2.5),
+                          left: Radius.circular(i == 0 ? 6 : 3),
                           right: Radius.circular(
-                              i == segs.length - 1 ? 5 : 2.5),
+                              i == segs.length - 1 ? 6 : 3),
                         ),
                       ),
                     ),
@@ -664,7 +664,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
               padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
               decoration: BoxDecoration(
                 color: s.phase == current
-                    ? (colors[s.phase] ?? Colors.grey).withValues(alpha: 0.14)
+                    ? (colors[s.phase] ?? Colors.grey).withValues(alpha: 0.22)
                     : Colors.transparent,
                 borderRadius: BorderRadius.circular(8),
               ),
@@ -975,12 +975,12 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-            color: pc.withValues(alpha: 0.16),
+            color: pc.withValues(alpha: 0.34),
             borderRadius: BorderRadius.circular(3.5),
           ),
           child: CustomPaint(
             painter: _DashedBorderPainter(
-                color: pc, radius: 3.5, dash: 2.5, gap: 1.8, strokeWidth: 1.2),
+                color: pc, radius: 3.5, dash: 2.5, gap: 1.8, strokeWidth: 1.4),
           ),
         );
         break;
@@ -989,16 +989,16 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-            color: pc.withValues(alpha: 0.12),
+            color: pc.withValues(alpha: 0.28),
             borderRadius: BorderRadius.circular(3.5),
           ),
           child: CustomPaint(
             painter: _DashedBorderPainter(
-                color: pc.withValues(alpha: 0.55),
+                color: pc.withValues(alpha: 0.72),
                 radius: 3.5,
                 dash: 1.2,
-                gap: 2.4,
-                strokeWidth: 1.0),
+                gap: 2.2,
+                strokeWidth: 1.1),
           ),
         );
         break;
@@ -1007,9 +1007,9 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           width: 11,
           height: 11,
           decoration: BoxDecoration(
-            color: fc.withValues(alpha: 0.22),
+            color: fc.withValues(alpha: 0.40),
             shape: BoxShape.circle,
-            border: Border.all(color: fc, width: 1.8),
+            border: Border.all(color: fc, width: 2.0),
           ),
         );
         break;
@@ -1025,10 +1025,11 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
   Widget _dayCell(BuildContext context, PeriodDayCell cell) {
     final cs = Theme.of(context).colorScheme;
     final pc = periodStageColor(context);
-    final fc = fertileStageColor(context);
     final base = _cellColor(cell, cs);
     final showDashed =
         cell.pending || (cell.predicted && cell.phase == 'period');
+    final isSolidFill = cell.ovu ||
+        (cell.phase == 'period' && !cell.pending && !cell.predicted);
 
     return Tooltip(
       message: cell.tip,
@@ -1046,28 +1047,29 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
               color: base,
               borderRadius: BorderRadius.circular(10),
               border: cell.picked
-                  ? Border.all(color: pc, width: 2.2)
+                  ? Border.all(
+                      color: isSolidFill ? cs.onSurface : pc,
+                      width: 2.4,
+                    )
                   : showDashed
                       ? null
-                      : cell.ovu
-                          ? Border.all(color: fc, width: 1.8)
-                          : cell.isToday
-                              ? Border.all(
-                                  color: cs.onSurface.withValues(alpha: 0.75),
-                                  width: 1.5,
-                                )
-                              : null,
+                      : cell.isToday
+                          ? Border.all(
+                              color: cs.onSurface.withValues(alpha: 0.8),
+                              width: 1.6,
+                            )
+                          : null,
             ),
             child: Stack(alignment: Alignment.center, children: [
               if (showDashed && !cell.picked)
                 Positioned.fill(
                   child: CustomPaint(
                     painter: _DashedBorderPainter(
-                      color: cell.pending ? pc : pc.withValues(alpha: 0.55),
+                      color: cell.pending ? pc : pc.withValues(alpha: 0.72),
                       radius: 10,
                       dash: cell.predicted ? 1.5 : 3.0,
-                      gap: cell.predicted ? 3.2 : 2.4,
-                      strokeWidth: cell.pending ? 1.4 : 1.0,
+                      gap: cell.predicted ? 2.8 : 2.2,
+                      strokeWidth: cell.pending ? 1.6 : 1.1,
                     ),
                   ),
                 ),
@@ -1087,17 +1089,19 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                       color: _cellText(cell, cs),
                     )),
               ),
-              // 排卵日顶角小圆点
+              // 排卵日顶角小白点（与实心排卵紫形成清晰高对比）
               if (cell.ovu)
-                Positioned(
+                const Positioned(
                   top: 3,
                   right: 4,
-                  child: Container(
+                  child: SizedBox(
                     width: 5,
                     height: 5,
-                    decoration: BoxDecoration(
-                      color: fc,
-                      shape: BoxShape.circle,
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        shape: BoxShape.circle,
+                      ),
                     ),
                   ),
                 ),
@@ -1109,10 +1113,8 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     width: 12,
                     height: 2,
                     decoration: BoxDecoration(
-                      color: (cell.phase == 'period' &&
-                              !cell.pending &&
-                              !cell.predicted)
-                          ? Colors.white.withValues(alpha: 0.9)
+                      color: isSolidFill
+                          ? Colors.white.withValues(alpha: 0.92)
                           : pc,
                       borderRadius: BorderRadius.circular(1),
                     ),
@@ -1127,11 +1129,9 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     width: 4.5,
                     height: 4.5,
                     decoration: BoxDecoration(
-                      color: (cell.phase == 'period' &&
-                              !cell.pending &&
-                              !cell.predicted)
-                          ? Colors.white.withValues(alpha: 0.9)
-                          : cs.onSurface.withValues(alpha: 0.55),
+                      color: isSolidFill
+                          ? Colors.white.withValues(alpha: 0.92)
+                          : cs.onSurface.withValues(alpha: 0.6),
                       shape: BoxShape.circle,
                     ),
                   ),
@@ -1143,34 +1143,34 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     );
   }
 
-  /// 清透柔和的日历底色层次：
-  /// 实记经期饱和凸显；卵泡/排卵/黄体使用轻透微底色，避免整月日历花哨刺眼。
+  /// 清晰饱满的日历四阶段配色层次：
+  /// 实记经期与排卵日高饱和实心凸显；待确认/预测/其余阶段显色鲜明易辨识。
   Color _cellColor(PeriodDayCell cell, ColorScheme cs) {
     if (cell.phase == null) {
-      return cs.surfaceContainerHighest.withValues(alpha: 0.35);
+      return cs.surfaceContainerHighest.withValues(alpha: 0.42);
     }
-    if (cell.ovu) return fertileStageColor(context).withValues(alpha: 0.22);
+    if (cell.ovu) return fertileStageColor(context).withValues(alpha: 0.95);
     switch (cell.phase) {
       case 'period':
-        if (cell.pending) return periodStageColor(context).withValues(alpha: 0.16);
-        if (cell.predicted) return periodStageColor(context).withValues(alpha: 0.12);
+        if (cell.pending) return periodStageColor(context).withValues(alpha: 0.34);
+        if (cell.predicted) return periodStageColor(context).withValues(alpha: 0.28);
         return periodStageColor(context);
       case 'fertile':
         return fertileStageColor(context)
-            .withValues(alpha: cell.predicted ? 0.10 : 0.16);
+            .withValues(alpha: cell.predicted ? 0.26 : 0.42);
       case 'follicular':
         return follicularStageColor(context)
-            .withValues(alpha: cell.predicted ? 0.08 : 0.13);
+            .withValues(alpha: cell.predicted ? 0.22 : 0.36);
       case 'luteal':
         return lutealStageColor(context)
-            .withValues(alpha: cell.predicted ? 0.08 : 0.13);
+            .withValues(alpha: cell.predicted ? 0.22 : 0.38);
       default:
-        return cs.surfaceContainerHighest.withValues(alpha: 0.35);
+        return cs.surfaceContainerHighest.withValues(alpha: 0.42);
     }
   }
 
   Color _cellText(PeriodDayCell cell, ColorScheme cs) {
-    if (cell.ovu) return fertileInkColor(context);
+    if (cell.ovu) return Colors.white;
     if (cell.phase == 'period') {
       if (cell.pending || cell.predicted) return periodInkColor(context);
       return Colors.white;
@@ -1798,7 +1798,7 @@ class _CycleRing extends StatelessWidget {
         curve: Curves.easeOutCubic,
         builder: (context, fraction, child) => CustomPaint(
           painter: _RingPainter(
-            track: accent.withValues(alpha: 0.16),
+            track: accent.withValues(alpha: 0.24),
             fill: accent,
             fraction: fraction,
           ),
