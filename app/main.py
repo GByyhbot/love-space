@@ -1731,16 +1731,7 @@ def create_personal_wish(body: PersonalWishInput, user=Depends(current_user)):
         c.execute('INSERT INTO records VALUES (?,?,?,?,?,?,NULL,?,?)',
                   (rid, 'personal_wish', user['id'], dumps(stored), timestamp, timestamp, timestamp, body.client_id))
         db.notice(c, 'activity', '对方许下了一份个人心愿', rid, user['id'])
-        res = serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
-    # 使用在线音乐（加入歌单 / 聊天发歌 / 动态配乐）后自动下载到音乐库并回填 mid
-    if body.kind in {'music', 'chat', 'post'} and isinstance(cleaned.get('song'), dict):
-        music_online.schedule_auto_download(
-            owner_id=user['id'],
-            target_record_id=rid,
-            record_kind=body.kind,
-            song=cleaned['song'],
-        )
-    return res
+        return serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
 
 
 @app.post('/api/personal-wishes/{rid}/unlock')

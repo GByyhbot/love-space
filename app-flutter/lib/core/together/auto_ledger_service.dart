@@ -247,8 +247,8 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
   Future<void> setConfig({bool? enabled, bool? autoCommit}) async {
     try {
       await _autoLedgerMethodChannel.invokeMethod('setConfig', {
-        if (enabled != null) 'enabled': enabled,
-        if (autoCommit != null) 'autoCommit': autoCommit,
+        'enabled': ?enabled,
+        'autoCommit': ?autoCommit,
       });
     } catch (_) {}
     state = state.copyWith(
