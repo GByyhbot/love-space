@@ -26,6 +26,7 @@ import '../../core/chat/chat_media.dart'
 import '../../core/sse/sse_client.dart';
 import '../../core/together/together_data.dart' show anniversaryDue;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/progress.dart';
@@ -1132,19 +1133,26 @@ class _TodayCells extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    const cellTier = GlassTier.thin;
-    final spec = GlassTierSpec.of(cellTier);
-    final cellSurface = reduceTransparency
-        ? glass.fallbackColor(cs, cellTier)
-        : glass.materialFillColor(cs, cellTier);
-    final cellBorder = dark
-        ? Colors.white.withValues(alpha: spec.refractionRimDarkAlpha)
-        : cs.outlineVariant.withValues(alpha: 0.42 + spec.materialTintStrength);
-    final cellSpecular = BoxDecoration(
-      borderRadius: BorderRadius.circular(AppRadius.large),
-      gradient: glass.topSpecularSheen(cellTier, isLiquid: false),
+    final cellSurface = glass.roleFillColor(context, cs, GlassRole.content);
+    final cellBr = BorderRadius.circular(AppRadius.large);
+    final cellRim = LiquidGlassRimPainter(
+      borderRadius: cellBr,
+      gradient: reduceTransparency
+          ? null
+          : glass.roleRimGradient(cs, GlassRole.content),
+      solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+      contrastAlpha: dark
+          ? GlassStrokeTokens.outerContrastDarkAlpha
+          : GlassStrokeTokens.outerContrastLightAlpha,
+      strokeWidth: GlassStrokeTokens.borderWidth,
     );
-    final cellShadows = glass.glassShadows(cellTier);
+    final cellSpecular = reduceTransparency
+        ? null
+        : BoxDecoration(
+            borderRadius: cellBr,
+            gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
+          );
+    final cellShadows = glass.roleShadows(GlassRole.content);
     return IntrinsicHeight(
       child: Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1154,55 +1162,54 @@ class _TodayCells extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: cellSurface,
-              borderRadius: BorderRadius.circular(AppRadius.large),
-              border: Border.all(
-                color: cellBorder,
-                width: GlassStrokeTokens.borderWidth,
-              ),
+              borderRadius: cellBr,
               boxShadow: cellShadows,
             ),
             foregroundDecoration: cellSpecular,
             // Material 透明层：原单卡结构由 Card 提供 ink 介质，拆格后自补
-            child: Material(
-              color: Colors.transparent,
-              child: Padding(
-                padding: const EdgeInsets.all(14),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Row(children: [
-                      const AppleIconBadge(
-                        icon: Icons.mood_rounded,
-                        tone: AppleIconTone.rose,
-                        size: 22,
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          '今天的心情',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: headerStyle(),
+            child: CustomPaint(
+              foregroundPainter: cellRim,
+              child: Material(
+                color: Colors.transparent,
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Row(children: [
+                        const AppleIconBadge(
+                          icon: Icons.mood_rounded,
+                          tone: AppleIconTone.rose,
+                          size: 22,
                         ),
-                      ),
-                    ]),
-                    const SizedBox(height: 10),
-                    for (final u in me.users)
-                      _MoodRow(
-                        me: me,
-                        user: u,
-                        today: today,
-                        record: list
-                            .where(
-                              (r) =>
-                                  r.kind == 'mood' &&
-                                  r.author == u.id &&
-                                  r.date == today,
-                            )
-                            .firstOrNull,
-                      ),
-                  ],
+                        const SizedBox(width: 7),
+                        Expanded(
+                          child: Text(
+                            '今天的心情',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: headerStyle(),
+                          ),
+                        ),
+                      ]),
+                      const SizedBox(height: 10),
+                      for (final u in me.users)
+                        _MoodRow(
+                          me: me,
+                          user: u,
+                          today: today,
+                          record: list
+                              .where(
+                                (r) =>
+                                    r.kind == 'mood' &&
+                                    r.author == u.id &&
+                                    r.date == today,
+                              )
+                              .firstOrNull,
+                        ),
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -1214,93 +1221,92 @@ class _TodayCells extends StatelessWidget {
           child: Container(
             decoration: BoxDecoration(
               color: cellSurface,
-              borderRadius: BorderRadius.circular(AppRadius.large),
-              border: Border.all(
-                color: cellBorder,
-                width: GlassStrokeTokens.borderWidth,
-              ),
+              borderRadius: cellBr,
               boxShadow: cellShadows,
             ),
             foregroundDecoration: cellSpecular,
-            child: Material(
-              color: Colors.transparent,
-              child: InkWell(
-                borderRadius: BorderRadius.circular(
-                  AppRadius.large - GlassStrokeTokens.borderWidth,
-                ),
-                onTap: () => context.push('/together/anniversary'),
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Row(
-                        children: [
-                          const AppleIconBadge(
-                            icon: Icons.celebration_rounded,
-                            tone: AppleIconTone.amber,
-                            size: 22,
-                          ),
-                          const SizedBox(width: 7),
-                          Expanded(
-                            child: Text(
-                              '最近纪念日',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: headerStyle(),
-                            ),
-                          ),
-                          Icon(AppIcons.chevronRight,
-                              size: 14, color: cs.outline), // tiny-go（:508）
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      if (ann != null) ...[
-                        // 2.3.7（主人实证标题腰斩）：标题独占一行、最多两行、
-                        // 超宽字号自适应（FittedBox scaleDown）——不再与「天后」
-                        // 挤同一行省略；倒计时数字口径不变。
-                        FittedBox(
-                          fit: BoxFit.scaleDown,
-                          alignment: Alignment.centerLeft,
-                          child: Text(
-                            '${ann.r.body['title'] ?? '纪念日'}',
-                            maxLines: 1,
-                            style: theme.textTheme.titleSmall
-                                ?.copyWith(fontWeight: FontWeight.w600),
-                          ),
-                        ),
-                        const SizedBox(height: 6),
+            child: CustomPaint(
+              foregroundPainter: cellRim,
+              child: Material(
+                color: Colors.transparent,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(
+                    AppRadius.large - GlassStrokeTokens.borderWidth,
+                  ),
+                  onTap: () => context.push('/together/anniversary'),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Row(
-                          crossAxisAlignment: CrossAxisAlignment.end,
                           children: [
-                            // countdown-mini strong：serif 26/500（:505），
-                            // primary-dark → primary 映射（深浅随主题）
-                            Text('${ann.days}',
-                                style: webSerifStyle(26, color: cs.primary)
-                                    .copyWith(
-                                        fontFeatures: AppType.tabularFeatures)),
-                            const SizedBox(width: 6),
-                            Text('天后',
-                                style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: cs.outline)),
+                            const AppleIconBadge(
+                              icon: Icons.celebration_rounded,
+                              tone: AppleIconTone.amber,
+                              size: 22,
+                            ),
+                            const SizedBox(width: 7),
+                            Expanded(
+                              child: Text(
+                                '最近纪念日',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: headerStyle(),
+                              ),
+                            ),
+                            Icon(AppIcons.chevronRight,
+                                size: 14, color: cs.outline), // tiny-go（:508）
                           ],
                         ),
-                        const SizedBox(height: 4),
-                        Text(
-                          '${ann.due} · 别忘了给彼此一个拥抱',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.outline),
-                        ),
-                      ] else
-                        Text(
-                          '留一个日子，给仪式感 · 点此添加纪念日。',
-                          style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.outline),
-                        ),
-                    ],
+                        const SizedBox(height: 8),
+                        if (ann != null) ...[
+                          // 2.3.7（主人实证标题腰斩）：标题独占一行、最多两行、
+                          // 超宽字号自适应（FittedBox scaleDown）——不再与「天后」
+                          // 挤同一行省略；倒计时数字口径不变。
+                          FittedBox(
+                            fit: BoxFit.scaleDown,
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              '${ann.r.body['title'] ?? '纪念日'}',
+                              maxLines: 1,
+                              style: theme.textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              // countdown-mini strong：serif 26/500（:505），
+                              // primary-dark → primary 映射（深浅随主题）
+                              Text('${ann.days}',
+                                  style: webSerifStyle(26, color: cs.primary)
+                                      .copyWith(
+                                          fontFeatures: AppType.tabularFeatures)),
+                              const SizedBox(width: 6),
+                              Text('天后',
+                                  style: theme.textTheme.bodySmall
+                                      ?.copyWith(color: cs.outline)),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            '${ann.due} · 别忘了给彼此一个拥抱',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: cs.outline),
+                          ),
+                        ] else
+                          Text(
+                            '留一个日子，给仪式感 · 点此添加纪念日。',
+                            style: theme.textTheme.bodySmall
+                                ?.copyWith(color: cs.outline),
+                          ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -1603,45 +1609,58 @@ class _DailyQuote extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    const quoteTier = GlassTier.thin;
+    final quoteBr = BorderRadius.circular(AppRadius.small);
     final quoteBg = reduceTransparency
         ? cs.primaryContainer
         : Color.alphaBlend(
-            cs.primaryContainer.withValues(alpha: dark ? 0.42 : 0.58),
-            glass.materialFillColor(cs, quoteTier),
+            cs.primaryContainer.withValues(alpha: dark ? 0.24 : 0.30),
+            glass.roleFillColor(context, cs, GlassRole.content),
           );
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
       decoration: BoxDecoration(
         color: quoteBg,
-        borderRadius: BorderRadius.circular(AppRadius.small), // --radius-s（:1906）
-        border: Border.all(
-          color: glass.borderColor(cs),
-          width: GlassStrokeTokens.borderWidth,
-        ),
-        boxShadow: glass.glassShadows(quoteTier),
+        borderRadius: quoteBr,
+        boxShadow: glass.roleShadows(GlassRole.content),
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        gradient: glass.topSpecularSheen(quoteTier, isLiquid: false),
-      ),
-      child: Row(
-        children: [
-          Text('✦', style: TextStyle(color: cs.primary)), // 图标 primary（:1907）
-          const SizedBox(width: 10), // gap 10（:1906）
-          Expanded(
-            child: Text(
-              dailyQuotes[DateTime.now().day % dailyQuotes.length],
-              style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: cs.onPrimaryContainer),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: quoteBr,
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
             ),
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: quoteBr,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.content),
+          solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+          contrastAlpha: dark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.borderWidth,
+        ),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
+          child: Row(
+            children: [
+              Text('✦', style: TextStyle(color: cs.primary)), // 图标 primary（:1907）
+              const SizedBox(width: 10), // gap 10（:1906）
+              Expanded(
+                child: Text(
+                  dailyQuotes[DateTime.now().day % dailyQuotes.length],
+                  style: theme.textTheme.bodyMedium
+                      ?.copyWith(color: cs.onPrimaryContainer),
+                ),
+              ),
+              Text(
+                '今天的一句',
+                style: theme.textTheme.labelSmall
+                    ?.copyWith(color: cs.outline), // small muted（:1909）
+              ),
+            ],
           ),
-          Text(
-            '今天的一句',
-            style: theme.textTheme.labelSmall
-                ?.copyWith(color: cs.outline), // small muted（:1909）
-          ),
-        ],
+        ),
       ),
     );
   }

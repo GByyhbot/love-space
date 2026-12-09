@@ -195,4 +195,69 @@ void main() {
       expect(find.text(tier.name), findsOneWidget);
     }
   });
+
+  test('GlassRoleSpec 与 ChromeMetrics 严格对齐晶透液态玻璃定稿参数（0.06 / σ2 / 0.26 / 0.48）',
+      () {
+    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.06);
+    expect(GlassRoleSpec.chromeTop.sigma, 2.0);
+    expect(GlassRoleSpec.chromeTop.rimLightAlpha, 0.48);
+
+    expect(GlassRoleSpec.dock.lightAlpha, 0.06);
+    expect(GlassRoleSpec.dock.sigma, 2.0);
+    expect(GlassRoleSpec.dock.rimLightAlpha, 0.48);
+    expect(ChromeMetrics.dockBlurSigma, GlassRoleSpec.dock.sigma);
+    expect(ChromeMetrics.dockSaturation, GlassRoleSpec.dock.saturation);
+
+    expect(GlassRoleSpec.content.usesBackdrop, isFalse);
+    expect(GlassRoleSpec.content.lightAlpha, 0.26);
+    expect(GlassRoleSpec.content.rimLightAlpha, 0.48);
+  });
+
+  testWidgets('父级已取样时子级 LiquidGlassSurface 不重复叠加 BackdropFilter，显式 tint 在降透明时退化',
+      (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Colors.pink, Brightness.light),
+        home: const Scaffold(
+          body: LiquidGlassSurface(
+            role: GlassRole.dock,
+            child: LiquidGlassSurface(
+              role: GlassRole.floatingGroup,
+              child: Text('nested-glass'),
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byType(BackdropFilter), findsOneWidget);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Colors.pink, Brightness.light).copyWith(
+          extensions: <ThemeExtension<dynamic>>[
+            GlassThemeExtension.fromBrightness(
+              Brightness.light,
+              reduceTransparency: true,
+            ),
+          ],
+        ),
+        home: const Scaffold(
+          body: LiquidGlassCard(
+            role: GlassRole.content,
+            tint: Color(0x44FF0000),
+            child: Text('reduced-card'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final container = tester.widget<Container>(
+      find.descendant(
+        of: find.byType(LiquidGlassCard),
+        matching: find.byType(Container),
+      ).first,
+    );
+    final color = (container.decoration! as BoxDecoration).color!;
+    expect(color.a, 1.0);
+  });
 }

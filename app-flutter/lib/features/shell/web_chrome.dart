@@ -20,6 +20,7 @@ import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/avatar_media.dart';
+import '../../core/ui/liquid_glass.dart';
 
 /// chrome 语义色表（深浅两档显式取值，widget 测试逐值断言）。
 ///
@@ -150,9 +151,9 @@ abstract final class ChromeMetrics {
   /// Dock 圆角 24。出处 style.css:2739。
   static const double dockRadius = 24;
 
-  /// Dock 玻璃 blur 18 + saturate 1.25。出处 style.css:2740。
-  static const double dockBlurSigma = 18;
-  static const double dockSaturation = 1.25;
+  /// Dock 液态透明玻璃（与 GlassRoleSpec.dock 严格一致）：blur 2.0 + saturate 1.28。
+  static const double dockBlurSigma = 2.0;
+  static const double dockSaturation = 1.28;
 
   /// Dock 阴影 `0 10px 28px`。出处 style.css:2741。
   static const double dockShadowOffsetY = 10;
@@ -350,116 +351,106 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final colors = ChromeColors.of(theme);
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
-    final spec = GlassTierSpec.of(GlassTier.regular);
-    final filter = buildGlassImageFilter(
-      sigma: spec.liquidSigma,
-      saturation: spec.saturation,
-      reduceTransparency: reduceTransparency,
-    );
-    // Keep the same tint through the drawer animation.
-    final liquidBg = Color.alphaBlend(
-      theme.colorScheme.primary.withValues(alpha: glass.isDark ? 0.06 : 0.04),
-      (glass.isDark ? const Color(0xFF1C161E) : Colors.white).withValues(
-        alpha: glass.isDark ? 0.54 : 0.56,
-      ),
-    );
+    final filter = glass.roleImageFilter(context, GlassRole.dock);
+    // 极清透液态玻璃 Dock（GlassRole.dock：浅 0.06 / 暗 0.16，σ=2.0，定向折射亮边 0.48）。
+    final liquidBg = glass.roleFillColor(context, cs, GlassRole.dock);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
-    final dockSurface = Container(
-      padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
-      decoration: BoxDecoration(
-        color: filter == null
-            ? glass.fallbackColor(theme.colorScheme, GlassTier.regular)
-            : liquidBg,
-        borderRadius: dockBr,
-        border: Border.all(
-          color: reduceTransparency
-              ? colors.dockLine
-              : Colors.white.withValues(alpha: glass.isDark ? 0.24 : 0.72),
-          width: GlassStrokeTokens.liquidBorderWidth,
-        ),
-      ),
-      foregroundDecoration: reduceTransparency
-          ? null
-          : BoxDecoration(
-              borderRadius: dockBr,
-              gradient: glass.topSpecularSheen(
-                GlassTier.regular,
-                isLiquid: true,
-              ),
-            ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: <Widget>[
-          // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
-          // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
-          // 内容在树与否由 AnimatedBuilder 逐帧按动画状态裁决：展开态
-          // 或收起动画未走完才在树内，动画归零的同一帧即移出——不经
-          // 状态监听 setState 的隔帧重建（与原弹层「关后不在树」一致）。
-          if (widget.drawerContent != null)
-            AnimatedBuilder(
-              animation: _drawerAnim,
-              child: widget.drawerContent,
-              builder: (context, child) {
-                // 注意：关闭走 animateTo，其完成态是 completed 而非
-                // dismissed——在树与否只能按动画值裁决，不能按 isDismissed。
-                if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
-                  return const SizedBox.shrink();
-                }
-                return SizeTransition(
-                  sizeFactor: _drawerAnim,
-                  alignment: Alignment.topCenter,
-                  child: IgnorePointer(
-                    ignoring: !widget.drawerExpanded,
-                    child: FadeTransition(
-                      opacity: _drawerFade,
-                      child: child,
-                    ),
+    final dockContent = Column(
+      mainAxisSize: MainAxisSize.min,
+      children: <Widget>[
+        // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
+        // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
+        if (widget.drawerContent != null)
+          AnimatedBuilder(
+            animation: _drawerAnim,
+            child: widget.drawerContent,
+            builder: (context, child) {
+              if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
+                return const SizedBox.shrink();
+              }
+              return SizeTransition(
+                sizeFactor: _drawerAnim,
+                alignment: Alignment.topCenter,
+                child: IgnorePointer(
+                  ignoring: !widget.drawerExpanded,
+                  child: FadeTransition(
+                    opacity: _drawerFade,
+                    child: child,
                   ),
-                );
-              },
-            ),
-          // 把手行：38×4.5 短横线居中，点击即开抽屉（热区=整行，
-          // 行属 Dock 容器内部，不越界）。抽屉打开时淡出，仅留一条横条。
-          IgnorePointer(
-            ignoring: widget.hideHandle,
-            child: AnimatedOpacity(
-              opacity: widget.hideHandle ? 0.0 : 1.0,
-              duration: reduceMotion ? Duration.zero : Motion.fast,
-              child: SizedBox(
-                key: const Key('shell-dock-handle'),
-                height: ChromeMetrics.dockHandleRow,
-                width: double.infinity,
-                child: Center(
-                  child: InkWell(
-                    onTap: widget.drawerExpanded
-                        ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
-                        : widget.onOpenDrawer,
-                    borderRadius: BorderRadius.circular(99),
-                    child: Container(
-                      width: ChromeMetrics.dockHandleWidth,
-                      height: ChromeMetrics.dockHandleHeight,
-                      decoration: BoxDecoration(
-                        color: colors.dockHandle,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
+                ),
+              );
+            },
+          ),
+        // 把手行：38×4.5 短横线居中，点击即开抽屉。
+        IgnorePointer(
+          ignoring: widget.hideHandle,
+          child: AnimatedOpacity(
+            opacity: widget.hideHandle ? 0.0 : 1.0,
+            duration: reduceMotion ? Duration.zero : Motion.fast,
+            child: SizedBox(
+              key: const Key('shell-dock-handle'),
+              height: ChromeMetrics.dockHandleRow,
+              width: double.infinity,
+              child: Center(
+                child: InkWell(
+                  onTap: widget.drawerExpanded
+                      ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
+                      : widget.onOpenDrawer,
+                  borderRadius: BorderRadius.circular(99),
+                  child: Container(
+                    width: ChromeMetrics.dockHandleWidth,
+                    height: ChromeMetrics.dockHandleHeight,
+                    decoration: BoxDecoration(
+                      color: colors.dockHandle,
+                      borderRadius: BorderRadius.circular(99),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-          const SizedBox(height: 2),
-          _navigation(context, reduceMotion),
-        ],
+        ),
+        const SizedBox(height: 2),
+        _navigation(context, reduceMotion),
+      ],
+    );
+
+    final dockSurface = Container(
+      padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
+      decoration: BoxDecoration(
+        color: liquidBg,
+        borderRadius: dockBr,
+      ),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: dockBr,
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+            ),
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: dockBr,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.dock),
+          solidColor: reduceTransparency ? colors.dockLine : null,
+          contrastAlpha: glass.isDark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.liquidBorderWidth,
+        ),
+        child: filter != null
+            ? GlassBackdropScope(sampled: true, child: dockContent)
+            : dockContent,
       ),
     );
     // 2.3.6：+ 钮移除，五 tab 严格等宽（Expanded ×5）；顶部把手行 +
-    // Dock 整体上滑手势（ GestureDetector 挂 Dock 容器内——冻结事故红线：
-    // 手势热区严格限于 Dock 边界内，不做覆盖正文的独立浮层）。
+    // Dock 整体上滑手势（ GestureDetector 挂 Dock 容器内）。
     return GestureDetector(
       behavior: HitTestBehavior.deferToChild,
       onVerticalDragUpdate: _onDragUpdate,
@@ -467,13 +458,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-          boxShadow: <BoxShadow>[
-            BoxShadow(
-              color: colors.dockShadow,
-              offset: Offset(0, ChromeMetrics.dockShadowOffsetY),
-              blurRadius: ChromeMetrics.dockShadowBlur,
-            ),
-          ],
+          boxShadow: glass.roleShadows(GlassRole.dock),
         ),
         child: ClipRRect(
           borderRadius: dockBr,
@@ -600,17 +585,61 @@ class DockSelectionTrack extends StatelessWidget {
                     },
                     child: child,
                   ),
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      color: dark
-                          ? const Color(0x36FFFFFF)
-                          : theme.colorScheme.primaryContainer.withValues(alpha: 0.72),
-                      borderRadius: BorderRadius.circular(ChromeMetrics.navItemRadius),
-                      border: Border.all(
-                        color: Colors.white.withValues(alpha: dark ? 0.22 : 0.65),
-                        width: GlassStrokeTokens.borderWidth,
-                      ),
-                    ),
+                  child: Builder(
+                    builder: (context) {
+                      final glass = GlassThemeExtension.of(context);
+                      final reduced =
+                          glass.effectiveReduceTransparency(context);
+                      final cs = theme.colorScheme;
+                      return DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: reduced
+                              ? (dark
+                                  ? cs.primaryContainer
+                                  : cs.primaryContainer)
+                              : null,
+                          gradient: reduced
+                              ? null
+                              : LinearGradient(
+                                  begin: Alignment.topLeft,
+                                  end: Alignment.bottomRight,
+                                  colors: dark
+                                      ? <Color>[
+                                          Colors.white.withValues(alpha: 0.22),
+                                          cs.primary.withValues(alpha: 0.16),
+                                          Colors.white.withValues(alpha: 0.08),
+                                        ]
+                                      : <Color>[
+                                          Colors.white.withValues(alpha: 0.42),
+                                          cs.primaryContainer
+                                              .withValues(alpha: 0.24),
+                                          Colors.white.withValues(alpha: 0.16),
+                                        ],
+                                ),
+                          borderRadius:
+                              BorderRadius.circular(ChromeMetrics.navItemRadius),
+                          border: Border.all(
+                            color: Colors.white.withValues(
+                              alpha: reduced
+                                  ? 0.0
+                                  : (dark ? 0.30 : 0.56),
+                            ),
+                            width: GlassStrokeTokens.borderWidth,
+                          ),
+                          boxShadow: reduced
+                              ? null
+                              : <BoxShadow>[
+                                  BoxShadow(
+                                    color: Colors.black.withValues(
+                                      alpha: dark ? 0.24 : 0.08,
+                                    ),
+                                    blurRadius: 10,
+                                    offset: const Offset(0, 3),
+                                  ),
+                                ],
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
@@ -646,6 +675,9 @@ class WebTopIconButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final colors = ChromeColors.of(theme);
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
+    final dark = theme.brightness == Brightness.dark;
     return Tooltip(
       message: tooltip,
       child: SizedBox(
@@ -657,13 +689,22 @@ class WebTopIconButton extends StatelessWidget {
             Container(
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
-                color: colors.topBtnBg,
-                border: Border.all(color: colors.topBtnBorder),
+                color: reduced
+                    ? colors.topBtnBg
+                    : (dark
+                        ? Colors.white.withValues(alpha: 0.10)
+                        : Colors.white.withValues(alpha: 0.24)),
+                border: Border.all(
+                  color: reduced
+                      ? colors.topBtnBorder
+                      : Colors.white.withValues(alpha: dark ? 0.24 : 0.48),
+                  width: GlassStrokeTokens.borderWidth,
+                ),
                 boxShadow: <BoxShadow>[
                   BoxShadow(
-                    color: colors.topBtnShadow,
-                    offset: const Offset(0, 1),
-                    blurRadius: 2,
+                    color: Colors.black.withValues(alpha: dark ? 0.22 : 0.06),
+                    offset: const Offset(0, 2),
+                    blurRadius: 6,
                   ),
                 ],
               ),

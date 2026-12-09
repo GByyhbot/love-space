@@ -33,14 +33,15 @@ const List<FontFeature> kTabularFigures = <FontFeature>[
 TextStyle tabularStyle(TextStyle? base) =>
     (base ?? const TextStyle()).copyWith(fontFeatures: kTabularFigures);
 
-/// 滚动列表专用的分层实体材质卡片（Material 口径，严格无 `BackdropFilter`）。
+/// 滚动列表专用的分层清透玻璃卡片（静态零 `BackdropFilter`，默认 0.26 清透底 + 0.48 定向折射亮边）。
 class LiquidGlassCard extends StatelessWidget {
   const LiquidGlassCard({
     super.key,
     required this.child,
     this.padding = const EdgeInsets.all(Spacing.cardPad),
     this.radius = kGlassRadius,
-    this.tier = GlassTier.regular,
+    this.tier = GlassTier.thin,
+    this.role,
     this.tint,
     this.borderColor,
     this.onTap,
@@ -50,6 +51,7 @@ class LiquidGlassCard extends StatelessWidget {
   final EdgeInsetsGeometry padding;
   final double radius;
   final GlassTier tier;
+  final GlassRole? role;
   final Color? tint;
   final Color? borderColor;
   final VoidCallback? onTap;
@@ -62,30 +64,43 @@ class LiquidGlassCard extends StatelessWidget {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
 
-    final baseSurface = tint ??
-        (reduceTransparency
-            ? glass.fallbackColor(cs, tier)
-            : glass.materialFillColor(cs, tier));
+    // 高对比 / 降透明优先于任何显式 tint，确保极端可读性。
+    final baseSurface = reduceTransparency
+        ? (role != null
+            ? glass.roleFillColor(context, cs, role!)
+            : glass.fallbackColor(cs, tier))
+        : (tint ??
+            (role != null
+                ? glass.roleFillColor(context, cs, role!)
+                : glass.materialFillColor(cs, tier)));
     final br = BorderRadius.circular(radius);
+    final shadows = role != null
+        ? glass.roleShadows(role!)
+        : glass.glassShadows(tier);
+    final rimGradient = borderColor != null || reduceTransparency
+        ? null
+        : (role != null
+            ? glass.roleRimGradient(cs, role!)
+            : glass.rimRefractionGradient(cs, tier, isLiquid: false));
 
     final box = Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: baseSurface,
         borderRadius: br,
-        boxShadow: glass.glassShadows(tier),
+        boxShadow: shadows,
       ),
-      foregroundDecoration: BoxDecoration(
-        borderRadius: br,
-        gradient: glass.topSpecularSheen(tier, isLiquid: false),
-      ),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: br,
+              gradient: glass.topSpecularSheen(tier, isLiquid: false),
+            ),
       child: CustomPaint(
-        foregroundPainter: _LiquidGlassRimPainter(
+        foregroundPainter: LiquidGlassRimPainter(
           borderRadius: br,
-          gradient: borderColor == null
-              ? glass.rimRefractionGradient(cs, tier, isLiquid: false)
-              : null,
-          solidColor: borderColor,
+          gradient: rimGradient,
+          solidColor: reduceTransparency ? glass.borderColor(cs) : borderColor,
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha
               : GlassStrokeTokens.outerContrastLightAlpha,
@@ -110,17 +125,18 @@ class LiquidGlassCard extends StatelessWidget {
   }
 }
 
-/// 固定浮层与首屏英雄浮层专用的真液态玻璃表面（含 `BackdropFilter` + 饱和度提升 + 折射亮边）。
+/// 固定浮层与首屏英雄浮层专用的极清透液态玻璃表面（含 `BackdropFilter` + 定向折射亮边）。
 class LiquidGlassSurface extends StatelessWidget {
   const LiquidGlassSurface({
     super.key,
     required this.child,
     this.borderRadius,
     this.padding = EdgeInsets.zero,
-    this.sigma = 16.0,
+    this.sigma,
     this.tint,
     this.accentTint,
     this.tier = GlassTier.thin,
+    this.role,
     this.enableSpecular = true,
     this.showTopSheen = true,
   });
@@ -128,10 +144,11 @@ class LiquidGlassSurface extends StatelessWidget {
   final Widget child;
   final BorderRadius? borderRadius;
   final EdgeInsetsGeometry padding;
-  final double sigma;
+  final double? sigma;
   final Color? tint;
   final Color? accentTint;
   final GlassTier tier;
+  final GlassRole? role;
   final bool enableSpecular;
   final bool showTopSheen;
 
@@ -142,24 +159,38 @@ class LiquidGlassSurface extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final parentSampled = GlassBackdropScope.isSampledOf(context);
     final spec = GlassTierSpec.of(tier);
     final br = borderRadius ?? BorderRadius.circular(kGlassSheetRadius);
-    final effectiveSigma = sigma == 16.0 ? spec.liquidSigma : sigma;
+
     final fill = reduceTransparency
-        ? glass.fallbackColor(cs, tier, accentTint: accentTint)
-        : (tint ?? glass.liquidTintColor(cs, tier, accentTint: accentTint));
-    final filter = buildGlassImageFilter(
-      sigma: effectiveSigma,
-      saturation: spec.saturation,
-      reduceTransparency: reduceTransparency,
-    );
+        ? (role != null
+            ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
+            : glass.fallbackColor(cs, tier, accentTint: accentTint))
+        : (tint ??
+            (role != null
+                ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
+                : glass.liquidTintColor(cs, tier, accentTint: accentTint)));
+
+    final filter = parentSampled
+        ? null
+        : (role != null
+            ? glass.roleImageFilter(context, role!, sigmaOverride: sigma)
+            : buildGlassImageFilter(
+                sigma: sigma ?? spec.liquidSigma,
+                saturation: spec.saturation,
+                reduceTransparency: reduceTransparency,
+              ));
+
+    final contentChild =
+        padding == EdgeInsets.zero ? child : Padding(padding: padding, child: child);
 
     final inner = Container(
       decoration: BoxDecoration(
         color: fill,
         borderRadius: br,
       ),
-      foregroundDecoration: (enableSpecular && showTopSheen)
+      foregroundDecoration: (enableSpecular && showTopSheen && !reduceTransparency)
           ? BoxDecoration(
               borderRadius: br,
               gradient: glass.topSpecularSheen(tier, isLiquid: true),
@@ -167,29 +198,36 @@ class LiquidGlassSurface extends StatelessWidget {
           : null,
       child: CustomPaint(
         foregroundPainter: enableSpecular
-            ? _LiquidGlassRimPainter(
+            ? LiquidGlassRimPainter(
                 borderRadius: br,
-                gradient: glass.rimRefractionGradient(cs, tier, isLiquid: true),
+                gradient: reduceTransparency
+                    ? null
+                    : (role != null
+                        ? glass.roleRimGradient(cs, role!)
+                        : glass.rimRefractionGradient(cs, tier, isLiquid: true)),
+                solidColor: reduceTransparency ? glass.borderColor(cs) : null,
                 contrastAlpha: dark
                     ? GlassStrokeTokens.outerContrastDarkAlpha
                     : GlassStrokeTokens.outerContrastLightAlpha,
                 strokeWidth: GlassStrokeTokens.liquidBorderWidth,
               )
             : null,
-        child: padding == EdgeInsets.zero
-            ? child
-            : Padding(padding: padding, child: child),
+        child: filter != null
+            ? GlassBackdropScope(sampled: true, child: contentChild)
+            : contentChild,
       ),
     );
 
     return Container(
       decoration: BoxDecoration(
         borderRadius: br,
-        boxShadow: glass.glassShadows(
-          tier,
-          elevated: true,
-          glowColor: accentTint,
-        ),
+        boxShadow: role != null
+            ? glass.roleShadows(role!, glowColor: accentTint)
+            : glass.glassShadows(
+                tier,
+                elevated: true,
+                glowColor: accentTint,
+              ),
       ),
       child: ClipRRect(
         borderRadius: br,
@@ -204,9 +242,9 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
-/// 光学 3D 折射描边画笔（外缘极细反差线 + 内缘渐变高光轮廓）。
-class _LiquidGlassRimPainter extends CustomPainter {
-  const _LiquidGlassRimPainter({
+/// 光学 3D 水滴折射描边画笔（外缘极细反差线 + 内缘定向高光折射轮廓）。
+class LiquidGlassRimPainter extends CustomPainter {
+  const LiquidGlassRimPainter({
     required this.borderRadius,
     this.gradient,
     this.solidColor,
@@ -247,7 +285,7 @@ class _LiquidGlassRimPainter extends CustomPainter {
   }
 
   @override
-  bool shouldRepaint(_LiquidGlassRimPainter oldDelegate) =>
+  bool shouldRepaint(LiquidGlassRimPainter oldDelegate) =>
       oldDelegate.borderRadius != borderRadius ||
       oldDelegate.gradient != gradient ||
       oldDelegate.solidColor != solidColor ||

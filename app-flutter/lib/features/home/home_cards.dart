@@ -22,6 +22,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/together/together_data.dart' show kindLabel;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/liquid_glass.dart';
 import '../chat/media_bubble_widgets.dart' show MediaImageView;
 
 /// ── 数据模型 ─────────────────────────────────────────────────────────
@@ -171,42 +172,47 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
   final dark = theme.brightness == Brightness.dark;
   final glass = GlassThemeExtension.of(context);
   final reduceTransparency = glass.effectiveReduceTransparency(context);
-  const cardTier = GlassTier.thin;
-  final spec = GlassTierSpec.of(cardTier);
   const cardRadius = AppRadius.large;
-  final borderColor = dark
-      ? Colors.white.withValues(alpha: spec.refractionRimDarkAlpha)
-      : cs.outlineVariant.withValues(alpha: 0.42 + spec.materialTintStrength);
+  final br = BorderRadius.circular(cardRadius);
   return Container(
     decoration: BoxDecoration(
-      color: reduceTransparency
-          ? glass.fallbackColor(cs, cardTier)
-          : glass.materialFillColor(cs, cardTier),
-      borderRadius: BorderRadius.circular(cardRadius),
-      border: Border.all(
-        color: borderColor,
-        width: GlassStrokeTokens.borderWidth,
-      ),
-      boxShadow: glass.glassShadows(cardTier),
+      color: glass.roleFillColor(context, cs, GlassRole.content),
+      borderRadius: br,
+      boxShadow: glass.roleShadows(GlassRole.content),
     ),
-    foregroundDecoration: BoxDecoration(
-      borderRadius: BorderRadius.circular(cardRadius),
-      gradient: glass.topSpecularSheen(cardTier, isLiquid: false),
-    ),
-    child: Material(
-      type: MaterialType.transparency,
-      borderRadius: BorderRadius.circular(
-        cardRadius - GlassStrokeTokens.borderWidth,
+    foregroundDecoration: reduceTransparency
+        ? null
+        : BoxDecoration(
+            borderRadius: br,
+            gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
+          ),
+    child: CustomPaint(
+      foregroundPainter: LiquidGlassRimPainter(
+        borderRadius: br,
+        gradient: reduceTransparency
+            ? null
+            : glass.roleRimGradient(cs, GlassRole.content),
+        solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+        contrastAlpha: dark
+            ? GlassStrokeTokens.outerContrastDarkAlpha
+            : GlassStrokeTokens.outerContrastLightAlpha,
+        strokeWidth: GlassStrokeTokens.borderWidth,
       ),
-      child: InkWell(
-        key: tapKey,
+      child: Material(
+        type: MaterialType.transparency,
         borderRadius: BorderRadius.circular(
           cardRadius - GlassStrokeTokens.borderWidth,
         ),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(Spacing.cardPad),
-          child: child,
+        child: InkWell(
+          key: tapKey,
+          borderRadius: BorderRadius.circular(
+            cardRadius - GlassStrokeTokens.borderWidth,
+          ),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(Spacing.cardPad),
+            child: child,
+          ),
         ),
       ),
     ),

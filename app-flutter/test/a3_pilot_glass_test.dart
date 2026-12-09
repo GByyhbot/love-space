@@ -24,11 +24,11 @@ void main() {
     final regularSpec = GlassTierSpec.of(GlassTier.regular);
     final thickSpec = GlassTierSpec.of(GlassTier.thick);
 
-    // Liquid 口径低不透明度透底，Clear < Regular < Thick，且高饱和度提升
+    // 极清透液态玻璃口径：Clear < Regular < Thick，轻模糊 σ=2、克制增饱和 1.24–1.30
     expect(clearSpec.lightFillAlpha, lessThan(regularSpec.lightFillAlpha));
     expect(regularSpec.lightFillAlpha, lessThan(thickSpec.lightFillAlpha));
-    expect(clearSpec.saturation, greaterThanOrEqualTo(1.60));
-    expect(regularSpec.liquidSigma, greaterThanOrEqualTo(22));
+    expect(clearSpec.saturation, closeTo(1.28, 0.01));
+    expect(regularSpec.liquidSigma, 2.0);
 
     // Material 静态档位在透明度、染色度与顶缘高光上肉眼可分档
     expect(thinSpec.materialLightAlpha, lessThan(regularSpec.materialLightAlpha));

@@ -174,6 +174,46 @@ class _DesignPlaygroundPageState extends State<DesignPlaygroundPage> {
                     ),
                     const SizedBox(height: Spacing.md),
                   ],
+                  LiquidGlassSurface(
+                    key: const Key('playground-crystal-role-dock'),
+                    role: GlassRole.dock,
+                    enableSpecular: _enableSpecular,
+                    borderRadius: BorderRadius.circular(AppRadius.xl),
+                    padding: const EdgeInsets.all(Spacing.cardPad),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '极清透液态玻璃（定稿：0.06 / σ2 / 0.26 / 0.48）',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: Spacing.xs),
+                        Text(
+                          '壳层 role=dock（alpha 0.06, σ=2.0, sat=1.28, rim=0.48）',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: Spacing.md),
+                  LiquidGlassCard(
+                    key: const Key('playground-crystal-role-content'),
+                    role: GlassRole.content,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: <Widget>[
+                        Text(
+                          '清透内容卡片（role=content）',
+                          style: Theme.of(context).textTheme.titleSmall,
+                        ),
+                        const SizedBox(height: Spacing.xs),
+                        Text(
+                          '静态零 BackdropFilter，浅底 0.26 / 暗底 0.28 + 定向折射亮边 0.48',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: Spacing.sm),
                   PressableScale(
                     onTap: () => setState(() => _pressCount += 1),

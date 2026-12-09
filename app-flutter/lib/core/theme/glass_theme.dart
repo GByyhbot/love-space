@@ -1,7 +1,9 @@
-/// Liquid Glass 与 Material 主题扩展（3.0.0 A1/A3 返工）：
-/// 提供真玻璃低透色、染色玻璃、静态 Material 分档填色、顶缘高光及边缘折射渐变。
+/// Liquid Glass（极清透液态透明玻璃）主题扩展（v3.1 晶透版）：
+/// 提供按用途角色（GlassRole）与五档阶梯（GlassTier）的晶透底色、定向水滴折射亮边、
+/// 极轻镜面高光、悬浮阴影与父级取样作用域（避免嵌套重复 BackdropFilter）。
 library;
 
+import 'dart:ui' as ui show ImageFilter;
 import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
@@ -14,6 +16,26 @@ import 'glass_tokens.dart';
 extension MotionPolicyX on BuildContext {
   bool get motionOn =>
       !GlassThemeExtension.of(this).effectiveReduceMotion(this);
+}
+
+/// 标记当前子树是否已位于实时 `BackdropFilter` 玻璃壳层内。
+/// 父级已取样时，子级玻璃控件自动退化为无模糊透明底，避免双重取样叠灰与掉帧。
+class GlassBackdropScope extends InheritedWidget {
+  const GlassBackdropScope({
+    super.key,
+    required this.sampled,
+    required super.child,
+  });
+
+  final bool sampled;
+
+  static bool isSampledOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassBackdropScope>()?.sampled ??
+      false;
+
+  @override
+  bool updateShouldNotify(GlassBackdropScope oldWidget) =>
+      sampled != oldWidget.sampled;
 }
 
 @immutable
@@ -58,7 +80,138 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   bool effectiveReduceMotion(BuildContext context) =>
       reduceMotion || MediaQuery.disableAnimationsOf(context);
 
-  /// Liquid 口径低不透明度透底色（含轻微主题色调，支持 [accentTint] 染色玻璃）。
+  /// 按用途角色解析填充底色（自动遵守降透明、高对比与滚动插值）。
+  Color roleFillColor(
+    BuildContext context,
+    ColorScheme cs,
+    GlassRole role, {
+    double scrollProgress = 0.0,
+    Color? accentTint,
+  }) {
+    final spec = GlassRoleSpec.of(role);
+    final reduced = effectiveReduceTransparency(context);
+    if (role == GlassRole.protected || reduced) {
+      if (accentTint != null && role != GlassRole.protected) {
+        return accentTint.withValues(alpha: 0.96);
+      }
+      final base = isDark ? cs.surfaceContainerHigh : cs.surface;
+      return base.withValues(alpha: spec.fallbackAlpha);
+    }
+
+    if (accentTint != null) {
+      final baseFill = Color.alphaBlend(
+        accentTint.withValues(alpha: isDark ? 0.34 : 0.42),
+        (isDark ? cs.surfaceContainerHigh : Colors.white)
+            .withValues(alpha: isDark ? 0.16 : 0.14),
+      );
+      return baseFill.withValues(alpha: isDark ? 0.42 : 0.48);
+    }
+
+    final t = scrollProgress.clamp(0.0, 1.0);
+    final alpha = isDark
+        ? lerpDouble(spec.darkAlpha, spec.scrolledDarkAlpha, t)!
+        : lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
+    final neutral = isDark ? cs.surfaceContainerHigh : Colors.white;
+    final tint = isDark ? cs.primaryContainer : cs.primary;
+    final tinted = spec.tintStrength > 0
+        ? Color.alphaBlend(tint.withValues(alpha: spec.tintStrength), neutral)
+        : neutral;
+    return tinted.withValues(alpha: alpha);
+  }
+
+  /// 按用途角色解析实时背景滤镜（降透明 / 受保护 / 父级已取样时返回 null）。
+  ui.ImageFilter? roleImageFilter(
+    BuildContext context,
+    GlassRole role, {
+    double? sigmaOverride,
+  }) {
+    final spec = GlassRoleSpec.of(role);
+    if (!spec.usesBackdrop) return null;
+    if (effectiveReduceTransparency(context)) return null;
+    if (GlassBackdropScope.isSampledOf(context)) return null;
+    final sigma = sigmaOverride ?? spec.sigma;
+    return buildGlassImageFilter(
+      sigma: sigma,
+      saturation: spec.saturation,
+      reduceTransparency: false,
+    );
+  }
+
+  /// 按用途角色解析定向水滴折射亮边（左上高光 → 中段清透 → 右下柔反光）。
+  LinearGradient roleRimGradient(
+    ColorScheme cs,
+    GlassRole role,
+  ) {
+    final spec = GlassRoleSpec.of(role);
+    final peak = isDark ? spec.rimDarkAlpha : spec.rimLightAlpha;
+    if (peak <= 0) {
+      return const LinearGradient(
+        colors: <Color>[Colors.transparent, Colors.transparent],
+      );
+    }
+    final midAlpha = (peak * 0.08).clamp(0.0, 0.12);
+    final bottomAlpha = (peak * (isDark ? 0.56 : 0.60)).clamp(0.06, 0.42);
+    final bottomColor = isDark
+        ? Color.alphaBlend(
+            cs.primary.withValues(alpha: 0.24),
+            Colors.white,
+          ).withValues(alpha: bottomAlpha)
+        : Colors.white.withValues(alpha: bottomAlpha);
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const <double>[0.0, 0.28, 0.58, 1.0],
+      colors: <Color>[
+        Colors.white.withValues(alpha: peak),
+        Colors.white.withValues(alpha: midAlpha),
+        Colors.white.withValues(alpha: 0.0),
+        bottomColor,
+      ],
+    );
+  }
+
+  /// 按用途角色解析清透玻璃阴影（轻盈托底，不脏不重）。
+  List<BoxShadow> roleShadows(GlassRole role, {Color? glowColor}) {
+    final shadows = switch (role) {
+      GlassRole.dock || GlassRole.floatingGroup => <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
+            blurRadius: 22,
+            spreadRadius: -4,
+            offset: const Offset(0, 8),
+          ),
+        ],
+      GlassRole.content || GlassRole.field => <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.045),
+            blurRadius: 14,
+            spreadRadius: -2,
+            offset: const Offset(0, 4),
+          ),
+        ],
+      GlassRole.sheet => <BoxShadow>[
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.12),
+            blurRadius: 26,
+            spreadRadius: -4,
+            offset: const Offset(0, -4),
+          ),
+        ],
+      GlassRole.chromeTop || GlassRole.protected => const <BoxShadow>[],
+    };
+    if (glowColor == null) return shadows;
+    return <BoxShadow>[
+      ...shadows,
+      BoxShadow(
+        color: glowColor.withValues(alpha: isDark ? 0.24 : 0.18),
+        blurRadius: 16,
+        spreadRadius: -3,
+        offset: const Offset(0, 6),
+      ),
+    ];
+  }
+
+  /// Liquid 口径极清透底色（含轻微主题色调，支持 [accentTint] 染色玻璃）。
   Color liquidTintColor(
     ColorScheme cs,
     GlassTier tier, {
@@ -67,15 +220,15 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final spec = GlassTierSpec.of(tier);
     if (accentTint != null) {
       final baseFill = Color.alphaBlend(
-        accentTint.withValues(alpha: isDark ? 0.44 : 0.56),
+        accentTint.withValues(alpha: isDark ? 0.36 : 0.44),
         (isDark ? cs.surfaceContainerHigh : Colors.white)
-            .withValues(alpha: isDark ? 0.28 : 0.24),
+            .withValues(alpha: isDark ? 0.16 : 0.14),
       );
-      return baseFill.withValues(alpha: isDark ? 0.54 : 0.62);
+      return baseFill.withValues(alpha: isDark ? 0.44 : 0.50);
     }
     final neutral = isDark ? cs.surfaceContainerHigh : Colors.white;
     final tintedNeutral = Color.alphaBlend(
-      cs.primary.withValues(alpha: isDark ? 0.06 : 0.04),
+      cs.primary.withValues(alpha: isDark ? 0.03 : 0.015),
       neutral,
     );
     return tintedNeutral.withValues(
@@ -87,10 +240,10 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   Color tintColor(ColorScheme cs, GlassTier tier) =>
       liquidTintColor(cs, tier);
 
-  /// Material 口径静态实体分档底色（Thin < Regular < Thick 透明度、色调浓度肉眼可辨）。
+  /// Material 口径静态清透分档底色（Thin 0.26 < Regular 0.34 < Thick 0.88）。
   Color materialFillColor(ColorScheme cs, GlassTier tier) {
     final spec = GlassTierSpec.of(tier);
-    final base = isDark ? cs.surfaceContainerHigh : cs.surface;
+    final base = isDark ? cs.surfaceContainerHigh : Colors.white;
     final tint = isDark ? cs.primaryContainer : cs.primary;
     final tinted = Color.alphaBlend(
       tint.withValues(alpha: spec.materialTintStrength),
@@ -115,48 +268,58 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     return base.withValues(alpha: spec.fallbackAlpha);
   }
 
-  /// 顶缘为主光的液态/材质镜面高光渐变（topCenter -> 中上部渐隐）。
+  /// 极轻左上斜向液态晶面高光（避免大面积泛白发雾，仅在左上角形成细腻玻璃反光）。
   LinearGradient topSpecularSheen(
     GlassTier tier, {
     bool isLiquid = true,
   }) {
     final spec = GlassTierSpec.of(tier);
     final peak = isDark ? spec.specularTopDarkAlpha : spec.specularTopLightAlpha;
-    final alpha = isLiquid ? (peak * 0.42).clamp(0.08, 0.42) : (peak * 0.26).clamp(0.05, 0.28);
+    final alpha = isLiquid
+        ? (peak * 0.24).clamp(0.03, 0.14)
+        : (peak * 0.18).clamp(0.02, 0.10);
     return LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      stops: const <double>[0.0, 0.16, 0.48],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const <double>[0.0, 0.24, 0.62, 1.0],
       colors: <Color>[
         Colors.white.withValues(alpha: alpha),
-        Colors.white.withValues(alpha: alpha * 0.35),
-        Colors.white.withValues(alpha: 0),
+        Colors.white.withValues(alpha: alpha * 0.22),
+        Colors.white.withValues(alpha: 0.0),
+        Colors.white.withValues(alpha: alpha * 0.36),
       ],
     );
   }
 
-  /// 3D 边缘折射亮线渐变（顶部高亮 -> 两侧微主题色折射 -> 底部轻微反光）。
+  /// 定向水滴 3D 折射亮线渐变（左上高光 0.48 → 中段清透 → 右下柔反光）。
   LinearGradient rimRefractionGradient(
     ColorScheme cs,
     GlassTier tier, {
     bool isLiquid = true,
   }) {
     final spec = GlassTierSpec.of(tier);
-    final peak = isDark ? spec.refractionRimDarkAlpha : spec.refractionRimLightAlpha;
-    final topAlpha = isLiquid ? (peak * 1.35).clamp(0.18, 0.90) : (peak * 0.90).clamp(0.12, 0.64);
-    final midTint = Color.alphaBlend(
-      cs.primary.withValues(alpha: isLiquid ? 0.28 : 0.16),
-      Colors.white,
-    ).withValues(alpha: topAlpha * (isDark ? 0.42 : 0.48));
-    final bottomAlpha = topAlpha * (isDark ? 0.24 : 0.32);
+    final peak = isDark
+        ? spec.refractionRimDarkAlpha
+        : spec.refractionRimLightAlpha;
+    final topAlpha = isLiquid
+        ? peak.clamp(0.18, 0.64)
+        : (peak * 0.92).clamp(0.14, 0.56);
+    final bottomAlpha = (topAlpha * (isDark ? 0.54 : 0.58)).clamp(0.06, 0.36);
+    final bottomTint = isDark
+        ? Color.alphaBlend(
+            cs.primary.withValues(alpha: 0.24),
+            Colors.white,
+          ).withValues(alpha: bottomAlpha)
+        : Colors.white.withValues(alpha: bottomAlpha);
     return LinearGradient(
-      begin: Alignment.topCenter,
-      end: Alignment.bottomCenter,
-      stops: const <double>[0.0, 0.45, 1.0],
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const <double>[0.0, 0.28, 0.58, 1.0],
       colors: <Color>[
         Colors.white.withValues(alpha: topAlpha),
-        midTint,
-        Colors.white.withValues(alpha: bottomAlpha),
+        Colors.white.withValues(alpha: topAlpha * 0.10),
+        Colors.white.withValues(alpha: 0.0),
+        bottomTint,
       ],
     );
   }
@@ -166,10 +329,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     if (isDark) {
       return Colors.white.withValues(alpha: GlassStrokeTokens.darkBorderAlpha);
     }
-    return Color.alphaBlend(
-      Colors.white.withValues(alpha: GlassStrokeTokens.lightBorderAlpha),
-      cs.outlineVariant.withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha),
-    );
+    return Colors.white.withValues(alpha: GlassStrokeTokens.lightBorderAlpha);
   }
 
   /// 对角线镜面高光渐变（保留兼容）。
@@ -187,7 +347,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     );
   }
 
-  /// 按材质层级分档的环境影与接触影（可选染色光晕）。
+  /// 轻盈清透玻璃阴影（移除重浊双层影，保留干净悬浮层次）。
   List<BoxShadow> glassShadows(
     GlassTier tier, {
     bool elevated = false,
@@ -196,27 +356,29 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final factor = switch (tier) {
       GlassTier.clear => 0.72,
       GlassTier.ultraThin => 0.80,
-      GlassTier.thin => 0.90,
-      GlassTier.regular => 1.05,
-      GlassTier.thick => 1.28,
+      GlassTier.thin => 0.88,
+      GlassTier.regular => 1.0,
+      GlassTier.thick => 1.18,
     };
-    final mult = elevated ? factor * 1.2 : factor;
+    final mult = elevated ? factor * 1.15 : factor;
     return <BoxShadow>[
       BoxShadow(
-        color: Colors.black.withValues(alpha: (isDark ? 0.34 : 0.055) * mult),
-        blurRadius: 6 * mult,
-        offset: const Offset(0, 1.5),
+        color: Colors.black.withValues(alpha: (isDark ? 0.28 : 0.045) * mult),
+        blurRadius: 14 * mult,
+        spreadRadius: -2,
+        offset: Offset(0, 5 * mult),
       ),
-      BoxShadow(
-        color: Colors.black.withValues(alpha: (isDark ? 0.42 : 0.095) * mult),
-        blurRadius: 22 * mult,
-        spreadRadius: -4,
-        offset: Offset(0, 8 * mult),
-      ),
+      if (elevated)
+        BoxShadow(
+          color: Colors.black.withValues(alpha: (isDark ? 0.34 : 0.08) * mult),
+          blurRadius: 22 * mult,
+          spreadRadius: -4,
+          offset: Offset(0, 8 * mult),
+        ),
       if (glowColor != null)
         BoxShadow(
-          color: glowColor.withValues(alpha: isDark ? 0.28 : 0.22),
-          blurRadius: 18,
+          color: glowColor.withValues(alpha: isDark ? 0.24 : 0.18),
+          blurRadius: 16,
           spreadRadius: -3,
           offset: const Offset(0, 6),
         ),

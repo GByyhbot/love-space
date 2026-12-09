@@ -86,20 +86,24 @@ class ApplePageBackground extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final base = appleCanvasColor(theme);
     final topWash = Color.alphaBlend(
-      cs.primary.withValues(alpha: dark ? 0.14 : 0.11),
+      cs.primary.withValues(alpha: dark ? 0.18 : 0.15),
       base,
     );
     final midWash = Color.alphaBlend(
-      cs.secondary.withValues(alpha: dark ? 0.05 : 0.04),
+      cs.secondary.withValues(alpha: dark ? 0.08 : 0.07),
+      base,
+    );
+    final bottomWash = Color.alphaBlend(
+      cs.tertiary.withValues(alpha: dark ? 0.06 : 0.05),
       base,
     );
     return DecoratedBox(
       decoration: BoxDecoration(
         gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const <double>[0.0, 0.34, 1.0],
-          colors: <Color>[topWash, midWash, base],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.42, 1.0],
+          colors: <Color>[topWash, midWash, bottomWash],
         ),
       ),
       child: child,
@@ -471,7 +475,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.leading,
     this.actions = const <Widget>[],
     this.toolbarHeight = kToolbarHeight,
-    this.sigma = 20.0,
+    this.sigma,
   });
 
   final String? collapsedTitle;
@@ -480,7 +484,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final Widget? leading;
   final List<Widget> actions;
   final double toolbarHeight;
-  final double sigma;
+  final double? sigma;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
@@ -504,34 +508,66 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
-    final spec = GlassTierSpec.of(GlassTier.regular);
     final t = progress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // Regular Liquid Glass：稳定透底基底（浅 0.52–0.60 / 暗 0.48–0.56）+ 高饱和模糊。
-    final bgAlpha = reduceTransparency
-        ? spec.fallbackAlpha
-        : (dark ? (0.48 + 0.08 * t) : (0.52 + 0.08 * t));
-    final neutralBase = Color.alphaBlend(
-      cs.primary.withValues(alpha: dark ? 0.06 : 0.04),
-      dark ? cs.surfaceContainerHigh : Colors.white,
+    // 极清透液态玻璃顶栏（GlassRole.chromeTop：浅 0.06–0.16 / 暗 0.14–0.24，σ=2.0）。
+    final bgColor = glass.roleFillColor(
+      context,
+      cs,
+      GlassRole.chromeTop,
+      scrollProgress: t,
     );
-    final bgColor = neutralBase.withValues(alpha: bgAlpha);
+    final rimPeak = dark
+        ? GlassRoleSpec.chromeTop.rimDarkAlpha
+        : GlassRoleSpec.chromeTop.rimLightAlpha;
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
-        : Colors.white.withValues(
-            alpha: (dark ? 0.24 : 0.68) * (0.55 + 0.45 * t),
-          );
-    final effectiveSigma = sigma == 20.0 ? spec.liquidSigma : sigma;
-    final filter = buildGlassImageFilter(
-      sigma: effectiveSigma,
-      saturation: spec.saturation,
-      reduceTransparency: reduceTransparency,
+        : Colors.white.withValues(alpha: rimPeak * (0.65 + 0.35 * t));
+    final filter = glass.roleImageFilter(
+      context,
+      GlassRole.chromeTop,
+      sigmaOverride: sigma,
     );
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
 
-    final bar = AnimatedContainer(
-      duration: animDuration,
+    final row = Row(
+      children: <Widget>[
+        if (leading != null)
+          Padding(
+            padding: const EdgeInsets.only(left: Spacing.sm),
+            child: leading!,
+          )
+        else
+          const SizedBox(width: Spacing.lg),
+        Expanded(
+          child: collapsedTitle == null
+              ? const SizedBox.shrink()
+              : AnimatedOpacity(
+                  duration: animDuration,
+                  opacity: t,
+                  child: AnimatedSlide(
+                    duration: animDuration,
+                    curve: Motion.springCurve,
+                    offset: Offset(0, (1 - t) * 0.25),
+                    child: Text(
+                      collapsedTitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        letterSpacing: -0.2,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                  ),
+                ),
+        ),
+        ...actions,
+      ],
+    );
+
+    final bar = Container(
       height: topPad + toolbarHeight,
       padding: EdgeInsets.only(top: topPad),
       decoration: BoxDecoration(
@@ -539,50 +575,18 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         border: Border(
           bottom: BorderSide(
             color: rimColor,
-            width: GlassStrokeTokens.liquidBorderWidth,
+            width: GlassStrokeTokens.borderWidth,
           ),
         ),
       ),
       foregroundDecoration: reduceTransparency
           ? null
           : BoxDecoration(
-              gradient: glass.topSpecularSheen(GlassTier.regular, isLiquid: true),
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
             ),
-      child: Row(
-        children: <Widget>[
-          if (leading != null)
-            Padding(
-              padding: const EdgeInsets.only(left: Spacing.sm),
-              child: leading!,
-            )
-          else
-            const SizedBox(width: Spacing.lg),
-          Expanded(
-            child: collapsedTitle == null
-                ? const SizedBox.shrink()
-                : AnimatedOpacity(
-                    duration: animDuration,
-                    opacity: t,
-                    child: AnimatedSlide(
-                      duration: animDuration,
-                      curve: Motion.springCurve,
-                      offset: Offset(0, (1 - t) * 0.25),
-                      child: Text(
-                        collapsedTitle!,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: -0.2,
-                          color: cs.onSurface,
-                        ),
-                      ),
-                    ),
-                  ),
-          ),
-          ...actions,
-        ],
-      ),
+      child: filter != null
+          ? GlassBackdropScope(sampled: true, child: row)
+          : row,
     );
 
     return ClipRect(
