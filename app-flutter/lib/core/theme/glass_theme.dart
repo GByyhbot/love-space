@@ -149,8 +149,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         colors: <Color>[Colors.transparent, Colors.transparent],
       );
     }
-    final midAlpha = (peak * 0.08).clamp(0.0, 0.12);
-    final bottomAlpha = (peak * (isDark ? 0.56 : 0.60)).clamp(0.06, 0.42);
+    final midAlpha = (peak * 0.26).clamp(0.10, 0.28);
+    final bottomAlpha = (peak * (isDark ? 0.64 : 0.72)).clamp(0.16, 0.64);
     final bottomColor = isDark
         ? Color.alphaBlend(
             cs.primary.withValues(alpha: 0.24),
@@ -160,11 +160,11 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      stops: const <double>[0.0, 0.28, 0.58, 1.0],
+      stops: const <double>[0.0, 0.32, 0.62, 1.0],
       colors: <Color>[
         Colors.white.withValues(alpha: peak),
         Colors.white.withValues(alpha: midAlpha),
-        Colors.white.withValues(alpha: 0.0),
+        Colors.white.withValues(alpha: midAlpha * 0.85),
         bottomColor,
       ],
     );
@@ -175,18 +175,28 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final shadows = switch (role) {
       GlassRole.dock || GlassRole.floatingGroup => <BoxShadow>[
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.36 : 0.10),
+            color: Colors.black.withValues(alpha: isDark ? 0.34 : 0.08),
+            blurRadius: 5,
+            offset: const Offset(0, 1.5),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.42 : 0.13),
             blurRadius: 22,
-            spreadRadius: -4,
+            spreadRadius: -3,
             offset: const Offset(0, 8),
           ),
         ],
       GlassRole.content || GlassRole.field => <BoxShadow>[
           BoxShadow(
             color: Colors.black.withValues(alpha: isDark ? 0.22 : 0.045),
-            blurRadius: 14,
+            blurRadius: 4,
+            offset: const Offset(0, 1),
+          ),
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.075),
+            blurRadius: 16,
             spreadRadius: -2,
-            offset: const Offset(0, 4),
+            offset: const Offset(0, 5),
           ),
         ],
       GlassRole.sheet => <BoxShadow>[
@@ -276,8 +286,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final spec = GlassTierSpec.of(tier);
     final peak = isDark ? spec.specularTopDarkAlpha : spec.specularTopLightAlpha;
     final alpha = isLiquid
-        ? (peak * 0.24).clamp(0.03, 0.14)
-        : (peak * 0.18).clamp(0.02, 0.10);
+        ? (peak * 0.34).clamp(0.06, 0.22)
+        : (peak * 0.26).clamp(0.04, 0.16);
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
@@ -302,9 +312,10 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         ? spec.refractionRimDarkAlpha
         : spec.refractionRimLightAlpha;
     final topAlpha = isLiquid
-        ? peak.clamp(0.18, 0.64)
-        : (peak * 0.92).clamp(0.14, 0.56);
-    final bottomAlpha = (topAlpha * (isDark ? 0.54 : 0.58)).clamp(0.06, 0.36);
+        ? peak.clamp(0.24, 0.84)
+        : (peak * 0.94).clamp(0.20, 0.78);
+    final midAlpha = (topAlpha * 0.26).clamp(0.10, 0.26);
+    final bottomAlpha = (topAlpha * (isDark ? 0.62 : 0.70)).clamp(0.14, 0.60);
     final bottomTint = isDark
         ? Color.alphaBlend(
             cs.primary.withValues(alpha: 0.24),
@@ -314,11 +325,11 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     return LinearGradient(
       begin: Alignment.topLeft,
       end: Alignment.bottomRight,
-      stops: const <double>[0.0, 0.28, 0.58, 1.0],
+      stops: const <double>[0.0, 0.32, 0.62, 1.0],
       colors: <Color>[
         Colors.white.withValues(alpha: topAlpha),
-        Colors.white.withValues(alpha: topAlpha * 0.10),
-        Colors.white.withValues(alpha: 0.0),
+        Colors.white.withValues(alpha: midAlpha),
+        Colors.white.withValues(alpha: midAlpha * 0.85),
         bottomTint,
       ],
     );

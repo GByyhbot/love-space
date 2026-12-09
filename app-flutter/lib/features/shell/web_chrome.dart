@@ -151,9 +151,9 @@ abstract final class ChromeMetrics {
   /// Dock 圆角 24。出处 style.css:2739。
   static const double dockRadius = 24;
 
-  /// Dock 液态透明玻璃（与 GlassRoleSpec.dock 严格一致）：blur 2.0 + saturate 1.28。
-  static const double dockBlurSigma = 2.0;
-  static const double dockSaturation = 1.28;
+  /// Dock 液态透明玻璃（与 GlassRoleSpec.dock 严格一致）：blur 5.0 + saturate 1.36。
+  static const double dockBlurSigma = 5.0;
+  static const double dockSaturation = 1.36;
 
   /// Dock 阴影 `0 10px 28px`。出处 style.css:2741。
   static const double dockShadowOffsetY = 10;
@@ -442,7 +442,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
           contrastAlpha: glass.isDark
               ? GlassStrokeTokens.outerContrastDarkAlpha
               : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.liquidBorderWidth,
+          strokeWidth: GlassStrokeTokens.liquidRimWidth,
         ),
         child: filter != null
             ? GlassBackdropScope(sampled: true, child: dockContent)
@@ -605,15 +605,15 @@ class DockSelectionTrack extends StatelessWidget {
                                   end: Alignment.bottomRight,
                                   colors: dark
                                       ? <Color>[
-                                          Colors.white.withValues(alpha: 0.22),
-                                          cs.primary.withValues(alpha: 0.16),
-                                          Colors.white.withValues(alpha: 0.08),
+                                          Colors.white.withValues(alpha: 0.28),
+                                          cs.primary.withValues(alpha: 0.20),
+                                          Colors.white.withValues(alpha: 0.12),
                                         ]
                                       : <Color>[
-                                          Colors.white.withValues(alpha: 0.42),
+                                          Colors.white.withValues(alpha: 0.56),
                                           cs.primaryContainer
-                                              .withValues(alpha: 0.24),
-                                          Colors.white.withValues(alpha: 0.16),
+                                              .withValues(alpha: 0.32),
+                                          Colors.white.withValues(alpha: 0.24),
                                         ],
                                 ),
                           borderRadius:
@@ -622,9 +622,9 @@ class DockSelectionTrack extends StatelessWidget {
                             color: Colors.white.withValues(
                               alpha: reduced
                                   ? 0.0
-                                  : (dark ? 0.30 : 0.56),
+                                  : (dark ? 0.42 : 0.78),
                             ),
-                            width: GlassStrokeTokens.borderWidth,
+                            width: GlassStrokeTokens.cardRimWidth,
                           ),
                           boxShadow: reduced
                               ? null
@@ -692,13 +692,13 @@ class WebTopIconButton extends StatelessWidget {
                 color: reduced
                     ? colors.topBtnBg
                     : (dark
-                        ? Colors.white.withValues(alpha: 0.10)
-                        : Colors.white.withValues(alpha: 0.24)),
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : Colors.white.withValues(alpha: 0.38)),
                 border: Border.all(
                   color: reduced
                       ? colors.topBtnBorder
-                      : Colors.white.withValues(alpha: dark ? 0.24 : 0.48),
-                  width: GlassStrokeTokens.borderWidth,
+                      : Colors.white.withValues(alpha: dark ? 0.38 : 0.74),
+                  width: GlassStrokeTokens.cardRimWidth,
                 ),
                 boxShadow: <BoxShadow>[
                   BoxShadow(

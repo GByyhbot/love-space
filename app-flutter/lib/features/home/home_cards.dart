@@ -196,7 +196,7 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
         contrastAlpha: dark
             ? GlassStrokeTokens.outerContrastDarkAlpha
             : GlassStrokeTokens.outerContrastLightAlpha,
-        strokeWidth: GlassStrokeTokens.borderWidth,
+        strokeWidth: GlassStrokeTokens.cardRimWidth,
       ),
       child: Material(
         type: MaterialType.transparency,

@@ -1144,7 +1144,7 @@ class _TodayCells extends StatelessWidget {
       contrastAlpha: dark
           ? GlassStrokeTokens.outerContrastDarkAlpha
           : GlassStrokeTokens.outerContrastLightAlpha,
-      strokeWidth: GlassStrokeTokens.borderWidth,
+      strokeWidth: GlassStrokeTokens.cardRimWidth,
     );
     final cellSpecular = reduceTransparency
         ? null
@@ -1638,7 +1638,7 @@ class _DailyQuote extends StatelessWidget {
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha
               : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.borderWidth,
+          strokeWidth: GlassStrokeTokens.cardRimWidth,
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),

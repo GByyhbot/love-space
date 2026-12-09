@@ -104,7 +104,7 @@ class LiquidGlassCard extends StatelessWidget {
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha
               : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.borderWidth,
+          strokeWidth: GlassStrokeTokens.cardRimWidth,
         ),
         child: Material(
           type: MaterialType.transparency,
@@ -209,7 +209,7 @@ class LiquidGlassSurface extends StatelessWidget {
                 contrastAlpha: dark
                     ? GlassStrokeTokens.outerContrastDarkAlpha
                     : GlassStrokeTokens.outerContrastLightAlpha,
-                strokeWidth: GlassStrokeTokens.liquidBorderWidth,
+                strokeWidth: GlassStrokeTokens.liquidRimWidth,
               )
             : null,
         child: filter != null
@@ -264,13 +264,15 @@ class LiquidGlassRimPainter extends CustomPainter {
     final rect = Offset.zero & size;
     final rrect = borderRadius.toRRect(rect);
 
+    // 1. 外缘清晰反差轮廓线（保证浅/深背景下圆角边界利落分明）
     final outerPaint = Paint()
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 0.6
+      ..strokeWidth = 0.8
       ..color = Colors.black.withValues(alpha: contrastAlpha);
-    canvas.drawRRect(rrect.deflate(0.3), outerPaint);
+    canvas.drawRRect(rrect.deflate(0.4), outerPaint);
 
-    final innerRect = rrect.deflate(strokeWidth * 0.5 + 0.2);
+    // 2. 主水滴折射亮边（加厚 1.25–1.5px，整圈连续可见 + 左上/右下高光强化）
+    final innerRect = rrect.deflate(strokeWidth * 0.5 + 0.45);
     final rimPaint = Paint()
       ..style = PaintingStyle.stroke
       ..strokeWidth = strokeWidth;
@@ -279,9 +281,21 @@ class LiquidGlassRimPainter extends CustomPainter {
     } else if (solidColor != null) {
       rimPaint.color = solidColor!;
     } else {
-      rimPaint.color = Colors.white.withValues(alpha: 0.45);
+      rimPaint.color = Colors.white.withValues(alpha: 0.65);
     }
     canvas.drawRRect(innerRect, rimPaint);
+
+    // 3. 内侧微距厚度倒角光带（在亮边内缩 1.4px 处再补一层柔光，撑出物理玻璃厚度感）
+    if (gradient != null && size.width > 24 && size.height > 24) {
+      final bevelRect = rrect.deflate(strokeWidth + 1.35);
+      final bevelPaint = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 0.8
+        ..color = Colors.white.withValues(
+          alpha: contrastAlpha > 0.25 ? 0.12 : 0.24,
+        );
+      canvas.drawRRect(bevelRect, bevelPaint);
+    }
   }
 
   @override
