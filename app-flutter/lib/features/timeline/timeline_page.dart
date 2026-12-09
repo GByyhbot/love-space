@@ -25,7 +25,7 @@ import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
-import '../../core/theme/glass_theme.dart' show MotionPolicyX;
+import '../../core/theme/glass_theme.dart' show GlassThemeExtension, MotionPolicyX;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
