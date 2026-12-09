@@ -80,7 +80,7 @@ class GlassSearchBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
         color: borderColor,
-        width: GlassStrokeTokens.cardRimWidth,
+        width: GlassStrokeTokens.borderWidth,
       ),
       boxShadow: onDark
           ? null
