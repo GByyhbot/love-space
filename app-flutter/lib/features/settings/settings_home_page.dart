@@ -31,6 +31,8 @@ import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_button.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../shell/web_chrome.dart' show WebSemanticColors;
+import '../together/auto_ledger_sheet.dart' show showAutoLedgerSheet;
+import '../together/music_settings_sheet.dart' show showMusicSettingsSheet;
 import '../update/update_service.dart' show manualCheck;
 import 'settings_state.dart';
 
@@ -237,6 +239,22 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                     title: '消息通知',
                     subtitle: 'App 后台收 TA 的消息提醒',
                     onTap: () => context.push('/settings/notify'),
+                  ),
+                  AppleGroupedRow(
+                    key: const Key('settings-home-music'),
+                    icon: Icons.library_music_rounded,
+                    tone: AppleIconTone.rose,
+                    title: '在线音乐设置',
+                    subtitle: '网易云 / 开源曲库、自建 API、自动下载入库',
+                    onTap: () => showMusicSettingsSheet(context),
+                  ),
+                  AppleGroupedRow(
+                    key: const Key('settings-home-auto-ledger'),
+                    icon: Icons.auto_awesome_rounded,
+                    tone: AppleIconTone.teal,
+                    title: '自动记账设置',
+                    subtitle: '无障碍屏幕识别、代付识别、默认个人/共同账单',
+                    onTap: () => showAutoLedgerSheet(context),
                   ),
                 ],
               ),

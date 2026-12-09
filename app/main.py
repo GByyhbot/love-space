@@ -1077,7 +1077,7 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'color', 'pain', 'sex', 'mood', 'weight', 'discharge', 'temp',
                  'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur', 'lock_mode',
                  'order_no', 'merchant', 'item_name', 'source_app', 'pay_mode', 'daifu_role',
-                 'auto_captured', 'dedup_key'}
+                 'auto_captured', 'dedup_key', 'scope'}
     body = {k: v for k, v in data.items() if k in permitted}
     # 2.4.12 裁定1：顶层 dur（秒）= 投放文件夹入库的本地歌曲时长。
     # 非负数校验、非法直接丢弃（不报错——手造请求的脏值不该毁掉整条记录）。
@@ -1213,9 +1213,15 @@ def clean_body(c, kind, data, user_id, previous=None):
                     body.pop('auto_captured', None)
             else:
                 body.pop('auto_captured', None)
+        if 'scope' in body:
+            sc = str(body['scope'] or 'shared').strip().lower()
+            if sc == 'personal':
+                body['scope'] = 'personal'
+            else:
+                body.pop('scope', None)
     else:
         for k in ('order_no', 'merchant', 'item_name', 'source_app', 'pay_mode',
-                  'daifu_role', 'auto_captured', 'dedup_key'):
+                  'daifu_role', 'auto_captured', 'dedup_key', 'scope'):
             body.pop(k, None)
     if kind == 'period':
         # 生理期只有一种 kind，靠字段分两类行：
@@ -1553,7 +1559,7 @@ def create_record(body: RecordInput, user=Depends(current_user)):
         c.execute('INSERT INTO records VALUES (?,?,?,?,?,?,NULL,?,?)',
                   (rid, body.kind, author_id, db.body_encode(body.kind, rid, cleaned), timestamp, timestamp,
                    timestamp if body.kind not in db.PRIVATE else None, body.client_id))
-        if body.kind not in db.PRIVATE:
+        if body.kind not in db.PRIVATE and not (body.kind == 'ledger' and cleaned.get('scope') == 'personal'):
             event = 'chat' if body.kind == 'chat' else ('note' if body.kind == 'note' else 'activity')
             if body.kind == 'chat':
                 # 红线：聊天不解密，标题恒不带内容
@@ -1588,6 +1594,7 @@ class AutoLedgerInput(BaseModel):
     source_app: str = Field(default='', max_length=64)
     pay_mode: str = Field(default='normal', max_length=32)
     daifu_role: str = Field(default='', max_length=32)
+    scope: str = Field(default='personal', max_length=16)
     occurred_at: float | None = None
     client_id: str | None = Field(default=None, max_length=100)
 
@@ -1621,6 +1628,7 @@ def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
     daifu_role = (body.daifu_role or '').strip().lower()
     if daifu_role not in {'payer', 'requester'}:
         daifu_role = ''
+    scope = 'personal' if (body.scope or '').strip().lower() == 'personal' else 'shared'
     merchant = (body.merchant or '').strip()[:120]
     item_name = (body.item_name or '').strip()[:200]
     category = (body.category or '').strip()
@@ -1661,6 +1669,8 @@ def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
             item_name=item_name,
             pay_mode=pay_mode,
             occurred_at=body.occurred_at,
+            author_id=author_id,
+            scope=scope,
         )
         if dup_row is not None:
             enriched = auto_ledger.enrich_existing_ledger(
@@ -1690,6 +1700,7 @@ def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
             'daifu_role': daifu_role,
             'auto_captured': True,
             'dedup_key': dedup_key,
+            'scope': scope,
         }
         cleaned = clean_body(c, 'ledger', raw_body, author_id)
         rid = uid()
@@ -1697,9 +1708,10 @@ def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
         c.execute('INSERT INTO records VALUES (?,?,?,?,?,?,NULL,?,?)',
                   (rid, 'ledger', author_id, db.body_encode('ledger', rid, cleaned),
                    timestamp, timestamp, timestamp, body.client_id))
-        title = notice_title.build_title('ledger', cleaned)
-        db.notice(c, 'activity', title, rid, author_id)
-        nudge_worker()
+        if scope == 'shared':
+            title = notice_title.build_title('ledger', cleaned)
+            db.notice(c, 'activity', title, rid, author_id)
+            nudge_worker()
         created_row = c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone()
         return {'duplicate': False, 'reason': '', 'enriched': False,
                 'record': serialize(c, created_row, user['id'])}
@@ -3182,12 +3194,55 @@ class MusicImportInput(BaseModel):
     add_to_playlist: bool = True
 
 
+class MusicConfigInput(BaseModel):
+    provider: str | None = Field(default=None, max_length=32)
+    api_base: str | None = Field(default=None, max_length=300)
+    netease_cookie: str | None = Field(default=None, max_length=4000)
+    clear_cookie: bool = False
+    quality: str | None = Field(default=None, max_length=32)
+    auto_download: bool | None = None
+
+
 @app.get('/api/music/config')
 def music_config(user=Depends(current_user)):
+    return music_online.get_public_config()
+
+
+@app.put('/api/music/config')
+def update_music_config(body: MusicConfigInput, user=Depends(current_user)):
+    if body.provider is not None and body.provider.strip().lower() not in music_online.VALID_PROVIDERS:
+        raise HTTPException(422, '不支持的在线音乐来源')
+    if body.quality is not None and body.quality.strip().lower() not in music_online.VALID_QUALITIES:
+        raise HTTPException(422, '不支持的音质档位')
+    if body.api_base is not None and body.api_base.strip():
+        parts = urlparse(body.api_base.strip())
+        if parts.scheme not in ('http', 'https') or not parts.hostname:
+            raise HTTPException(422, '自建音乐 API 地址格式不正确（需 http:// 或 https:// 开头）')
+    return music_online.save_config(
+        provider=body.provider,
+        api_base=body.api_base,
+        netease_cookie=body.netease_cookie,
+        clear_cookie=body.clear_cookie,
+        quality=body.quality,
+        auto_download=body.auto_download,
+    )
+
+
+@app.post('/api/music/test')
+async def test_music_config(user=Depends(current_user)):
+    res = await music_online.search_online_music(q='晴天', limit=1)
+    items = res.get('items') or []
+    if items:
+        first = items[0]
+        return {
+            'ok': True,
+            'provider': res.get('provider') or music_online.get_provider(),
+            'sample_title': f"{first.get('title', '')} - {first.get('artist', '')}".strip(' -'),
+        }
     return {
-        'provider': music_online.get_provider(),
-        'self_hosted': bool(music_online.get_api_base()),
-        'auto_download': music_online.auto_download_enabled(),
+        'ok': False,
+        'provider': res.get('provider') or music_online.get_provider(),
+        'error': res.get('error') or '未搜索到结果，请检查网络或接口配置',
     }
 
 

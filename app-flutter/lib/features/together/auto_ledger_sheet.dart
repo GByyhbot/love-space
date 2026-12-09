@@ -85,12 +85,13 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
     });
   }
 
-  Future<void> _commitParsed() async {
+  Future<void> _commitParsed(String scope) async {
     final item = _parsed;
     if (item == null || _committing) return;
     setState(() => _committing = true);
-    final res =
-        await ref.read(autoLedgerControllerProvider.notifier).commitItem(item);
+    final res = await ref
+        .read(autoLedgerControllerProvider.notifier)
+        .commitItem(item, scope: scope);
     if (!mounted) return;
     setState(() => _committing = false);
     final toast = ref.read(chatToastProvider.notifier);
@@ -104,7 +105,10 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
         tone: ChatToastTone.info,
       );
     } else {
-      toast.show('已自动记入共同账本', tone: ChatToastTone.success);
+      toast.show(
+        scope == 'shared' ? '已自动记入共同账单' : '已自动记入我的账单',
+        tone: ChatToastTone.success,
+      );
     }
     setState(() {
       _parsed = null;
@@ -174,15 +178,40 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
                   SwitchListTile(
                     title: const Text('捕获后直接入账'),
                     subtitle: Text(st.status.autoCommit
-                        ? '已开启：识别后自动去重写入共同账本'
-                        : '未开启：先进入「待确认」列表，手动点确认再入账'),
+                        ? '已开启：识别后自动去重写入默认账单'
+                        : '未开启：先进入「待确认」列表，再选记入个人或共同账单'),
                     value: st.status.autoCommit,
                     onChanged: st.status.enabled
                         ? (v) => ctrl.setConfig(autoCommit: v)
                         : null,
                   ),
+                  const Divider(height: 1),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                    child: Row(children: [
+                      const Expanded(
+                        child: Text('默认记入账单'),
+                      ),
+                      SegmentedButton<String>(
+                        segments: const [
+                          ButtonSegment(value: 'personal', label: Text('我的')),
+                          ButtonSegment(value: 'shared', label: Text('共同')),
+                        ],
+                        selected: {st.status.defaultScope},
+                        onSelectionChanged: (s) =>
+                            ctrl.setConfig(defaultScope: s.first),
+                      ),
+                    ]),
+                  ),
                 ]),
               ),
+              if (st.status.lastEventPkg.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(
+                  '无障碍服务运行正常 · 最近监听到：${sourceAppLabel(st.status.lastEventPkg)}',
+                  style: theme.textTheme.labelSmall?.copyWith(color: cs.primary),
+                ),
+              ],
               const SizedBox(height: 10),
               Card(
                 margin: EdgeInsets.zero,
@@ -302,15 +331,27 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
                           ),
                         ),
                       const SizedBox(height: 8),
-                      SizedBox(
-                        width: double.infinity,
-                        child: FilledButton.icon(
-                          key: const Key('auto-ledger-commit-parsed-btn'),
-                          onPressed: _committing ? null : _commitParsed,
-                          icon: const Icon(Icons.check_rounded, size: 18),
-                          label: Text(_committing ? '入账中…' : '防重记入共同账本'),
+                      Row(children: [
+                        Expanded(
+                          child: OutlinedButton(
+                            onPressed: _committing
+                                ? null
+                                : () => _commitParsed('personal'),
+                            child: Text(_committing ? '入账中…' : '记入我的账单'),
+                          ),
                         ),
-                      ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: FilledButton.icon(
+                            key: const Key('auto-ledger-commit-parsed-btn'),
+                            onPressed: _committing
+                                ? null
+                                : () => _commitParsed('shared'),
+                            icon: const Icon(Icons.check_rounded, size: 18),
+                            label: Text(_committing ? '入账中…' : '记入共同账单'),
+                          ),
+                        ),
+                      ]),
                     ],
                   ),
                 ),

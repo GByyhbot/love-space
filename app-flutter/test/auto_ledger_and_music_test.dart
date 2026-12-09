@@ -112,8 +112,13 @@ void main() {
     await tester.pump();
 
     expect(find.byKey(const Key('ledger-auto-btn')), findsOneWidget);
+    expect(find.byKey(const Key('ledger-scope-switch')), findsOneWidget);
+    expect(find.text('共同账单'), findsOneWidget);
+    expect(find.text('我的账单'), findsOneWidget);
     expect(find.textContaining('待确认自动记账（1）'), findsOneWidget);
     expect(find.text('美团代付·帮TA付'), findsOneWidget);
+    expect(find.text('记我的'), findsOneWidget);
+    expect(find.text('记共同'), findsOneWidget);
     expect(find.textContaining('MT20261209123456'), findsOneWidget);
   });
 }

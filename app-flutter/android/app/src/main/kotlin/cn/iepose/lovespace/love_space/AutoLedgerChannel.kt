@@ -53,15 +53,19 @@ object AutoLedgerChannel {
                 result.success(mapOf(
                     "enabled" to AutoLedgerStore.isEnabled(ctx),
                     "autoCommit" to AutoLedgerStore.isAutoCommit(ctx),
+                    "defaultScope" to AutoLedgerStore.defaultScope(ctx),
                     "accessibilityEnabled" to isAccessibilityEnabled(ctx),
                     "notificationEnabled" to isNotificationListenerEnabled(ctx),
                     "pendingCount" to AutoLedgerStore.getPending(ctx).size,
+                    "lastEventPkg" to AutoLedgerStore.lastEventPkg(ctx),
+                    "lastEventAt" to (AutoLedgerStore.lastEventAt(ctx) / 1000.0),
                 ))
             }
             "setConfig" -> {
                 val enabled = call.argument<Boolean>("enabled")
                 val autoCommit = call.argument<Boolean>("autoCommit")
-                AutoLedgerStore.setConfig(ctx, enabled, autoCommit)
+                val defaultScope = call.argument<String>("defaultScope")
+                AutoLedgerStore.setConfig(ctx, enabled, autoCommit, defaultScope)
                 result.success(true)
             }
             "openAccessibilitySettings" -> {

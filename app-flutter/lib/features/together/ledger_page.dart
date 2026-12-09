@@ -37,6 +37,7 @@ class LedgerPage extends ConsumerStatefulWidget {
 class _LedgerPageState extends ConsumerState<LedgerPage>
     with WidgetsBindingObserver {
   late String _month = _currentMonth();
+  String _scope = 'shared'; // shared=共同账单 | personal=我的账单
 
   @override
   void initState() {
@@ -83,7 +84,13 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
     final me = ref.watch(authProvider.notifier).me;
     final userIds = me?.users.map((u) => u.id).toList() ?? const [];
     final ctrl = ref.read(togetherControllerProvider.notifier);
-    final items = ctrl.recordsOf('ledger');
+    final allItems = ctrl.recordsOf('ledger');
+    final isPersonal = _scope == 'personal';
+    final items = allItems
+        .where((r) => isPersonal
+            ? r.body['scope'] == 'personal'
+            : r.body['scope'] != 'personal')
+        .toList();
     final sum = ledgerSummary(items, _month, userIds);
     final nowMonth = _currentMonth();
     final isCurrent = _month == nowMonth;
@@ -124,8 +131,22 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
           children: [
-            Text('一起花的钱，也是共同生活的一部分。',
+            Text(
+                isPersonal
+                    ? '我的个人日常开销（仅自己可见），随时可一键加入共同账单。'
+                    : '一起花的钱，也是共同生活的一部分。',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+            const SizedBox(height: Spacing.gap),
+            // 账本切换：共同账单 / 我的账单（两人个人账单分开记录）
+            SegmentedButton<String>(
+              key: const Key('ledger-scope-switch'),
+              segments: const [
+                ButtonSegment(value: 'shared', label: Text('共同账单')),
+                ButtonSegment(value: 'personal', label: Text('我的账单')),
+              ],
+              selected: {_scope},
+              onSelectionChanged: (s) => setState(() => _scope = s.first),
+            ),
             const SizedBox(height: Spacing.gap),
             // 月份切换（下月封顶）
             Row(children: [
@@ -157,7 +178,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text('${isCurrent ? '本月' : '$mm 月'}一起花了',
+                                Text(
+                                    '${isCurrent ? '本月' : '$mm 月'}${isPersonal ? '我花了' : '一起花了'}',
                                     style: theme.textTheme.labelSmall
                                         ?.copyWith(color: cs.outline)),
                                 Text(ledgerMoney(sum.monthTotal),
@@ -180,18 +202,20 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                       Text('这个月 ${sum.monthCount} 笔${sum.monthCount == 0 ? '，还没记过' : ''}',
                           style: theme.textTheme.labelSmall
                               ?.copyWith(color: cs.outline)),
-                      // 当月按人（付款人=作者）
-                      for (final (author, v) in sum.byUser)
-                        _statRow(theme, nameOf(author),
-                            sum.monthTotal > 0 ? v / sum.monthTotal : 0, v),
-                      Text('这个月谁付的；合计 ${ledgerMoney(sum.monthTotal)}。',
-                          style: theme.textTheme.labelSmall
-                              ?.copyWith(color: cs.outline)),
-                      const SizedBox(height: 10),
-                      Text('累计谁花得多', style: theme.textTheme.titleSmall),
-                      for (final (author, v) in sum.allByUser)
-                        _statRow(theme, nameOf(author),
-                            sum.allTotal > 0 ? v / sum.allTotal : 0, v),
+                      if (!isPersonal) ...[
+                        // 当月按人（付款人=作者）
+                        for (final (author, v) in sum.byUser)
+                          _statRow(theme, nameOf(author),
+                              sum.monthTotal > 0 ? v / sum.monthTotal : 0, v),
+                        Text('这个月谁付的；合计 ${ledgerMoney(sum.monthTotal)}。',
+                            style: theme.textTheme.labelSmall
+                                ?.copyWith(color: cs.outline)),
+                        const SizedBox(height: 10),
+                        Text('累计谁花得多', style: theme.textTheme.titleSmall),
+                        for (final (author, v) in sum.allByUser)
+                          _statRow(theme, nameOf(author),
+                              sum.allTotal > 0 ? v / sum.allTotal : 0, v),
+                      ],
                       // 近六个月趋势（空月占位）
                       const SizedBox(height: 10),
                       Text('最近六个月', style: theme.textTheme.titleSmall),
@@ -442,9 +466,9 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                     child: const Text('忽略'),
                   ),
                   const SizedBox(width: 4),
-                  FilledButton.tonal(
+                  OutlinedButton(
                     onPressed: () async {
-                      final res = await ctrl.commitItem(item);
+                      final res = await ctrl.commitItem(item, scope: 'personal');
                       if (!context.mounted) return;
                       final toast = ref.read(chatToastProvider.notifier);
                       if (!res.ok) {
@@ -456,10 +480,30 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                           tone: ChatToastTone.info,
                         );
                       } else {
-                        toast.show('已记入共同账本', tone: ChatToastTone.success);
+                        toast.show('已记入我的账单', tone: ChatToastTone.success);
                       }
                     },
-                    child: const Text('确认入账'),
+                    child: const Text('记我的'),
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton.tonal(
+                    onPressed: () async {
+                      final res = await ctrl.commitItem(item, scope: 'shared');
+                      if (!context.mounted) return;
+                      final toast = ref.read(chatToastProvider.notifier);
+                      if (!res.ok) {
+                        toast.show('入账失败：${res.error ?? "未知错误"}',
+                            tone: ChatToastTone.error);
+                      } else if (res.duplicate) {
+                        toast.show(
+                          res.enriched ? '已防重并补全原订单信息' : '该订单已记过，自动跳过',
+                          tone: ChatToastTone.info,
+                        );
+                      } else {
+                        toast.show('已记入共同账单', tone: ChatToastTone.success);
+                      }
+                    },
+                    child: const Text('记共同'),
                   ),
                 ],
               ),
@@ -534,6 +578,28 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
             child: Text((r.body['content'] ?? '').toString(),
                 style: theme.textTheme.bodySmall),
           ),
+        if (r.body['scope'] == 'personal')
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () async {
+                  final err = await ref
+                      .read(togetherControllerProvider.notifier)
+                      .edit(r.id, 'ledger', r.body, {'scope': 'shared'});
+                  if (!context.mounted) return;
+                  ref.read(chatToastProvider.notifier).show(
+                      err == null ? '已加入共同账单' : '操作失败：$err',
+                      tone: err == null
+                          ? ChatToastTone.success
+                          : ChatToastTone.error);
+                },
+                icon: const Icon(Icons.group_add_rounded, size: 16),
+                label: const Text('加入共同账单'),
+              ),
+            ),
+          ),
       ]),
     );
   }
@@ -555,6 +621,9 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
         TextEditingController(text: (b['amount'] ?? '').toString());
     var category = ((b['category'] ?? '餐饮') as String);
     if (!ledgerCategories.contains(category)) category = '餐饮';
+    var formScope = editing
+        ? ((b['scope'] == 'personal') ? 'personal' : 'shared')
+        : _scope;
     final dateCtrl = TextEditingController(
         text: ((b['date'] ?? '') as String).isNotEmpty
             ? (b['date'] as String)
@@ -608,6 +677,17 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                   ),
                 ]),
               ]),
+              const SizedBox(height: 10),
+              // 记入账本：共同账单 / 我的账单
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'shared', label: Text('共同账单')),
+                  ButtonSegment(value: 'personal', label: Text('我的账单')),
+                ],
+                selected: {formScope},
+                onSelectionChanged: (s) =>
+                    setDialogState(() => formScope = s.first),
+              ),
               const SizedBox(height: 10),
               // 金额大输入：¥ 前缀 + 数字字号 1.4×（keyboardType 不变）。
               Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -779,6 +859,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
       'category': category,
       'date': dateCtrl.text.trim(),
       'content': contentCtrl.text.trim(),
+      'scope': formScope,
     };
     final err = editing
         ? await ref

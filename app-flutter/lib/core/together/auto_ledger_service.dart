@@ -103,33 +103,45 @@ class AutoLedgerStatus {
     this.supported = false,
     this.enabled = false,
     this.autoCommit = false,
+    this.defaultScope = 'personal',
     this.accessibilityEnabled = false,
     this.notificationEnabled = false,
     this.pendingCount = 0,
+    this.lastEventPkg = '',
+    this.lastEventAt = 0,
   });
 
   final bool supported;
   final bool enabled;
   final bool autoCommit;
+  final String defaultScope; // personal | shared
   final bool accessibilityEnabled;
   final bool notificationEnabled;
   final int pendingCount;
+  final String lastEventPkg;
+  final double lastEventAt;
 
   AutoLedgerStatus copyWith({
     bool? supported,
     bool? enabled,
     bool? autoCommit,
+    String? defaultScope,
     bool? accessibilityEnabled,
     bool? notificationEnabled,
     int? pendingCount,
+    String? lastEventPkg,
+    double? lastEventAt,
   }) =>
       AutoLedgerStatus(
         supported: supported ?? this.supported,
         enabled: enabled ?? this.enabled,
         autoCommit: autoCommit ?? this.autoCommit,
+        defaultScope: defaultScope ?? this.defaultScope,
         accessibilityEnabled: accessibilityEnabled ?? this.accessibilityEnabled,
         notificationEnabled: notificationEnabled ?? this.notificationEnabled,
         pendingCount: pendingCount ?? this.pendingCount,
+        lastEventPkg: lastEventPkg ?? this.lastEventPkg,
+        lastEventAt: lastEventAt ?? this.lastEventAt,
       );
 }
 
@@ -217,9 +229,12 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
         supported: true,
         enabled: rawStatus?['enabled'] == true,
         autoCommit: rawStatus?['autoCommit'] == true,
+        defaultScope: (rawStatus?['defaultScope'] ?? 'personal').toString(),
         accessibilityEnabled: rawStatus?['accessibilityEnabled'] == true,
         notificationEnabled: rawStatus?['notificationEnabled'] == true,
         pendingCount: (rawStatus?['pendingCount'] as num?)?.toInt() ?? 0,
+        lastEventPkg: (rawStatus?['lastEventPkg'] ?? '').toString(),
+        lastEventAt: (rawStatus?['lastEventAt'] as num?)?.toDouble() ?? 0,
       );
       final pending = [
         for (final e in rawPending ?? const [])
@@ -244,17 +259,20 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
     }
   }
 
-  Future<void> setConfig({bool? enabled, bool? autoCommit}) async {
+  Future<void> setConfig(
+      {bool? enabled, bool? autoCommit, String? defaultScope}) async {
     try {
       await _autoLedgerMethodChannel.invokeMethod('setConfig', {
         'enabled': ?enabled,
         'autoCommit': ?autoCommit,
+        'defaultScope': ?defaultScope,
       });
     } catch (_) {}
     state = state.copyWith(
       status: state.status.copyWith(
         enabled: enabled,
         autoCommit: autoCommit,
+        defaultScope: defaultScope,
       ),
     );
     await refresh();
@@ -293,9 +311,11 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
     String? category,
     String? date,
     String? content,
+    String? scope,
   }) async {
     try {
       final dio = await ref.read(api.dioProvider.future);
+      final targetScope = scope ?? state.status.defaultScope;
       final r = await dio.post('/api/ledger/auto', data: {
         'amount': amount ?? item.amount,
         'category': category ?? item.category,
@@ -307,6 +327,7 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
         'source_app': item.sourceApp,
         'pay_mode': item.payMode,
         'daifu_role': item.daifuRole,
+        'scope': targetScope,
         if (item.capturedAt > 0) 'occurred_at': item.capturedAt,
       });
       final err = api.writeResponseError(r);

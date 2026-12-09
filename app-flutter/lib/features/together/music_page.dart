@@ -39,6 +39,7 @@ import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
     show filledFieldDecoration, showFormSheet;
+import 'music_settings_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
 
@@ -157,6 +158,12 @@ class _MusicPageState extends ConsumerState<MusicPage> {
         appBar: AppBar(
         title: const Text('共同歌单'),
         actions: [
+          IconButton(
+            key: const Key('music-settings-btn'),
+            tooltip: '音乐设置',
+            onPressed: () => showMusicSettingsSheet(context),
+            icon: const Icon(Icons.tune_rounded),
+          ),
           // 上传本地歌曲（Web musicForm 同构管线：POST /api/media → mid →
           // body.media；决策：与 Web 同构，本轮补齐——返修 2.1.4）
           IconButton(

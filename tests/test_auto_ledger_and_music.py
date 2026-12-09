@@ -13,6 +13,7 @@ def _clean_ledger_and_music(monkeypatch):
     with db.connect() as c:
         c.execute("DELETE FROM records WHERE kind IN ('ledger', 'music')")
         c.execute("DELETE FROM media WHERE zone='music'")
+        c.execute("DELETE FROM settings WHERE key='music_config'")
     with music_online._SEARCH_CACHE_LOCK:
         music_online._SEARCH_CACHE.clear()
     yield
@@ -71,6 +72,7 @@ def test_auto_ledger_dedup_by_order_no_and_enrichment(client_a, client_b):
         'source_app': 'wechat',
         'pay_mode': 'meituan_daifu',
         'daifu_role': 'payer',
+        'scope': 'shared',
     })
     assert r1.status_code == 200
     j1 = r1.json()
@@ -114,6 +116,69 @@ def test_auto_ledger_dedup_by_order_no_and_enrichment(client_a, client_b):
     # 账本总数仍为 1
     recs = client_a.get('/api/records', params={'kind': 'ledger'}).json()
     assert len(recs) == 1
+
+
+def test_personal_and_shared_ledger_separation(client_a, client_b):
+    # A 记一笔个人账单 → 仅 A 可见，B 不可见
+    ra = client_a.post('/api/ledger/auto', json={
+        'amount': 18.0,
+        'date': '2026-12-09',
+        'merchant': '瑞幸咖啡',
+        'scope': 'personal',
+    })
+    assert ra.status_code == 200
+    rid_a = ra.json()['record']['id']
+    assert ra.json()['record']['body']['scope'] == 'personal'
+
+    # B 记一笔个人账单 → 仅 B 可见，A 不可见
+    rb = client_b.post('/api/ledger/auto', json={
+        'amount': 25.0,
+        'date': '2026-12-09',
+        'merchant': '喜茶',
+        'scope': 'personal',
+    })
+    assert rb.status_code == 200
+    rid_b = rb.json()['record']['id']
+
+    a_ids = {r['id'] for r in client_a.get('/api/records', params={'kind': 'ledger'}).json()}
+    b_ids = {r['id'] for r in client_b.get('/api/records', params={'kind': 'ledger'}).json()}
+    assert rid_a in a_ids and rid_b not in a_ids
+    assert rid_b in b_ids and rid_a not in b_ids
+
+    # A 把个人账单转为共同账单 → 双方均可见
+    r_promote = client_a.put(f'/api/records/{rid_a}', json={
+        'kind': 'ledger',
+        'body': {**ra.json()['record']['body'], 'scope': 'shared'},
+    })
+    assert r_promote.status_code == 200
+    b_ids_after = {r['id'] for r in client_b.get('/api/records', params={'kind': 'ledger'}).json()}
+    assert rid_a in b_ids_after
+
+
+def test_music_config_persistence_and_cookie_masking(client_a):
+    r0 = client_a.get('/api/music/config')
+    assert r0.status_code == 200
+
+    r1 = client_a.put('/api/music/config', json={
+        'provider': 'gdstudio',
+        'api_base': 'http://netease-api:3000',
+        'netease_cookie': 'MUSIC_U=secret_token_123',
+        'quality': 'exhigh',
+        'auto_download': True,
+    })
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1['provider'] == 'gdstudio'
+    assert d1['api_base'] == 'http://netease-api:3000'
+    assert d1['quality'] == 'exhigh'
+    assert d1['has_cookie'] is True
+    assert 'secret_token_123' not in str(d1)
+
+    # 清除 Cookie
+    r2 = client_a.put('/api/music/config', json={'clear_cookie': True, 'api_base': ''})
+    assert r2.status_code == 200
+    assert r2.json()['has_cookie'] is False
+    assert r2.json()['api_base'] == ''
 
 
 # ── 在线音乐（网易云/开源 + 自动下载入库）测试 ──────────────────────────────

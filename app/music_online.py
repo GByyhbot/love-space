@@ -71,24 +71,114 @@ _NETEASE_HEADERS = {
 }
 
 
+VALID_PROVIDERS = ('netease', 'gdstudio', 'meting', 'itunes')
+VALID_QUALITIES = ('standard', 'higher', 'exhigh', 'lossless')
+_CONFIG_KEY = 'music_config'
+
+
+def load_saved_config() -> dict:
+    """从 SQLite settings 表读取持久化在线音乐配置（失败静默返回空字典）。"""
+    try:
+        with connect() as c:
+            row = c.execute('SELECT value FROM settings WHERE key=?', (_CONFIG_KEY,)).fetchone()
+            if row and row['value']:
+                parsed = json.loads(row['value'])
+                if isinstance(parsed, dict):
+                    return parsed
+    except Exception:
+        pass
+    return {}
+
+
+def save_config(
+    *,
+    provider: str | None = None,
+    api_base: str | None = None,
+    netease_cookie: str | None = None,
+    clear_cookie: bool = False,
+    quality: str | None = None,
+    auto_download: bool | None = None,
+) -> dict:
+    """持久化在线音乐配置到 settings 表并清空搜索缓存。"""
+    cfg = load_saved_config()
+    if provider is not None:
+        p = provider.strip().lower()
+        if p in VALID_PROVIDERS:
+            cfg['provider'] = p
+    if api_base is not None:
+        b = api_base.strip().rstrip('/')
+        if not b:
+            cfg['api_base'] = ''
+        else:
+            parts = urlparse(b)
+            if parts.scheme in ('http', 'https') and parts.hostname:
+                cfg['api_base'] = b[:300]
+    if clear_cookie:
+        cfg['netease_cookie'] = ''
+    elif netease_cookie is not None and netease_cookie.strip():
+        cfg['netease_cookie'] = netease_cookie.strip()[:4000]
+    if quality is not None:
+        q = quality.strip().lower()
+        if q in VALID_QUALITIES:
+            cfg['quality'] = q
+    if auto_download is not None:
+        cfg['auto_download'] = bool(auto_download)
+    with connect() as c:
+        c.execute(
+            'INSERT INTO settings(key, value) VALUES (?, ?)'
+            ' ON CONFLICT(key) DO UPDATE SET value=excluded.value',
+            (_CONFIG_KEY, dumps(cfg)),
+        )
+    with _SEARCH_CACHE_LOCK:
+        _SEARCH_CACHE.clear()
+    return get_public_config()
+
+
 def get_provider() -> str:
+    saved = load_saved_config().get('provider')
+    if isinstance(saved, str) and saved in VALID_PROVIDERS:
+        return saved
     return (os.environ.get('MUSIC_PROVIDER') or 'netease').strip().lower()
 
 
 def get_api_base() -> str:
+    saved = load_saved_config()
+    if 'api_base' in saved:
+        return str(saved.get('api_base') or '').strip().rstrip('/')
     return (os.environ.get('MUSIC_API_BASE') or '').strip().rstrip('/')
 
 
 def get_netease_cookie() -> str:
+    saved = load_saved_config()
+    if 'netease_cookie' in saved:
+        return str(saved.get('netease_cookie') or '').strip()
     return (os.environ.get('NETEASE_COOKIE') or '').strip()
 
 
 def get_quality() -> str:
+    saved = load_saved_config().get('quality')
+    if isinstance(saved, str) and saved in VALID_QUALITIES:
+        return saved
     return (os.environ.get('MUSIC_QUALITY') or 'standard').strip().lower()
 
 
 def auto_download_enabled() -> bool:
+    saved = load_saved_config()
+    if 'auto_download' in saved:
+        return bool(saved.get('auto_download'))
     return (os.environ.get('MUSIC_AUTO_DOWNLOAD') or 'true').strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
+def get_public_config() -> dict:
+    api_base = get_api_base()
+    return {
+        'provider': get_provider(),
+        'api_base': api_base,
+        'quality': get_quality(),
+        'auto_download': auto_download_enabled(),
+        'has_cookie': bool(get_netease_cookie()),
+        'self_hosted': bool(api_base),
+    }
 
 
 def _configured_api_host() -> str:

@@ -239,8 +239,10 @@ def find_duplicate_ledger(
     pay_mode: str = 'normal',
     occurred_at: float | None = None,
     window_sec: float = 180.0,
+    author_id: str = '',
+    scope: str = 'shared',
 ) -> tuple[dict | None, str]:
-    """三层防重查找（跨夫妻双方共同账本，避免代付双端或无障碍+通知双触发重复入账）。
+    """三层防重查找（支持个人账单与共同账单：个人账单按本人+同单号共同账单去重，共同账单跨双方去重）。
 
     返回 (row, reason)；未命中返回 (None, '')。
     """
@@ -256,6 +258,10 @@ def find_duplicate_ledger(
             body = json.loads(row['body'])
         except (TypeError, ValueError):
             continue
+        row_scope = str(body.get('scope') or 'shared')
+        # 两个人的个人账单互相隔离，不互相防重；共同账单跨双方防重
+        if row_scope == 'personal' and author_id and row['author'] != author_id:
+            continue
         existing_order = normalize_order_no(body.get('order_no'))
         # 1. 订单号精确匹配（最可靠：跨渠道/跨时间/跨代付双方绝不重复）
         if norm_order and existing_order and norm_order == existing_order:
@@ -263,6 +269,10 @@ def find_duplicate_ledger(
         # 2. dedup_key 精确匹配
         if dedup_key and body.get('dedup_key') == dedup_key:
             return (row, 'dedup_key')
+
+        # 个人账单与共同账单之间若无明确订单号，仅在同作者时走短时间窗防重
+        if scope != row_scope and author_id and row['author'] != author_id:
+            continue
 
         # 3. 同金额 + 短时间窗口（±3 分钟）模糊去重（防通知先到无单号、屏幕后抓有单号，或代付双端触发）
         try:

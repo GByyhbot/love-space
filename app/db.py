@@ -964,6 +964,13 @@ def visible(row, user_id):
             body = {}
         if isinstance(body, dict) and body.get('lock_mode') == 'personal':
             return row['author'] == user_id
+    if row['kind'] == 'ledger':
+        try:
+            body = json.loads(row['body']) if isinstance(row['body'], str) else (row['body'] or {})
+        except Exception:
+            body = {}
+        if isinstance(body, dict) and body.get('scope') == 'personal':
+            return row['author'] == user_id
     return True
 
 
