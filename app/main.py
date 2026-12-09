@@ -3252,6 +3252,14 @@ async def music_search(q: str = '', limit: int = 20, source: str = '', user=Depe
     return await music_online.search_online_music(q=q, limit=limit, source=source)
 
 
+@app.get('/api/music/check')
+async def music_check(provider: str = 'netease', id: str = '', u: str = '', user=Depends(current_user)):
+    """探测指定在线曲目当前是否可下载到音乐库。"""
+    return await music_online.check_song_downloadable(
+        provider=provider, song_id=id, fallback_url=u,
+    )
+
+
 @app.post('/api/music/import')
 async def music_import(body: MusicImportInput, user=Depends(current_user)):
     """选中在线音乐后立即下载到媒体库（zone='music'）并去重加入共同歌单。"""

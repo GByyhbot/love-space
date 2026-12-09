@@ -518,7 +518,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                         if (e is Map)
                           {
                             for (final k in ['id', 'provider', 'title', 'artist', 'album',
-                                  'preview', 'art', 'dur'])
+                                  'preview', 'art', 'dur', 'vip', 'downloadable', 'in_library'])
                               if (e[k] != null) k: e[k].toString(),
                           },
                     ]);
@@ -549,8 +549,19 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                         dense: true,
                         title: Text((it['title'] ?? '').toString(),
                             maxLines: 1, overflow: TextOverflow.ellipsis),
-                        subtitle: Text((it['artist'] ?? '').toString(),
-                            maxLines: 1, overflow: TextOverflow.ellipsis),
+                        subtitle: Text(
+                            () {
+                              final artist = (it['artist'] ?? '').toString();
+                              final inLib = it['in_library'] == 'true';
+                              final dl = it['downloadable'] != 'false';
+                              final vip = it['vip'] == 'true';
+                              final tag = inLib
+                                  ? '已在库'
+                                  : (dl ? '可下载' : (vip ? 'VIP(需配置)' : '仅试听'));
+                              return artist.isEmpty ? tag : '$artist · $tag';
+                            }(),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis),
                         trailing: IconButton(
                           tooltip: '加入歌单',
                           icon: const Icon(Icons.playlist_add_rounded),

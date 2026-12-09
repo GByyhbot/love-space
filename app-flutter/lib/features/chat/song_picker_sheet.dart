@@ -36,6 +36,9 @@ class MusicSearchResult {
     this.art = '',
     this.preview = '',
     this.dur = 0,
+    this.vip = false,
+    this.downloadable = true,
+    this.inLibrary = false,
   });
   final String id;
   final String provider;
@@ -45,6 +48,13 @@ class MusicSearchResult {
   final String art;
   final String preview;
   final double dur;
+  final bool vip;
+  final bool downloadable;
+  final bool inLibrary;
+
+  String get downloadBadge => inLibrary
+      ? '已在库'
+      : (downloadable ? '可下载' : (vip ? 'VIP' : '仅试听'));
 
   factory MusicSearchResult.fromJson(Map<String, dynamic> j) =>
       MusicSearchResult(
@@ -56,6 +66,9 @@ class MusicSearchResult {
         art: (j['art'] ?? '').toString(),
         preview: (j['preview'] ?? '').toString(),
         dur: (j['dur'] as num?)?.toDouble() ?? 0,
+        vip: j['vip'] == true,
+        downloadable: j['downloadable'] != false,
+        inLibrary: j['in_library'] == true,
       );
 }
 
@@ -421,8 +434,10 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           leading: _cover(it, theme),
           title: Text(it.title.isEmpty ? '未命名' : it.title,
               maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: Text(sub.isEmpty ? '在线试听' : sub,
-              maxLines: 1, overflow: TextOverflow.ellipsis),
+          subtitle: Text(
+              '${sub.isEmpty ? '在线曲目' : sub} · ${it.downloadBadge}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis),
           onTap: () => _send(it),
           trailing: IconButton(
             tooltip: '试听',

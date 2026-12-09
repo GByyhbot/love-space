@@ -109,6 +109,7 @@ class AutoLedgerStatus {
     this.pendingCount = 0,
     this.lastEventPkg = '',
     this.lastEventAt = 0,
+    this.lastDiag = '',
   });
 
   final bool supported;
@@ -120,6 +121,7 @@ class AutoLedgerStatus {
   final int pendingCount;
   final String lastEventPkg;
   final double lastEventAt;
+  final String lastDiag;
 
   AutoLedgerStatus copyWith({
     bool? supported,
@@ -131,6 +133,7 @@ class AutoLedgerStatus {
     int? pendingCount,
     String? lastEventPkg,
     double? lastEventAt,
+    String? lastDiag,
   }) =>
       AutoLedgerStatus(
         supported: supported ?? this.supported,
@@ -142,6 +145,7 @@ class AutoLedgerStatus {
         pendingCount: pendingCount ?? this.pendingCount,
         lastEventPkg: lastEventPkg ?? this.lastEventPkg,
         lastEventAt: lastEventAt ?? this.lastEventAt,
+        lastDiag: lastDiag ?? this.lastDiag,
       );
 }
 
@@ -235,6 +239,7 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
         pendingCount: (rawStatus?['pendingCount'] as num?)?.toInt() ?? 0,
         lastEventPkg: (rawStatus?['lastEventPkg'] ?? '').toString(),
         lastEventAt: (rawStatus?['lastEventAt'] as num?)?.toDouble() ?? 0,
+        lastDiag: (rawStatus?['lastDiag'] ?? '').toString(),
       );
       final pending = [
         for (final e in rawPending ?? const [])

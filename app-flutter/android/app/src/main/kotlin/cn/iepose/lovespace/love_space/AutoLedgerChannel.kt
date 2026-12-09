@@ -59,6 +59,7 @@ object AutoLedgerChannel {
                     "pendingCount" to AutoLedgerStore.getPending(ctx).size,
                     "lastEventPkg" to AutoLedgerStore.lastEventPkg(ctx),
                     "lastEventAt" to (AutoLedgerStore.lastEventAt(ctx) / 1000.0),
+                    "lastDiag" to AutoLedgerStore.lastDiag(ctx),
                 ))
             }
             "setConfig" -> {

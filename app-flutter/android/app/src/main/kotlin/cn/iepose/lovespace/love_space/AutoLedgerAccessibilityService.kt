@@ -8,54 +8,82 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * 自动记账无障碍服务（参考 AutoAccounting / Lite_Bookkeeping 稳定捕获范式）：
- * 1. 使用尾沿防抖（320ms）替代前沿丢弃：避免页面切换骨架屏抢占时间片、真正渲染完的订单详情被吞掉；
- * 2. 窗口切换时额外在 +900ms 补扫一次，覆盖微信/支付宝/美团/淘宝/抖音 WebView 异步加载订单详情；
- * 3. 同时遍历 rootInActiveWindow 与所有 TYPE_APPLICATION 交互窗口（弹窗/半屏支付层），深度上限 30、节点上限 400；
- * 4. 监听滚动事件（typeViewScrolled）：向下滑露出订单编号时自动补全原记录，不重复记账。
+ * 自动记账无障碍服务（防饥饿节流 + 尾沿补扫 + 多窗口遍历）：
+ * - 修复纯尾沿防抖在支付成功页动画/倒计时持续刷新时“永不触发”的饥饿问题：
+ *   距离上次扫描 >= 450ms 时立即扫描；否则最多只排一次延迟补扫（不无限重置）；
+ * - 窗口切换时额外在 +900ms 补扫一次覆盖 WebView 异步加载；
+ * - 兼容 event.packageName 为空或系统弹窗时回退检查 rootInActiveWindow.packageName。
  */
 class AutoLedgerAccessibilityService : AccessibilityService() {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var pendingPkg: String = ""
-    private val scanRunnable = Runnable { performScan(pendingPkg) }
-    private val lateScanRunnable = Runnable { performScan(pendingPkg) }
+    private var lastScanExecMs: Long = 0L
+    private var trailingScheduled: Boolean = false
+
+    private val scanRunnable = Runnable {
+        trailingScheduled = false
+        performScan(pendingPkg)
+    }
+    private val lateScanRunnable = Runnable {
+        performScan(pendingPkg)
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         if (event == null) return
         if (!AutoLedgerStore.isEnabled(this)) return
-        val pkg = event.packageName?.toString() ?: return
-        if (pkg !in AutoLedgerParser.WATCHED_PACKAGES) return
+
+        var pkg = event.packageName?.toString() ?: ""
+        if (pkg !in AutoLedgerParser.WATCHED_PACKAGES) {
+            val activePkg = rootInActiveWindow?.packageName?.toString() ?: ""
+            if (activePkg in AutoLedgerParser.WATCHED_PACKAGES) {
+                pkg = activePkg
+            } else {
+                return
+            }
+        }
 
         pendingPkg = pkg
-        AutoLedgerStore.recordHeartbeat(this, pkg)
+        val nowMs = System.currentTimeMillis()
+        val elapsed = nowMs - lastScanExecMs
 
-        mainHandler.removeCallbacks(scanRunnable)
-        mainHandler.postDelayed(scanRunnable, 320L)
+        if (elapsed >= 450L) {
+            // 超过 450ms 立即扫描（绝不被支付页动画/倒计时饿死）
+            mainHandler.removeCallbacks(scanRunnable)
+            trailingScheduled = false
+            performScan(pkg)
+        } else if (!trailingScheduled) {
+            // 只排一次尾沿补扫，不反复推迟
+            trailingScheduled = true
+            mainHandler.postDelayed(scanRunnable, 450L - elapsed)
+        }
 
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             mainHandler.removeCallbacks(lateScanRunnable)
-            mainHandler.postDelayed(lateScanRunnable, 950L)
+            mainHandler.postDelayed(lateScanRunnable, 900L)
         }
     }
 
     override fun onInterrupt() {
         mainHandler.removeCallbacks(scanRunnable)
         mainHandler.removeCallbacks(lateScanRunnable)
+        trailingScheduled = false
     }
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(scanRunnable)
         mainHandler.removeCallbacks(lateScanRunnable)
+        trailingScheduled = false
         super.onDestroy()
     }
 
     private fun performScan(pkg: String) {
         if (pkg.isEmpty() || !AutoLedgerStore.isEnabled(this)) return
+        lastScanExecMs = System.currentTimeMillis()
+
         val texts = ArrayList<String>(128)
         val seenRoots = HashSet<Int>()
 
-        // 1. 主活动窗口
         rootInActiveWindow?.let { root ->
             seenRoots.add(System.identityHashCode(root))
             try {
@@ -65,7 +93,6 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 2. 其他应用交互窗口（支付弹窗、底部半屏代付卡片、WebView 浮层）
         try {
             val winList = windows
             if (winList != null) {
@@ -92,7 +119,9 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
         }
 
         if (texts.size < 2) return
-        val parsed = AutoLedgerParser.parseScreenNodes(pkg, texts) ?: return
+        val outcome = AutoLedgerParser.parseScreenNodesWithReason(pkg, texts)
+        AutoLedgerStore.recordDiagnostic(this, pkg, outcome.diagnostic)
+        val parsed = outcome.item ?: return
         val saved = AutoLedgerStore.recordOrMerge(this, parsed) ?: return
         AutoLedgerChannel.emitCaptured(this, saved)
     }

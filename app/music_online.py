@@ -253,6 +253,12 @@ def _normalize_netease_song(row: dict) -> dict | None:
         dur = max(0, min(3600, int((ms or 0) / 1000)))
     except (TypeError, ValueError):
         dur = 0
+    try:
+        fee = int(row.get('fee') or 0)
+    except (TypeError, ValueError):
+        fee = 0
+    vip = fee in (1, 4)
+    downloadable = (not vip) or bool(get_netease_cookie()) or bool(get_api_base())
     preview = f'https://music.163.com/song/media/outer/url?id={song_id}.mp3'
     return {
         'id': song_id,
@@ -263,6 +269,8 @@ def _normalize_netease_song(row: dict) -> dict | None:
         'preview': preview,
         'art': art,
         'dur': dur,
+        'vip': vip,
+        'downloadable': downloadable,
     }
 
 
@@ -420,6 +428,74 @@ async def _search_itunes(client: httpx.AsyncClient, term: str, limit: int) -> li
     return items
 
 
+def _annotate_library_status(items: list[dict]) -> list[dict]:
+    """标记搜索结果中哪些曲目已下载到本地音乐库（in_library）与是否可直接下载（downloadable）。"""
+    if not items:
+        return []
+    unlocked = bool(get_netease_cookie()) or bool(get_api_base())
+    out = []
+    try:
+        with connect() as c:
+            for raw in items:
+                it = dict(raw)
+                skey = song_source_key(
+                    str(it.get('provider') or ''),
+                    str(it.get('id') or ''),
+                    str(it.get('title') or ''),
+                    str(it.get('artist') or ''),
+                )
+                in_lib = find_existing_library_song(c, source_key=skey) is not None
+                vip = bool(it.get('vip', False))
+                it['in_library'] = in_lib
+                it['vip'] = vip
+                it['downloadable'] = in_lib or (not vip) or unlocked
+                out.append(it)
+    except Exception:
+        return [dict(raw) for raw in items]
+    return out
+
+
+async def check_song_downloadable(
+    *,
+    provider: str = 'netease',
+    song_id: str = '',
+    fallback_url: str = '',
+) -> dict:
+    """实际探测一首歌是否能拉取到有效音频流（非 HTML/404 拦截页）。"""
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(12.0, connect=6.0),
+        trust_env=False,
+        follow_redirects=True,
+    ) as client:
+        candidates = await resolve_audio_candidates(
+            client, provider=provider, song_id=song_id, fallback_url=fallback_url,
+        )
+        for url in candidates:
+            try:
+                hdrs = dict(_NETEASE_HEADERS) if ('163.com' in url or '126.net' in url) else {'User-Agent': 'LoveSpace/1.0'}
+                async with client.stream('GET', url, headers=hdrs) as resp:
+                    if resp.status_code >= 400:
+                        continue
+                    ct = (resp.headers.get('content-type') or '').lower()
+                    if 'text/html' in ct or 'application/json' in ct:
+                        continue
+                    head = b''
+                    async for chunk in resp.aiter_bytes(4096):
+                        head += chunk
+                        if len(head) >= 64:
+                            break
+                    fmt = sniff_audio_format(head[:32], ct)
+                    if fmt:
+                        return {'downloadable': True, 'mime': fmt[0], 'reason': '可下载完整音频'}
+            except Exception:
+                continue
+    return {
+        'downloadable': False,
+        'mime': '',
+        'reason': '当前线路无法下载（可能为 VIP 专属曲目，请在「音乐设置」配置自建 API 或网易云 Cookie）',
+    }
+
+
 async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict:
     """统一在线搜歌入口：按配置优先网易云/开源服务，失败自动降级兜底。"""
     term = (q or '').strip()[:80]
@@ -433,7 +509,7 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     with _SEARCH_CACHE_LOCK:
         hit = _SEARCH_CACHE.get(key)
         if hit and stamp - hit[0] < 600:
-            return {'items': hit[1], 'provider': provider}
+            return {'items': _annotate_library_status(hit[1]), 'provider': provider}
 
     items: list[dict] = []
     used_provider = provider
@@ -487,7 +563,7 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
         if len(_SEARCH_CACHE) > 200:
             for old in sorted(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k][0])[:100]:
                 _SEARCH_CACHE.pop(old, None)
-    return {'items': items, 'provider': used_provider}
+    return {'items': _annotate_library_status(items), 'provider': used_provider}
 
 
 async def resolve_audio_candidates(

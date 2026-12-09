@@ -208,7 +208,8 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
               if (st.status.lastEventPkg.isNotEmpty) ...[
                 const SizedBox(height: 6),
                 Text(
-                  '无障碍服务运行正常 · 最近监听到：${sourceAppLabel(st.status.lastEventPkg)}',
+                  '无障碍运行正常 · 最近扫描：${sourceAppLabel(st.status.lastEventPkg)}'
+                  '${st.status.lastDiag.isNotEmpty ? '（${st.status.lastDiag}）' : ''}',
                   style: theme.textTheme.labelSmall?.copyWith(color: cs.primary),
                 ),
               ],
