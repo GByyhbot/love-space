@@ -603,76 +603,138 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       sigmaOverride: sigma,
     );
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
-    final barBr = BorderRadius.circular(24);
+    final pillBr = BorderRadius.circular(999);
 
-    final row = Row(
-      children: <Widget>[
-        if (leading != null)
-          Padding(
-            padding: const EdgeInsets.only(left: Spacing.xs),
-            child: leading!,
-          )
-        else
-          const SizedBox(width: Spacing.md),
-        Expanded(
-          child: collapsedTitle == null
-              ? const SizedBox.shrink()
-              : AnimatedOpacity(
-                  duration: animDuration,
-                  opacity: t,
-                  child: AnimatedSlide(
-                    duration: animDuration,
-                    curve: Motion.springCurve,
-                    offset: Offset(0, (1 - t) * 0.25),
-                    child: Text(
-                      collapsedTitle!,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        letterSpacing: -0.2,
-                        color: cs.onSurface,
-                      ),
-                    ),
+    Widget wrapGlassCapsule(Widget child, {EdgeInsetsGeometry? pad}) {
+      final padded = pad == null ? child : Padding(padding: pad, child: child);
+      final surface = Container(
+        decoration: BoxDecoration(
+          color: surfaceGrad == null ? bgColor : null,
+          gradient: surfaceGrad,
+          borderRadius: pillBr,
+        ),
+        foregroundDecoration: reduceTransparency
+            ? null
+            : BoxDecoration(
+                borderRadius: pillBr,
+                gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+              ),
+        child: CustomPaint(
+          foregroundPainter: LiquidGlassRimPainter(
+            borderRadius: pillBr,
+            gradient: reduceTransparency
+                ? null
+                : glass.roleRimGradient(cs, GlassRole.chromeTop),
+            solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+            contrastAlpha: dark
+                ? GlassStrokeTokens.outerContrastDarkAlpha
+                : GlassStrokeTokens.outerContrastLightAlpha,
+            strokeWidth: GlassStrokeTokens.liquidRimWidth,
+          ),
+          child: filter != null
+              ? GlassBackdropScope(sampled: true, child: padded)
+              : padded,
+        ),
+      );
+      return Container(
+        decoration: BoxDecoration(
+          borderRadius: pillBr,
+          boxShadow: reduceTransparency
+              ? null
+              : <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
+                    blurRadius: 4,
+                    offset: const Offset(0, 1.5),
                   ),
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? 0.36 : 0.10),
+                    blurRadius: 18,
+                    spreadRadius: -3,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+        ),
+        child: ClipRRect(
+          borderRadius: pillBr,
+          child: filter == null
+              ? surface
+              : BackdropFilter(
+                  filter: filter,
+                  child: surface,
                 ),
         ),
-        ...actions,
-      ],
+      );
+    }
+
+    final titleHalo = Shadow(
+      color: dark
+          ? Colors.black.withValues(alpha: 0.45)
+          : Colors.white.withValues(alpha: 0.85),
+      blurRadius: 8,
     );
 
-    final barContent = Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 4),
-      child: filter != null ? GlassBackdropScope(sampled: true, child: row) : row,
-    );
-
-    final barSurface = Container(
-      decoration: BoxDecoration(
-        color: surfaceGrad == null ? bgColor : null,
-        gradient: surfaceGrad,
-        borderRadius: barBr,
-      ),
-      foregroundDecoration: reduceTransparency
-          ? null
-          : BoxDecoration(
-              borderRadius: barBr,
-              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+    final titleWidget = collapsedTitle == null
+        ? const SizedBox.shrink()
+        : AnimatedOpacity(
+            duration: animDuration,
+            opacity: t,
+            child: AnimatedSlide(
+              duration: animDuration,
+              curve: Motion.springCurve,
+              offset: Offset(0, (1 - t) * 0.25),
+              child: Text(
+                collapsedTitle!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  fontWeight: FontWeight.w700,
+                  letterSpacing: -0.2,
+                  color: cs.onSurface,
+                  shadows: <Shadow>[titleHalo],
+                ),
+              ),
             ),
-      child: CustomPaint(
-        foregroundPainter: LiquidGlassRimPainter(
-          borderRadius: barBr,
-          gradient: reduceTransparency
-              ? null
-              : glass.roleRimGradient(cs, GlassRole.chromeTop),
-          solidColor: reduceTransparency ? glass.borderColor(cs) : null,
-          contrastAlpha: dark
-              ? GlassStrokeTokens.outerContrastDarkAlpha
-              : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.liquidRimWidth,
-        ),
-        child: barContent,
-      ),
-    );
+          );
+
+    // 主壳五页（actions 非空且无 leading）：只用一块液态透明玻璃胶囊紧凑包裹右侧四个按钮，
+    // 左侧标题按滚动自然浮现，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
+    final bool actionsCapsuleOnly = actions.isNotEmpty && leading == null;
+    final Widget barBody = actionsCapsuleOnly
+        ? Padding(
+            padding: EdgeInsets.fromLTRB(Spacing.lg, topPad + 2, 10, 2),
+            child: Row(
+              children: <Widget>[
+                Expanded(child: titleWidget),
+                wrapGlassCapsule(
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: actions,
+                  ),
+                  pad: const EdgeInsets.fromLTRB(5, 3, 2, 3),
+                ),
+              ],
+            ),
+          )
+        : Padding(
+            padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
+            child: wrapGlassCapsule(
+              Row(
+                children: <Widget>[
+                  if (leading != null)
+                    Padding(
+                      padding: const EdgeInsets.only(left: Spacing.xs),
+                      child: leading!,
+                    )
+                  else
+                    const SizedBox(width: Spacing.md),
+                  Expanded(child: titleWidget),
+                  ...actions,
+                ],
+              ),
+              pad: const EdgeInsets.symmetric(horizontal: 4),
+            ),
+          );
 
     final overlayStyle = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -690,55 +752,29 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
           children: <Widget>[
             // 顶部状态栏柔光渐变遮罩：防止滚动正文冲入状态栏时钟/信号区域撞字
             IgnorePointer(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    stops: const <double>[0.0, 0.58, 1.0],
-                    colors: <Color>[
-                      canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
-                      canvasBg.withValues(alpha: dark ? 0.55 : 0.60),
-                      canvasBg.withValues(alpha: 0.0),
-                    ],
+              child: Align(
+                alignment: Alignment.topCenter,
+                child: SizedBox(
+                  height: topPad + 12,
+                  width: double.infinity,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        stops: const <double>[0.0, 0.65, 1.0],
+                        colors: <Color>[
+                          canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
+                          canvasBg.withValues(alpha: dark ? 0.55 : 0.60),
+                          canvasBg.withValues(alpha: 0.0),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-            Padding(
-              padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: barBr,
-                  boxShadow: reduceTransparency
-                      ? null
-                      : <BoxShadow>[
-                          BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: dark ? 0.28 : 0.06),
-                            blurRadius: 4,
-                            offset: const Offset(0, 1.5),
-                          ),
-                          BoxShadow(
-                            color: Colors.black
-                                .withValues(alpha: dark ? 0.36 : 0.10),
-                            blurRadius: 18,
-                            spreadRadius: -3,
-                            offset: const Offset(0, 6),
-                          ),
-                        ],
-                ),
-                child: ClipRRect(
-                  borderRadius: barBr,
-                  child: filter == null
-                      ? barSurface
-                      : BackdropFilter(
-                          filter: filter,
-                          child: barSurface,
-                        ),
-                ),
-              ),
-            ),
+            barBody,
           ],
         ),
       ),
