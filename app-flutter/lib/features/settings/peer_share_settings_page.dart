@@ -218,10 +218,12 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
               ),
       );
     if (widget.embedded) return body;
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('报备设置')),
-      body: body,
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('报备设置')),
+        body: body,
+      ),
     );
   }
 

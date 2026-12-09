@@ -16,6 +16,7 @@ import 'core/album/album_data.dart' show PhotoItem;
 import 'core/theme/glass_theme.dart';
 import 'core/theme/glass_tokens.dart';
 import 'core/theme/tokens.dart';
+import 'core/ui/apple_ui.dart' show ApplePageBackground;
 import 'core/together/together_data.dart' show TogetherRecord;
 import 'features/account/profile_page.dart';
 import 'features/settings/appearance_page.dart';
@@ -390,7 +391,7 @@ ThemeData buildAppTheme(
     colorScheme: cs,
     scaffoldBackgroundColor: canvasColor,
     appBarTheme: AppBarTheme(
-      backgroundColor: canvasColor,
+      backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
       scrolledUnderElevation: 0,
       elevation: 0,
@@ -758,17 +759,20 @@ class _SplashPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      body: Center(
-        child: TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: context.motionOn
-              ? const Duration(milliseconds: 600)
-              : Duration.zero,
-          child: const _SplashMark(),
-          builder: (_, value, child) => Transform.scale(
-            scale: 1 + 0.09 * math.sin(math.pi * value),
-            child: child,
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Center(
+          child: TweenAnimationBuilder<double>(
+            tween: Tween(begin: 0, end: 1),
+            duration: context.motionOn
+                ? const Duration(milliseconds: 600)
+                : Duration.zero,
+            child: const _SplashMark(),
+            builder: (_, value, child) => Transform.scale(
+              scale: 1 + 0.09 * math.sin(math.pi * value),
+              child: child,
+            ),
           ),
         ),
       ),

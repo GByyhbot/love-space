@@ -524,10 +524,12 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     );
     final shell = widget.embedded
         ? body
-        : Scaffold(
-            backgroundColor: appleCanvasColor(Theme.of(context)),
-            appBar: AppBar(title: const Text('足迹点位')),
-            body: body,
+        : ApplePageBackground(
+            child: Scaffold(
+              backgroundColor: Colors.transparent,
+              appBar: AppBar(title: const Text('足迹点位')),
+              body: body,
+            ),
           );
     return PopScope(
       canPop: true,

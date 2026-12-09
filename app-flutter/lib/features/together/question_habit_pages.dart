@@ -24,6 +24,7 @@ import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 // ── 情侣问答 ──────────────────────────────────────────────────────
 class QuestionPage extends ConsumerStatefulWidget {
@@ -47,8 +48,10 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
         ref.read(togetherControllerProvider.notifier).recordsOf('question');
     final me = ref.watch(authProvider.notifier).me;
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('情侣问答')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('情侣问答')),
       // 主题色实心胶囊悬浮钮（2.4.7 甲组，与 ToolScaffold 同源）。
       floatingActionButton: toolFab(
         context,
@@ -103,6 +106,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }
@@ -369,8 +373,10 @@ class _HabitPageState extends ConsumerState<HabitPage> {
     final today = todayDateStr();
     final theme = Theme.of(context);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('共同打卡')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('共同打卡')),
       // 主题色实心胶囊悬浮钮（2.4.7 甲组，与 ToolScaffold 同源）。
       floatingActionButton: toolFab(
         context,
@@ -504,6 +510,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

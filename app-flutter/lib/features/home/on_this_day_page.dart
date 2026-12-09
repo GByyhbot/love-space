@@ -13,6 +13,7 @@ import '../../core/api/api_client.dart' show Record;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/tokens.dart';
 import '../../core/timeline/timeline_data.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/progress.dart';
@@ -30,9 +31,11 @@ class OnThisDayPage extends ConsumerWidget {
     final me = ref.watch(authProvider.notifier).me;
     final groups = ref.watch(onThisDayProvider);
 
-    return Scaffold(
-      // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
-      appBar: AppBar(title: const Text('历史上的今天')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
+        appBar: AppBar(title: const Text('历史上的今天')),
       body: groups.when(
         loading: () => const AppProgress(),
         error: (_, _) => const Align(
@@ -89,6 +92,7 @@ class OnThisDayPage extends ConsumerWidget {
             ],
           );
         },
+      ),
       ),
     );
   }

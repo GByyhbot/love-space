@@ -18,6 +18,7 @@ import '../../core/ui/error_view.dart';
 import '../chat/chat_toast.dart';
 import 'tool_pages.dart' show toolMetaChip;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 class WeeklyPage extends ConsumerStatefulWidget {
   const WeeklyPage({super.key});
@@ -81,8 +82,10 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
     final cs = theme.colorScheme;
     final w = _data;
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('回忆周报')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('回忆周报')),
       // 周切换固定头部（不进 ListView——滚走会被懒构建卸载，入口消失）；
       // 列表只承载周报正文
       body: Column(children: [
@@ -189,6 +192,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
           ),
         ),
       ]),
+      ),
     );
   }
 

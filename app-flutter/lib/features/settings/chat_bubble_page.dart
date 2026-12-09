@@ -5,7 +5,7 @@
 /// 失败保留页面内容。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 
 import '../chat/bubble_skin_sheet.dart';
@@ -15,13 +15,15 @@ class ChatBubblePage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('聊天气泡')),
-      body: SafeArea(
-        // BubbleSkinSheet(embedded) 内部是 Column+Expanded（网格撑满），
-        // 由 Scaffold body 有界高度直接承载，不再包滚动容器。
-        child: BubbleSkinSheet(embedded: true),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('聊天气泡')),
+        body: SafeArea(
+          // BubbleSkinSheet(embedded) 内部是 Column+Expanded（网格撑满），
+          // 由 Scaffold body 有界高度直接承载，不再包滚动容器。
+          child: BubbleSkinSheet(embedded: true),
+        ),
       ),
     );
   }

@@ -74,8 +74,10 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
 
     String nameOf(String id) => me?.byId(id)?.name ?? '?';
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('共同账本')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('共同账本')),
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '记一笔', onPressed: () => _showForm(context, ref, null)),
@@ -226,6 +228,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

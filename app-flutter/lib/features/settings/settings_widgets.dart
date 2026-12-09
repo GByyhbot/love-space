@@ -501,20 +501,23 @@ class SettingsGlassScaffold extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: appBar,
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: ListView(
-              controller: listController,
-              padding: const EdgeInsets.fromLTRB(
-                16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
-              children: children,
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: appBar,
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: ListView(
+                controller: listController,
+                padding: const EdgeInsets.fromLTRB(
+                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                children: children,
+              ),
             ),
-          ),
-          Positioned(left: 0, right: 0, bottom: 0, child: bar),
-        ],
+            Positioned(left: 0, right: 0, bottom: 0, child: bar),
+          ],
+        ),
       ),
     );
   }

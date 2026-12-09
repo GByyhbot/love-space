@@ -34,16 +34,16 @@ class YearbookPage extends ConsumerWidget {
     final dark = theme.brightness == Brightness.dark;
     final yb = ref.watch(yearbookProvider);
 
-    return Scaffold(
-      backgroundColor: appleCanvasColor(theme),
-      appBar: AppBar(
-        title: const Text('今年的我们'),
+    return ApplePageBackground(
+      child: Scaffold(
         backgroundColor: Colors.transparent,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-      ),
-      body: ApplePageBackground(
-        child: yb.when(
+        appBar: AppBar(
+          title: const Text('今年的我们'),
+          backgroundColor: Colors.transparent,
+          surfaceTintColor: Colors.transparent,
+          scrolledUnderElevation: 0,
+        ),
+        body: yb.when(
           loading: () => const AppProgress(),
           error: (_, _) => const AppEmptyView(
             icon: Icons.auto_stories_rounded,

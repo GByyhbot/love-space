@@ -585,6 +585,11 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         ]),
       ),
       body: Stack(children: [
+        // 默认无自定义壁纸时铺满全 App 统一流彩渐变页底。
+        if (!wp.isPhoto && !wp.hasWallpaper)
+          const Positioned.fill(
+            child: ApplePageBackground(child: SizedBox.expand()),
+          ),
         // 背景层：按完整视口高度固定铺满（头部/输入栏压图上，对齐 Web .chat-panel）。
         // 高度不随 body 压缩变化，键盘弹出/收起时图片位置与裁剪保持不变。
         if (wp.isPhoto && ref.watch(chatBaseProvider).value != null) ...[

@@ -12,6 +12,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'settings_state.dart';
 
@@ -39,8 +40,10 @@ class _LinksPageState extends ConsumerState<LinksPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final best = fastestRoute(_probes);
-    return Scaffold(
-      appBar: AppBar(title: const Text('线路与连接')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('线路与连接')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -161,6 +164,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

@@ -358,9 +358,10 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
         ),
       );
     if (widget.embedded) return body;
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('报备信息')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('报备信息')),
       // 互动抽屉入口（独立页模式保留原 FAB，嵌入四页签壳时由 PeerHubPage 统一承载）
       floatingActionButton: PressableScale(
         onTap: () => showPeerPokeSheet(context, ref),
@@ -399,6 +400,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
         ),
       ),
       body: body,
+      ),
     );
   }
 

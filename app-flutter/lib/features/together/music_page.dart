@@ -147,8 +147,10 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    return Scaffold(
-      appBar: AppBar(
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
         title: const Text('共同歌单'),
         actions: [
           // 上传本地歌曲（Web musicForm 同构管线：POST /api/media → mid →
@@ -229,6 +231,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

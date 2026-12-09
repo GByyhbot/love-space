@@ -5,7 +5,7 @@
 /// 保存反馈走顶部 toast，失败保留页面内容（面板状态不清空）。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -25,42 +25,44 @@ class _ChatWallpaperPageState extends ConsumerState<ChatWallpaperPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('聊天背景')),
-      body: Stack(
-        children: [
-          // 平铺分区：分段器 → 色卡网格 → 预览 → 遮罩滑杆 → 注脚
-          // （无外层大卡、无卡内重复标题——AppBar 承担页名）。
-          Positioned.fill(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
-              children: [
-                Card(
-                  margin: EdgeInsets.zero,
-                  child: WallpaperSheet(
-                    key: _panelKey,
-                    embedded: true,
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('聊天背景')),
+        body: Stack(
+          children: [
+            // 平铺分区：分段器 → 色卡网格 → 预览 → 遮罩滑杆 → 注脚
+            // （无外层大卡、无卡内重复标题——AppBar 承担页名）。
+            Positioned.fill(
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(
+                    16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                children: [
+                  Card(
+                    margin: EdgeInsets.zero,
+                    child: WallpaperSheet(
+                      key: _panelKey,
+                      embedded: true,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 10),
-                const SettingsFootnote(
-                    '你们各看各的背景，互不打扰；但谁都能替对方换一张——上面选「TA 的手机」就行。'),
-              ],
+                  const SizedBox(height: 10),
+                  const SettingsFootnote(
+                      '你们各看各的背景，互不打扰；但谁都能替对方换一张——上面选「TA 的手机」就行。'),
+                ],
+              ),
             ),
-          ),
-          Positioned(
-            left: 0,
-            right: 0,
-            bottom: 0,
-            child: SettingsGlassBar(
-              staticOnly: true,
-              saveLabel: '保存',
-              onSave: () => _panelKey.currentState?.saveNow(),
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              child: SettingsGlassBar(
+                staticOnly: true,
+                saveLabel: '保存',
+                onSave: () => _panelKey.currentState?.saveNow(),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

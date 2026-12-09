@@ -14,6 +14,7 @@ import '../../core/peer/peer_track_data.dart';
 import '../../core/peer/peer_usage_data.dart';
 import '../../core/peer/state_event_text.dart' show durationTextZh;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
@@ -72,8 +73,10 @@ class _PeerPreviewPageState extends ConsumerState<PeerPreviewPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    return Scaffold(
-      appBar: AppBar(title: const Text('对方视角预览')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('对方视角预览')),
       body: _loading
           ? const AppProgress()
           : _error != null
@@ -122,6 +125,7 @@ class _PeerPreviewPageState extends ConsumerState<PeerPreviewPage> {
                     ),
                   ],
                 ),
+      ),
     );
   }
 

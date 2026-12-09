@@ -6,7 +6,7 @@
 /// 🔴 只读：数字与 Web 完全同源（服务端已按可见性过滤），无任何写路径。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 
 import '../../core/ui/growing_bar.dart';
@@ -63,9 +63,10 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final cs = theme.colorScheme;
     final d = _data;
 
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('数据看板')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('数据看板')),
       body: RefreshIndicator(
         onRefresh: _load,
         child: ListView(
@@ -152,6 +153,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

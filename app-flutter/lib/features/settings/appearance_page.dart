@@ -13,7 +13,7 @@
 /// （themeSpaceChanges + saveSpaceChanges）；dark/font 只写本机。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -76,27 +76,28 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
     });
     // 第 7 项：顶部当前主题色极淡渐变罩（自顶部向下渐隐）。
     final halo = themeSeedColor(_theme, _customColor);
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('主题与外观')),
-      body: Stack(
-        children: [
-          Positioned.fill(
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    halo.withValues(alpha: 0.10),
-                    cs.surface,
-                  ],
-                  stops: const [0, 0.28],
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('主题与外观')),
+        body: Stack(
+          children: [
+            Positioned.fill(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      halo.withValues(alpha: 0.14),
+                      Colors.transparent,
+                    ],
+                    stops: const [0, 0.32],
+                  ),
                 ),
+                child: const SizedBox.expand(),
               ),
-              child: const SizedBox.expand(),
             ),
-          ),
           SafeArea(
             child: ListView(
               padding: const EdgeInsets.fromLTRB(
@@ -194,6 +195,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

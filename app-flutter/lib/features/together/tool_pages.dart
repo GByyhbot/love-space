@@ -31,6 +31,7 @@ import '../settings/settings_widgets.dart'
 import 'together_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 String _createdLabel(double created) {
   if (created <= 0) return '';
@@ -112,8 +113,10 @@ class ToolScaffold extends ConsumerWidget {
     final theme = Theme.of(context);
     // 2.4.10 附录 B ①：错峰入场受动效总开关门控。
     final motionOn = context.motionOn;
-    return Scaffold(
-      appBar: AppBar(title: Text(title)),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: Text(title)),
       floatingActionButton:
           toolFab(context, tooltip: fabTooltip, onPressed: onFab),
       body: RefreshIndicator(
@@ -155,6 +158,7 @@ class ToolScaffold extends ConsumerWidget {
             ],
           ],
         ),
+      ),
       ),
     );
   }

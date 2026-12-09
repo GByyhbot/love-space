@@ -187,10 +187,12 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         ),
       );
     if (widget.embedded) return body;
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('手机使用')),
-      body: body,
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('手机使用')),
+        body: body,
+      ),
     );
   }
 

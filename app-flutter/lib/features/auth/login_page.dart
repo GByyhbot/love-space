@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import 'auth_state.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 class LoginPage extends ConsumerStatefulWidget {
   const LoginPage({super.key});
@@ -100,44 +101,11 @@ class _LoginPageState extends ConsumerState<LoginPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final halo = cs.primary;
-    return Scaffold(
-      body: Stack(children: [
-      // 2.4.1 第 6 项①：主题光晕背景——顶部居中 primary 径向光（低透明度）
-      // + 右上玫红余光；深浅两档底色随主题（跟随主题色的光晕）。
-      Positioned.fill(
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            color: cs.surface,
-            gradient: RadialGradient(
-              center: const Alignment(0, -1.1),
-              radius: 1.1,
-              colors: [
-                halo.withValues(alpha: theme.brightness == Brightness.dark ? 0.22 : 0.16),
-                halo.withValues(alpha: 0),
-              ],
-            ),
-          ),
-        ),
-      ),
-      Positioned.fill(
-        child: Align(
-          alignment: Alignment.topRight,
-          child: Container(
-            width: 220,
-            height: 220,
-            decoration: BoxDecoration(
-              gradient: RadialGradient(
-                colors: [
-                  const Color(0x33C23F68),
-                  const Color(0x00C23F68),
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-      Center(
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        body: Stack(children: [
+        Center(
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
@@ -337,6 +305,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         ),
       ),
       ]),
+      ),
     );
   }
 }

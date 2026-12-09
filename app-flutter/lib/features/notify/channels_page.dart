@@ -24,6 +24,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/selection_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'notify_api.dart';
@@ -172,8 +173,10 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
       appBar: AppBar(
         title: Text(_showForm ? '添加一个通知渠道' : '通知渠道'),
         actions: <Widget>[
@@ -240,6 +243,7 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
                 ],
               ),
             ),
+      ),
     );
   }
 

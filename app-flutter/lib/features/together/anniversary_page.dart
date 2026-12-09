@@ -28,6 +28,7 @@ import 'tool_pages.dart' show toolFab, toolMetaChip;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 /// annual 三态显示文案（逐字对齐 Web recordCard anniversary meta，app.js:857）
 String annualLabel(dynamic annual) =>
@@ -60,8 +61,10 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
     final theme = Theme.of(context);
     final today = todayDateStr();
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('纪念日')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('纪念日')),
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '添加纪念日', onPressed: () => _showForm(context, ref, null)),
@@ -89,6 +92,7 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

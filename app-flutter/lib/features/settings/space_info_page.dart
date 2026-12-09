@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/ui/submit_morph.dart' show SubmitMorphButton;
@@ -93,8 +94,10 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
     final cs = theme.colorScheme;
     final me = ref.watch(authProvider.notifier).me;
     final picked = _picked;
-    return Scaffold(
-      appBar: AppBar(title: const Text('空间信息')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('空间信息')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -164,6 +167,7 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }

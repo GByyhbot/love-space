@@ -18,6 +18,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'hero_preview_card.dart';
@@ -71,9 +72,10 @@ class _CoverPageState extends ConsumerState<CoverPage> {
         ? DateTime.now().difference(DateTime.parse(me!.spaceSince)).inDays + 1
         : 0;
 
-    return Scaffold(
-      backgroundColor: cs.surface,
-      appBar: AppBar(title: const Text('主页背景')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('主页背景')),
       body: Stack(
         children: [
           Positioned.fill(
@@ -161,6 +163,7 @@ class _CoverPageState extends ConsumerState<CoverPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }

@@ -14,6 +14,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_state_collector.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
@@ -103,8 +104,10 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
         if (sa != sb) return sa ? -1 : 1;
         return (a['label'] ?? '').compareTo(b['label'] ?? '');
       });
-    return Scaffold(
-      appBar: AppBar(title: const Text('敏感软件过滤')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('敏感软件过滤')),
       body: SafeArea(
         child: _loading
             ? const AppProgress()
@@ -164,6 +167,7 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
                           ),
                         ],
                       ),
+      ),
       ),
     );
   }

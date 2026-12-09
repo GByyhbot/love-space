@@ -21,6 +21,7 @@ import 'package:go_router/go_router.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/sse/sse_client.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/liquid_glass.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -139,8 +140,10 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     final cs = theme.colorScheme;
     final uid = ref.watch(personalCurrentUserProvider);
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('生理期')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('生理期')),
       body: RefreshIndicator(
         color: periodStageColor(context),
         onRefresh: () => ref.read(periodControllerProvider.notifier).load(),
@@ -177,6 +180,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

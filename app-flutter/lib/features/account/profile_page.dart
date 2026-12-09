@@ -6,7 +6,7 @@
 /// 头像显示与 Web avatar() 一致：无头像时显示昵称首字。
 library;
 
-import '../../core/ui/apple_ui.dart' show ApplePageBackground, appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'dart:typed_data';
 import 'dart:math' as math;
 
@@ -370,17 +370,24 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final me = ref.watch(authProvider.notifier).me;
-    if (me == null) return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    if (me == null) {
+      return const ApplePageBackground(
+        child: Scaffold(
+          backgroundColor: Colors.transparent,
+          body: Center(child: CircularProgressIndicator()),
+        ),
+      );
+    }
     final partner = me.users.where((u) => u.id != me.user.id).toList();
 
     // 2.4.1 第 5 项：身份卡（大头像 + 编辑徽标 + 昵称 + 身份 chip）
     // + 圆角填充输入 + 底部玻璃操作栏（整行保存）。
     final roleLabel = me.user.admin ? '管理员' : '成员';
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('账号资料')),
-      body: ApplePageBackground(
-        child: Stack(
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('账号资料')),
+        body: Stack(
         children: [
           Positioned.fill(
             child: ListView(

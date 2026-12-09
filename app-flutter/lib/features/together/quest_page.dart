@@ -22,6 +22,7 @@ import '../settings/settings_widgets.dart'
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab, toolMetaChip;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 class QuestPage extends ConsumerStatefulWidget {
   const QuestPage({super.key});
@@ -64,8 +65,10 @@ class _QuestPageState extends ConsumerState<QuestPage> {
             (entry.key, t),
     ];
 
-    return Scaffold(
-      appBar: AppBar(title: const Text('恋爱清单')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('恋爱清单')),
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '添加小事', onPressed: () => _showForm(context, ref, null)),
@@ -218,6 +221,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
             ],
           ],
         ),
+      ),
       ),
     );
   }

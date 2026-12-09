@@ -586,8 +586,10 @@ class _DiaryFormPageState extends ConsumerState<DiaryFormPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(widget.record == null ? '写日记' : '编辑日记')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: Text(widget.record == null ? '写日记' : '编辑日记')),
       body: Stack(
         children: [
           Positioned.fill(
@@ -640,6 +642,7 @@ class _DiaryFormPageState extends ConsumerState<DiaryFormPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -822,8 +825,10 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('发布这份草稿')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('发布这份草稿')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -876,6 +881,7 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1073,10 +1079,11 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      backgroundColor: theme.colorScheme.surface,
-      appBar: AppBar(
-          title: Text(widget.record == null ? '准备惊喜' : '编辑惊喜')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+            title: Text(widget.record == null ? '准备惊喜' : '编辑惊喜')),
       body: Stack(
         children: [
           Positioned.fill(
@@ -1166,6 +1173,7 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1480,8 +1488,10 @@ class _PersonalWishFormPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('许下一份个人心愿')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('许下一份个人心愿')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -1545,6 +1555,7 @@ class _PersonalWishFormPageState
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
+      ),
       ),
     );
   }
@@ -1622,8 +1633,10 @@ class _PersonalWishUnlockPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Scaffold(
-      appBar: AppBar(title: const Text('打开这份个人心愿')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('打开这份个人心愿')),
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
@@ -1657,6 +1670,7 @@ class _PersonalWishUnlockPageState
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
+      ),
       ),
     );
   }

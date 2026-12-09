@@ -27,6 +27,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/notify/notify_decision.dart'
     show NoticeTarget, NoticeTargetKind, noticeTargetOf;
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -300,8 +301,10 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
   Widget build(BuildContext context) {
     final List<NoticeItem> visible = _visible;
     final int readCount = _readCount;
-    return Scaffold(
-      // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
       appBar: AppBar(
         title: const Text('小小的提醒'),
         actions: <Widget>[
@@ -364,6 +367,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
               ),
           ],
         ),
+      ),
       ),
     );
   }

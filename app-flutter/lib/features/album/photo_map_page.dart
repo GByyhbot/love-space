@@ -14,6 +14,7 @@ import '../../core/chat/chat_media.dart'
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'album_controller.dart' show albumPhotoRevisionProvider;
 
 /// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
@@ -276,16 +277,19 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final shownTotal = _overviewTotal > 0 ? _overviewTotal : (_data?.totalWithGps ?? 0);
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}'),
-        leading: const BackButton(),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: Text('照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}'),
+          leading: const BackButton(),
+        ),
+        body: _loading
+            ? Center(child: CircularProgressIndicator(color: cs.primary))
+            : (_error != null && _data == null)
+                ? _errorState(cs, theme)
+                : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
       ),
-      body: _loading
-          ? Center(child: CircularProgressIndicator(color: cs.primary))
-          : (_error != null && _data == null)
-              ? _errorState(cs, theme)
-              : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
     );
   }
 

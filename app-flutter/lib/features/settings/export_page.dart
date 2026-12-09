@@ -5,7 +5,7 @@
 /// Web 出处 settingsPage 数据管理卡 app.js:1481-1482。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -56,9 +56,10 @@ class _ExportPageState extends ConsumerState<ExportPage> {
           enabled: !busy,
           onTap: busy ? null : () => _startExport(kind),
         );
-    return Scaffold(
-      backgroundColor: appleCanvasColor(Theme.of(context)),
-      appBar: AppBar(title: const Text('数据导出')),
+    return ApplePageBackground(
+      child: Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(title: const Text('数据导出')),
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -112,6 +113,7 @@ class _ExportPageState extends ConsumerState<ExportPage> {
             ),
           ],
         ),
+      ),
       ),
     );
   }
