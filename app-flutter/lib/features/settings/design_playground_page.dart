@@ -208,7 +208,7 @@ class _DesignPlaygroundPageState extends State<DesignPlaygroundPage> {
                         ),
                         const SizedBox(height: Spacing.xs),
                         Text(
-                          '静态零 BackdropFilter，浅底 0.26 / 暗底 0.28 + 定向折射亮边 0.48',
+                          '静态零实时模糊，浅底 0.26 / 暗底 0.28 + 定向折射亮边 0.48',
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
                       ],

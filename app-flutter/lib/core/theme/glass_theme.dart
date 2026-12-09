@@ -1,6 +1,6 @@
 /// Liquid Glass（极清透液态透明玻璃）主题扩展（v3.1 晶透版）：
 /// 提供按用途角色（GlassRole）与五档阶梯（GlassTier）的晶透底色、定向水滴折射亮边、
-/// 极轻镜面高光、悬浮阴影与父级取样作用域（避免嵌套重复 BackdropFilter）。
+/// 极轻镜面高光、悬浮阴影与父级取样作用域（避免嵌套重复背景滤镜）。
 library;
 
 import 'dart:ui' as ui show ImageFilter;
@@ -18,7 +18,7 @@ extension MotionPolicyX on BuildContext {
       !GlassThemeExtension.of(this).effectiveReduceMotion(this);
 }
 
-/// 标记当前子树是否已位于实时 `BackdropFilter` 玻璃壳层内。
+/// 标记当前子树是否已位于实时背景滤镜玻璃壳层内。
 /// 父级已取样时，子级玻璃控件自动退化为无模糊透明底，避免双重取样叠灰与掉帧。
 class GlassBackdropScope extends InheritedWidget {
   const GlassBackdropScope({
