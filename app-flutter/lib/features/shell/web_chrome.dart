@@ -151,9 +151,9 @@ abstract final class ChromeMetrics {
   /// Dock 圆角 24。出处 style.css:2739。
   static const double dockRadius = 24;
 
-  /// Dock 液态透明玻璃（与 GlassRoleSpec.dock 严格一致）：blur 5.0 + saturate 1.36。
-  static const double dockBlurSigma = 5.0;
-  static const double dockSaturation = 1.36;
+  /// Dock 液态透明玻璃（与 GlassRoleSpec.dock 严格一致）：blur 3.0 + saturate 1.38。
+  static const double dockBlurSigma = 3.0;
+  static const double dockSaturation = 1.38;
 
   /// Dock 阴影 `0 10px 28px`。出处 style.css:2741。
   static const double dockShadowOffsetY = 10;

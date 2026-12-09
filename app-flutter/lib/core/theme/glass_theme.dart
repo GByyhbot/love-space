@@ -167,7 +167,9 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       };
     }
 
-    // 浅色模式：左上清晰水晶反光 → 中段高通透透出底层流彩光晕 → 右下柔和折光
+    // 浅色模式：围绕角色目标不透明度构建极清透斜向折光（壳层均值≈0.06，内容卡均值≈0.18）
+    final spec = GlassRoleSpec.of(role);
+    final targetAlpha = lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
     return switch (role) {
       GlassRole.chromeTop || GlassRole.dock || GlassRole.floatingGroup =>
         LinearGradient(
@@ -175,9 +177,9 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
           end: Alignment.bottomRight,
           stops: const <double>[0.0, 0.48, 1.0],
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.34 + 0.10 * t),
-            Colors.white.withValues(alpha: 0.10 + 0.08 * t),
-            Colors.white.withValues(alpha: 0.22 + 0.08 * t),
+            Colors.white.withValues(alpha: (targetAlpha * 1.65).clamp(0.06, 0.32)),
+            Colors.white.withValues(alpha: (targetAlpha * 0.55).clamp(0.02, 0.18)),
+            Colors.white.withValues(alpha: (targetAlpha * 1.15).clamp(0.05, 0.24)),
           ],
         ),
       GlassRole.content || GlassRole.field => LinearGradient(
@@ -185,9 +187,9 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
           end: Alignment.bottomRight,
           stops: const <double>[0.0, 0.46, 1.0],
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.54),
-            Colors.white.withValues(alpha: 0.18),
-            Colors.white.withValues(alpha: 0.34),
+            Colors.white.withValues(alpha: (targetAlpha * 1.45).clamp(0.14, 0.42)),
+            Colors.white.withValues(alpha: (targetAlpha * 0.65).clamp(0.08, 0.28)),
+            Colors.white.withValues(alpha: (targetAlpha * 1.05).clamp(0.12, 0.34)),
           ],
         ),
       GlassRole.sheet => LinearGradient(
@@ -196,8 +198,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
           stops: const <double>[0.0, 0.5, 1.0],
           colors: <Color>[
             Colors.white.withValues(alpha: 0.90),
-            Colors.white.withValues(alpha: 0.74),
-            Colors.white.withValues(alpha: 0.84),
+            Colors.white.withValues(alpha: 0.78),
+            Colors.white.withValues(alpha: 0.86),
           ],
         ),
       GlassRole.protected => null,
@@ -234,8 +236,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         colors: <Color>[Colors.transparent, Colors.transparent],
       );
     }
-    final midAlpha = (peak * 0.26).clamp(0.10, 0.28);
-    final bottomAlpha = (peak * (isDark ? 0.64 : 0.72)).clamp(0.16, 0.64);
+    final midAlpha = (peak * 0.26).clamp(0.06, 0.24);
+    final bottomAlpha = (peak * (isDark ? 0.64 : 0.72)).clamp(0.12, 0.56);
     final bottomColor = isDark
         ? Color.alphaBlend(
             cs.primary.withValues(alpha: 0.24),

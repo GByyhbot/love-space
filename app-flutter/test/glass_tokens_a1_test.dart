@@ -196,21 +196,23 @@ void main() {
     }
   });
 
-  test('GlassRoleSpec 与 ChromeMetrics 严格对齐厚晶透液态玻璃参数（0.14 / σ5 / 0.40 / 双倒角亮边 0.78）',
+  test('GlassRoleSpec 与 ChromeMetrics 严格对齐液态透明玻璃参数（壳层 0.06 / σ3 / sat1.38，内容卡 0.18 / rim0.32）',
       () {
-    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.14);
-    expect(GlassRoleSpec.chromeTop.sigma, 5.0);
-    expect(GlassRoleSpec.chromeTop.rimLightAlpha, 0.78);
+    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.06);
+    expect(GlassRoleSpec.chromeTop.sigma, 3.0);
+    expect(GlassRoleSpec.chromeTop.saturation, 1.38);
+    expect(GlassRoleSpec.chromeTop.rimLightAlpha, 0.32);
 
-    expect(GlassRoleSpec.dock.lightAlpha, 0.14);
-    expect(GlassRoleSpec.dock.sigma, 5.0);
-    expect(GlassRoleSpec.dock.rimLightAlpha, 0.80);
+    expect(GlassRoleSpec.dock.lightAlpha, 0.06);
+    expect(GlassRoleSpec.dock.sigma, 3.0);
+    expect(GlassRoleSpec.dock.saturation, 1.38);
+    expect(GlassRoleSpec.dock.rimLightAlpha, 0.32);
     expect(ChromeMetrics.dockBlurSigma, GlassRoleSpec.dock.sigma);
     expect(ChromeMetrics.dockSaturation, GlassRoleSpec.dock.saturation);
 
     expect(GlassRoleSpec.content.usesBackdrop, isFalse);
-    expect(GlassRoleSpec.content.lightAlpha, 0.40);
-    expect(GlassRoleSpec.content.rimLightAlpha, 0.76);
+    expect(GlassRoleSpec.content.lightAlpha, 0.18);
+    expect(GlassRoleSpec.content.rimLightAlpha, 0.32);
   });
 
   testWidgets('父级已取样时子级 LiquidGlassSurface 不重复叠加 BackdropFilter，显式 tint 在降透明时退化',

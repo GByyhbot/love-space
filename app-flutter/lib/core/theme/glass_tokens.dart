@@ -1,8 +1,8 @@
 /// Apple Liquid Glass（极清透液态透明玻璃）材质令牌、用途角色与共享滤镜（v3.1 晶透版）。
 ///
 /// 核心参数（机主预览定稿）：
-/// · 壳层（顶栏 / Dock）：浅色底不透明度 0.06、模糊 σ = 2.0、饱和度 1.28、折射亮边 0.48；
-/// · 内容卡（静态零模糊）：浅色底不透明度 0.26、微染 2%、定向折射亮边 0.48；
+/// · 壳层 Liquid（顶栏 / Dock）：浅色底不透明度 0.06、模糊 σ = 3.0、饱和度 1.38、折射亮边 0.32；
+/// · 内容 Card（静态零模糊）：浅色底不透明度 0.18、微染 2.5%、定向折射亮边 0.32；
 /// · 降透明 / 高对比度：统一实底兜底、零模糊、关闭装饰高光。
 library;
 
@@ -71,43 +71,43 @@ class GlassRoleSpec {
 
   static const GlassRoleSpec chromeTop = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 5.0,
-    saturation: 1.36,
-    lightAlpha: 0.14,
-    darkAlpha: 0.22,
-    scrolledLightAlpha: 0.24,
-    scrolledDarkAlpha: 0.32,
+    sigma: 3.0,
+    saturation: 1.38,
+    lightAlpha: 0.06,
+    darkAlpha: 0.16,
+    scrolledLightAlpha: 0.14,
+    scrolledDarkAlpha: 0.24,
     tintStrength: 0.02,
-    rimLightAlpha: 0.78,
-    rimDarkAlpha: 0.40,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.26,
     fallbackAlpha: 1.0,
   );
 
   static const GlassRoleSpec dock = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 5.0,
-    saturation: 1.36,
-    lightAlpha: 0.14,
-    darkAlpha: 0.24,
-    scrolledLightAlpha: 0.14,
-    scrolledDarkAlpha: 0.24,
+    sigma: 3.0,
+    saturation: 1.38,
+    lightAlpha: 0.06,
+    darkAlpha: 0.18,
+    scrolledLightAlpha: 0.06,
+    scrolledDarkAlpha: 0.18,
     tintStrength: 0.02,
-    rimLightAlpha: 0.80,
-    rimDarkAlpha: 0.44,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.28,
     fallbackAlpha: 1.0,
   );
 
   static const GlassRoleSpec floatingGroup = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 5.0,
-    saturation: 1.36,
-    lightAlpha: 0.18,
-    darkAlpha: 0.26,
-    scrolledLightAlpha: 0.18,
-    scrolledDarkAlpha: 0.26,
+    sigma: 3.0,
+    saturation: 1.38,
+    lightAlpha: 0.08,
+    darkAlpha: 0.20,
+    scrolledLightAlpha: 0.08,
+    scrolledDarkAlpha: 0.20,
     tintStrength: 0.025,
-    rimLightAlpha: 0.78,
-    rimDarkAlpha: 0.40,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.26,
     fallbackAlpha: 1.0,
   );
 
@@ -115,13 +115,13 @@ class GlassRoleSpec {
     usesBackdrop: false,
     sigma: 0.0,
     saturation: 1.0,
-    lightAlpha: 0.40,
-    darkAlpha: 0.36,
-    scrolledLightAlpha: 0.40,
-    scrolledDarkAlpha: 0.36,
+    lightAlpha: 0.18,
+    darkAlpha: 0.26,
+    scrolledLightAlpha: 0.18,
+    scrolledDarkAlpha: 0.26,
     tintStrength: 0.025,
-    rimLightAlpha: 0.76,
-    rimDarkAlpha: 0.38,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.24,
     fallbackAlpha: 1.0,
   );
 
@@ -129,13 +129,13 @@ class GlassRoleSpec {
     usesBackdrop: false,
     sigma: 0.0,
     saturation: 1.0,
-    lightAlpha: 0.48,
-    darkAlpha: 0.42,
-    scrolledLightAlpha: 0.48,
-    scrolledDarkAlpha: 0.42,
+    lightAlpha: 0.24,
+    darkAlpha: 0.32,
+    scrolledLightAlpha: 0.24,
+    scrolledDarkAlpha: 0.32,
     tintStrength: 0.025,
-    rimLightAlpha: 0.68,
-    rimDarkAlpha: 0.32,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.22,
     fallbackAlpha: 1.0,
   );
 
@@ -143,13 +143,13 @@ class GlassRoleSpec {
     usesBackdrop: false,
     sigma: 0.0,
     saturation: 1.0,
-    lightAlpha: 0.92,
-    darkAlpha: 0.90,
-    scrolledLightAlpha: 0.92,
-    scrolledDarkAlpha: 0.90,
+    lightAlpha: 0.88,
+    darkAlpha: 0.88,
+    scrolledLightAlpha: 0.88,
+    scrolledDarkAlpha: 0.88,
     tintStrength: 0.03,
-    rimLightAlpha: 0.48,
-    rimDarkAlpha: 0.24,
+    rimLightAlpha: 0.32,
+    rimDarkAlpha: 0.22,
     fallbackAlpha: 1.0,
   );
 
@@ -239,81 +239,81 @@ class GlassTierSpec {
 
   static const GlassTierSpec ultraThin = GlassTierSpec(
     sigma: 8,
-    liquidSigma: 4,
-    saturation: 1.30,
-    lightFillAlpha: 0.10,
-    darkFillAlpha: 0.18,
-    materialLightAlpha: 0.30,
-    materialDarkAlpha: 0.28,
+    liquidSigma: 2.5,
+    saturation: 1.34,
+    lightFillAlpha: 0.05,
+    darkFillAlpha: 0.14,
+    materialLightAlpha: 0.14,
+    materialDarkAlpha: 0.22,
     materialTintStrength: 0.02,
-    specularTopLightAlpha: 0.48,
-    specularTopDarkAlpha: 0.22,
-    refractionRimLightAlpha: 0.68,
-    refractionRimDarkAlpha: 0.34,
+    specularTopLightAlpha: 0.28,
+    specularTopDarkAlpha: 0.18,
+    refractionRimLightAlpha: 0.28,
+    refractionRimDarkAlpha: 0.22,
     fallbackAlpha: 0.96,
   );
 
   static const GlassTierSpec thin = GlassTierSpec(
     sigma: 14,
-    liquidSigma: 5,
-    saturation: 1.34,
-    lightFillAlpha: 0.14,
-    darkFillAlpha: 0.22,
-    materialLightAlpha: 0.40,
-    materialDarkAlpha: 0.36,
+    liquidSigma: 3.0,
+    saturation: 1.38,
+    lightFillAlpha: 0.06,
+    darkFillAlpha: 0.16,
+    materialLightAlpha: 0.18,
+    materialDarkAlpha: 0.26,
     materialTintStrength: 0.025,
-    specularTopLightAlpha: 0.56,
-    specularTopDarkAlpha: 0.26,
-    refractionRimLightAlpha: 0.76,
-    refractionRimDarkAlpha: 0.38,
+    specularTopLightAlpha: 0.32,
+    specularTopDarkAlpha: 0.20,
+    refractionRimLightAlpha: 0.32,
+    refractionRimDarkAlpha: 0.24,
     fallbackAlpha: 0.96,
   );
 
   static const GlassTierSpec regular = GlassTierSpec(
     sigma: 18,
-    liquidSigma: 5,
-    saturation: 1.36,
-    lightFillAlpha: 0.16,
-    darkFillAlpha: 0.24,
-    materialLightAlpha: 0.48,
-    materialDarkAlpha: 0.44,
+    liquidSigma: 3.0,
+    saturation: 1.38,
+    lightFillAlpha: 0.06,
+    darkFillAlpha: 0.18,
+    materialLightAlpha: 0.24,
+    materialDarkAlpha: 0.32,
     materialTintStrength: 0.035,
-    specularTopLightAlpha: 0.60,
-    specularTopDarkAlpha: 0.28,
-    refractionRimLightAlpha: 0.80,
-    refractionRimDarkAlpha: 0.42,
+    specularTopLightAlpha: 0.36,
+    specularTopDarkAlpha: 0.22,
+    refractionRimLightAlpha: 0.32,
+    refractionRimDarkAlpha: 0.26,
     fallbackAlpha: 0.94,
   );
 
   static const GlassTierSpec thick = GlassTierSpec(
     sigma: 26,
-    liquidSigma: 7,
+    liquidSigma: 5.0,
     saturation: 1.38,
-    lightFillAlpha: 0.24,
-    darkFillAlpha: 0.32,
-    materialLightAlpha: 0.88,
+    lightFillAlpha: 0.14,
+    darkFillAlpha: 0.26,
+    materialLightAlpha: 0.86,
     materialDarkAlpha: 0.86,
     materialTintStrength: 0.05,
-    specularTopLightAlpha: 0.64,
-    specularTopDarkAlpha: 0.30,
-    refractionRimLightAlpha: 0.82,
-    refractionRimDarkAlpha: 0.44,
+    specularTopLightAlpha: 0.42,
+    specularTopDarkAlpha: 0.24,
+    refractionRimLightAlpha: 0.36,
+    refractionRimDarkAlpha: 0.28,
     fallbackAlpha: 0.98,
   );
 
   static const GlassTierSpec clear = GlassTierSpec(
     sigma: 10,
-    liquidSigma: 5,
-    saturation: 1.36,
-    lightFillAlpha: 0.10,
-    darkFillAlpha: 0.18,
-    materialLightAlpha: 0.28,
-    materialDarkAlpha: 0.26,
+    liquidSigma: 3.0,
+    saturation: 1.38,
+    lightFillAlpha: 0.05,
+    darkFillAlpha: 0.14,
+    materialLightAlpha: 0.14,
+    materialDarkAlpha: 0.20,
     materialTintStrength: 0.015,
-    specularTopLightAlpha: 0.58,
-    specularTopDarkAlpha: 0.28,
-    refractionRimLightAlpha: 0.78,
-    refractionRimDarkAlpha: 0.40,
+    specularTopLightAlpha: 0.30,
+    specularTopDarkAlpha: 0.20,
+    refractionRimLightAlpha: 0.32,
+    refractionRimDarkAlpha: 0.24,
     fallbackAlpha: 0.96,
   );
 
@@ -332,15 +332,15 @@ abstract final class GlassStrokeTokens {
   static const double cardRimWidth = 1.25;
   static const double liquidBorderWidth = 1.0;
   static const double liquidRimWidth = 1.5;
-  static const double lightBorderAlpha = 0.76;
-  static const double darkBorderAlpha = 0.38;
-  static const double specularStartLightAlpha = 0.36;
-  static const double specularStartDarkAlpha = 0.18;
-  static const double outerContrastLightAlpha = 0.09;
-  static const double outerContrastDarkAlpha = 0.36;
+  static const double lightBorderAlpha = 0.32;
+  static const double darkBorderAlpha = 0.24;
+  static const double specularStartLightAlpha = 0.24;
+  static const double specularStartDarkAlpha = 0.14;
+  static const double outerContrastLightAlpha = 0.06;
+  static const double outerContrastDarkAlpha = 0.28;
   static const double toastFallbackAlpha = 0.94;
-  static const double sheetBorderLightAlpha = 0.68;
-  static const double sheetBorderDarkAlpha = 0.24;
+  static const double sheetBorderLightAlpha = 0.42;
+  static const double sheetBorderDarkAlpha = 0.22;
 }
 
 /// 饱和度 color matrix（amount=1 不变，>1 增饱和）。

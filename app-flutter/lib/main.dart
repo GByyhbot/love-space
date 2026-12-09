@@ -410,13 +410,13 @@ ThemeData buildAppTheme(
     // 圆角 token 化（段 B G3）：Card 落 12 事实标准（2.1 基线），统一晶透玻璃卡面与清晰白亮边。
     cardTheme: CardThemeData(
       color: (dark ? cs.surfaceContainerHigh : Colors.white)
-          .withValues(alpha: dark ? 0.44 : 0.56),
+          .withValues(alpha: dark ? 0.26 : 0.18),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
         side: BorderSide(
-          color: Colors.white.withValues(alpha: dark ? 0.24 : 0.72),
+          color: Colors.white.withValues(alpha: dark ? 0.24 : 0.32),
           width: GlassStrokeTokens.cardRimWidth,
         ),
       ),
@@ -469,7 +469,7 @@ ThemeData buildAppTheme(
           }
           return dark
               ? Colors.white.withValues(alpha: 0.12)
-              : Colors.white.withValues(alpha: 0.54);
+              : Colors.white.withValues(alpha: 0.26);
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
@@ -517,13 +517,13 @@ ThemeData buildAppTheme(
     chipTheme: ChipThemeData(
       backgroundColor: dark
           ? Colors.white.withValues(alpha: 0.14)
-          : Colors.white.withValues(alpha: 0.48),
+          : Colors.white.withValues(alpha: 0.24),
       disabledColor: cs.surfaceContainerHighest.withValues(alpha: 0.45),
       selectedColor: cs.primaryContainer,
       labelStyle: TextStyle(color: cs.onSurface),
       secondaryLabelStyle: TextStyle(color: cs.onPrimaryContainer),
       side: BorderSide(
-        color: Colors.white.withValues(alpha: dark ? 0.26 : 0.76),
+        color: Colors.white.withValues(alpha: dark ? 0.24 : 0.32),
         width: GlassStrokeTokens.cardRimWidth,
       ),
       shape: RoundedRectangleBorder(
