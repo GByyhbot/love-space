@@ -94,7 +94,7 @@ void main() {
     expect(src.contains('初始化新空间'), isTrue);
     expect(src.contains('我有邀请链接'), isTrue);
     expect(src.contains('Center('), isTrue);
-    expect(src.contains('0x33C23F68'), isTrue, reason: '玫红余光');
+    expect(src.contains('ApplePageBackground('), isTrue, reason: '统一流光背景');
     // 问候语与页脚保留（第 6 项③⑦）。
     expect(src.contains('网络不稳？重试免登录恢复'), isTrue);
     expect(src.contains('私密记录 · 只属于彼此'), isTrue);
