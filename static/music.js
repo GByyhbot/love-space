@@ -135,7 +135,7 @@ function renderSongPane(){
  const pane=$('#song-pane');if(!pane)return;
  if(state.songTab==='online'){
   pane.innerHTML=`<div class="ss-search"><span class="ss-lens">${icon('search')}</span><input id="song-q" type="search" placeholder="搜歌名或歌手，例如：晚安" autocomplete="off" enterkeyhint="search" value="${esc(state.songQuery||'')}"></div>
-   <div id="song-results" class="song-picks"><p class="meta ss-tip">接的是 Apple 公开曲库，听到的是 30 秒试听片段。搜中文歌名或英文都行。</p></div>`;
+   <div id="song-results" class="song-picks"><p class="meta ss-tip">已对接网易云/开源曲库，选用后会自动下载保存到共同歌单。</p></div>`;
   const inp=$('#song-q');if(!inp)return;
   inp.addEventListener('input',()=>{
    state.songQuery=inp.value;
@@ -185,14 +185,32 @@ async function sendSong(rid){
 }
 async function sendOnlineSong(idx){
  const it=(state.songResults||[])[idx];
- if(!it||!it.preview)return;
+ if(!it||(!it.preview&&!it.id))return;
  closeModal();
  try{
+  let mid='',dur=it.dur||0;
+  try{
+   toast('正在下载并加入音乐库…');
+   const imp=await post('/music/import',{
+    title:String(it.title||'未命名').slice(0,120),
+    artist:String(it.artist||'').slice(0,200),
+    album:String(it.album||'').slice(0,200),
+    provider:String(it.provider||'netease'),
+    song_id:String(it.id||''),
+    src:it.preview||'',
+    art:it.art||'',
+    dur:it.dur||0,
+    add_to_playlist:true
+   });
+   if(imp&&imp.mid){mid=imp.mid;dur=imp.dur||dur;}
+  }catch{}
   await sendChat({content:'',date:today(),media:[],song:{
    title:String(it.title||'未命名').slice(0,120),
    artist:String(it.artist||'').slice(0,200),
-   mid:'',src:it.preview,art:it.art||'',dur:it.dur||0}});
-  await refresh();scrollChat();toast('已分享这首');
+   provider:String(it.provider||'netease'),
+   song_id:String(it.id||''),
+   mid,src:it.preview||'',art:it.art||'',dur}});
+  await refresh();scrollChat();toast(mid?'已分享并自动下载到音乐库':'已分享这首');
  }catch(e){toast(e.message||'分享失败');}
 }
 

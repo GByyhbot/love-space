@@ -1,0 +1,224 @@
+"""自动记账（订单号/商品内容/美团淘宝抖音代付/三层防重）与在线音乐（网易云/开源接口/自动下载入库）测试。"""
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+
+from app import auto_ledger, db, music_online
+
+
+@pytest.fixture(autouse=True)
+def _clean_ledger_and_music(monkeypatch):
+    monkeypatch.setenv('MUSIC_AUTO_DOWNLOAD', 'false')
+    with db.connect() as c:
+        c.execute("DELETE FROM records WHERE kind IN ('ledger', 'music')")
+        c.execute("DELETE FROM media WHERE zone='music'")
+    with music_online._SEARCH_CACHE_LOCK:
+        music_online._SEARCH_CACHE.clear()
+    yield
+
+
+# ── 自动记账测试 ──────────────────────────────────────────────────────────
+
+def test_parse_meituan_taobao_douyin_daifu(client_a):
+    # 1. 美团代付
+    r1 = client_a.post('/api/ledger/parse', json={
+        'text': '美团代付成功 实付 ¥38.50\n店铺名称：麦当劳（科技园店）\n商品名称：麦辣鸡腿堡双人套餐\n订单编号：MT2026120988776655',
+    })
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1['matched'] is True
+    assert d1['amount'] == 38.5
+    assert d1['pay_mode'] == 'meituan_daifu'
+    assert d1['daifu_role'] == 'payer'
+    assert d1['order_no'] == 'MT2026120988776655'
+    assert '麦当劳' in d1['merchant']
+    assert '麦辣鸡腿堡' in d1['item_name']
+    assert d1['category'] == '餐饮'
+
+    # 2. 淘宝帮付（请好友帮付）
+    r2 = client_a.post('/api/ledger/parse', json={
+        'text': '淘宝帮付 请好友帮我付 实付款 ￥199.00\n商品：冬季保暖毛绒睡衣情侣款\n订单号：TB2026120900112233',
+    })
+    assert r2.status_code == 200
+    d2 = r2.json()
+    assert d2['matched'] is True
+    assert d2['amount'] == 199.0
+    assert d2['pay_mode'] == 'taobao_daifu'
+    assert d2['daifu_role'] == 'requester'
+    assert d2['order_no'] == 'TB2026120900112233'
+    assert '睡衣' in d2['item_name']
+
+    # 3. 抖音帮付
+    r3 = client_a.post('/api/ledger/parse', json={
+        'text': '抖音帮付成功 已帮TA付款 66.80元\n商品名称：手工曲奇饼干礼盒\n订单编号：DY6988776655443322',
+    })
+    assert r3.status_code == 200
+    d3 = r3.json()
+    assert d3['matched'] is True
+    assert d3['amount'] == 66.8
+    assert d3['pay_mode'] == 'douyin_daifu'
+    assert d3['daifu_role'] == 'payer'
+    assert d3['order_no'] == 'DY6988776655443322'
+
+
+def test_auto_ledger_dedup_by_order_no_and_enrichment(client_a, client_b):
+    # 第一笔：通知先到，无订单号、无商品名，只有金额与渠道
+    r1 = client_a.post('/api/ledger/auto', json={
+        'amount': 42.5,
+        'date': '2026-12-09',
+        'merchant': '霸王茶姬',
+        'source_app': 'wechat',
+        'pay_mode': 'meituan_daifu',
+        'daifu_role': 'payer',
+    })
+    assert r1.status_code == 200
+    j1 = r1.json()
+    assert j1['duplicate'] is False
+    rid = j1['record']['id']
+    assert j1['record']['body']['pay_mode'] == 'meituan_daifu'
+
+    # 第二笔：屏幕无障碍 3 秒后抓到同一笔（带订单号和商品名称）→ 不新建，自动补全到原记录！
+    r2 = client_a.post('/api/ledger/auto', json={
+        'amount': 42.5,
+        'date': '2026-12-09',
+        'order_no': 'MT2026120999887766',
+        'merchant': '霸王茶姬',
+        'item_name': '伯牙绝弦大杯×2',
+        'source_app': 'meituan',
+        'pay_mode': 'meituan_daifu',
+        'daifu_role': 'payer',
+    })
+    assert r2.status_code == 200
+    j2 = r2.json()
+    assert j2['duplicate'] is True
+    assert j2['enriched'] is True
+    assert j2['record']['id'] == rid
+    assert j2['record']['body']['order_no'] == 'MT2026120999887766'
+    assert j2['record']['body']['item_name'] == '伯牙绝弦大杯×2'
+
+    # 第三笔：另一方（client_b，代付发起方）提交同订单号 → 跨用户按 order_no 精确防重！
+    r3 = client_b.post('/api/ledger/auto', json={
+        'amount': 42.5,
+        'date': '2026-12-09',
+        'order_no': 'MT2026120999887766',
+        'merchant': '霸王茶姬',
+        'pay_mode': 'meituan_daifu',
+        'daifu_role': 'requester',
+    })
+    assert r3.status_code == 200
+    j3 = r3.json()
+    assert j3['duplicate'] is True
+    assert j3['reason'] == 'order_no'
+
+    # 账本总数仍为 1
+    recs = client_a.get('/api/records', params={'kind': 'ledger'}).json()
+    assert len(recs) == 1
+
+
+# ── 在线音乐（网易云/开源 + 自动下载入库）测试 ──────────────────────────────
+
+def test_music_url_whitelist_and_ssrf_block(monkeypatch):
+    assert music_online.music_url('https://music.163.com/song/media/outer/url?id=186016.mp3')
+    assert music_online.music_url('http://p1.music.126.net/abc/123.jpg').startswith('https://')
+    assert music_online.music_url('https://music-api.gdstudio.xyz/api.php?types=url')
+    assert music_online.music_url('https://audio-ssl.itunes.apple.com/test.m4a')
+    # SSRF 拦截
+    assert music_online.music_url('http://127.0.0.1:8080/secret') == ''
+    assert music_online.music_url('https://evil.example.com/a.mp3') == ''
+
+    # 配置自建 MUSIC_API_BASE 后，允许该主机 http 访问
+    monkeypatch.setenv('MUSIC_API_BASE', 'http://netease-api:3000')
+    assert music_online.music_url('http://netease-api:3000/song/url/v1?id=1') == 'http://netease-api:3000/song/url/v1?id=1'
+
+
+def test_music_search_netease_and_auto_import_dedup(client_a):
+    fake_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * 4096)
+    fake_search_items = [{
+        'id': '186016',
+        'provider': 'netease',
+        'title': '晴天',
+        'artist': '周杰伦',
+        'album': '叶惠美',
+        'preview': 'https://music.163.com/song/media/outer/url?id=186016.mp3',
+        'art': 'https://p1.music.126.net/cover.jpg?param=300y300',
+        'dur': 269,
+    }]
+
+    with patch.object(music_online, '_search_netease_direct', new=AsyncMock(return_value=fake_search_items)):
+        rs = client_a.get('/api/music/search', params={'q': '晴天'})
+        assert rs.status_code == 200
+        js = rs.json()
+        assert js['provider'] == 'netease'
+        assert len(js['items']) == 1
+        assert js['items'][0]['id'] == '186016'
+
+    # 模拟下载音频流：第一条候选返回 HTML（模拟外链 VIP 拦截），第二条返回真 MP3
+    class _FakeStreamResp:
+        def __init__(self, status_code, content_type, body):
+            self.status_code = status_code
+            self.headers = {'content-type': content_type}
+            self._body = body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self, chunk_size=65536):
+            yield self._body
+
+    def _fake_stream(self, method, url, **kwargs):
+        if 'vip-blocked' in url:
+            return _FakeStreamResp(200, 'text/html', b'<html>404 Not Found</html>' * 100)
+        return _FakeStreamResp(200, 'audio/mpeg', fake_mp3)
+
+    with patch.object(
+        music_online,
+        'resolve_audio_candidates',
+        new=AsyncMock(return_value=[
+            'https://music.163.com/vip-blocked.mp3',
+            'https://music.163.com/song/media/outer/url?id=186016.mp3',
+        ]),
+    ), patch.object(httpx.AsyncClient, 'stream', new=_fake_stream):
+        r_imp1 = client_a.post('/api/music/import', json={
+            'title': '晴天',
+            'artist': '周杰伦',
+            'provider': 'netease',
+            'song_id': '186016',
+            'src': 'https://music.163.com/song/media/outer/url?id=186016.mp3',
+            'dur': 269,
+            'add_to_playlist': True,
+        })
+        assert r_imp1.status_code == 200
+        d1 = r_imp1.json()
+        assert d1['deduplicated'] is False
+        assert d1['mid']
+        assert d1['record_id']
+
+        # 验证已落盘到 media（zone='music'）并出现在共同歌单中
+        with db.connect() as c:
+            mrow = c.execute('SELECT * FROM media WHERE id=?', (d1['mid'],)).fetchone()
+            assert mrow is not None
+            assert mrow['zone'] == 'music'
+            assert mrow['mime'] == 'audio/mpeg'
+        music_recs = client_a.get('/api/records', params={'kind': 'music'}).json()
+        assert len(music_recs) == 1
+        assert music_recs[0]['body']['title'] == '晴天'
+
+        # 再次使用同一首歌 → 自动去重，不重复下载、不重复建歌单条目
+        r_imp2 = client_a.post('/api/music/import', json={
+            'title': '晴天',
+            'artist': '周杰伦',
+            'provider': 'netease',
+            'song_id': '186016',
+            'src': 'https://music.163.com/song/media/outer/url?id=186016.mp3',
+            'dur': 269,
+            'add_to_playlist': True,
+        })
+        assert r_imp2.status_code == 200
+        d2 = r_imp2.json()
+        assert d2['deduplicated'] is True
+        assert d2['mid'] == d1['mid']
+        assert len(client_a.get('/api/records', params={'kind': 'music'}).json()) == 1

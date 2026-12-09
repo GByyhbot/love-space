@@ -1,0 +1,828 @@
+"""在线音乐对接（网易云音乐 + 开源音乐 API）与使用后自动下载入库。
+
+支持三种工作模式（通过环境变量配置，零配置即可开箱使用）：
+1. 默认模式（无需额外容器）：优先直连网易云公开搜索接口 + 开源音乐解析（GDStudio/Meting）
+   + 网易云外链，若均不可达自动回落 iTunes 公开试听接口；
+2. 自建开源服务模式：配置 MUSIC_API_BASE（如 NeteaseCloudMusicApiEnhanced / Meting-API
+   容器地址 `http://netease-api:3000`），可配合 NETEASE_COOKIE 解锁完整/高音质曲目；
+3. 使用后自动下载入库：当用户在歌单、聊天或动态中选用一首在线音乐时，自动将音频下载到
+   `media`（zone='music'）并去重写入共同歌单，同时回填原记录的 `song.mid`（后续播放直走本地库）。
+
+本模块不 import app.main（遵守 test_import_graph 无环守卫）。
+"""
+import asyncio
+import hashlib
+import json
+import logging
+import os
+import shutil
+import subprocess
+import threading
+import time
+from pathlib import Path
+from urllib.parse import urlparse
+
+import httpx
+
+from . import db
+from .db import connect, dumps, now
+
+log = logging.getLogger('love.music-online')
+
+ITUNES_SEARCH_URL = 'https://itunes.apple.com/search'
+NETEASE_SEARCH_URL = 'https://music.163.com/api/cloudsearch/pc'
+NETEASE_SEARCH_WEB_URL = 'https://music.163.com/api/search/get/web'
+GDSTUDIO_API_URL = 'https://music-api.gdstudio.xyz/api.php'
+
+MUSIC_MEDIA_SUFFIX = (
+    '.apple.com',
+    '.mzstatic.com',
+    '.itunes.apple.com',
+    '.music.126.net',
+    '.126.net',
+    '.163.com',
+    '.gdstudio.xyz',
+    '.kuwo.cn',
+    '.kugou.com',
+    '.qqmusic.qq.com',
+)
+MUSIC_EXACT_HOSTS = {
+    'itunes.apple.com',
+    'music.163.com',
+    'music-api.gdstudio.xyz',
+    'api.i-meto.com',
+    'meting.qjqq.cn',
+}
+
+MAX_MUSIC_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MB 上限
+
+_SEARCH_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+_INFLIGHT_DOWNLOADS: set[str] = set()
+_INFLIGHT_LOCK = threading.Lock()
+
+_NETEASE_HEADERS = {
+    'User-Agent': (
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
+        '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36'
+    ),
+    'Referer': 'https://music.163.com/',
+    'Accept': 'application/json, text/plain, */*',
+}
+
+
+def get_provider() -> str:
+    return (os.environ.get('MUSIC_PROVIDER') or 'netease').strip().lower()
+
+
+def get_api_base() -> str:
+    return (os.environ.get('MUSIC_API_BASE') or '').strip().rstrip('/')
+
+
+def get_netease_cookie() -> str:
+    return (os.environ.get('NETEASE_COOKIE') or '').strip()
+
+
+def get_quality() -> str:
+    return (os.environ.get('MUSIC_QUALITY') or 'standard').strip().lower()
+
+
+def auto_download_enabled() -> bool:
+    return (os.environ.get('MUSIC_AUTO_DOWNLOAD') or 'true').strip().lower() not in {'0', 'false', 'no', 'off'}
+
+
+def _configured_api_host() -> str:
+    base = get_api_base()
+    if not base:
+        return ''
+    try:
+        return (urlparse(base).hostname or '').lower()
+    except ValueError:
+        return ''
+
+
+def is_music_host_ok(host: str | None) -> bool:
+    h = (host or '').lower()
+    if not h:
+        return False
+    cfg_host = _configured_api_host()
+    if cfg_host and h == cfg_host:
+        return True
+    if h in MUSIC_EXACT_HOSTS:
+        return True
+    return any(h.endswith(s) for s in MUSIC_MEDIA_SUFFIX)
+
+
+def music_url(raw, max_len: int = 700) -> str:
+    """校验并返回可安全存进 body.song 或转发的地址；不合格返回空串。"""
+    if not isinstance(raw, str):
+        return ''
+    raw = raw.strip()
+    if not raw or len(raw) > max_len:
+        return ''
+    # 网易云 CDN 常返回 http:// 链接，统一升级为 https://
+    if raw.startswith('http://') and any(
+        d in raw[:80].lower() for d in ('music.163.com', '.music.126.net', '.126.net')
+    ):
+        raw = 'https://' + raw[7:]
+    try:
+        parts = urlparse(raw)
+    except ValueError:
+        return ''
+    host = (parts.hostname or '').lower()
+    if not is_music_host_ok(host):
+        return ''
+    cfg_host = _configured_api_host()
+    if parts.scheme == 'https':
+        return raw
+    # 仅允许运维在环境变量里显式配置的自建内网服务使用 http（如 http://netease-api:3000）
+    if parts.scheme == 'http' and cfg_host and host == cfg_host:
+        return raw
+    return ''
+
+
+def _normalize_netease_song(row: dict) -> dict | None:
+    song_id = str(row.get('id') or '').strip()
+    title = str(row.get('name') or '').strip()[:120]
+    if not song_id or not title:
+        return None
+    artists = row.get('ar') or row.get('artists') or []
+    artist = ' / '.join(
+        str(a.get('name') or '').strip()
+        for a in artists
+        if isinstance(a, dict) and str(a.get('name') or '').strip()
+    )[:200]
+    al = row.get('al') or row.get('album') or {}
+    album = str(al.get('name') or '').strip()[:200] if isinstance(al, dict) else ''
+    pic = str(al.get('picUrl') or '').strip() if isinstance(al, dict) else ''
+    if pic and '?' not in pic:
+        pic = pic + '?param=300y300'
+    art = music_url(pic)
+    try:
+        ms = row.get('dt') if row.get('dt') is not None else row.get('duration')
+        dur = max(0, min(3600, int((ms or 0) / 1000)))
+    except (TypeError, ValueError):
+        dur = 0
+    preview = f'https://music.163.com/song/media/outer/url?id={song_id}.mp3'
+    return {
+        'id': song_id,
+        'provider': 'netease',
+        'title': title,
+        'artist': artist,
+        'album': album,
+        'preview': preview,
+        'art': art,
+        'dur': dur,
+    }
+
+
+async def _search_self_hosted(client: httpx.AsyncClient, term: str, limit: int, base: str, provider: str) -> list[dict]:
+    """对接自建 NeteaseCloudMusicApi / Meting-API。"""
+    headers = dict(_NETEASE_HEADERS)
+    cookie = get_netease_cookie()
+    if cookie:
+        headers['Cookie'] = cookie
+
+    if provider == 'meting' or 'meting' in base.lower():
+        resp = await client.get(base, params={'server': 'netease', 'type': 'search', 'id': term}, headers=headers)
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return []
+        items = []
+        for row in rows[:limit]:
+            if not isinstance(row, dict):
+                continue
+            src = music_url(str(row.get('url') or ''))
+            if not src:
+                continue
+            items.append({
+                'id': str(row.get('id') or row.get('song_id') or '').strip()[:64],
+                'provider': 'meting',
+                'title': str(row.get('name') or row.get('title') or '')[:120],
+                'artist': str(row.get('artist') or row.get('author') or '')[:200],
+                'album': str(row.get('album') or '')[:200],
+                'preview': src,
+                'art': music_url(str(row.get('pic') or '')),
+                'dur': 0,
+            })
+        return items
+
+    # 默认按 NeteaseCloudMusicApi (/cloudsearch)
+    params = {'keywords': term, 'limit': limit, 'type': 1}
+    if cookie:
+        params['cookie'] = cookie
+    resp = await client.get(f'{base}/cloudsearch', params=params, headers=headers)
+    resp.raise_for_status()
+    payload = resp.json()
+    songs = (payload.get('result') or {}).get('songs') or []
+    items = []
+    for row in songs:
+        if isinstance(row, dict):
+            item = _normalize_netease_song(row)
+            if item:
+                items.append(item)
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def _search_netease_direct(client: httpx.AsyncClient, term: str, limit: int) -> list[dict]:
+    """直连网易云公开搜索接口（无需额外容器）。"""
+    headers = dict(_NETEASE_HEADERS)
+    cookie = get_netease_cookie()
+    if cookie:
+        headers['Cookie'] = cookie
+
+    for url in (NETEASE_SEARCH_URL, NETEASE_SEARCH_WEB_URL):
+        try:
+            resp = await client.post(
+                url,
+                data={'s': term, 'type': '1', 'limit': str(limit), 'offset': '0', 'total': 'true'},
+                headers=headers,
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+            songs = (payload.get('result') or {}).get('songs') or []
+            items = []
+            for row in songs:
+                if isinstance(row, dict):
+                    item = _normalize_netease_song(row)
+                    if item:
+                        items.append(item)
+                if len(items) >= limit:
+                    break
+            if items:
+                return items
+        except Exception as exc:
+            log.debug('netease search via %s failed: %s', url, exc)
+    return []
+
+
+async def _search_gdstudio(client: httpx.AsyncClient, term: str, limit: int) -> list[dict]:
+    """开源聚合音乐 API（GDStudio，支持网易云曲库）。"""
+    resp = await client.get(
+        GDSTUDIO_API_URL,
+        params={'types': 'search', 'source': 'netease', 'name': term, 'count': limit, 'pages': 1},
+        headers={'User-Agent': _NETEASE_HEADERS['User-Agent']},
+    )
+    resp.raise_for_status()
+    rows = resp.json()
+    if not isinstance(rows, list):
+        return []
+    items = []
+    for row in rows[:limit]:
+        if not isinstance(row, dict):
+            continue
+        song_id = str(row.get('id') or '').strip()
+        title = str(row.get('name') or '').strip()[:120]
+        if not song_id or not title:
+            continue
+        raw_artist = row.get('artist')
+        if isinstance(raw_artist, list):
+            artist = ' / '.join(str(a) for a in raw_artist if a)[:200]
+        else:
+            artist = str(raw_artist or '')[:200]
+        album = str(row.get('album') or '')[:200]
+        preview = f'https://music.163.com/song/media/outer/url?id={song_id}.mp3'
+        items.append({
+            'id': song_id,
+            'provider': 'netease',
+            'title': title,
+            'artist': artist,
+            'album': album,
+            'preview': preview,
+            'art': '',
+            'dur': 0,
+        })
+    return items
+
+
+async def _search_itunes(client: httpx.AsyncClient, term: str, limit: int) -> list[dict]:
+    """iTunes 公开试听兜底。"""
+    params = {'term': term, 'media': 'music', 'entity': 'song', 'limit': limit,
+              'country': 'us', 'lang': 'zh_cn'}
+    resp = await client.get(ITUNES_SEARCH_URL, params=params)
+    resp.raise_for_status()
+    payload = resp.json()
+    items = []
+    for row in payload.get('results') or []:
+        preview = music_url(row.get('previewUrl'))
+        if not preview:
+            continue
+        artwork = music_url(row.get('artworkUrl100'))
+        try:
+            dur = int((row.get('trackTimeMillis') or 0) / 1000)
+        except (TypeError, ValueError):
+            dur = 0
+        items.append({
+            'id': str(row.get('trackId') or '').strip()[:64],
+            'provider': 'itunes',
+            'title': str(row.get('trackName') or '')[:120],
+            'artist': str(row.get('artistName') or '')[:200],
+            'album': str(row.get('collectionName') or '')[:200],
+            'preview': preview,
+            'art': artwork,
+            'dur': max(0, min(3600, dur)),
+        })
+        if len(items) >= limit:
+            break
+    return items
+
+
+async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict:
+    """统一在线搜歌入口：按配置优先网易云/开源服务，失败自动降级兜底。"""
+    term = (q or '').strip()[:80]
+    if not term:
+        return {'items': [], 'provider': get_provider()}
+    limit = max(1, min(30, limit))
+    provider = (source or get_provider()).strip().lower()
+    api_base = get_api_base()
+    key = f'{provider}|{api_base}|{term}|{limit}'
+    stamp = time.time()
+    with _SEARCH_CACHE_LOCK:
+        hit = _SEARCH_CACHE.get(key)
+        if hit and stamp - hit[0] < 600:
+            return {'items': hit[1], 'provider': provider}
+
+    items: list[dict] = []
+    used_provider = provider
+    last_err = None
+    try:
+        async with httpx.AsyncClient(timeout=10.0, trust_env=False, follow_redirects=True) as client:
+            if api_base and provider != 'itunes':
+                try:
+                    items = await _search_self_hosted(client, term, limit, api_base, provider)
+                    used_provider = 'meting' if (provider == 'meting' or 'meting' in api_base.lower()) else 'netease'
+                except Exception as exc:
+                    last_err = exc
+                    log.warning('self-hosted music search failed (%s): %s', api_base, exc)
+
+            if not items and provider in ('netease', 'meting', 'gdstudio'):
+                try:
+                    items = await _search_netease_direct(client, term, limit)
+                    if items:
+                        used_provider = 'netease'
+                except Exception as exc:
+                    last_err = exc
+                    log.warning('netease direct search failed: %s', exc)
+
+            if not items and provider in ('netease', 'meting', 'gdstudio'):
+                try:
+                    items = await _search_gdstudio(client, term, limit)
+                    if items:
+                        used_provider = 'netease'
+                except Exception as exc:
+                    last_err = exc
+                    log.warning('gdstudio search failed: %s', exc)
+
+            if not items:
+                try:
+                    items = await _search_itunes(client, term, limit)
+                    if items:
+                        used_provider = 'itunes'
+                except Exception as exc:
+                    last_err = exc
+                    log.warning('itunes fallback search failed: %s', exc)
+    except Exception as exc:
+        last_err = exc
+        log.warning('music search client error: %s', exc)
+
+    if not items and last_err is not None:
+        return {'items': [], 'provider': used_provider,
+                'error': '在线音乐暂时连不上，请稍后重试或从歌单里挑一首'}
+
+    with _SEARCH_CACHE_LOCK:
+        _SEARCH_CACHE[key] = (stamp, items)
+        if len(_SEARCH_CACHE) > 200:
+            for old in sorted(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k][0])[:100]:
+                _SEARCH_CACHE.pop(old, None)
+    return {'items': items, 'provider': used_provider}
+
+
+async def resolve_audio_candidates(
+    client: httpx.AsyncClient,
+    *,
+    provider: str = '',
+    song_id: str = '',
+    fallback_url: str = '',
+) -> list[str]:
+    """解析歌曲的可播放/可下载音频地址候选列表（按优先级从高到低）。"""
+    candidates: list[str] = []
+    api_base = get_api_base()
+    prov = (provider or get_provider()).strip().lower()
+    sid = (song_id or '').strip()
+
+    # 1. 自建 NeteaseCloudMusicApi 优先（支持 Cookie 解锁完整高音质）
+    if api_base and sid and prov in ('netease', ''):
+        try:
+            params = {'id': sid, 'level': get_quality()}
+            cookie = get_netease_cookie()
+            if cookie:
+                params['cookie'] = cookie
+            resp = await client.get(f'{api_base}/song/url/v1', params=params, headers=_NETEASE_HEADERS)
+            if resp.status_code == 200:
+                data = resp.json().get('data') or []
+                if data and isinstance(data[0], dict):
+                    u = music_url(str(data[0].get('url') or ''))
+                    if u:
+                        candidates.append(u)
+        except Exception as exc:
+            log.debug('self-hosted song url resolve failed: %s', exc)
+
+    # 2. 开源 GDStudio 网易云解析（可拿到非 VIP / 完整音频直链）
+    if sid and prov in ('netease', 'gdstudio', ''):
+        try:
+            resp = await client.get(
+                GDSTUDIO_API_URL,
+                params={'types': 'url', 'source': 'netease', 'id': sid, 'br': '320'},
+                headers={'User-Agent': _NETEASE_HEADERS['User-Agent']},
+            )
+            if resp.status_code == 200:
+                payload = resp.json()
+                u = music_url(str(payload.get('url') or '')) if isinstance(payload, dict) else ''
+                if u and u not in candidates:
+                    candidates.append(u)
+        except Exception as exc:
+            log.debug('gdstudio url resolve failed: %s', exc)
+
+    # 3. 网易云官方外链
+    if sid and prov in ('netease', ''):
+        outer = f'https://music.163.com/song/media/outer/url?id={sid}.mp3'
+        if outer not in candidates:
+            candidates.append(outer)
+
+    # 4. 传入的 fallback_url（如 iTunes preview 或已知直链）
+    safe_fallback = music_url(fallback_url)
+    if safe_fallback and safe_fallback not in candidates:
+        candidates.append(safe_fallback)
+
+    return candidates
+
+
+def sniff_audio_format(head: bytes, content_type: str = '') -> tuple[str, str] | None:
+    """通过魔数嗅探音频格式，返回 (mime, ext)；HTML/非音频返回 None。"""
+    if not head or len(head) < 4:
+        return None
+    # 明确拦截 HTML / JSON / XML 错误页
+    stripped = head.lstrip()[:16].lower()
+    if stripped.startswith((b'<!doctype', b'<html', b'<?xml', b'{', b'[')):
+        return None
+    if head[:3] == b'ID3' or (len(head) > 1 and head[0] == 0xFF and (head[1] & 0xE0) == 0xE0):
+        return ('audio/mpeg', '.mp3')
+    if len(head) >= 8 and head[4:8] == b'ftyp':
+        return ('audio/mp4', '.m4a')
+    if head[:4] == b'fLaC':
+        return ('audio/flac', '.flac')
+    if head[:4] == b'OggS':
+        return ('audio/ogg', '.ogg')
+    if len(head) >= 12 and head[:4] == b'RIFF' and head[8:12] == b'WAVE':
+        return ('audio/wav', '.wav')
+    if head[:4] == b'\x1a\x45\xdf\xa3':
+        return ('audio/webm', '.webm')
+    if len(head) > 1 and head[0] == 0xFF and (head[1] & 0xF0) == 0xF0:
+        return ('audio/aac', '.aac')
+    ct = (content_type or '').split(';')[0].strip().lower()
+    if ct in ('audio/mpeg', 'audio/mp3'):
+        return ('audio/mpeg', '.mp3')
+    if ct in ('audio/mp4', 'audio/x-m4a', 'audio/m4a'):
+        return ('audio/mp4', '.m4a')
+    if ct == 'audio/flac':
+        return ('audio/flac', '.flac')
+    if ct == 'audio/ogg':
+        return ('audio/ogg', '.ogg')
+    if ct == 'audio/aac':
+        return ('audio/aac', '.aac')
+    return None
+
+
+def _probe_duration(path: Path) -> int:
+    if not shutil.which('ffprobe'):
+        return 0
+    try:
+        out = subprocess.run(
+            ['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(path)],
+            capture_output=True, text=True, timeout=20, check=False)
+        if out.returncode != 0:
+            return 0
+        fmt = json.loads(out.stdout).get('format') or {}
+        return max(0, min(86400, int(float(fmt.get('duration') or 0))))
+    except Exception:
+        return 0
+
+
+def song_source_key(provider: str, song_id: str, title: str, artist: str) -> str:
+    prov = (provider or '').strip().lower()
+    sid = (song_id or '').strip()
+    if prov and sid:
+        return f'{prov}:{sid}'
+    return f'meta:{(title or "").strip().lower()}|{(artist or "").strip().lower()}'
+
+
+def find_existing_library_song(c, *, source_key: str, sha256: str = '') -> dict | None:
+    """在共同歌单（kind='music'）中查找已入库的同一首歌（含有效本地媒体）。"""
+    rows = c.execute(
+        "SELECT id, body FROM records WHERE kind='music' AND deleted IS NULL ORDER BY created DESC"
+    ).fetchall()
+    for r in rows:
+        try:
+            body = json.loads(r['body'])
+        except (TypeError, ValueError):
+            continue
+        song = body.get('song') if isinstance(body.get('song'), dict) else {}
+        mids = body.get('media') if isinstance(body.get('media'), list) else []
+        mid = str(song.get('mid') or (mids[0] if mids else '') or '').strip()
+        if not mid:
+            continue
+        # 确认对应媒体行依然存在
+        if not c.execute('SELECT 1 FROM media WHERE id=?', (mid,)).fetchone():
+            continue
+        existing_key = str(song.get('source_key') or '').strip()
+        if not existing_key:
+            existing_key = song_source_key(
+                str(song.get('provider') or ''),
+                str(song.get('song_id') or ''),
+                str(song.get('title') or body.get('title') or ''),
+                str(song.get('artist') or body.get('content') or ''),
+            )
+        if source_key and existing_key == source_key:
+            return {'record_id': r['id'], 'mid': mid, 'dur': int(body.get('dur') or song.get('dur') or 0)}
+        if sha256 and str(song.get('sha256') or '') == sha256:
+            return {'record_id': r['id'], 'mid': mid, 'dur': int(body.get('dur') or song.get('dur') or 0)}
+    return None
+
+
+def _attach_mid_to_record(c, rid: str, mid: str, dur: int, source_key: str, sha256: str):
+    """把下载好的本地媒体 mid 回填到发起记录（music / chat / post）。"""
+    row = c.execute('SELECT * FROM records WHERE id=? AND deleted IS NULL', (rid,)).fetchone()
+    if not row:
+        return
+    body = db.body_decode(row['kind'], row['id'], row['body'])
+    changed = False
+    if isinstance(body.get('song'), dict):
+        if body['song'].get('mid') != mid:
+            body['song']['mid'] = mid
+            changed = True
+        if dur > 0 and not body['song'].get('dur'):
+            body['song']['dur'] = dur
+            changed = True
+        if source_key and not body['song'].get('source_key'):
+            body['song']['source_key'] = source_key
+            changed = True
+        if sha256 and not body['song'].get('sha256'):
+            body['song']['sha256'] = sha256
+            changed = True
+    if row['kind'] == 'music':
+        mids = list(body.get('media') or [])
+        if mid not in mids:
+            mids.insert(0, mid)
+            body['media'] = mids
+            changed = True
+        if dur > 0 and not body.get('dur'):
+            body['dur'] = dur
+            changed = True
+    if changed:
+        c.execute(
+            'UPDATE records SET body=?, updated=? WHERE id=?',
+            (db.body_encode(row['kind'], row['id'], body), now(), rid),
+        )
+
+
+async def import_song_to_library(
+    *,
+    owner_id: str,
+    title: str,
+    artist: str = '',
+    album: str = '',
+    provider: str = '',
+    song_id: str = '',
+    src: str = '',
+    art: str = '',
+    dur: int = 0,
+    add_to_playlist: bool = True,
+    target_record_id: str = '',
+) -> dict:
+    """下载在线音乐到媒体库（zone='music'）并自动去重写入共同歌单。"""
+    clean_title = (title or '').strip()[:120] or '未命名'
+    clean_artist = (artist or '').strip()[:200]
+    prov = (provider or '').strip().lower()
+    sid = (song_id or '').strip()[:64]
+    safe_src = music_url(src)
+    safe_art = music_url(art)
+    skey = song_source_key(prov, sid, clean_title, clean_artist)
+
+    # 1. 先查库去重：已入库直接复用 mid，不重复下载
+    with connect() as c:
+        existing = find_existing_library_song(c, source_key=skey)
+        if existing:
+            if target_record_id and target_record_id != existing['record_id']:
+                c.execute('BEGIN IMMEDIATE')
+                _attach_mid_to_record(c, target_record_id, existing['mid'], existing['dur'], skey, '')
+                db.bump_shared(c)
+            return {
+                'mid': existing['mid'],
+                'record_id': existing['record_id'],
+                'dur': existing['dur'] or dur,
+                'deduplicated': True,
+                'song': {
+                    'title': clean_title,
+                    'artist': clean_artist,
+                    'mid': existing['mid'],
+                    'src': safe_src,
+                    'art': safe_art,
+                    'dur': existing['dur'] or dur,
+                    'provider': prov,
+                    'song_id': sid,
+                },
+            }
+
+    # 2. 解析并下载音频
+    audio_bytes: bytes | None = None
+    detected: tuple[str, str] | None = None
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=10.0),
+        trust_env=False,
+        follow_redirects=True,
+    ) as client:
+        candidates = await resolve_audio_candidates(
+            client, provider=prov, song_id=sid, fallback_url=safe_src,
+        )
+        for url in candidates:
+            try:
+                headers = dict(_NETEASE_HEADERS) if ('163.com' in url or '126.net' in url) else {'User-Agent': 'LoveSpace/1.0'}
+                async with client.stream('GET', url, headers=headers) as resp:
+                    if resp.status_code >= 400:
+                        continue
+                    buf = bytearray()
+                    too_big = False
+                    async for chunk in resp.aiter_bytes(64 * 1024):
+                        buf.extend(chunk)
+                        if len(buf) > MAX_MUSIC_DOWNLOAD_BYTES:
+                            too_big = True
+                            break
+                    if too_big or len(buf) < 1024:
+                        continue
+                    fmt = sniff_audio_format(bytes(buf[:32]), resp.headers.get('content-type') or '')
+                    if not fmt:
+                        continue
+                    audio_bytes = bytes(buf)
+                    detected = fmt
+                    break
+            except Exception as exc:
+                log.debug('music download candidate failed (%s): %s', url, exc)
+
+    if not audio_bytes or not detected:
+        raise RuntimeError('未能获取到可下载的完整音频（可能为 VIP 专属曲目，可配置自建网易云 API 与 Cookie）')
+
+    mime, ext = detected
+    digest = hashlib.sha256(audio_bytes).hexdigest()
+
+    # 3. 落盘前按内容 sha256 再查一次去重
+    with connect() as c:
+        existing_sha = find_existing_library_song(c, source_key='', sha256=digest)
+        if existing_sha:
+            if target_record_id and target_record_id != existing_sha['record_id']:
+                c.execute('BEGIN IMMEDIATE')
+                _attach_mid_to_record(c, target_record_id, existing_sha['mid'], existing_sha['dur'], skey, digest)
+                db.bump_shared(c)
+            return {
+                'mid': existing_sha['mid'],
+                'record_id': existing_sha['record_id'],
+                'dur': existing_sha['dur'] or dur,
+                'deduplicated': True,
+                'song': {
+                    'title': clean_title,
+                    'artist': clean_artist,
+                    'mid': existing_sha['mid'],
+                    'src': safe_src,
+                    'art': safe_art,
+                    'dur': existing_sha['dur'] or dur,
+                    'provider': prov,
+                    'song_id': sid,
+                },
+            }
+
+    # 4. 写入媒体库（zone='music'）并建/更新共同歌单记录
+    ts = now()
+    mid = db.uid()
+    folder = db.media_dir('music', mime, ts)
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / (mid + ext)
+    target.write_bytes(audio_bytes)
+    probed_dur = _probe_duration(target)
+    final_dur = probed_dur or max(0, min(86400, int(dur or 0)))
+    safe_filename = f'{clean_title[:80]}{ext}'.replace('/', '_').replace('\\', '_')
+
+    song_meta = {
+        'title': clean_title,
+        'artist': clean_artist,
+        'mid': mid,
+        'src': safe_src,
+        'art': safe_art,
+        'dur': final_dur,
+        'provider': prov,
+        'song_id': sid,
+        'source_key': skey,
+        'sha256': digest,
+    }
+
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        c.execute(
+            'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone)'
+            ' VALUES (?,?,?,?,?,?,?,?,?)',
+            (mid, owner_id, safe_filename[:200], mime, len(audio_bytes), ext, ts, 1, 'music'),
+        )
+        playlist_rid = ''
+        if target_record_id:
+            _attach_mid_to_record(c, target_record_id, mid, final_dur, skey, digest)
+            trow = c.execute('SELECT kind FROM records WHERE id=?', (target_record_id,)).fetchone()
+            if trow and trow['kind'] == 'music':
+                playlist_rid = target_record_id
+
+        if add_to_playlist and not playlist_rid:
+            playlist_rid = db.uid()
+            body = {
+                'title': clean_title,
+                'content': clean_artist,
+                'media': [mid],
+                'dur': final_dur,
+                'song': song_meta,
+            }
+            c.execute(
+                'INSERT INTO records(id,kind,author,body,created,updated,deleted,published)'
+                ' VALUES (?,?,?,?,?,?,NULL,?)',
+                (playlist_rid, 'music', owner_id, dumps(body), ts, ts, ts),
+            )
+        db.bump_shared(c)
+
+    log.info('在线音乐已自动下载入库：%s - %s (mid=%s, record=%s)', clean_title, clean_artist, mid, playlist_rid)
+    return {
+        'mid': mid,
+        'record_id': playlist_rid,
+        'dur': final_dur,
+        'deduplicated': False,
+        'song': {
+            'title': clean_title,
+            'artist': clean_artist,
+            'mid': mid,
+            'src': safe_src,
+            'art': safe_art,
+            'dur': final_dur,
+            'provider': prov,
+            'song_id': sid,
+        },
+    }
+
+
+def schedule_auto_download(
+    *,
+    owner_id: str,
+    target_record_id: str,
+    record_kind: str,
+    song: dict,
+) -> bool:
+    """在后台线程触发在线音乐自动下载入库（防并发重复下载）。"""
+    if not auto_download_enabled():
+        return False
+    if not isinstance(song, dict) or song.get('mid'):
+        return False
+    src = str(song.get('src') or '').strip()
+    sid = str(song.get('song_id') or '').strip()
+    if not src and not sid:
+        return False
+    skey = song_source_key(
+        str(song.get('provider') or ''),
+        sid,
+        str(song.get('title') or ''),
+        str(song.get('artist') or ''),
+    )
+    inflight_key = f'{target_record_id}:{skey}'
+    with _INFLIGHT_LOCK:
+        if inflight_key in _INFLIGHT_DOWNLOADS:
+            return False
+        _INFLIGHT_DOWNLOADS.add(inflight_key)
+
+    def _run():
+        try:
+            asyncio.run(import_song_to_library(
+                owner_id=owner_id,
+                title=str(song.get('title') or ''),
+                artist=str(song.get('artist') or ''),
+                provider=str(song.get('provider') or ''),
+                song_id=sid,
+                src=src,
+                art=str(song.get('art') or ''),
+                dur=int(song.get('dur') or 0),
+                add_to_playlist=(record_kind != 'music'),
+                target_record_id=target_record_id,
+            ))
+        except Exception as exc:
+            log.warning('后台自动下载在线音乐失败 (%s): %s', song.get('title'), exc)
+        finally:
+            with _INFLIGHT_LOCK:
+                _INFLIGHT_DOWNLOADS.discard(inflight_key)
+
+    t = threading.Thread(target=_run, name=f'music-dl-{target_record_id[:8]}', daemon=True)
+    t.start()
+    return True

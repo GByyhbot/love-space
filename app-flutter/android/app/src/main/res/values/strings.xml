@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="auto_ledger_a11y_desc">用于自动记账：识别微信/支付宝/美团/淘宝/抖音等支付与代付页面的金额、订单号和购买内容，自动去重后写入共同账本。</string>
+</resources>

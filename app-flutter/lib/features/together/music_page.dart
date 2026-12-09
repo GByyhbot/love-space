@@ -104,11 +104,15 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final items = <SongItem>[];
     for (final r in records) {
       final song = (r.body['song'] ?? {}) as Map;
-      final online = (song['src'] ?? '').toString().isNotEmpty;
-      final rmid = online ? '' : r.audioMid;
+      final localMid = r.audioMid.isNotEmpty
+          ? r.audioMid
+          : (song['mid'] ?? '').toString();
+      final online = localMid.isEmpty && (song['src'] ?? '').toString().isNotEmpty;
+      final rmid = localMid;
       final rsrc = online ? (song['src'] ?? '').toString() : '';
-      final rart = online ? (song['art'] ?? '').toString() : '';
-      final artistOf = online ? (song['artist'] ?? '').toString()
+      final rart = (song['art'] ?? '').toString();
+      final artistOf = (song['artist'] ?? '').toString().isNotEmpty
+          ? (song['artist'] ?? '').toString()
           : (r.body['content'] ?? '').toString();
       items.add(SongItem(title: (r.body['title'] ?? '未命名').toString(),
           artist: artistOf, mid: rmid, src: rsrc, art: rart));
@@ -196,7 +200,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
         child: ListView(
           padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
           children: [
-            Text('把属于我们的歌，放在一起。试听片段约 30 秒（Apple 搜索接口），只试听不上传。',
+            Text('把属于我们的歌，放在一起。已对接网易云/开源曲库，搜索使用后自动下载到音乐库。',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
             const SizedBox(height: Spacing.gap),
             // 三态优先级（段 C）：首拉 loading 防闪空态 → 空态且加载失败 →
@@ -242,10 +246,12 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final song = (r.body['song'] ?? {}) as Map;
-    final online = (song['src'] ?? '').toString().isNotEmpty;
-    final mid = r.audioMid;
+    final mid = r.audioMid.isNotEmpty
+        ? r.audioMid
+        : (song['mid'] ?? '').toString();
+    final online = mid.isEmpty && (song['src'] ?? '').toString().isNotEmpty;
     final key = online ? 'song:${r.id}' : 'mid:${r.id}:$mid';
-    final artist = online
+    final artist = (song['artist'] ?? '').toString().isNotEmpty
         ? (song['artist'] ?? '').toString()
         : (r.body['content'] ?? '').toString();
     final loading = _loadingKey == key;
@@ -504,7 +510,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                       for (final e in ((r.data as Map)['items'] ?? []) as List)
                         if (e is Map)
                           {
-                            for (final k in ['title', 'artist', 'album',
+                            for (final k in ['id', 'provider', 'title', 'artist', 'album',
                                   'preview', 'art', 'dur'])
                               if (e[k] != null) k: e[k].toString(),
                           },
@@ -542,22 +548,56 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                           tooltip: '加入歌单',
                           icon: const Icon(Icons.playlist_add_rounded),
                           onPressed: () async {
+                            final title = (it['title'] ?? '').toString();
+                            final artist = (it['artist'] ?? '').toString();
+                            final toast = ref.read(chatToastProvider.notifier);
+                            toast.show('正在下载「$title」到音乐库…',
+                                tone: ChatToastTone.info);
+                            try {
+                              final dio = await ref.read(api.dioProvider.future);
+                              final r = await dio.post('/api/music/import', data: {
+                                'title': title,
+                                'artist': artist,
+                                'album': (it['album'] ?? '').toString(),
+                                'provider': (it['provider'] ?? 'netease').toString(),
+                                'song_id': (it['id'] ?? '').toString(),
+                                'src': (it['preview'] ?? '').toString(),
+                                'art': (it['art'] ?? '').toString(),
+                                'dur': int.tryParse(it['dur'] ?? '') ?? 0,
+                                'add_to_playlist': true,
+                              });
+                              if (r.statusCode != null &&
+                                  r.statusCode! >= 200 &&
+                                  r.statusCode! < 300 &&
+                                  r.data is Map &&
+                                  ((r.data as Map)['mid'] ?? '').toString().isNotEmpty) {
+                                await ref.read(togetherControllerProvider.notifier).load();
+                                if (!sheetCtx.mounted) return;
+                                final dedup = (r.data as Map)['deduplicated'] == true;
+                                toast.show(dedup ? '音乐库已有这首歌' : '已自动下载并放入歌单',
+                                    tone: ChatToastTone.success);
+                                Navigator.of(sheetCtx).pop();
+                                return;
+                              }
+                            } catch (_) {}
                             final err = await ref
                                 .read(togetherControllerProvider.notifier)
                                 .add('music', {
-                              'title': (it['title'] ?? '').toString(),
-                              'content': (it['artist'] ?? '').toString(),
+                              'title': title,
+                              'content': artist,
                               'song': {
-                                'title': (it['title'] ?? '').toString(),
-                                'artist': (it['artist'] ?? '').toString(),
+                                'title': title,
+                                'artist': artist,
+                                'provider': (it['provider'] ?? 'netease').toString(),
+                                'song_id': (it['id'] ?? '').toString(),
                                 'src': (it['preview'] ?? '').toString(),
                                 'art': (it['art'] ?? '').toString(),
                                 'dur': int.tryParse(it['dur'] ?? '') ?? 0,
                               },
                             });
                             if (!sheetCtx.mounted) return;
-                            ref.read(chatToastProvider.notifier).show(
-                                err == null ? '已经放进歌单了' : '添加失败：$err',
+                            toast.show(
+                                err == null ? '已放入歌单（后台下载中）' : '添加失败：$err',
                                 tone: err == null
                                     ? ChatToastTone.success
                                     : ChatToastTone.error);

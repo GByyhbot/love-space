@@ -152,6 +152,29 @@
           android:name="android.appwidget.provider"
           android:resource="@xml/love_space_widget_info" />
     </receiver>
+    <!-- 自动记账：屏幕订单号/商品内容/代付识别（无障碍服务，仅在用户开启后生效） -->
+    <service
+        android:name=".AutoLedgerAccessibilityService"
+        android:label="恋爱空间自动记账"
+        android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+        android:exported="false">
+      <intent-filter>
+        <action android:name="android.accessibilityservice.AccessibilityService" />
+      </intent-filter>
+      <meta-data
+          android:name="android.accessibilityservice"
+          android:resource="@xml/auto_ledger_accessibility_config" />
+    </service>
+    <!-- 自动记账：支付/银行/代付通知监听服务（与无障碍共用防重队列） -->
+    <service
+        android:name=".AutoLedgerNotificationService"
+        android:label="恋爱空间自动记账通知监听"
+        android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+        android:exported="false">
+      <intent-filter>
+        <action android:name="android.service.notification.NotificationListenerService" />
+      </intent-filter>
+    </service>
     </application>
     <!-- Required to query activities that can process text, see:
          https://developer.android.com/training/package-visibility and

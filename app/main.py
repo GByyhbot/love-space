@@ -47,6 +47,8 @@ from . import validation
 from . import rev_cache
 from . import importers
 from . import period
+from . import music_online
+from . import auto_ledger
 from .config import APK_VERSION, BUILD_ID, WEB_VERSION, SPACE_ROUTES, route_origins
 from .serializers import serialize, serialize_many
 from . import webpush as webpush_service
@@ -1073,7 +1075,9 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'category', 'done', 'emoji', 'target', 'completion_post', 'sticker', 'amount',
                  'start', 'cycle', 'length', 'flow', 'symptoms',
                  'color', 'pain', 'sex', 'mood', 'weight', 'discharge', 'temp',
-                 'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur', 'lock_mode'}
+                 'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur', 'lock_mode',
+                 'order_no', 'merchant', 'item_name', 'source_app', 'pay_mode', 'daifu_role',
+                 'auto_captured', 'dedup_key'}
     body = {k: v for k, v in data.items() if k in permitted}
     # 2.4.12 裁定1：顶层 dur（秒）= 投放文件夹入库的本地歌曲时长。
     # 非负数校验、非法直接丢弃（不报错——手造请求的脏值不该毁掉整条记录）。
@@ -1138,18 +1142,24 @@ def clean_body(c, kind, data, user_id, previous=None):
             raise HTTPException(422, '歌手信息过长')
         if not isinstance(mid, str) or not re.fullmatch(r'[0-9A-Za-z_-]{0,64}', mid):
             raise HTTPException(422, '音频编号不正确')
-        # 在线搜来的歌没有本地媒体 id，只有 Apple 的 30 秒试听地址；两个都没有就等于
-        # 发了一张空卡片，直接拦掉。地址走白名单，免得把 body 当成任意 URL 的跳板。
+        # 在线搜来的歌可能只有网易云/开源接口的 song_id 或试听/外链地址；两个都没有就拦掉。
         src = _music_url(song.get('src'))
         art = _music_url(song.get('art'))
-        if not mid and not src:
+        provider = str(song.get('provider') or '').strip().lower()[:32]
+        song_id = str(song.get('song_id') or song.get('id') or '').strip()[:64]
+        if not mid and not src and not song_id:
             raise HTTPException(422, '这首歌没有可播放的音频')
         try:
             dur = int(song.get('dur') or 0)
         except (TypeError, ValueError):
             dur = 0
-        body['song'] = {'title': title.strip()[:120], 'artist': artist.strip()[:200], 'mid': mid,
-                        'src': src, 'art': art, 'dur': max(0, min(3600, dur))}
+        song_clean = {'title': title.strip()[:120], 'artist': artist.strip()[:200], 'mid': mid,
+                      'src': src, 'art': art, 'dur': max(0, min(3600, dur))}
+        if provider:
+            song_clean['provider'] = provider
+        if song_id:
+            song_clean['song_id'] = song_id
+        body['song'] = song_clean
     if 'sticker' in body and (not isinstance(body['sticker'], str)
                               or not re.fullmatch(r'/static/stickers/[a-z0-9]+/\d+\.(webm|webp)', body['sticker'])):
         raise HTTPException(422, '表情格式不正确')
@@ -1174,6 +1184,39 @@ def clean_body(c, kind, data, user_id, previous=None):
         if not 0 <= amount <= 100000000:
             raise HTTPException(422, '金额需在 0–1 亿之间')
         body['amount'] = amount
+    if kind == 'ledger':
+        for k, limit in (('order_no', 100), ('merchant', 120), ('item_name', 200),
+                         ('source_app', 64), ('dedup_key', 128)):
+            if k in body:
+                v = str(body[k] or '').strip()
+                if k == 'order_no':
+                    v = auto_ledger.normalize_order_no(v)
+                if v:
+                    body[k] = v[:limit]
+                else:
+                    body.pop(k, None)
+        if 'pay_mode' in body:
+            pm = str(body['pay_mode'] or 'normal').strip().lower()
+            if pm in auto_ledger.PAY_MODES and pm != 'normal':
+                body['pay_mode'] = pm
+            else:
+                body.pop('pay_mode', None)
+        if 'daifu_role' in body:
+            dr = str(body['daifu_role'] or '').strip().lower()
+            if dr in {'payer', 'requester'}:
+                body['daifu_role'] = dr
+            else:
+                body.pop('daifu_role', None)
+        if 'auto_captured' in body:
+            if isinstance(body['auto_captured'], bool):
+                if not body['auto_captured']:
+                    body.pop('auto_captured', None)
+            else:
+                body.pop('auto_captured', None)
+    else:
+        for k in ('order_no', 'merchant', 'item_name', 'source_app', 'pay_mode',
+                  'daifu_role', 'auto_captured', 'dedup_key'):
+            body.pop(k, None)
     if kind == 'period':
         # 生理期只有一种 kind，靠字段分两类行：
         #   · 经期行：有 start，记这次从哪天来、来几天，参与周期推算
@@ -1522,7 +1565,144 @@ def create_record(body: RecordInput, user=Depends(current_user)):
             db.notice(c, event, title, rid, user['id'])
             # 新通知已入队：立即唤醒后台投递循环，推送不再等下一个轮询周期
             nudge_worker()
-        return serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+        res = serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+    # 使用在线音乐（加入歌单 / 聊天发歌 / 动态配乐）后自动下载到音乐库并回填 mid
+    if body.kind in {'music', 'chat', 'post'} and isinstance(cleaned.get('song'), dict):
+        music_online.schedule_auto_download(
+            owner_id=user['id'],
+            target_record_id=rid,
+            record_kind=body.kind,
+            song=cleaned['song'],
+        )
+    return res
+
+
+class AutoLedgerInput(BaseModel):
+    amount: float = Field(ge=0, le=100000000)
+    category: str = Field(default='', max_length=32)
+    date: str = Field(default='', max_length=16)
+    content: str = Field(default='', max_length=20000)
+    order_no: str = Field(default='', max_length=100)
+    merchant: str = Field(default='', max_length=120)
+    item_name: str = Field(default='', max_length=200)
+    source_app: str = Field(default='', max_length=64)
+    pay_mode: str = Field(default='normal', max_length=32)
+    daifu_role: str = Field(default='', max_length=32)
+    occurred_at: float | None = None
+    client_id: str | None = Field(default=None, max_length=100)
+
+
+class AutoLedgerParseInput(BaseModel):
+    text: str = Field(min_length=1, max_length=20000)
+    source_app: str = Field(default='', max_length=64)
+
+
+@app.post('/api/ledger/parse')
+def parse_auto_ledger(body: AutoLedgerParseInput, user=Depends(current_user)):
+    """解析账单/屏幕文本/代付消息，返回结构化消费字段与建议分类。"""
+    return auto_ledger.parse_bill_text(body.text, source_app=body.source_app)
+
+
+@app.post('/api/ledger/auto')
+def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
+    """自动记账入账端点：内置三层防重（订单号 / 指纹 / 短时间窗）与信息自动补全。"""
+    today_str = dt.datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
+    date_str = body.date.strip() or today_str
+    try:
+        dt.date.fromisoformat(date_str)
+    except ValueError:
+        raise HTTPException(422, '日期格式不正确')
+
+    amount = round(float(body.amount), 2)
+    norm_order = auto_ledger.normalize_order_no(body.order_no)
+    pay_mode = (body.pay_mode or 'normal').strip().lower()
+    if pay_mode not in auto_ledger.PAY_MODES:
+        pay_mode = 'normal'
+    daifu_role = (body.daifu_role or '').strip().lower()
+    if daifu_role not in {'payer', 'requester'}:
+        daifu_role = ''
+    merchant = (body.merchant or '').strip()[:120]
+    item_name = (body.item_name or '').strip()[:200]
+    category = (body.category or '').strip()
+    if category not in auto_ledger.LEDGER_CATEGORIES:
+        category = auto_ledger.infer_category(f'{merchant} {item_name} {body.content}', pay_mode=pay_mode)
+    content = auto_ledger.build_ledger_content(
+        merchant=merchant,
+        item_name=item_name,
+        pay_mode=pay_mode,
+        daifu_role=daifu_role,
+        order_no=norm_order,
+        fallback_content=body.content,
+    )
+    dedup_key = auto_ledger.make_dedup_key(
+        date_str=date_str,
+        amount=amount,
+        order_no=norm_order,
+        merchant=merchant,
+        item_name=item_name,
+        pay_mode=pay_mode,
+    )
+
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        author_id = user['id']
+        if body.client_id:
+            existing = c.execute('SELECT * FROM records WHERE author=? AND client_id=?', (author_id, body.client_id)).fetchone()
+            if existing:
+                return {'duplicate': True, 'reason': 'client_id', 'enriched': False,
+                        'record': serialize(c, existing, user['id'])}
+        dup_row, reason = auto_ledger.find_duplicate_ledger(
+            c,
+            amount=amount,
+            date_str=date_str,
+            order_no=norm_order,
+            dedup_key=dedup_key,
+            merchant=merchant,
+            item_name=item_name,
+            pay_mode=pay_mode,
+            occurred_at=body.occurred_at,
+        )
+        if dup_row is not None:
+            enriched = auto_ledger.enrich_existing_ledger(
+                c,
+                dup_row,
+                order_no=norm_order,
+                merchant=merchant,
+                item_name=item_name,
+                pay_mode=pay_mode,
+                daifu_role=daifu_role,
+                dedup_key=dedup_key,
+            )
+            refreshed = c.execute('SELECT * FROM records WHERE id=?', (dup_row['id'],)).fetchone()
+            return {'duplicate': True, 'reason': reason, 'enriched': enriched,
+                    'record': serialize(c, refreshed, user['id'])}
+
+        raw_body = {
+            'amount': amount,
+            'category': category,
+            'date': date_str,
+            'content': content,
+            'order_no': norm_order,
+            'merchant': merchant,
+            'item_name': item_name,
+            'source_app': (body.source_app or '').strip().lower()[:64],
+            'pay_mode': pay_mode,
+            'daifu_role': daifu_role,
+            'auto_captured': True,
+            'dedup_key': dedup_key,
+        }
+        cleaned = clean_body(c, 'ledger', raw_body, author_id)
+        rid = uid()
+        timestamp = now()
+        c.execute('INSERT INTO records VALUES (?,?,?,?,?,?,NULL,?,?)',
+                  (rid, 'ledger', author_id, db.body_encode('ledger', rid, cleaned),
+                   timestamp, timestamp, timestamp, body.client_id))
+        title = notice_title.build_title('ledger', cleaned)
+        db.notice(c, 'activity', title, rid, author_id)
+        nudge_worker()
+        created_row = c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone()
+        return {'duplicate': False, 'reason': '', 'enriched': False,
+                'record': serialize(c, created_row, user['id'])}
 
 
 @app.post('/api/personal-wishes')
@@ -1551,7 +1731,16 @@ def create_personal_wish(body: PersonalWishInput, user=Depends(current_user)):
         c.execute('INSERT INTO records VALUES (?,?,?,?,?,?,NULL,?,?)',
                   (rid, 'personal_wish', user['id'], dumps(stored), timestamp, timestamp, timestamp, body.client_id))
         db.notice(c, 'activity', '对方许下了一份个人心愿', rid, user['id'])
-        return serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+        res = serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+    # 使用在线音乐（加入歌单 / 聊天发歌 / 动态配乐）后自动下载到音乐库并回填 mid
+    if body.kind in {'music', 'chat', 'post'} and isinstance(cleaned.get('song'), dict):
+        music_online.schedule_auto_download(
+            owner_id=user['id'],
+            target_record_id=rid,
+            record_kind=body.kind,
+            song=cleaned['song'],
+        )
+    return res
 
 
 @app.post('/api/personal-wishes/{rid}/unlock')
@@ -1645,7 +1834,16 @@ def update_record(rid: str, body: RecordInput, user=Depends(current_user)):
                       notice_title.build_title('post', cleaned,
                                                 first_media_mime=pub_mime, album_name=pub_album),
                       rid, user['id'])
-        return serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+        res = serialize(c, c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone(), user['id'])
+    # 使用在线音乐（加入歌单 / 聊天发歌 / 动态配乐）后自动下载到音乐库并回填 mid
+    if body.kind in {'music', 'chat', 'post'} and isinstance(cleaned.get('song'), dict):
+        music_online.schedule_auto_download(
+            owner_id=user['id'],
+            target_record_id=rid,
+            record_kind=body.kind,
+            song=cleaned['song'],
+        )
+    return res
 
 
 @app.delete('/api/records/{rid}')
@@ -2973,126 +3171,143 @@ _typing_lock = threading.Lock()
 
 
 def _music_host_ok(host):
-    host = (host or '').lower()
-    if not host:
-        return False
-    return host == 'itunes.apple.com' or any(host.endswith(s) for s in MUSIC_MEDIA_SUFFIX)
+    return music_online.is_music_host_ok(host)
 
 
 def _music_url(raw, max_len=700):
     """校验并返回可安全存进 body.song 的地址；不合格就返回空串（不报错，少个字段而已）。"""
-    if not isinstance(raw, str):
-        return ''
-    raw = raw.strip()
-    if not raw or len(raw) > max_len:
-        return ''
-    try:
-        parts = urlparse(raw)
-    except ValueError:
-        return ''
-    if parts.scheme != 'https' or not _music_host_ok(parts.hostname):
-        return ''
-    return raw
+    return music_online.music_url(raw, max_len=max_len)
+
+
+class MusicImportInput(BaseModel):
+    title: str = Field(min_length=1, max_length=120)
+    artist: str = Field(default='', max_length=200)
+    album: str = Field(default='', max_length=200)
+    provider: str = Field(default='netease', max_length=32)
+    song_id: str = Field(default='', max_length=64)
+    src: str = Field(default='', max_length=700)
+    art: str = Field(default='', max_length=700)
+    dur: int = Field(default=0, ge=0, le=3600)
+    add_to_playlist: bool = True
+
+
+@app.get('/api/music/config')
+def music_config(user=Depends(current_user)):
+    return {
+        'provider': music_online.get_provider(),
+        'self_hosted': bool(music_online.get_api_base()),
+        'auto_download': music_online.auto_download_enabled(),
+    }
 
 
 @app.get('/api/music/search')
-async def music_search(q: str = '', limit: int = 20, user=Depends(current_user)):
-    """在线搜歌：只回试听片段，不落地任何音频。
+async def music_search(q: str = '', limit: int = 20, source: str = '', user=Depends(current_user)):
+    """在线搜歌：优先网易云音乐 / 自建开源音乐 API，失败自动降级兜底。"""
+    return await music_online.search_online_music(q=q, limit=limit, source=source)
 
-    结果缓存在进程内存里 10 分钟——同一个关键词反复敲（改一个字又删回去）不该反复打外网，
-    Apple 那边对无 KEY 的接口有频率限制。
-    """
-    term = (q or '').strip()[:80]
-    if not term:
-        return {'items': []}
-    limit = max(1, min(30, limit))
-    key = f'{term}|{limit}'
-    stamp = time.time()
-    with _music_cache_lock:
-        hit = _music_cache.get(key)
-        if hit and stamp - hit[0] < 600:
-            return {'items': hit[1]}
-    params = {'term': term, 'media': 'music', 'entity': 'song', 'limit': limit,
-              'country': MUSIC_STOREFRONT, 'lang': 'zh_cn'}
+
+@app.post('/api/music/import')
+async def music_import(body: MusicImportInput, user=Depends(current_user)):
+    """选中在线音乐后立即下载到媒体库（zone='music'）并去重加入共同歌单。"""
     try:
-        async with httpx.AsyncClient(timeout=9, trust_env=False) as client:
-            resp = await client.get(MUSIC_SEARCH_URL, params=params)
-            resp.raise_for_status()
-            payload = resp.json()
-    except Exception as exc:  # 网络不通 / 上游改结构：给一句人话，不把栈抛给前端
-        log.warning('music search failed: %s', exc)
-        return {'items': [], 'error': '在线音乐暂时连不上（服务器出网被挡），先从歌单里挑一首吧'}
-    items = []
-    for row in payload.get('results') or []:
-        preview = _music_url(row.get('previewUrl'))
-        if not preview:
-            continue
-        artwork = _music_url(row.get('artworkUrl100'))
-        try:
-            dur = int((row.get('trackTimeMillis') or 0) / 1000)
-        except (TypeError, ValueError):
-            dur = 0
-        items.append({
-            'title': str(row.get('trackName') or '')[:120],
-            'artist': str(row.get('artistName') or '')[:200],
-            'album': str(row.get('collectionName') or '')[:200],
-            'preview': preview,
-            'art': artwork,
-            'dur': max(0, min(3600, dur)),
-        })
-        if len(items) >= limit:
-            break
-    with _music_cache_lock:
-        _music_cache[key] = (stamp, items)
-        # 缓存别无限长（关键词是用户输入，理论上能撑爆内存）
-        if len(_music_cache) > 200:
-            for old in sorted(_music_cache, key=lambda k: _music_cache[k][0])[:100]:
-                _music_cache.pop(old, None)
-    return {'items': items}
+        return await music_online.import_song_to_library(
+            owner_id=user['id'],
+            title=body.title,
+            artist=body.artist,
+            album=body.album,
+            provider=body.provider,
+            song_id=body.song_id,
+            src=body.src,
+            art=body.art,
+            dur=body.dur,
+            add_to_playlist=body.add_to_playlist,
+        )
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
 
 
 @app.get('/api/music/stream')
-async def music_stream(u: str = '', user=Depends(current_user)):
-    """试听转发：把 Apple CDN 上的 30 秒片段经本站吐给浏览器。
-
-    为什么不直接让 <audio> 指向 Apple：一是手机在弱网/被墙时 Apple CDN 未必通，
-    二是同源之后 CSP 不用为了听歌去放开 media-src。
-    """
+async def music_stream(u: str = '', provider: str = '', id: str = '', user=Depends(current_user)):
+    """音频/封面同源转发：支持网易云/开源接口动态解析与 Apple 试听片段转发。"""
     url = _music_url(u)
-    if not url:
+    sid = (id or '').strip()[:64]
+    prov = (provider or '').strip().lower()[:32]
+    # 若 u 是网易云外链，提取 song_id 以便外链受限时自动走开源/自建 API 解析
+    if not sid and url and 'music.163.com/song/media/outer/url' in url:
+        m = re.search(r'[?&]id=(\d+)', url)
+        if m:
+            sid = m.group(1)
+            prov = prov or 'netease'
+    if not url and not sid:
         raise HTTPException(400, '音频地址不正确')
+
     client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0),
                                trust_env=False, follow_redirects=True)
-    try:
-        request = client.build_request('GET', url, headers={'User-Agent': 'LoveSpace/1.0'})
-        upstream = await client.send(request, stream=True)
-    except Exception as exc:
+    # 封面图片等静态 URL 直接转发，无需走音频解析
+    is_image = bool(url and any(ext in url.lower() for ext in ('.jpg', '.jpeg', '.png', '.webp', 'param=')))
+    if is_image or not sid:
+        candidates = [url] if url else []
+    else:
+        candidates = await music_online.resolve_audio_candidates(
+            client, provider=prov, song_id=sid, fallback_url=url,
+        )
+
+    upstream = None
+    first_chunk = b''
+    for cand in candidates:
+        try:
+            hdrs = dict(music_online._NETEASE_HEADERS) if ('163.com' in cand or '126.net' in cand) else {'User-Agent': 'LoveSpace/1.0'}
+            req = client.build_request('GET', cand, headers=hdrs)
+            resp = await client.send(req, stream=True)
+            if resp.status_code >= 400:
+                await resp.aclose()
+                continue
+            ct = (resp.headers.get('content-type') or '').lower()
+            if not is_image and ('text/html' in ct or 'application/json' in ct):
+                await resp.aclose()
+                continue
+            ait = resp.aiter_bytes(64 * 1024)
+            try:
+                chunk0 = await ait.__anext__()
+            except StopAsyncIteration:
+                await resp.aclose()
+                continue
+            if not is_image and not music_online.sniff_audio_format(chunk0[:32], ct):
+                await resp.aclose()
+                continue
+            upstream = (resp, ait)
+            first_chunk = chunk0
+            break
+        except Exception as exc:
+            log.debug('music stream candidate failed (%s): %s', cand, exc)
+
+    if upstream is None:
         await client.aclose()
-        log.warning('music stream failed: %s', exc)
         raise HTTPException(502, '试听线路暂时打不开')
-    if upstream.status_code >= 400:
-        await upstream.aclose()
-        await client.aclose()
-        raise HTTPException(502, '试听线路暂时打不开')
-    # 不转发上游的 Content-Length：httpx 会自动解压 gzip，长度就对不上了，宁可回 chunked
+
+    resp, ait = upstream
     headers = {'Cache-Control': 'private, max-age=86400'}
 
     async def relay():
         try:
-            async for chunk in upstream.aiter_bytes(64 * 1024):
+            if first_chunk:
+                yield first_chunk
+            async for chunk in ait:
                 yield chunk
         finally:
-            await upstream.aclose()
+            await resp.aclose()
             await client.aclose()
 
-    # Apple 有时回 audio/x-m4p（"受保护的 AAC"），部分浏览器按这个 MIME 会拒绝播放；
-    # 试听片段本身是普通 AAC-in-MP4，统一报成 audio/mp4 最稳。
-    mime = (upstream.headers.get('content-type') or '').lower()
-    if 'm4p' in mime or 'm4a' in mime or mime.startswith('audio/x-'):
-        mime = 'audio/mp4'
+    mime = (resp.headers.get('content-type') or '').lower()
+    if not is_image:
+        fmt = music_online.sniff_audio_format(first_chunk[:32], mime)
+        if fmt:
+            mime = fmt[0]
+        elif 'm4p' in mime or 'm4a' in mime or mime.startswith('audio/x-'):
+            mime = 'audio/mp4'
     return StreamingResponse(
         relay(),
-        media_type=mime or 'audio/mp4',
+        media_type=mime or ('image/jpeg' if is_image else 'audio/mpeg'),
         headers=headers)
 
 

@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/together/auto_ledger_service.dart';
 import '../../core/together/together_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/empty_view.dart';
@@ -23,6 +24,7 @@ import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
     show GlassActionBar, filledFieldDecoration;
+import 'auto_ledger_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
 
@@ -32,14 +34,31 @@ class LedgerPage extends ConsumerStatefulWidget {
   ConsumerState<LedgerPage> createState() => _LedgerPageState();
 }
 
-class _LedgerPageState extends ConsumerState<LedgerPage> {
+class _LedgerPageState extends ConsumerState<LedgerPage>
+    with WidgetsBindingObserver {
   late String _month = _currentMonth();
 
   @override
   void initState() {
     super.initState();
-    Future.microtask(
-        () => ref.read(togetherControllerProvider.notifier).bootstrap());
+    WidgetsBinding.instance.addObserver(this);
+    Future.microtask(() {
+      ref.read(togetherControllerProvider.notifier).bootstrap();
+      ref.read(autoLedgerControllerProvider.notifier).refresh();
+    });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ref.read(autoLedgerControllerProvider.notifier).refresh();
+    }
   }
 
   static String _currentMonth() {
@@ -60,6 +79,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
   @override
   Widget build(BuildContext context) {
     final st = ref.watch(togetherControllerProvider);
+    final autoSt = ref.watch(autoLedgerControllerProvider);
     final me = ref.watch(authProvider.notifier).me;
     final userIds = me?.users.map((u) => u.id).toList() ?? const [];
     final ctrl = ref.read(togetherControllerProvider.notifier);
@@ -77,7 +97,25 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
     return ApplePageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('共同账本')),
+        appBar: AppBar(
+          title: const Text('共同账本'),
+          actions: [
+            IconButton(
+              key: const Key('ledger-auto-btn'),
+              tooltip: '自动记账',
+              onPressed: () => showAutoLedgerSheet(context),
+              icon: Badge(
+                isLabelVisible: autoSt.pending.isNotEmpty,
+                label: Text('${autoSt.pending.length}'),
+                child: Icon(
+                  autoSt.status.enabled
+                      ? Icons.auto_awesome_rounded
+                      : Icons.auto_awesome_outlined,
+                ),
+              ),
+            ),
+          ],
+        ),
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '记一笔', onPressed: () => _showForm(context, ref, null)),
@@ -200,6 +238,10 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
               ),
             ),
             const SizedBox(height: 10),
+            if (autoSt.pending.isNotEmpty) ...[
+              _buildPendingAutoCard(context, ref, autoSt.pending),
+              const SizedBox(height: 10),
+            ],
             // 三态优先级（段 C）：首拉 loading 防闪空态 → 空态且加载失败 →
             // 可重试错误态 → 空态 → 列表。
             if (st.loading && items.isEmpty)
@@ -299,11 +341,146 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
     );
   }
 
+  Widget _buildPendingAutoCard(
+      BuildContext context, WidgetRef ref, List<AutoLedgerItem> pending) {
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final ctrl = ref.read(autoLedgerControllerProvider.notifier);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(Spacing.cardPad),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(children: [
+              Icon(Icons.auto_awesome_rounded, size: 18, color: cs.primary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text('待确认自动记账（${pending.length}）',
+                    style: theme.textTheme.titleSmall
+                        ?.copyWith(fontWeight: FontWeight.w700)),
+              ),
+              TextButton(
+                onPressed: () => showAutoLedgerSheet(context),
+                child: const Text('设置'),
+              ),
+            ]),
+            for (final item in pending) ...[
+              const Divider(height: 14),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              '${ledgerMoney(item.amount)} · ${item.category}',
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                color: cs.primary,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            if (item.isDaifu)
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: cs.secondaryContainer,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  payModeLabel(item.payMode, item.daifuRole),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                      color: cs.onSecondaryContainer),
+                                ),
+                              ),
+                            if (sourceAppLabel(item.sourceApp).isNotEmpty)
+                              Text(
+                                sourceAppLabel(item.sourceApp),
+                                style: theme.textTheme.labelSmall
+                                    ?.copyWith(color: cs.outline),
+                              ),
+                          ],
+                        ),
+                        if (item.content.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 3),
+                            child: Text(item.content,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.bodySmall),
+                          ),
+                        if (item.orderNo.isNotEmpty)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 2),
+                            child: Text(
+                              '单号：${item.orderNo}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall
+                                  ?.copyWith(color: cs.outline),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  TextButton(
+                    onPressed: () => ctrl.dismissItem(item.id),
+                    child: const Text('忽略'),
+                  ),
+                  const SizedBox(width: 4),
+                  FilledButton.tonal(
+                    onPressed: () async {
+                      final res = await ctrl.commitItem(item);
+                      if (!context.mounted) return;
+                      final toast = ref.read(chatToastProvider.notifier);
+                      if (!res.ok) {
+                        toast.show('入账失败：${res.error ?? "未知错误"}',
+                            tone: ChatToastTone.error);
+                      } else if (res.duplicate) {
+                        toast.show(
+                          res.enriched ? '已防重并补全原订单信息' : '该订单已记过，自动跳过',
+                          tone: ChatToastTone.info,
+                        );
+                      } else {
+                        toast.show('已记入共同账本', tone: ChatToastTone.success);
+                      }
+                    },
+                    child: const Text('确认入账'),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildTile(BuildContext context, WidgetRef ref, TogetherRecord r,
       MeData? me) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final amount =
         (num.tryParse('${r.body['amount'] ?? ''}') ?? 0).toDouble();
+    final payMode = (r.body['pay_mode'] ?? '').toString();
+    final daifuRole = (r.body['daifu_role'] ?? '').toString();
+    final daifuLabel = payModeLabel(payMode, daifuRole);
+    final orderNo = (r.body['order_no'] ?? '').toString();
+    final autoCap = r.body['auto_captured'] == true;
     return ToolTile(
       record: r,
       onEdit: () => _showForm(context, ref, r),
@@ -311,6 +488,46 @@ class _LedgerPageState extends ConsumerState<LedgerPage> {
         Text('${ledgerMoney(amount)} · ${(r.body['category'] ?? '其他')}'
             '${(r.body['date'] ?? '').toString().isNotEmpty ? ' · ${(r.body['date'] ?? '')}' : ''}',
             style: theme.textTheme.titleMedium),
+        if (daifuLabel.isNotEmpty || autoCap || orderNo.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 4,
+              children: [
+                if (daifuLabel.isNotEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: cs.secondaryContainer,
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text(daifuLabel,
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: cs.onSecondaryContainer)),
+                  ),
+                if (autoCap && daifuLabel.isEmpty)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer.withValues(alpha: 0.6),
+                      borderRadius: BorderRadius.circular(6),
+                    ),
+                    child: Text('自动记账',
+                        style: theme.textTheme.labelSmall
+                            ?.copyWith(color: cs.onPrimaryContainer)),
+                  ),
+                if (orderNo.isNotEmpty)
+                  Text(
+                    '单号 ${orderNo.length > 10 ? "…${orderNo.substring(orderNo.length - 8)}" : orderNo}',
+                    style:
+                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                  ),
+              ],
+            ),
+          ),
         if ((r.body['content'] ?? '').toString().isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4),

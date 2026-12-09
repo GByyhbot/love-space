@@ -24,7 +24,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/song_picker_sheet.dart'
-    show MusicSearchResult, searchOnlineMusic;
+    show MusicSearchResult, importOnlineMusicToLibrary, searchOnlineMusic;
 import '../together/together_controller.dart' show togetherControllerProvider;
 
 /// 待上传的本地音频文件描述符（便于生产 picker 与单测注入共用同一处理管线）。
@@ -620,7 +620,31 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
           title: Text(it.title, maxLines: 1),
           subtitle: Text(it.artist, maxLines: 1),
           onTap: () async {
-            // 先走既有落库路径生成/命中 music 记录（裁定：在线歌先落库再引用）
+            _toast('正在下载「${it.title}」到音乐库…');
+            try {
+              final dio = await ref.read(api.dioProvider.future);
+              final imported =
+                  await importOnlineMusicToLibrary(dio, it, addToPlaylist: true);
+              final mid = (imported?['mid'] ?? '').toString();
+              if (mid.isNotEmpty) {
+                await ref.read(togetherControllerProvider.notifier).load();
+                final dedup = imported?['deduplicated'] == true;
+                _toast(dedup ? '已选用音乐库歌曲' : '已自动下载到音乐库并选用',
+                    tone: ChatToastTone.success);
+                if (mounted) {
+                  Navigator.of(context).pop({
+                    'title': it.title,
+                    'artist': it.artist,
+                    'mid': mid,
+                    'src': it.preview,
+                    'art': it.art,
+                    'dur': (imported?['dur'] as num?)?.round() ?? it.dur.round(),
+                  });
+                }
+                return;
+              }
+            } catch (_) {}
+            // 回退：先落库并由服务端后台自动下载
             final err =
                 await ref.read(togetherControllerProvider.notifier).add('music', {
               'title': it.title,
@@ -628,6 +652,8 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
               'song': {
                 'title': it.title,
                 'artist': it.artist,
+                'provider': it.provider,
+                'song_id': it.id,
                 'src': it.preview,
                 'art': it.art,
                 'dur': it.dur.round(),
@@ -642,6 +668,8 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
                 'title': it.title,
                 'artist': it.artist,
                 'mid': '',
+                'provider': it.provider,
+                'song_id': it.id,
                 'src': it.preview,
                 'art': it.art,
                 'dur': it.dur.round(),

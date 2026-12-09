@@ -28,6 +28,8 @@ import '../../core/theme/tokens.dart';
 
 class MusicSearchResult {
   const MusicSearchResult({
+    this.id = '',
+    this.provider = 'netease',
     this.title = '',
     this.artist = '',
     this.album = '',
@@ -35,6 +37,8 @@ class MusicSearchResult {
     this.preview = '',
     this.dur = 0,
   });
+  final String id;
+  final String provider;
   final String title;
   final String artist;
   final String album;
@@ -44,6 +48,8 @@ class MusicSearchResult {
 
   factory MusicSearchResult.fromJson(Map<String, dynamic> j) =>
       MusicSearchResult(
+        id: (j['id'] ?? '').toString(),
+        provider: (j['provider'] ?? 'netease').toString(),
         title: (j['title'] ?? '').toString(),
         artist: (j['artist'] ?? '').toString(),
         album: (j['album'] ?? '').toString(),
@@ -51,6 +57,32 @@ class MusicSearchResult {
         preview: (j['preview'] ?? '').toString(),
         dur: (j['dur'] as num?)?.toDouble() ?? 0,
       );
+}
+
+/// 选用在线音乐后自动下载到音乐库（POST /api/music/import，服务端按曲目/哈希去重）。
+/// 成功返回 `{mid, record_id, dur, deduplicated, song}`；失败返回 null（调用方可回退在线地址）。
+Future<Map<String, dynamic>?> importOnlineMusicToLibrary(
+  Dio dio,
+  MusicSearchResult it, {
+  bool addToPlaylist = true,
+}) async {
+  try {
+    final r = await dio.post('/api/music/import', data: {
+      'title': it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120)),
+      'artist': it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200)),
+      'album': it.album.isEmpty ? '' : it.album.substring(0, it.album.length.clamp(0, 200)),
+      'provider': it.provider,
+      'song_id': it.id,
+      'src': it.preview,
+      'art': it.art,
+      'dur': it.dur.round(),
+      'add_to_playlist': addToPlaylist,
+    });
+    if (r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300 && r.data is Map) {
+      return Map<String, dynamic>.from((r.data as Map).cast<String, dynamic>());
+    }
+  } catch (_) {}
+  return null;
 }
 
 /// 在线搜歌（GET /api/music/search?q=&limit=20；返回 items 与 error 文案）
@@ -264,14 +296,31 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     }
   }
 
-  void _send(MusicSearchResult it) {
-    if (it.preview.isEmpty) return;
+  Future<void> _send(MusicSearchResult it) async {
+    if (it.preview.isEmpty && it.id.isEmpty) return;
     _previewPlayer?.dispose();
     _previewPlayer = null;
+    final title = it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120));
+    final artist = it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200));
+    final chatCtrl = ref.read(chatControllerProvider.notifier);
+    final toast = ref.read(chatToastProvider.notifier);
     Navigator.of(context).pop();
-    ref.read(chatControllerProvider.notifier).sendOnlineSong(
-          title: it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120)),
-          artist: it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200)),
+    toast.show('正在下载并加入音乐库…', tone: ChatToastTone.info);
+    try {
+      final dio = await ref.read(dioProvider.future);
+      final imported = await importOnlineMusicToLibrary(dio, it, addToPlaylist: true);
+      final mid = (imported?['mid'] ?? '').toString();
+      if (mid.isNotEmpty) {
+        await chatCtrl.sendPlaylistSong(title: title, artist: artist, mid: mid);
+        final dedup = imported?['deduplicated'] == true;
+        toast.show(dedup ? '已发送（音乐库已有缓存）' : '已发送并自动下载到音乐库',
+            tone: ChatToastTone.success);
+        return;
+      }
+    } catch (_) {}
+    await chatCtrl.sendOnlineSong(
+          title: title,
+          artist: artist,
           src: it.preview,
           art: it.art,
           dur: it.dur,
@@ -328,7 +377,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           const SizedBox(height: 4),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('接的是 Apple 公开曲库，听到的是 30 秒试听片段。搜中文歌名或英文都行。',
+            child: Text('已对接网易云/开源曲库，点选使用后会自动下载保存到共同歌单。',
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: theme.colorScheme.outline)),
           ),

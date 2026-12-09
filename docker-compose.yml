@@ -65,3 +65,10 @@ services:
       RUN_WORKER: ${RUN_WORKER:-true}
       NOTIFY_ALLOWED_PRIVATE_HOSTS: ${NOTIFY_ALLOWED_PRIVATE_HOSTS:-}
       AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
+      # 在线音乐（默认对接网易云公开接口 + 开源解析，使用后自动下载到音乐库；
+      # 若需 VIP 完整/无损曲目，可配置自建 NeteaseCloudMusicApi / Meting-API 地址与 Cookie）
+      MUSIC_PROVIDER: ${MUSIC_PROVIDER:-netease}
+      MUSIC_API_BASE: ${MUSIC_API_BASE:-}
+      NETEASE_COOKIE: ${NETEASE_COOKIE:-}
+      MUSIC_QUALITY: ${MUSIC_QUALITY:-standard}
+      MUSIC_AUTO_DOWNLOAD: ${MUSIC_AUTO_DOWNLOAD:-true}
