@@ -357,71 +357,74 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
     final filter = glass.roleImageFilter(context, GlassRole.dock);
-    // 极清透液态玻璃 Dock（GlassRole.dock：浅 0.06 / 暗 0.16，σ=2.0，定向折射亮边 0.48）。
+    // 极清透液态玻璃 Dock（收起与展开全程保持同一底色，零跳变）。
     final liquidBg = glass.roleFillColor(context, cs, GlassRole.dock);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
-    final dockContent = Column(
-      mainAxisSize: MainAxisSize.min,
-      children: <Widget>[
-        // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
-        // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
-        if (widget.drawerContent != null)
-          AnimatedBuilder(
-            animation: _drawerAnim,
-            child: widget.drawerContent,
-            builder: (context, child) {
-              if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
-                return const SizedBox.shrink();
-              }
-              return SizeTransition(
-                sizeFactor: _drawerAnim,
-                alignment: Alignment.topCenter,
-                child: IgnorePointer(
-                  ignoring: !widget.drawerExpanded,
-                  child: FadeTransition(
-                    opacity: _drawerFade,
-                    child: child,
+    final dockContent = Padding(
+      padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: <Widget>[
+          // 「记录此刻」展开区：Dock 本体长高，内容在把手行之上揭示；
+          // 圆角全程 dockRadius 不变（防同心圆角问题复发）。
+          if (widget.drawerContent != null)
+            AnimatedBuilder(
+              animation: _drawerAnim,
+              child: widget.drawerContent,
+              builder: (context, child) {
+                if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
+                  return const SizedBox.shrink();
+                }
+                return SizeTransition(
+                  sizeFactor: _drawerAnim,
+                  alignment: Alignment.topCenter,
+                  child: IgnorePointer(
+                    ignoring: !widget.drawerExpanded,
+                    child: FadeTransition(
+                      opacity: _drawerFade,
+                      child: child,
+                    ),
                   ),
-                ),
-              );
-            },
-          ),
-        // 把手行：38×4.5 短横线居中，点击即开抽屉。
-        IgnorePointer(
-          ignoring: widget.hideHandle,
-          child: AnimatedOpacity(
-            opacity: widget.hideHandle ? 0.0 : 1.0,
-            duration: reduceMotion ? Duration.zero : Motion.fast,
-            child: SizedBox(
-              key: const Key('shell-dock-handle'),
-              height: ChromeMetrics.dockHandleRow,
-              width: double.infinity,
-              child: Center(
-                child: InkWell(
-                  onTap: widget.drawerExpanded
-                      ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
-                      : widget.onOpenDrawer,
-                  borderRadius: BorderRadius.circular(99),
-                  child: Container(
-                    width: ChromeMetrics.dockHandleWidth,
-                    height: ChromeMetrics.dockHandleHeight,
-                    decoration: BoxDecoration(
-                      color: colors.dockHandle,
-                      borderRadius: BorderRadius.circular(99),
+                );
+              },
+            ),
+          // 把手行：38×4.5 短横线居中，点击即开抽屉。
+          IgnorePointer(
+            ignoring: widget.hideHandle,
+            child: AnimatedOpacity(
+              opacity: widget.hideHandle ? 0.0 : 1.0,
+              duration: reduceMotion ? Duration.zero : Motion.fast,
+              child: SizedBox(
+                key: const Key('shell-dock-handle'),
+                height: ChromeMetrics.dockHandleRow,
+                width: double.infinity,
+                child: Center(
+                  child: InkWell(
+                    onTap: widget.drawerExpanded
+                        ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
+                        : widget.onOpenDrawer,
+                    borderRadius: BorderRadius.circular(99),
+                    child: Container(
+                      width: ChromeMetrics.dockHandleWidth,
+                      height: ChromeMetrics.dockHandleHeight,
+                      decoration: BoxDecoration(
+                        color: colors.dockHandle,
+                        borderRadius: BorderRadius.circular(99),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
           ),
-        ),
-        const SizedBox(height: 2),
-        _navigation(context, reduceMotion),
-      ],
+          const SizedBox(height: 2),
+          _navigation(context, reduceMotion),
+        ],
+      ),
     );
 
+    // 关键：CustomPaint 包在 Padding 之外，确保三层玻璃倒角边严格贴合 Dock 外沿（零 6px 内缩双框）。
     final dockSurface = Container(
-      padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
       decoration: BoxDecoration(
         color: liquidBg,
         borderRadius: dockBr,
@@ -493,7 +496,17 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final active = tab.$1 == widget.currentIndex;
-    final fg = active ? cs.primary : (dark ? cs.outline : cs.onSurfaceVariant);
+    final fg = active
+        ? cs.primary
+        : (dark
+            ? Colors.white.withValues(alpha: 0.78)
+            : cs.onSurface.withValues(alpha: 0.78));
+    final halo = Shadow(
+      color: dark
+          ? Colors.black.withValues(alpha: 0.45)
+          : Colors.white.withValues(alpha: 0.72),
+      blurRadius: 6,
+    );
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -511,7 +524,12 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
               mainAxisSize: MainAxisSize.min,
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                Icon(tab.$2, size: ChromeMetrics.navIconSize, color: fg),
+                Icon(
+                  tab.$2,
+                  size: ChromeMetrics.navIconSize,
+                  color: fg,
+                  shadows: <Shadow>[halo],
+                ),
                 const SizedBox(height: 2),
                 Text(
                   tab.$3,
@@ -520,7 +538,9 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                   style: TextStyle(
                     fontSize: ChromeMetrics.navLabelSize,
                     height: 1.1,
+                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     color: fg,
+                    shadows: <Shadow>[halo],
                   ),
                 ),
               ],

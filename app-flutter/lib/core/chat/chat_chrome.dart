@@ -17,7 +17,7 @@ import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import '../theme/glass_theme.dart';
 
 /// 五处外壳唯一透明度（immersive 与否**同一个 α**，不许一块实一块透）。
-const double chatChromeAlpha = 0.72;
+const double chatChromeAlpha = 0.50;
 
 /// 深色外壳基色（对齐视频 78 聊天底栏：近黑）。仅聊天输入区这套外壳使用，
 /// 顶栏与气泡不受影响——避免把整页级联改崩菜单/搜索/置顶。
@@ -25,11 +25,11 @@ const Color chatChromeDarkBase = Color(0xFF161616);
 
 /// 五处外壳唯一底色：照片壁纸上压黑、普通背景用主题 surface，
 /// 两者都套同一个 [chatChromeAlpha] → 同一底色 + 同一透明度。
-/// [dark]：聊天底栏按视频 78 整体染黑（与系统浅色主题解耦）。
+/// [dark]：聊天底栏深色玻璃透底，兼顾清晰度与壁纸连贯感。
 Color chatChromeColor(ThemeData theme,
         {required bool immersive, bool dark = false}) =>
     dark
-        ? chatChromeDarkBase.withValues(alpha: 0.98)
+        ? chatChromeDarkBase.withValues(alpha: 0.58)
         : (immersive ? Colors.black : theme.colorScheme.surface)
             .withValues(alpha: chatChromeAlpha);
 

@@ -236,9 +236,8 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                             view: st.view,
                             gridColumns: st.gridColumns,
                             selectedAlbum: st.selectedAlbum,
-                            surfaceColor: cs.surface.withValues(alpha: 0.96),
-                            dividerColor:
-                                cs.outlineVariant.withValues(alpha: 0.5),
+                            surfaceColor: Colors.transparent,
+                            dividerColor: Colors.transparent,
                             onViewChanged: (v) => ref
                                 .read(albumControllerProvider.notifier)
                                 .setView(v),

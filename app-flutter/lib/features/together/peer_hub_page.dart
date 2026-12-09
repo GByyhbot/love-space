@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
@@ -205,15 +206,16 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                   ),
                 ),
               ),
-            // V3 底部四页签液态玻璃导航栏（全屏时让位）
+            // V3 底部四页签液态玻璃导航栏（全屏时让位；与主壳 Dock 同口径真模糊晶透玻璃，避免正文文字锐利穿透撞车）
             if (!hideChrome)
               Positioned(
                 left: ChromeMetrics.dockInset,
                 right: ChromeMetrics.dockInset,
                 bottom: bottomPad + ChromeMetrics.dockInset,
-                child: LiquidGlassCard(
+                child: LiquidGlassSurface(
                   key: const Key('peer-hub-tabbar'),
-                  radius: ChromeMetrics.dockRadius,
+                  role: GlassRole.dock,
+                  borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
                   padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
                   child: DockSelectionTrack(
                     count: _tabs.length,

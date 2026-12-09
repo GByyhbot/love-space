@@ -16,11 +16,13 @@ library;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 
 /// 双层柔和卡片阴影（近处清晰托底 + 远处环境浮起感）。
 List<BoxShadow> appleCardShadows(bool dark, {bool elevated = false}) {
@@ -282,25 +284,36 @@ class AppleGroupedSection extends StatelessWidget {
             decoration: BoxDecoration(
               color: surface,
               borderRadius: BorderRadius.circular(radius),
-              border: Border.all(
-                color: border,
-                width: GlassStrokeTokens.borderWidth,
-              ),
               boxShadow: glass.glassShadows(tier),
             ),
             foregroundDecoration: BoxDecoration(
               borderRadius: BorderRadius.circular(radius),
-              gradient: glass.topSpecularSheen(tier, isLiquid: false),
+              gradient: reduceTransparency
+                  ? null
+                  : glass.topSpecularSheen(tier, isLiquid: false),
             ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(
-                radius - GlassStrokeTokens.borderWidth,
+            child: CustomPaint(
+              foregroundPainter: LiquidGlassRimPainter(
+                borderRadius: BorderRadius.circular(radius),
+                gradient: reduceTransparency
+                    ? null
+                    : glass.rimRefractionGradient(cs, tier, isLiquid: false),
+                solidColor: reduceTransparency ? border : null,
+                contrastAlpha: dark
+                    ? GlassStrokeTokens.outerContrastDarkAlpha
+                    : GlassStrokeTokens.outerContrastLightAlpha,
+                strokeWidth: GlassStrokeTokens.cardRimWidth,
               ),
-              child: Material(
-                type: MaterialType.transparency,
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: rows,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(
+                  radius - GlassStrokeTokens.borderWidth,
+                ),
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: rows,
+                  ),
                 ),
               ),
             ),
@@ -589,13 +602,22 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
           : row,
     );
 
-    return ClipRect(
-      child: filter == null
-          ? bar
-          : BackdropFilter(
-              filter: filter,
-              child: bar,
-            ),
+    final overlayStyle = SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+      statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+    );
+
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: overlayStyle,
+      child: ClipRect(
+        child: filter == null
+            ? bar
+            : BackdropFilter(
+                filter: filter,
+                child: bar,
+              ),
+      ),
     );
   }
 }
@@ -637,13 +659,12 @@ class AppleSheetContainer extends StatelessWidget {
     final surface = reduceTransparency
         ? (dark ? cs.surfaceContainerHigh : cs.surface)
         : Color.alphaBlend(
-            glass.materialFillColor(cs, GlassTier.thick),
-            (dark ? cs.surfaceContainerHigh : Colors.white)
-                .withValues(alpha: 0.96),
-          );
+            cs.primary.withValues(alpha: dark ? 0.04 : 0.025),
+            (dark ? cs.surfaceContainerHigh : Colors.white),
+          ).withValues(alpha: dark ? 0.88 : 0.86);
     final rim = dark
-        ? Colors.white.withValues(alpha: 0.22)
-        : Colors.white.withValues(alpha: 0.82);
+        ? Colors.white.withValues(alpha: 0.36)
+        : Colors.white.withValues(alpha: 0.84);
     final handleColor = dark
         ? Colors.white.withValues(alpha: 0.40)
         : cs.onSurface.withValues(alpha: 0.26);
@@ -726,9 +747,6 @@ class AppleSheetContainer extends StatelessWidget {
       decoration: BoxDecoration(
         color: surface,
         borderRadius: sheetBr,
-        border: Border(
-          top: BorderSide(color: rim, width: GlassStrokeTokens.liquidBorderWidth),
-        ),
       ),
       foregroundDecoration: reduceTransparency
           ? null
@@ -736,15 +754,28 @@ class AppleSheetContainer extends StatelessWidget {
               borderRadius: sheetBr,
               gradient: glass.topSpecularSheen(GlassTier.thick, isLiquid: false),
             ),
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: EdgeInsets.only(
-            bottom: MediaQuery.viewInsetsOf(context).bottom,
-          ),
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: sheetBr,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.sheet),
+          solidColor: reduceTransparency ? rim : null,
+          contrastAlpha: dark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.liquidRimWidth,
+        ),
+        child: SafeArea(
+          top: false,
           child: Padding(
-            padding: padding,
-            child: body,
+            padding: EdgeInsets.only(
+              bottom: MediaQuery.viewInsetsOf(context).bottom,
+            ),
+            child: Padding(
+              padding: padding,
+              child: body,
+            ),
           ),
         ),
       ),
@@ -797,14 +828,21 @@ class AppleSheetCloseButton extends StatelessWidget {
                 decoration: BoxDecoration(
                   shape: BoxShape.circle,
                   color: dark
-                      ? Colors.white.withValues(alpha: 0.12)
-                      : cs.surfaceContainerHighest.withValues(alpha: 0.92),
+                      ? Colors.white.withValues(alpha: 0.16)
+                      : Colors.white.withValues(alpha: 0.58),
                   border: Border.all(
                     color: dark
-                        ? Colors.white.withValues(alpha: 0.10)
-                        : cs.outline.withValues(alpha: 0.24),
-                    width: 0.7,
+                        ? Colors.white.withValues(alpha: 0.28)
+                        : Colors.white.withValues(alpha: 0.78),
+                    width: GlassStrokeTokens.cardRimWidth,
                   ),
+                  boxShadow: <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: dark ? 0.24 : 0.06),
+                      blurRadius: 6,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
                 ),
                 child: Icon(
                   Icons.close_rounded,

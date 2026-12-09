@@ -18,6 +18,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -127,6 +129,8 @@ class _ActionCard extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -137,16 +141,27 @@ class _ActionCard extends StatelessWidget {
           duration: Motion.fast,
           padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
           decoration: BoxDecoration(
-            color: dark
-                ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
-                : cs.surfaceContainerLow,
+            color: reduced
+                ? (dark ? cs.surfaceContainerHigh : cs.surface)
+                : (dark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.white.withValues(alpha: 0.54)),
             borderRadius: BorderRadius.circular(AppRadius.medium),
             border: Border.all(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.10)
-                  : cs.outline.withValues(alpha: 0.22),
-              width: 0.8,
+              color: reduced
+                  ? cs.outlineVariant
+                  : Colors.white.withValues(alpha: dark ? 0.24 : 0.72),
+              width: GlassStrokeTokens.cardRimWidth,
             ),
+            boxShadow: reduced
+                ? null
+                : <BoxShadow>[
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
+                      blurRadius: 8,
+                      offset: const Offset(0, 2),
+                    ),
+                  ],
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,

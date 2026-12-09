@@ -17,6 +17,7 @@ import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart' show AppRadius;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/submit_morph.dart';
 
 /// 表单底部 sheet 骨架（2.4.1 通则 A 共用外壳）：全仓录入类弹窗/表单
@@ -147,19 +148,33 @@ class SettingsSegmented<T> extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
     return Container(
-      // 容器淡底 + 圆角 14（简报第 3 项口径）
+      // 容器轻透玻璃底 + 圆角 14（相册与设置分段器共用）
       padding: const EdgeInsets.all(3),
       decoration: BoxDecoration(
-        color: dark
-            ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
-            : cs.surfaceContainerHighest.withValues(alpha: 0.90),
+        color: reduced
+            ? (dark ? cs.surfaceContainerHigh : cs.surface)
+            : (dark
+                ? Colors.white.withValues(alpha: 0.14)
+                : Colors.white.withValues(alpha: 0.44)),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: dark
-              ? cs.outlineVariant.withValues(alpha: 0.45)
-              : cs.outline.withValues(alpha: 0.26),
+          color: reduced
+              ? cs.outlineVariant
+              : Colors.white.withValues(alpha: dark ? 0.28 : 0.76),
+          width: GlassStrokeTokens.cardRimWidth,
         ),
+        boxShadow: reduced
+            ? null
+            : <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.22 : 0.05),
+                  blurRadius: 10,
+                  offset: const Offset(0, 3),
+                ),
+              ],
       ),
       child: Row(
         children: [
@@ -243,7 +258,6 @@ class GlassActionBar extends StatelessWidget {
     final dark = Theme.of(context).brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final spec = GlassTierSpec.of(GlassTier.regular);
     final inSheet = !safeAreaBottom;
     // 总纲：直接改造旧操作条背景为单层 iOS 磨砂玻璃，禁止与底框双层叠加。
     final radius = inSheet
@@ -251,31 +265,48 @@ class GlassActionBar extends StatelessWidget {
         : const BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
     final glassColor = reduceTransparency
         ? glass.fallbackColor(cs, GlassTier.regular)
-        : (dark
-            ? Colors.white.withValues(alpha: inSheet ? 0.08 : 0.10)
-            : cs.surface.withValues(alpha: inSheet ? 0.78 : 0.84));
+        : (inSheet
+            ? (dark
+                ? Colors.white.withValues(alpha: 0.06)
+                : Colors.white.withValues(alpha: 0.24))
+            : (dark
+                ? cs.surfaceContainerHigh.withValues(alpha: 0.34)
+                : Colors.white.withValues(alpha: 0.32)));
     final rimColor = glass.borderColor(cs);
     final filter = buildGlassImageFilter(
-      sigma: staticOnly ? 0 : spec.sigma,
-      saturation: spec.saturation,
+      sigma: staticOnly ? 0 : GlassRoleSpec.dock.sigma,
+      saturation: GlassRoleSpec.dock.saturation,
       reduceTransparency: reduceTransparency,
     );
+    final innerButtons = safeAreaBottom
+        ? SafeArea(top: false, child: _buttons(cs))
+        : _buttons(cs);
     final content = Container(
       decoration: BoxDecoration(
         color: glassColor,
         borderRadius: radius,
         border: inSheet
-            ? Border.all(color: rimColor, width: GlassStrokeTokens.borderWidth)
+            ? null
             : Border(
                 top: BorderSide(
                   color: rimColor,
-                  width: GlassStrokeTokens.borderWidth,
+                  width: GlassStrokeTokens.cardRimWidth,
                 ),
               ),
       ),
-      child: safeAreaBottom
-          ? SafeArea(top: false, child: _buttons(cs))
-          : _buttons(cs),
+      child: (!inSheet && !reduceTransparency)
+          ? CustomPaint(
+              foregroundPainter: LiquidGlassRimPainter(
+                borderRadius: radius,
+                gradient: glass.roleRimGradient(cs, GlassRole.dock),
+                contrastAlpha: dark
+                    ? GlassStrokeTokens.outerContrastDarkAlpha
+                    : GlassStrokeTokens.outerContrastLightAlpha,
+                strokeWidth: GlassStrokeTokens.cardRimWidth,
+              ),
+              child: innerButtons,
+            )
+          : innerButtons,
     );
     return ClipRRect(
       key: const Key('glass-action-bar'),

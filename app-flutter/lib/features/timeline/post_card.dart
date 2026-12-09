@@ -18,9 +18,9 @@ import '../../core/timeline/timeline_data.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/media_bubble_widgets.dart' show MediaImageView, VideoCardView, VoiceChipView;
 import '../shell/web_chrome.dart' show WebSemanticColors;
-import '../../core/ui/apple_ui.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/like_burst.dart' show LikeBurstIcon, LikeCountLabel;
+import '../../core/ui/liquid_glass.dart';
 import '../chat/media_bubble_widgets.dart' show SongCardView;
 import 'comment_sheet.dart';
 import 'composer_sheet.dart';
@@ -28,7 +28,7 @@ import 'image_viewer.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart';
-import '../../core/theme/glass_tokens.dart' show GlassTier;
+import '../../core/theme/glass_tokens.dart' show GlassRole, GlassStrokeTokens, GlassTier;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -64,53 +64,58 @@ class PostCard extends ConsumerWidget {
     const cardRadius = 17.0;
     final brightness = theme.brightness;
     final light = brightness == Brightness.light;
+    final cs = theme.colorScheme;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final cardSurfaceColor = reduceTransparency
-        ? glass.fallbackColor(theme.colorScheme, GlassTier.thin)
-        : (light
-            ? Colors.white.withValues(alpha: 0.84)
-            : theme.colorScheme.surfaceContainerHigh.withValues(alpha: 0.86));
+    final cardBr = BorderRadius.circular(cardRadius);
+    final cardSurfaceColor = glass.roleFillColor(context, cs, GlassRole.content);
 
     Widget card = Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
         color: cardSurfaceColor,
-        borderRadius: BorderRadius.circular(cardRadius),
+        borderRadius: cardBr,
         // 透明 border 占位：Container 的 decoration.padding 会给内容贡献
-        // 1px 内缩（几何口径不变，单图 334 断言依赖它）；可见亮边在
-        // foregroundDecoration（盖在内容之上）。
+        // 1px 内缩（几何口径不变，单图 334 断言依赖它）。
         border: Border.all(color: Colors.transparent),
-        boxShadow: appleCardShadows(!light),
+        boxShadow: glass.roleShadows(GlassRole.content),
       ),
-      // 1px 半透明白亮边（浅 .55 / 夜 .12）：foregroundDecoration 盖在
-      // 内容之上，保证亮边不被表面色压暗。
-      foregroundDecoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(cardRadius),
-        border: Border.all(
-          color: light
-              ? Colors.white.withValues(alpha: 0.55)
-              : Colors.white.withValues(alpha: 0.12),
-        ),
-      ),
-      child: ClipRRect(
-        borderRadius: BorderRadius.circular(cardRadius),
-        child: Stack(
-          children: [
-            // 顶部 1px 内高光（--hairline，浅 .72 / 夜 .05）
-            Positioned(
-              left: 0,
-              right: 0,
-              top: 0,
-              height: 1,
-              child: ColoredBox(
-                color: WebSemanticColors.cardHairline(brightness),
-              ),
+      foregroundDecoration: reduceTransparency
+          ? null
+          : BoxDecoration(
+              borderRadius: cardBr,
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
             ),
-            Padding(
-              padding: const EdgeInsets.all(Spacing.cardPad),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min, children: [
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: cardBr,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.content),
+          solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+          contrastAlpha: light
+              ? GlassStrokeTokens.outerContrastLightAlpha
+              : GlassStrokeTokens.outerContrastDarkAlpha,
+          strokeWidth: GlassStrokeTokens.cardRimWidth,
+        ),
+        child: ClipRRect(
+          borderRadius: cardBr,
+          child: Stack(
+            children: [
+              // 顶部 1px 内高光（--hairline，浅 .72 / 夜 .05）
+              Positioned(
+                left: 0,
+                right: 0,
+                top: 0,
+                height: 1,
+                child: ColoredBox(
+                  color: WebSemanticColors.cardHairline(brightness),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.all(Spacing.cardPad),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min, children: [
         // 头部：头像（低频缓存）+昵称+日期（b.date||created 双时间口径）
         Row(children: [
           _CardAvatar(user: author, me: me),
@@ -298,6 +303,7 @@ class PostCard extends ConsumerWidget {
         ),
           ],
         ),
+      ),
       ),
     );
 

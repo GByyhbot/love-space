@@ -336,8 +336,8 @@ abstract final class GlassStrokeTokens {
   static const double darkBorderAlpha = 0.38;
   static const double specularStartLightAlpha = 0.36;
   static const double specularStartDarkAlpha = 0.18;
-  static const double outerContrastLightAlpha = 0.14;
-  static const double outerContrastDarkAlpha = 0.42;
+  static const double outerContrastLightAlpha = 0.09;
+  static const double outerContrastDarkAlpha = 0.36;
   static const double toastFallbackAlpha = 0.94;
   static const double sheetBorderLightAlpha = 0.68;
   static const double sheetBorderDarkAlpha = 0.24;

@@ -8,6 +8,7 @@ import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/glass_transition.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 
 class GlassDialog extends StatelessWidget {
   const GlassDialog({
@@ -42,13 +43,12 @@ class GlassDialog extends StatelessWidget {
     final fill = reduceTransparency
         ? glass.fallbackColor(cs, tier)
         : Color.alphaBlend(
-            glass.materialFillColor(cs, tier),
-            (dark ? cs.surfaceContainerHigh : Colors.white)
-                .withValues(alpha: 0.96),
-          );
+            cs.primary.withValues(alpha: dark ? 0.04 : 0.025),
+            dark ? cs.surfaceContainerHigh : Colors.white,
+          ).withValues(alpha: dark ? 0.88 : 0.86);
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
-        : Colors.white.withValues(alpha: dark ? 0.22 : 0.80);
+        : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -63,14 +63,9 @@ class GlassDialog extends StatelessWidget {
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: Container(
-          padding: padding,
           decoration: BoxDecoration(
             color: fill,
             borderRadius: br,
-            border: Border.all(
-              color: rimColor,
-              width: GlassStrokeTokens.liquidBorderWidth,
-            ),
             boxShadow: glass.glassShadows(tier, elevated: true),
           ),
           foregroundDecoration: (enableSpecular && !reduceTransparency)
@@ -79,46 +74,62 @@ class GlassDialog extends StatelessWidget {
                   gradient: glass.topSpecularSheen(tier, isLiquid: false),
                 )
               : null,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: <Widget>[
-              if (icon != null) ...<Widget>[
-                Center(child: icon!),
-                const SizedBox(height: Spacing.md),
-              ],
-              if (title != null)
-                DefaultTextStyle.merge(
-                  style: theme.textTheme.titleMedium?.copyWith(
-                    fontWeight: FontWeight.w700,
-                    color: cs.onSurface,
-                  ),
-                  child: title!,
-                ),
-              if (title != null && content != null)
-                const SizedBox(height: Spacing.sm),
-              if (content != null)
-                Flexible(
-                  child: SingleChildScrollView(
-                    child: DefaultTextStyle.merge(
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
-                        height: 1.45,
+          child: CustomPaint(
+            foregroundPainter: LiquidGlassRimPainter(
+              borderRadius: br,
+              gradient: reduceTransparency
+                  ? null
+                  : glass.roleRimGradient(cs, GlassRole.sheet),
+              solidColor: reduceTransparency ? rimColor : null,
+              contrastAlpha: dark
+                  ? GlassStrokeTokens.outerContrastDarkAlpha
+                  : GlassStrokeTokens.outerContrastLightAlpha,
+              strokeWidth: GlassStrokeTokens.liquidRimWidth,
+            ),
+            child: Padding(
+              padding: padding,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: <Widget>[
+                  if (icon != null) ...<Widget>[
+                    Center(child: icon!),
+                    const SizedBox(height: Spacing.md),
+                  ],
+                  if (title != null)
+                    DefaultTextStyle.merge(
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
                       ),
-                      child: content!,
+                      child: title!,
                     ),
-                  ),
-                ),
-              if (actions.isNotEmpty) ...<Widget>[
-                const SizedBox(height: Spacing.lg),
-                OverflowBar(
-                  alignment: MainAxisAlignment.end,
-                  spacing: Spacing.sm,
-                  overflowSpacing: Spacing.sm,
-                  children: actions,
-                ),
-              ],
-            ],
+                  if (title != null && content != null)
+                    const SizedBox(height: Spacing.sm),
+                  if (content != null)
+                    Flexible(
+                      child: SingleChildScrollView(
+                        child: DefaultTextStyle.merge(
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: cs.onSurfaceVariant,
+                            height: 1.45,
+                          ),
+                          child: content!,
+                        ),
+                      ),
+                    ),
+                  if (actions.isNotEmpty) ...<Widget>[
+                    const SizedBox(height: Spacing.lg),
+                    OverflowBar(
+                      alignment: MainAxisAlignment.end,
+                      spacing: Spacing.sm,
+                      overflowSpacing: Spacing.sm,
+                      children: actions,
+                    ),
+                  ],
+                ],
+              ),
+            ),
           ),
         ),
       ),
