@@ -5,6 +5,7 @@ import 'dart:math' as math;
 
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:audio_service/audio_service.dart' show AudioService, AudioServiceConfig;
 import 'core/audio/song_audio_handler.dart' show SongAudioHandler;
 import 'package:flutter_localizations/flutter_localizations.dart';
@@ -373,23 +374,51 @@ ThemeData buildAppTheme(
     brightness: brightness,
   );
   final dark = brightness == Brightness.dark;
-  final sheetSurface = dark ? cs.surfaceContainerHigh : cs.surface;
+  final canvasColor = Color.alphaBlend(
+    cs.primary.withValues(alpha: dark ? 0.04 : 0.055),
+    dark ? cs.surface : cs.surfaceContainerLow,
+  );
+  final sheetSurface = Color.alphaBlend(
+    cs.primary.withValues(alpha: dark ? 0.04 : 0.025),
+    dark ? cs.surfaceContainerHigh : Colors.white,
+  ).withValues(alpha: dark ? 0.88 : 0.86);
   final sheetBorder = dark
       ? Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderDarkAlpha)
-      : cs.outlineVariant.withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
+      : Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
   return ThemeData(
     useMaterial3: true,
     colorScheme: cs,
+    scaffoldBackgroundColor: canvasColor,
+    appBarTheme: AppBarTheme(
+      backgroundColor: canvasColor,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      elevation: 0,
+      foregroundColor: cs.onSurface,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: dark ? Brightness.light : Brightness.dark,
+        statusBarBrightness: dark ? Brightness.dark : Brightness.light,
+      ),
+    ),
     extensions: <ThemeExtension<dynamic>>[
       GlassThemeExtension.fromBrightness(
         brightness,
         reduceMotion: !motion,
       ),
     ],
-    // 圆角 token 化（段 B G3）：Card 落 12 事实标准（2.1 基线），单源主题。
+    // 圆角 token 化（段 B G3）：Card 落 12 事实标准（2.1 基线），统一晶透玻璃卡面与清晰白亮边。
     cardTheme: CardThemeData(
+      color: (dark ? cs.surfaceContainerHigh : Colors.white)
+          .withValues(alpha: dark ? 0.44 : 0.56),
+      surfaceTintColor: Colors.transparent,
+      elevation: 0,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.card),
+        side: BorderSide(
+          color: Colors.white.withValues(alpha: dark ? 0.24 : 0.72),
+          width: GlassStrokeTokens.cardRimWidth,
+        ),
       ),
     ),
     filledButtonTheme: FilledButtonThemeData(
@@ -439,8 +468,8 @@ ThemeData buildAppTheme(
                 : cs.surfaceContainerHighest.withValues(alpha: 0.50);
           }
           return dark
-              ? cs.surfaceContainerHigh.withValues(alpha: 0.55)
-              : cs.surface.withValues(alpha: 0.94);
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.white.withValues(alpha: 0.54);
         }),
         foregroundColor: WidgetStateProperty.resolveWith((states) {
           if (states.contains(WidgetState.disabled)) {
@@ -486,16 +515,16 @@ ThemeData buildAppTheme(
       ),
     ),
     chipTheme: ChipThemeData(
-      backgroundColor: dark ? cs.surfaceContainerHigh : cs.surface,
-      disabledColor: cs.surfaceContainerHighest.withValues(alpha: 0.55),
+      backgroundColor: dark
+          ? Colors.white.withValues(alpha: 0.14)
+          : Colors.white.withValues(alpha: 0.48),
+      disabledColor: cs.surfaceContainerHighest.withValues(alpha: 0.45),
       selectedColor: cs.primaryContainer,
       labelStyle: TextStyle(color: cs.onSurface),
       secondaryLabelStyle: TextStyle(color: cs.onPrimaryContainer),
       side: BorderSide(
-        color: dark
-            ? Colors.white.withValues(alpha: 0.14)
-            : cs.outline.withValues(alpha: 0.36),
-        width: 0.8,
+        color: Colors.white.withValues(alpha: dark ? 0.26 : 0.76),
+        width: GlassStrokeTokens.cardRimWidth,
       ),
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.pill),

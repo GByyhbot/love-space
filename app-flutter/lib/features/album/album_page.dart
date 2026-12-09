@@ -21,6 +21,7 @@ import '../../core/chat/local_video_poster.dart'
 import '../../core/sse/sse_client.dart';
 import 'album_viewer_page.dart' show albumHeroRectTween;
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_tokens.dart' show GlassStrokeTokens;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -473,16 +474,17 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         padding: const EdgeInsets.all(5),
         decoration: BoxDecoration(
           color: selected
-              ? cs.primaryContainer.withValues(alpha: 0.35)
+              ? cs.primaryContainer.withValues(alpha: 0.40)
               : (theme.brightness == Brightness.dark
-                  ? cs.surfaceContainerHigh
-                  : cs.surface),
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.white.withValues(alpha: 0.46)),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(
               color: selected
                   ? cs.primary
-                  : cs.outlineVariant.withValues(alpha: 0.5),
-              width: selected ? 1.5 : 0.8),
+                  : Colors.white.withValues(
+                      alpha: theme.brightness == Brightness.dark ? 0.28 : 0.76),
+              width: selected ? 1.5 : GlassStrokeTokens.cardRimWidth),
           boxShadow: appleCardShadows(theme.brightness == Brightness.dark),
         ),
         child: Column(children: [
@@ -1573,8 +1575,17 @@ class _PinnedControlsDelegate extends SliverPersistentHeaderDelegate {
                   width: 36,
                   alignment: Alignment.center,
                   decoration: BoxDecoration(
-                    color: cs.surfaceContainerHighest.withValues(alpha: 0.5),
+                    color: theme.brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.white.withValues(alpha: 0.46),
                     borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(
+                      color: Colors.white.withValues(
+                        alpha:
+                            theme.brightness == Brightness.dark ? 0.28 : 0.76,
+                      ),
+                      width: GlassStrokeTokens.cardRimWidth,
+                    ),
                   ),
                   child: Icon(
                     gridColumns == 3
@@ -1606,8 +1617,15 @@ class _PinnedControlsDelegate extends SliverPersistentHeaderDelegate {
                   height: 36,
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
-                    color: cs.primaryContainer.withValues(alpha: 0.45),
+                    color: cs.primaryContainer.withValues(alpha: 0.42),
                     borderRadius: BorderRadius.circular(AppRadius.pill),
+                    border: Border.all(
+                      color: Colors.white.withValues(
+                        alpha:
+                            theme.brightness == Brightness.dark ? 0.28 : 0.76,
+                      ),
+                      width: GlassStrokeTokens.cardRimWidth,
+                    ),
                   ),
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(Icons.map_outlined, size: 18, color: cs.primary),

@@ -71,7 +71,7 @@ class GlassSearchBar extends StatelessWidget {
         : (backgroundColor ??
             (enableBlur
                 ? glass.tintColor(cs, tier)
-                : glass.fallbackColor(cs, tier)));
+                : glass.roleFillColor(context, cs, GlassRole.field)));
     final Color borderColor = immersive
         ? Colors.white.withValues(alpha: GlassStrokeTokens.darkBorderAlpha)
         : glass.borderColor(cs);
@@ -80,7 +80,7 @@ class GlassSearchBar extends StatelessWidget {
       borderRadius: BorderRadius.circular(radius),
       border: Border.all(
         color: borderColor,
-        width: GlassStrokeTokens.borderWidth,
+        width: GlassStrokeTokens.cardRimWidth,
       ),
       boxShadow: onDark
           ? null

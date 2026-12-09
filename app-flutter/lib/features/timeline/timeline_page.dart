@@ -23,6 +23,7 @@ import '../auth/auth_state.dart';
 import 'post_card.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/tokens.dart';
@@ -357,6 +358,8 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
     return InkWell(
       key: key,
       borderRadius: BorderRadius.circular(AppRadius.pill),
@@ -365,18 +368,29 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         height: AppTouch.minTarget,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: dark
-              ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
-              : cs.surface.withValues(alpha: 0.96),
+          color: reduced
+              ? (dark ? cs.surfaceContainerHigh : cs.surface)
+              : (dark
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.white.withValues(alpha: 0.48)),
           borderRadius: BorderRadius.circular(AppRadius.pill),
           border: Border.all(
             color: active
                 ? cs.primary
-                : (dark
+                : (reduced
                     ? cs.outlineVariant
-                    : cs.outline.withValues(alpha: 0.36)),
-            width: active ? 1.5 : 1,
+                    : Colors.white.withValues(alpha: dark ? 0.28 : 0.76)),
+            width: active ? 1.5 : GlassStrokeTokens.cardRimWidth,
           ),
+          boxShadow: reduced
+              ? null
+              : <BoxShadow>[
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
+                    blurRadius: 8,
+                    offset: const Offset(0, 2),
+                  ),
+                ],
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(
