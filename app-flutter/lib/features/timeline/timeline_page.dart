@@ -190,19 +190,37 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
             prefixIcon: const Icon(AppIcons.search),
             isDense: true,
             filled: true,
-            fillColor: theme.brightness == Brightness.dark
-                ? cs.surfaceContainerHigh
-                : cs.surface,
+            fillColor: GlassThemeExtension.of(context)
+                    .effectiveReduceTransparency(context)
+                ? (theme.brightness == Brightness.dark
+                    ? cs.surfaceContainerHigh
+                    : cs.surface)
+                : (theme.brightness == Brightness.dark
+                    ? Colors.white.withValues(alpha: 0.14)
+                    : Colors.white.withValues(alpha: 0.50)),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.55),
+                color: Colors.white.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
+                ),
+                width: GlassStrokeTokens.cardRimWidth,
               ),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: cs.outlineVariant.withValues(alpha: 0.55),
+                color: Colors.white.withValues(
+                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
+                ),
+                width: GlassStrokeTokens.cardRimWidth,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(14),
+              borderSide: BorderSide(
+                color: cs.primary,
+                width: 1.5,
               ),
             ),
           ),

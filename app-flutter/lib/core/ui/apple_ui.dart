@@ -680,41 +680,66 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       statusBarBrightness: dark ? Brightness.dark : Brightness.light,
     );
 
+    final canvasBg = appleCanvasColor(theme);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: SizedBox(
         height: topPad + toolbarHeight,
-        child: Padding(
-          padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
-          child: Container(
-            decoration: BoxDecoration(
-              borderRadius: barBr,
-              boxShadow: reduceTransparency
-                  ? null
-                  : <BoxShadow>[
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
-                        blurRadius: 4,
-                        offset: const Offset(0, 1.5),
-                      ),
-                      BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.36 : 0.10),
-                        blurRadius: 18,
-                        spreadRadius: -3,
-                        offset: const Offset(0, 6),
-                      ),
+        child: Stack(
+          fit: StackFit.expand,
+          children: <Widget>[
+            // 顶部状态栏柔光渐变遮罩：防止滚动正文冲入状态栏时钟/信号区域撞字
+            IgnorePointer(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    stops: const <double>[0.0, 0.58, 1.0],
+                    colors: <Color>[
+                      canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
+                      canvasBg.withValues(alpha: dark ? 0.55 : 0.60),
+                      canvasBg.withValues(alpha: 0.0),
                     ],
+                  ),
+                ),
+              ),
             ),
-            child: ClipRRect(
-              borderRadius: barBr,
-              child: filter == null
-                  ? barSurface
-                  : BackdropFilter(
-                      filter: filter,
-                      child: barSurface,
-                    ),
+            Padding(
+              padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
+              child: Container(
+                decoration: BoxDecoration(
+                  borderRadius: barBr,
+                  boxShadow: reduceTransparency
+                      ? null
+                      : <BoxShadow>[
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: dark ? 0.28 : 0.06),
+                            blurRadius: 4,
+                            offset: const Offset(0, 1.5),
+                          ),
+                          BoxShadow(
+                            color: Colors.black
+                                .withValues(alpha: dark ? 0.36 : 0.10),
+                            blurRadius: 18,
+                            spreadRadius: -3,
+                            offset: const Offset(0, 6),
+                          ),
+                        ],
+                ),
+                child: ClipRRect(
+                  borderRadius: barBr,
+                  child: filter == null
+                      ? barSurface
+                      : BackdropFilter(
+                          filter: filter,
+                          child: barSurface,
+                        ),
+                ),
+              ),
             ),
-          ),
+          ],
         ),
       ),
     );

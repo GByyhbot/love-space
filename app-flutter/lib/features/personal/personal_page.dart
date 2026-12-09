@@ -33,6 +33,8 @@ import '../timeline/composer_sheet.dart';
 import '../shell/shell_nav_state.dart' show ShellTabRequest, shellTabRequestProvider;
 import 'personal_controller.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_theme.dart' show GlassThemeExtension;
+import '../../core/theme/glass_tokens.dart' show GlassStrokeTokens;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -157,7 +159,14 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
     });
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final segmentTrack = scheme.surfaceContainerHigh;
+    final dark = theme.brightness == Brightness.dark;
+    final reduced =
+        GlassThemeExtension.of(context).effectiveReduceTransparency(context);
+    final segmentTrack = reduced
+        ? scheme.surfaceContainerHigh
+        : (dark
+            ? Colors.white.withValues(alpha: 0.14)
+            : Colors.white.withValues(alpha: 0.44));
     final topInset = ShellChromeScope.topInsetOf(context);
     return Scaffold(
       backgroundColor: topInset > 0 ? Colors.transparent : appleCanvasColor(theme),
@@ -184,6 +193,22 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
                   decoration: BoxDecoration(
                     color: segmentTrack,
                     borderRadius: BorderRadius.circular(AppRadius.medium),
+                    border: Border.all(
+                      color: reduced
+                          ? scheme.outlineVariant
+                          : Colors.white.withValues(alpha: dark ? 0.28 : 0.76),
+                      width: GlassStrokeTokens.cardRimWidth,
+                    ),
+                    boxShadow: reduced
+                        ? null
+                        : <BoxShadow>[
+                            BoxShadow(
+                              color: Colors.black
+                                  .withValues(alpha: dark ? 0.20 : 0.05),
+                              blurRadius: 10,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
                   ),
                 ),
               ),

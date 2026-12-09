@@ -746,8 +746,8 @@ class WebTopIconButton extends StatelessWidget {
               ),
             ),
             Positioned(
-              right: -3,
-              top: -4,
+              right: -2,
+              top: -1,
               child: AnimatedSwitcher(
                 duration: context.motionOn
                     ? const Duration(milliseconds: 200)

@@ -122,13 +122,17 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
 
+    final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
     return Scaffold(
+      extendBodyBehindAppBar: true,
       backgroundColor: appleCanvasColor(theme),
       appBar: AppBar(
         title: const Text('设置'),
         backgroundColor: reduceTransparency
             ? glass.fallbackColor(cs, GlassTier.regular)
-            : glass.materialFillColor(cs, GlassTier.regular),
+            : (theme.brightness == Brightness.dark
+                ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
+                : Colors.white.withValues(alpha: 0.42)),
         surfaceTintColor: Colors.transparent,
         scrolledUnderElevation: 0,
         elevation: 0,
@@ -141,9 +145,15 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
       ),
       body: ApplePageBackground(
         child: RefreshIndicator(
+          edgeOffset: topInset,
           onRefresh: _checkUpdate,
           child: ListView(
-            padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+            padding: EdgeInsets.fromLTRB(
+              16,
+              topInset + 8,
+              16,
+              Spacing.pageBottom,
+            ),
             children: [
               // 页头副题（沿用原全量页逐字；标题在 AppBar）
               Padding(

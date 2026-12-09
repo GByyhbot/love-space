@@ -6,7 +6,7 @@
 /// 头像显示与 Web avatar() 一致：无头像时显示昵称首字。
 library;
 
-import '../../core/ui/apple_ui.dart' show appleCanvasColor;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground, appleCanvasColor;
 import 'dart:typed_data';
 import 'dart:math' as math;
 
@@ -379,7 +379,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     return Scaffold(
       backgroundColor: appleCanvasColor(Theme.of(context)),
       appBar: AppBar(title: const Text('账号资料')),
-      body: Stack(
+      body: ApplePageBackground(
+        child: Stack(
         children: [
           Positioned.fill(
             child: ListView(
@@ -595,6 +596,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
         ],
+      ),
       ),
     );
   }
