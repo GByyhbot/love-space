@@ -83,10 +83,15 @@ class LiquidGlassCard extends StatelessWidget {
             ? glass.roleRimGradient(cs, role!)
             : glass.rimRefractionGradient(cs, tier, isLiquid: false));
 
+    final surfaceGrad = (tint == null && !reduceTransparency)
+        ? glass.roleSurfaceGradient(context, cs, role ?? GlassRole.content)
+        : null;
+
     final box = Container(
       width: double.infinity,
       decoration: BoxDecoration(
-        color: baseSurface,
+        color: surfaceGrad == null ? baseSurface : null,
+        gradient: surfaceGrad,
         borderRadius: br,
         boxShadow: shadows,
       ),

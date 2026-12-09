@@ -69,11 +69,13 @@ class PostCard extends ConsumerWidget {
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final cardBr = BorderRadius.circular(cardRadius);
     final cardSurfaceColor = glass.roleFillColor(context, cs, GlassRole.content);
+    final cardGrad = glass.roleSurfaceGradient(context, cs, GlassRole.content);
 
     Widget card = Container(
       margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
       decoration: BoxDecoration(
-        color: cardSurfaceColor,
+        color: cardGrad == null ? cardSurfaceColor : null,
+        gradient: cardGrad,
         borderRadius: cardBr,
         // 透明 border 占位：Container 的 decoration.padding 会给内容贡献
         // 1px 内缩（几何口径不变，单图 334 断言依赖它）。

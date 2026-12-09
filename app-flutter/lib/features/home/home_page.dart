@@ -1134,6 +1134,7 @@ class _TodayCells extends StatelessWidget {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final cellSurface = glass.roleFillColor(context, cs, GlassRole.content);
+    final cellGrad = glass.roleSurfaceGradient(context, cs, GlassRole.content);
     final cellBr = BorderRadius.circular(AppRadius.large);
     final cellRim = LiquidGlassRimPainter(
       borderRadius: cellBr,
@@ -1161,7 +1162,8 @@ class _TodayCells extends StatelessWidget {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: cellSurface,
+              color: cellGrad == null ? cellSurface : null,
+              gradient: cellGrad,
               borderRadius: cellBr,
               boxShadow: cellShadows,
             ),
@@ -1220,7 +1222,8 @@ class _TodayCells extends StatelessWidget {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: cellSurface,
+              color: cellGrad == null ? cellSurface : null,
+              gradient: cellGrad,
               borderRadius: cellBr,
               boxShadow: cellShadows,
             ),

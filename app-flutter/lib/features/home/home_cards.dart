@@ -174,9 +174,13 @@ Widget homeCardShell(BuildContext context, {required Widget child, Key? tapKey,
   final reduceTransparency = glass.effectiveReduceTransparency(context);
   const cardRadius = AppRadius.large;
   final br = BorderRadius.circular(cardRadius);
+  final cardGrad = glass.roleSurfaceGradient(context, cs, GlassRole.content);
   return Container(
     decoration: BoxDecoration(
-      color: glass.roleFillColor(context, cs, GlassRole.content),
+      color: cardGrad == null
+          ? glass.roleFillColor(context, cs, GlassRole.content)
+          : null,
+      gradient: cardGrad,
       borderRadius: br,
       boxShadow: glass.roleShadows(GlassRole.content),
     ),

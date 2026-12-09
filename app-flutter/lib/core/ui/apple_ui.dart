@@ -14,6 +14,8 @@
 /// 滚动列表组件 [AppleGroupedSection] 零 `BackdropFilter`。
 library;
 
+import 'dart:ui' as ui show Gradient;
+
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -72,7 +74,8 @@ Color appleCanvasColor(ThemeData theme) {
   );
 }
 
-/// 纵深页底容器：柔和顶部主题色微晕 + 干净底面，让前景卡片明显浮起。
+/// 纵深流彩页底容器：多点柔和径向光晕（浅色蜜桃暖光 + 晴空主题光 + 淡紫/薄荷柔晕），
+/// 让前景的透明液态玻璃顶栏、卡片与 Dock 都能清晰透出柔和流动的色彩光影。
 class ApplePageBackground extends StatelessWidget {
   const ApplePageBackground({
     super.key,
@@ -86,17 +89,19 @@ class ApplePageBackground extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final reduced =
+        GlassThemeExtension.of(context).effectiveReduceTransparency(context);
     final base = appleCanvasColor(theme);
     final topWash = Color.alphaBlend(
-      cs.primary.withValues(alpha: dark ? 0.18 : 0.15),
+      cs.primary.withValues(alpha: dark ? 0.22 : 0.16),
       base,
     );
     final midWash = Color.alphaBlend(
-      cs.secondary.withValues(alpha: dark ? 0.08 : 0.07),
+      cs.secondary.withValues(alpha: dark ? 0.10 : 0.10),
       base,
     );
     final bottomWash = Color.alphaBlend(
-      cs.tertiary.withValues(alpha: dark ? 0.06 : 0.05),
+      cs.tertiary.withValues(alpha: dark ? 0.08 : 0.10),
       base,
     );
     return DecoratedBox(
@@ -104,13 +109,68 @@ class ApplePageBackground extends StatelessWidget {
         gradient: LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          stops: const <double>[0.0, 0.42, 1.0],
+          stops: const <double>[0.0, 0.45, 1.0],
           colors: <Color>[topWash, midWash, bottomWash],
         ),
       ),
-      child: child,
+      child: reduced
+          ? child
+          : CustomPaint(
+              painter: _AmbientOrbsPainter(dark: dark, cs: cs),
+              child: child,
+            ),
     );
   }
+}
+
+class _AmbientOrbsPainter extends CustomPainter {
+  const _AmbientOrbsPainter({required this.dark, required this.cs});
+
+  final bool dark;
+  final ColorScheme cs;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.isEmpty) return;
+    void drawOrb(Offset center, double radius, Color color) {
+      final paint = Paint()
+        ..shader = ui.Gradient.radial(
+          center,
+          radius,
+          <Color>[color, color.withValues(alpha: 0.0)],
+          const <double>[0.0, 1.0],
+        );
+      canvas.drawCircle(center, radius, paint);
+    }
+
+    final w = size.width;
+    final h = size.height;
+    if (dark) {
+      drawOrb(Offset(w * 0.15, h * 0.10), w * 0.65,
+          const Color(0xFF9C4D72).withValues(alpha: 0.26));
+      drawOrb(Offset(w * 0.88, h * 0.22), w * 0.68,
+          cs.primary.withValues(alpha: 0.28));
+      drawOrb(Offset(w * 0.20, h * 0.62), w * 0.62,
+          const Color(0xFF5D4EA6).withValues(alpha: 0.22));
+      drawOrb(Offset(w * 0.85, h * 0.84), w * 0.65,
+          const Color(0xFF287C86).withValues(alpha: 0.22));
+    } else {
+      // 浅色流光：柔和蜜桃暖光 + 冰蓝主题光 + 柔紫 + 清薄荷，通透高雅不抢正文
+      drawOrb(Offset(w * 0.12, h * 0.09), w * 0.68,
+          const Color(0xFFFFBFA8).withValues(alpha: 0.42));
+      drawOrb(Offset(w * 0.88, h * 0.18), w * 0.72,
+          Color.alphaBlend(cs.primary.withValues(alpha: 0.35), const Color(0xFF8CC8FF))
+              .withValues(alpha: 0.40));
+      drawOrb(Offset(w * 0.18, h * 0.58), w * 0.66,
+          const Color(0xFFC9B8FF).withValues(alpha: 0.34));
+      drawOrb(Offset(w * 0.86, h * 0.82), w * 0.70,
+          const Color(0xFF8EE2DC).withValues(alpha: 0.36));
+    }
+  }
+
+  @override
+  bool shouldRepaint(_AmbientOrbsPainter oldDelegate) =>
+      oldDelegate.dark != dark || oldDelegate.cs != cs;
 }
 
 /// 图标语义色系（Apple HIG 系统色族，浅深模式高对比度、低刺眼）。
@@ -524,35 +584,36 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final t = progress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // 极清透液态玻璃顶栏（GlassRole.chromeTop：浅 0.06–0.16 / 暗 0.14–0.24，σ=2.0）。
+    // 悬浮厚晶透液态玻璃顶栏（与底部 WebDock 同圆角 24、同 10px 悬浮内距、同三层倒角边 + σ=5 真模糊）。
     final bgColor = glass.roleFillColor(
       context,
       cs,
       GlassRole.chromeTop,
       scrollProgress: t,
     );
-    final rimPeak = dark
-        ? GlassRoleSpec.chromeTop.rimDarkAlpha
-        : GlassRoleSpec.chromeTop.rimLightAlpha;
-    final rimColor = reduceTransparency
-        ? glass.borderColor(cs)
-        : Colors.white.withValues(alpha: rimPeak * (0.65 + 0.35 * t));
+    final surfaceGrad = glass.roleSurfaceGradient(
+      context,
+      cs,
+      GlassRole.chromeTop,
+      scrollProgress: t,
+    );
     final filter = glass.roleImageFilter(
       context,
       GlassRole.chromeTop,
       sigmaOverride: sigma,
     );
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
+    final barBr = BorderRadius.circular(24);
 
     final row = Row(
       children: <Widget>[
         if (leading != null)
           Padding(
-            padding: const EdgeInsets.only(left: Spacing.sm),
+            padding: const EdgeInsets.only(left: Spacing.xs),
             child: leading!,
           )
         else
-          const SizedBox(width: Spacing.lg),
+          const SizedBox(width: Spacing.md),
         Expanded(
           child: collapsedTitle == null
               ? const SizedBox.shrink()
@@ -580,26 +641,37 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       ],
     );
 
-    final bar = Container(
-      height: topPad + toolbarHeight,
-      padding: EdgeInsets.only(top: topPad),
+    final barContent = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      child: filter != null ? GlassBackdropScope(sampled: true, child: row) : row,
+    );
+
+    final barSurface = Container(
       decoration: BoxDecoration(
-        color: bgColor,
-        border: Border(
-          bottom: BorderSide(
-            color: rimColor,
-            width: GlassStrokeTokens.borderWidth,
-          ),
-        ),
+        color: surfaceGrad == null ? bgColor : null,
+        gradient: surfaceGrad,
+        borderRadius: barBr,
       ),
       foregroundDecoration: reduceTransparency
           ? null
           : BoxDecoration(
+              borderRadius: barBr,
               gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
             ),
-      child: filter != null
-          ? GlassBackdropScope(sampled: true, child: row)
-          : row,
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: barBr,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.chromeTop),
+          solidColor: reduceTransparency ? glass.borderColor(cs) : null,
+          contrastAlpha: dark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.liquidRimWidth,
+        ),
+        child: barContent,
+      ),
     );
 
     final overlayStyle = SystemUiOverlayStyle(
@@ -610,13 +682,40 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
-      child: ClipRect(
-        child: filter == null
-            ? bar
-            : BackdropFilter(
-                filter: filter,
-                child: bar,
-              ),
+      child: SizedBox(
+        height: topPad + toolbarHeight,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: barBr,
+              boxShadow: reduceTransparency
+                  ? null
+                  : <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
+                        blurRadius: 4,
+                        offset: const Offset(0, 1.5),
+                      ),
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.36 : 0.10),
+                        blurRadius: 18,
+                        spreadRadius: -3,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
+            ),
+            child: ClipRRect(
+              borderRadius: barBr,
+              child: filter == null
+                  ? barSurface
+                  : BackdropFilter(
+                      filter: filter,
+                      child: barSurface,
+                    ),
+            ),
+          ),
+        ),
       ),
     );
   }
@@ -743,9 +842,11 @@ class AppleSheetContainer extends StatelessWidget {
     }
 
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
+    final sheetGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(
-        color: surface,
+        color: sheetGrad == null ? surface : null,
+        gradient: sheetGrad,
         borderRadius: sheetBr,
       ),
       foregroundDecoration: reduceTransparency

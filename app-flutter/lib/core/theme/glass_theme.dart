@@ -119,6 +119,91 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     return tinted.withValues(alpha: alpha);
   }
 
+  /// 按用途角色解析斜向水晶折光表面渐变（浅色下呈现左上高光 → 中段极清透 → 右下柔反光，告别死白卡片）。
+  LinearGradient? roleSurfaceGradient(
+    BuildContext context,
+    ColorScheme cs,
+    GlassRole role, {
+    double scrollProgress = 0.0,
+  }) {
+    if (role == GlassRole.protected || effectiveReduceTransparency(context)) {
+      return null;
+    }
+    final t = scrollProgress.clamp(0.0, 1.0);
+    if (isDark) {
+      final base = cs.surfaceContainerHigh;
+      return switch (role) {
+        GlassRole.chromeTop || GlassRole.dock || GlassRole.floatingGroup =>
+          LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            stops: const <double>[0.0, 0.5, 1.0],
+            colors: <Color>[
+              Colors.white.withValues(alpha: 0.12 + 0.04 * t),
+              base.withValues(alpha: 0.22 + 0.08 * t),
+              Colors.white.withValues(alpha: 0.08 + 0.03 * t),
+            ],
+          ),
+        GlassRole.content || GlassRole.field => LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            stops: const <double>[0.0, 0.48, 1.0],
+            colors: <Color>[
+              Colors.white.withValues(alpha: 0.14),
+              base.withValues(alpha: 0.34),
+              Colors.white.withValues(alpha: 0.08),
+            ],
+          ),
+        GlassRole.sheet => LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: <Color>[
+              base.withValues(alpha: 0.90),
+              base.withValues(alpha: 0.80),
+              base.withValues(alpha: 0.88),
+            ],
+          ),
+        GlassRole.protected => null,
+      };
+    }
+
+    // 浅色模式：左上清晰水晶反光 → 中段高通透透出底层流彩光晕 → 右下柔和折光
+    return switch (role) {
+      GlassRole.chromeTop || GlassRole.dock || GlassRole.floatingGroup =>
+        LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.48, 1.0],
+          colors: <Color>[
+            Colors.white.withValues(alpha: 0.34 + 0.10 * t),
+            Colors.white.withValues(alpha: 0.10 + 0.08 * t),
+            Colors.white.withValues(alpha: 0.22 + 0.08 * t),
+          ],
+        ),
+      GlassRole.content || GlassRole.field => LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.46, 1.0],
+          colors: <Color>[
+            Colors.white.withValues(alpha: 0.54),
+            Colors.white.withValues(alpha: 0.18),
+            Colors.white.withValues(alpha: 0.34),
+          ],
+        ),
+      GlassRole.sheet => LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.5, 1.0],
+          colors: <Color>[
+            Colors.white.withValues(alpha: 0.90),
+            Colors.white.withValues(alpha: 0.74),
+            Colors.white.withValues(alpha: 0.84),
+          ],
+        ),
+      GlassRole.protected => null,
+    };
+  }
+
   /// 按用途角色解析实时背景滤镜（降透明 / 受保护 / 父级已取样时返回 null）。
   ui.ImageFilter? roleImageFilter(
     BuildContext context,
