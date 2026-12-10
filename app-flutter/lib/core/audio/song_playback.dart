@@ -101,6 +101,8 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
                 'u': item.src,
                 if (item.songId.isNotEmpty) 'id': item.songId,
                 if (item.provider.isNotEmpty) 'provider': item.provider,
+                if (item.title.isNotEmpty) 'title': item.title,
+                if (item.artist.isNotEmpty) 'artist': item.artist,
               },
             );
     });

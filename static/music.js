@@ -303,13 +303,19 @@ function parseMusicLyrics(raw,translation){
 async function loadMusicLyrics(){
  const current=songCur;
  if(current?.kind!=='library'||libraryPlayer.loading)return;
- const song=current.record.body?.song||{};
- const id=song.song_id||song.id||song.src?.match(/^https?:\/\/music\.163\.com\/song\/media\/outer\/url\?id=(\d+)/)?.[1];
- if(!id)return;
+ const b=current.record.body||{},song=b.song||{};
+ const id=song.song_id||song.id||song.src?.match(/^https?:\/\/music\.163\.com\/song\/media\/outer\/url\?id=(\d+)/)?.[1]||'';
+ const title=(b.title||song.title||'').trim();
+ const artist=(song.artist||b.content||'').trim();
+ if(!id&&!title)return;
  libraryPlayer.loading=true;libraryPlayer.error=false;
  refreshMusicPanel();
  try{
-  const data=await api('/music/lyrics?'+new URLSearchParams({id,provider:song.provider||'netease'}));
+  const qs=new URLSearchParams({provider:song.provider||'netease'});
+  if(id)qs.set('id',id);
+  if(title)qs.set('title',title);
+  if(artist)qs.set('artist',artist);
+  const data=await api('/music/lyrics?'+qs);
   if(songCur===current)libraryPlayer.lines=parseMusicLyrics(data.lrc,data.translation);
  }catch{
   if(songCur===current)libraryPlayer.error=true;

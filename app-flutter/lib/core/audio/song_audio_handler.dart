@@ -222,9 +222,6 @@ class SongAudioHandler extends BaseAudioHandler {
     final request = ++_generation;
     _loading = true;
     error = null;
-    queue.add([for (final q in _queue.items) q.toMediaItem()]);
-    mediaItem.add(item.toMediaItem());
-    queueTitle.add(_queue.queueMode ? '音乐' : '单曲');
     _broadcast(playing: false);
     try {
       final player = _player;
@@ -232,7 +229,8 @@ class SongAudioHandler extends BaseAudioHandler {
       if (request != _generation) return;
       final file = await _resolve!(item);
       if (request != _generation) return;
-      final source = taggedFileSource(file, item.toMediaItem());
+      final baseMedia = item.toMediaItem();
+      final source = taggedFileSource(file, baseMedia);
       final duration = await player.setAudioSource(source)
           .timeout(const Duration(seconds: 15));
       if (request != _generation) return;
@@ -241,10 +239,16 @@ class SongAudioHandler extends BaseAudioHandler {
           await player.setSpeed(_speed);
         } catch (_) {}
       }
-      if (duration != null) mediaItem.add(item.toMediaItem().copyWith(duration: duration));
+      final resolvedMedia = duration != null
+          ? baseMedia.copyWith(duration: duration)
+          : baseMedia;
+      queue.add([for (final q in _queue.items) q.toMediaItem()]);
+      mediaItem.add(resolvedMedia);
+      queueTitle.add(_queue.queueMode ? '音乐' : '单曲');
       _loading = false;
+      // 立即广播 playing:true + ready，触发 Android AudioService 前台通知、锁屏与灵动岛/流体云接管
+      _broadcast(playing: true);
       unawaited(resume());
-      _broadcast(playing: player.playing);
     } catch (e) {
       if (request == _generation) _fail(e);
     }
@@ -346,9 +350,15 @@ class SongAudioHandler extends BaseAudioHandler {
   /// idle，每次 player.stop() 都触发插件 AudioService._stop() 杀前台服务，
   /// 媒体通知从未有机会出现（真机「零通知栏播放器」根因）。
   void _broadcast({required bool playing, bool stopped = false, bool notify = true}) {
+    final activeControls = <MediaControl>[
+      if (hasPrevious) MediaControl.skipToPrevious,
+      if (playing) MediaControl.pause else MediaControl.play,
+      if (hasNext) MediaControl.skipToNext,
+    ];
     playbackState.add(
       PlaybackState(
         playing: playing,
+        speed: playing ? _speed : 0.0,
         updatePosition: _loading || stopped ? Duration.zero : _player.position,
         bufferedPosition: _loading || stopped ? Duration.zero : _player.bufferedPosition,
         queueIndex: current == null ? null : _queue.index,
@@ -357,13 +367,17 @@ class SongAudioHandler extends BaseAudioHandler {
             : (_loading || _player.processingState == ProcessingState.buffering
                   ? AudioProcessingState.buffering
                   : AudioProcessingState.ready),
-        controls: [
-          if (hasPrevious) MediaControl.skipToPrevious,
-          if (playing) MediaControl.pause else MediaControl.play,
-          if (!stopped) MediaControl.stop,
-          if (hasNext) MediaControl.skipToNext,
-        ],
-        systemActions: const {MediaAction.seek},
+        controls: activeControls,
+        androidCompactActionIndices: List<int>.generate(activeControls.length, (i) => i),
+        systemActions: const {
+          MediaAction.seek,
+          MediaAction.play,
+          MediaAction.pause,
+          MediaAction.playPause,
+          MediaAction.stop,
+          MediaAction.skipToNext,
+          MediaAction.skipToPrevious,
+        },
       ),
     );
     if (notify) onChange?.call();

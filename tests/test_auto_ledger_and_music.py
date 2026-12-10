@@ -308,8 +308,75 @@ def test_lyrics_lookup_and_privacy(client_a, monkeypatch):
     assert result.json() == {'lrc': '[00:01.00]A', 'translation': '[00:01.00]甲'}
     assert requests == [('https://catalog.test/lyric', {'id': '42'})]
 
+    with music_online._LYRICS_CACHE_LOCK:
+        music_online._LYRICS_CACHE.clear()
+
     async def broken_get(self, url, **kwargs):
         raise music_online.httpx.ConnectTimeout('timeout')
 
     monkeypatch.setattr(music_online.httpx.AsyncClient, 'get', broken_get)
     assert client_a.get('/api/music/lyrics?id=42').status_code == 502
+
+
+def test_lyrics_fallback_by_title_and_lrclib(client_a, monkeypatch):
+    with music_online._LYRICS_CACHE_LOCK:
+        music_online._LYRICS_CACHE.clear()
+    monkeypatch.setattr(music_online, '_search_netease_direct', AsyncMock(return_value=[]))
+    monkeypatch.setattr(music_online, '_search_gdstudio', AsyncMock(return_value=[]))
+    monkeypatch.setattr(
+        music_online,
+        '_fetch_lrclib_lyric',
+        AsyncMock(return_value={'lrc': '[00:05.00]故事的小黄花', 'translation': ''}),
+    )
+    res = client_a.get('/api/music/lyrics', params={'title': '晴天', 'artist': '周杰伦'})
+    assert res.status_code == 200
+    assert '故事的小黄花' in res.json()['lrc']
+
+
+def test_music_import_unblocks_30s_trial_clip(client_a):
+    # 模拟主源返回 400KB 的 30 秒 VIP 试听，解灰源返回 1.2MB 完整 MP3
+    trial_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (400 * 1024))
+    full_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (1100 * 1024))
+
+    class _FakeResp:
+        def __init__(self, body):
+            self.status_code = 200
+            self.headers = {'content-type': 'audio/mpeg'}
+            self._body = body
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self, chunk_size=65536):
+            yield self._body
+
+    def _fake_stream(self, method, url, **kwargs):
+        if 'kuwo.cn' in url:
+            return _FakeResp(full_mp3)
+        return _FakeResp(trial_mp3)
+
+    with patch.object(
+        music_online,
+        'resolve_audio_candidates',
+        new=AsyncMock(return_value=['https://music.163.com/song/media/outer/url?id=999999.mp3']),
+    ), patch.object(
+        music_online,
+        '_resolve_unblock_candidates',
+        new=AsyncMock(return_value=['https://sycdn.kuwo.cn/full_track.mp3']),
+    ), patch.object(httpx.AsyncClient, 'stream', new=_fake_stream):
+        r = client_a.post('/api/music/import', json={
+            'title': '夜曲',
+            'artist': '周杰伦',
+            'provider': 'netease',
+            'song_id': '999999',
+            'dur': 226,
+            'add_to_playlist': True,
+        })
+        assert r.status_code == 200
+        mid = r.json()['mid']
+        with db.connect() as c:
+            mrow = c.execute('SELECT size FROM media WHERE id=?', (mid,)).fetchone()
+            assert mrow['size'] == len(full_mp3)

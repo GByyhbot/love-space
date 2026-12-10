@@ -3253,9 +3253,10 @@ async def music_search(q: str = '', limit: int = 20, source: str = '', user=Depe
 
 
 @app.get('/api/music/lyrics')
-async def music_lyrics(id: str, provider: str = 'netease', user=Depends(current_user)):
+async def music_lyrics(id: str = '', provider: str = 'netease', title: str = '', artist: str = '',
+                       user=Depends(current_user)):
     try:
-        return await music_online.fetch_lyrics(provider, id)
+        return await music_online.fetch_lyrics(provider, id, title=title, artist=artist)
     except RuntimeError as exc:
         raise HTTPException(502, str(exc)) from exc
 
@@ -3289,8 +3290,9 @@ async def music_import(body: MusicImportInput, user=Depends(current_user)):
 
 
 @app.get('/api/music/stream')
-async def music_stream(u: str = '', provider: str = '', id: str = '', user=Depends(current_user)):
-    """音频/封面同源转发：支持网易云/开源接口动态解析与 Apple 试听片段转发。"""
+async def music_stream(u: str = '', provider: str = '', id: str = '', title: str = '', artist: str = '',
+                       user=Depends(current_user)):
+    """音频/封面同源转发：支持网易云/开源多源解灰动态解析与 Apple 试听片段转发。"""
     url = _music_url(u)
     sid = (id or '').strip()[:64]
     prov = (provider or '').strip().lower()[:32]
@@ -3300,18 +3302,19 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', user=Depen
         if m:
             sid = m.group(1)
             prov = prov or 'netease'
-    if not url and not sid:
+    if not url and not sid and not title.strip():
         raise HTTPException(400, '音频地址不正确')
 
     client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0),
                                trust_env=False, follow_redirects=True)
     # 封面图片等静态 URL 直接转发，无需走音频解析
     is_image = bool(url and any(ext in url.lower() for ext in ('.jpg', '.jpeg', '.png', '.webp', 'param=')))
-    if is_image or not sid:
+    if is_image or (not sid and not title.strip()):
         candidates = [url] if url else []
     else:
         candidates = await music_online.resolve_audio_candidates(
             client, provider=prov, song_id=sid, fallback_url=url,
+            title=title, artist=artist, include_unblock=bool(title.strip()),
         )
 
     upstream = None

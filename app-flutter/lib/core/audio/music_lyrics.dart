@@ -67,6 +67,7 @@ class SongLyrics {
 }
 
 String localLyricsKey(String user, SongItem item) => 'lyrics.$user.${item.identity}';
+String _autoLyricsCacheKey(SongItem item) => 'lyrics.auto.${item.identity}';
 
 final lyricsProvider = FutureProvider.autoDispose.family<SongLyrics, (String, SongItem)>((
   ref,
@@ -76,20 +77,38 @@ final lyricsProvider = FutureProvider.autoDispose.family<SongLyrics, (String, So
   final prefs = await SharedPreferences.getInstance();
   final saved = prefs.getString(localLyricsKey(user, item));
   if (saved != null) return SongLyrics.parse(saved);
-  if (item.sourceId.isEmpty || !ref.mounted) return SongLyrics([]);
+  final cachedLrc = prefs.getString(_autoLyricsCacheKey(item));
+  if (cachedLrc != null && cachedLrc.isNotEmpty) {
+    final cachedTrans = prefs.getString('${_autoLyricsCacheKey(item)}.trans') ?? '';
+    return SongLyrics.parse(cachedLrc, cachedTrans);
+  }
+  final cleanTitle = item.title.trim();
+  if ((item.sourceId.isEmpty && cleanTitle.isEmpty) || !ref.mounted) {
+    return SongLyrics([]);
+  }
   final dio = await ref.read(dioProvider.future);
   final response = await dio.get(
     '/api/music/lyrics',
     queryParameters: {
-      'id': item.sourceId,
+      if (item.sourceId.isNotEmpty) 'id': item.sourceId,
       'provider': item.provider.isEmpty ? 'netease' : item.provider,
+      if (cleanTitle.isNotEmpty) 'title': cleanTitle,
+      if (item.artist.trim().isNotEmpty) 'artist': item.artist.trim(),
     },
   );
   final data = response.data;
   if (response.statusCode != 200 || data is! Map) {
     throw StateError('歌词服务暂时不可用');
   }
-  return SongLyrics.parse(data['lrc'] as String? ?? '', data['translation'] as String? ?? '');
+  final lrc = data['lrc'] as String? ?? '';
+  final translation = data['translation'] as String? ?? '';
+  if (lrc.isNotEmpty) {
+    await prefs.setString(_autoLyricsCacheKey(item), lrc);
+    if (translation.isNotEmpty) {
+      await prefs.setString('${_autoLyricsCacheKey(item)}.trans', translation);
+    }
+  }
+  return SongLyrics.parse(lrc, translation);
 });
 
 final musicFavoritesProvider = FutureProvider.autoDispose.family<Set<String>, String>((

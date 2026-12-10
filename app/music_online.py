@@ -44,7 +44,11 @@ MUSIC_MEDIA_SUFFIX = (
     '.gdstudio.xyz',
     '.kuwo.cn',
     '.kugou.com',
+    '.migu.cn',
+    '.joox.com',
     '.qqmusic.qq.com',
+    '.bilivideo.com',
+    '.hdslb.com',
 )
 MUSIC_EXACT_HOSTS = {
     'itunes.apple.com',
@@ -52,7 +56,15 @@ MUSIC_EXACT_HOSTS = {
     'music-api.gdstudio.xyz',
     'api.i-meto.com',
     'meting.qjqq.cn',
+    'lrclib.net',
 }
+
+LRCLIB_SEARCH_URL = 'https://lrclib.net/api/search'
+UNBLOCK_SOURCES = ('kuwo', 'joox', 'kugou', 'migu')
+TRIAL_MAX_BYTES = 950 * 1024  # 30 秒试听 MP3 通常 450–750 KB，完整歌曲通常 > 2 MB
+
+_LYRICS_CACHE: dict[str, tuple[float, dict]] = {}
+_LYRICS_CACHE_LOCK = threading.Lock()
 
 MAX_MUSIC_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MB 上限
 
@@ -455,12 +467,8 @@ def _annotate_library_status(items: list[dict]) -> list[dict]:
     return out
 
 
-async def fetch_lyrics(provider: str, song_id: str) -> dict:
-    """Only look up known catalogue IDs. Never send private titles or uploads."""
-    sid = song_id.strip()
-    if (provider.lower() not in ('netease', 'gdstudio', 'meting', '')
-            or not sid.isascii() or not sid.isdecimal() or len(sid) > 20):
-        return {'lrc': '', 'translation': ''}
+async def _fetch_netease_lyric_by_id(client: httpx.AsyncClient, sid: str) -> dict | None:
+    """按网易云数字 ID 拉取歌词（自建 API → 网易云官方 → 开源 GDStudio）。"""
     sources = []
     base = get_api_base()
     if base and get_provider() != 'meting' and 'meting' not in base.lower():
@@ -469,36 +477,128 @@ async def fetch_lyrics(provider: str, song_id: str) -> dict:
                     {'id': sid, 'lv': -1, 'kv': -1, 'tv': -1}))
     sources.append(('gdstudio', GDSTUDIO_API_URL,
                     {'types': 'lyric', 'source': 'netease', 'id': sid}))
-    async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
-        for kind, url, params in sources:
-            try:
-                hdrs = {'Referer': 'https://music.163.com/', 'User-Agent': _NETEASE_HEADERS['User-Agent']}
-                response = await client.get(url, params=params, headers=hdrs)
-                response.raise_for_status()
-                body = response.json()
-                if not isinstance(body, dict):
-                    continue
-                if kind == 'gdstudio':
-                    orig = str(body.get('lyric') or '').strip()[:100000]
-                    trans = str(body.get('tlyric') or '').strip()[:100000]
-                    if orig:
-                        return {'lrc': orig, 'translation': trans}
-                    continue
-                if body.get('code', 200) != 200:
-                    continue
-                def lyric(key):
-                    entry = body.get(key)
-                    text = entry.get('lyric') if isinstance(entry, dict) else None
-                    return text.strip()[:100000] if isinstance(text, str) else ''
-                original = lyric('lrc')
-                if original or body.get('nolyric'):
-                    return {'lrc': original, 'translation': lyric('tlyric')}
-                if not body.get('uncollected'):
-                    continue
-                return {'lrc': '', 'translation': ''}
-            except (httpx.HTTPError, ValueError):
+    for kind, url, params in sources:
+        try:
+            hdrs = {'Referer': 'https://music.163.com/', 'User-Agent': _NETEASE_HEADERS['User-Agent']}
+            response = await client.get(url, params=params, headers=hdrs)
+            response.raise_for_status()
+            body = response.json()
+            if not isinstance(body, dict):
                 continue
-    raise RuntimeError('歌词服务暂时不可用')
+            if kind == 'gdstudio':
+                orig = str(body.get('lyric') or '').strip()[:100000]
+                trans = str(body.get('tlyric') or '').strip()[:100000]
+                if orig:
+                    return {'lrc': orig, 'translation': trans}
+                continue
+            if body.get('code', 200) != 200:
+                continue
+            def lyric(key):
+                entry = body.get(key)
+                text = entry.get('lyric') if isinstance(entry, dict) else None
+                return text.strip()[:100000] if isinstance(text, str) else ''
+            original = lyric('lrc')
+            if original:
+                return {'lrc': original, 'translation': lyric('tlyric')}
+            if body.get('nolyric') or body.get('uncollected'):
+                return {'lrc': '', 'translation': ''}
+        except (httpx.HTTPError, ValueError):
+            continue
+    return None
+
+
+async def _fetch_lrclib_lyric(client: httpx.AsyncClient, title: str, artist: str) -> dict | None:
+    """开源 LRCLIB 同步歌词库兜底（覆盖无网易云 ID 的本地上传/英文/华语曲目）。"""
+    params = {'track_name': title}
+    if artist:
+        params['artist_name'] = artist
+    try:
+        resp = await client.get(
+            LRCLIB_SEARCH_URL,
+            params=params,
+            headers={'User-Agent': 'LoveSpace/3.1 (https://github.com/GByyhbot/love-space)'},
+        )
+        resp.raise_for_status()
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return None
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            synced = str(row.get('syncedLyrics') or '').strip()[:100000]
+            if synced:
+                return {'lrc': synced, 'translation': ''}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            plain = str(row.get('plainLyrics') or '').strip()[:100000]
+            if plain:
+                return {'lrc': plain, 'translation': ''}
+    except (httpx.HTTPError, ValueError):
+        pass
+    return None
+
+
+async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist: str = '') -> dict:
+    """多源获取同步歌词：网易云 ID → 歌名+歌手匹配网易云歌词 → 开源 LRCLIB 兜底。"""
+    sid = (song_id or '').strip()
+    clean_title = (title or '').strip()[:120]
+    clean_artist = (artist or '').strip()[:120]
+    valid_sid = (
+        (provider or '').lower() in ('netease', 'gdstudio', 'meting', '')
+        and sid.isascii() and sid.isdecimal() and 1 <= len(sid) <= 20
+    )
+    if not valid_sid and not clean_title:
+        return {'lrc': '', 'translation': ''}
+
+    cache_key = f'{sid}|{clean_title.lower()}|{clean_artist.lower()}'
+    stamp = time.time()
+    with _LYRICS_CACHE_LOCK:
+        hit = _LYRICS_CACHE.get(cache_key)
+        if hit and stamp - hit[0] < 600:
+            return hit[1]
+
+    result = None
+    async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=True) as client:
+        # 1. 有网易云数字 ID：直查网易云/自建/GDStudio 歌词
+        if valid_sid:
+            result = await _fetch_netease_lyric_by_id(client, sid)
+
+        # 2. 无 ID 或未查到歌词，但有歌名：通过网易云/GDStudio 按歌名+歌手反查 ID 再取歌词
+        if (result is None or not result.get('lrc')) and clean_title:
+            query = f'{clean_title} {clean_artist}'.strip()
+            try:
+                found = await _search_netease_direct(client, query, 3)
+                if not found:
+                    found = await _search_gdstudio(client, query, 3)
+                for cand in found:
+                    cid = str(cand.get('id') or '').strip()
+                    if cid.isdecimal() and cid != sid:
+                        r2 = await _fetch_netease_lyric_by_id(client, cid)
+                        if r2 and r2.get('lrc'):
+                            result = r2
+                            break
+            except Exception:
+                pass
+
+        # 3. 开源 LRCLIB 同步歌词兜底
+        if (result is None or not result.get('lrc')) and clean_title:
+            r3 = await _fetch_lrclib_lyric(client, clean_title, clean_artist)
+            if r3 and r3.get('lrc'):
+                result = r3
+
+    if result is None:
+        if valid_sid and not clean_title:
+            raise RuntimeError('歌词服务暂时不可用')
+        final = {'lrc': '', 'translation': ''}
+    else:
+        final = result
+    with _LYRICS_CACHE_LOCK:
+        _LYRICS_CACHE[cache_key] = (stamp, final)
+        if len(_LYRICS_CACHE) > 200:
+            for old in sorted(_LYRICS_CACHE, key=lambda k: _LYRICS_CACHE[k][0])[:100]:
+                _LYRICS_CACHE.pop(old, None)
+    return final
 
 
 async def check_song_downloadable(
@@ -612,14 +712,89 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     return {'items': _annotate_library_status(items), 'provider': used_provider}
 
 
+async def _resolve_unblock_candidates(
+    client: httpx.AsyncClient,
+    title: str,
+    artist: str = '',
+) -> list[str]:
+    """借鉴 UnblockNeteaseMusic 多源解灰思路：按歌名+歌手在开源聚合多源（酷我/JOOX/酷狗/咪咕）匹配完整版直链。"""
+    clean_title = (title or '').strip()[:80]
+    if not clean_title:
+        return []
+    term = f'{clean_title} {(artist or "").strip()[:40]}'.strip()
+    title_low = clean_title.lower()
+    artist_low = (artist or '').strip().lower()
+    urls: list[str] = []
+
+    for src in UNBLOCK_SOURCES:
+        try:
+            resp = await client.get(
+                GDSTUDIO_API_URL,
+                params={'types': 'search', 'source': src, 'name': term, 'count': 5, 'pages': 1},
+                headers={'User-Agent': _NETEASE_HEADERS['User-Agent']},
+            )
+            if resp.status_code != 200:
+                continue
+            rows = resp.json()
+            if not isinstance(rows, list) or not rows:
+                continue
+            # 优选歌名/歌手最匹配的一条
+            best = None
+            best_score = -1
+            for row in rows:
+                if not isinstance(row, dict):
+                    continue
+                r_id = str(row.get('id') or '').strip()
+                r_name = str(row.get('name') or '').strip().lower()
+                if not r_id or not r_name:
+                    continue
+                raw_ar = row.get('artist')
+                r_ar = (' '.join(str(a) for a in raw_ar) if isinstance(raw_ar, list) else str(raw_ar or '')).lower()
+                score = 0
+                if title_low == r_name:
+                    score += 4
+                elif title_low in r_name or r_name in title_low:
+                    score += 2
+                if artist_low and (artist_low in r_ar or any(p in r_ar for p in artist_low.split('/') if p.strip())):
+                    score += 3
+                if score > best_score:
+                    best_score = score
+                    best = r_id
+            if not best:
+                continue
+            u_resp = await client.get(
+                GDSTUDIO_API_URL,
+                params={'types': 'url', 'source': src, 'id': best, 'br': '320'},
+                headers={'User-Agent': _NETEASE_HEADERS['User-Agent']},
+            )
+            if u_resp.status_code == 200:
+                payload = u_resp.json()
+                u = music_url(str(payload.get('url') or '')) if isinstance(payload, dict) else ''
+                if u and u not in urls:
+                    urls.append(u)
+        except Exception as exc:
+            log.debug('unblock candidate (%s) failed: %s', src, exc)
+    return urls
+
+
+def _looks_like_trial_clip(audio_bytes: bytes, expected_dur: int) -> bool:
+    """判定是否为 30 秒 VIP 试听片段（期望时长 >=90s 但音频体积 < 950KB）。"""
+    if expected_dur >= 90 and len(audio_bytes) < TRIAL_MAX_BYTES:
+        return True
+    return False
+
+
 async def resolve_audio_candidates(
     client: httpx.AsyncClient,
     *,
     provider: str = '',
     song_id: str = '',
     fallback_url: str = '',
+    title: str = '',
+    artist: str = '',
+    include_unblock: bool = False,
 ) -> list[str]:
-    """解析歌曲的可播放/可下载音频地址候选列表（按优先级从高到低）。"""
+    """解析歌曲的可播放/可下载音频地址候选列表（按优先级从高到低，支持多源解灰）。"""
     candidates: list[str] = []
     api_base = get_api_base()
     prov = (provider or get_provider()).strip().lower()
@@ -642,7 +817,7 @@ async def resolve_audio_candidates(
         except Exception as exc:
             log.debug('self-hosted song url resolve failed: %s', exc)
 
-    # 2. 开源 GDStudio 网易云解析（可拿到非 VIP / 完整音频直链）
+    # 2. 开源 GDStudio 网易云解析
     if sid and prov in ('netease', 'gdstudio', ''):
         try:
             resp = await client.get(
@@ -664,7 +839,13 @@ async def resolve_audio_candidates(
         if outer not in candidates:
             candidates.append(outer)
 
-    # 4. 传入的 fallback_url（如 iTunes preview 或已知直链）
+    # 4. 多源解灰（酷我/JOOX/酷狗/咪咕完整版），突破 VIP 30 秒试听限制
+    if include_unblock and title:
+        for u in await _resolve_unblock_candidates(client, title, artist):
+            if u not in candidates:
+                candidates.append(u)
+
+    # 5. 传入的 fallback_url（如 iTunes preview 或已知直链）
     safe_fallback = music_url(fallback_url)
     if safe_fallback and safe_fallback not in candidates:
         candidates.append(safe_fallback)
@@ -848,20 +1029,16 @@ async def import_song_to_library(
                 },
             }
 
-    # 2. 解析并下载音频
+    # 2. 解析并下载音频（检测到 30 秒试听片段时自动触发多源解灰拿完整版）
     audio_bytes: bytes | None = None
     detected: tuple[str, str] | None = None
-    async with httpx.AsyncClient(
-        timeout=httpx.Timeout(30.0, connect=10.0),
-        trust_env=False,
-        follow_redirects=True,
-    ) as client:
-        candidates = await resolve_audio_candidates(
-            client, provider=prov, song_id=sid, fallback_url=safe_src,
-        )
-        for url in candidates:
+    trial_backup: tuple[bytes, tuple[str, str]] | None = None
+
+    async def _try_download_list(client: httpx.AsyncClient, urls: list[str]):
+        nonlocal audio_bytes, detected, trial_backup
+        for url in urls:
             try:
-                headers = dict(_NETEASE_HEADERS) if ('163.com' in url or '126.net' in url) else {'User-Agent': 'LoveSpace/1.0'}
+                headers = dict(_NETEASE_HEADERS) if ('163.com' in url or '126.net' in url) else {'User-Agent': _NETEASE_HEADERS['User-Agent']}
                 async with client.stream('GET', url, headers=headers) as resp:
                     if resp.status_code >= 400:
                         continue
@@ -877,14 +1054,38 @@ async def import_song_to_library(
                     fmt = sniff_audio_format(bytes(buf[:32]), resp.headers.get('content-type') or '')
                     if not fmt:
                         continue
-                    audio_bytes = bytes(buf)
+                    raw = bytes(buf)
+                    if _looks_like_trial_clip(raw, dur):
+                        if trial_backup is None:
+                            trial_backup = (raw, fmt)
+                        continue
+                    audio_bytes = raw
                     detected = fmt
-                    break
+                    return
             except Exception as exc:
                 log.debug('music download candidate failed (%s): %s', url, exc)
 
+    async with httpx.AsyncClient(
+        timeout=httpx.Timeout(30.0, connect=10.0),
+        trust_env=False,
+        follow_redirects=True,
+    ) as client:
+        candidates = await resolve_audio_candidates(
+            client, provider=prov, song_id=sid, fallback_url=safe_src,
+            title=clean_title, artist=clean_artist, include_unblock=False,
+        )
+        await _try_download_list(client, candidates)
+        # 若主源失败或仅返回 30 秒 VIP 试听，自动走多源解灰（酷我/JOOX/酷狗/咪咕）拿完整版
+        if not audio_bytes and clean_title:
+            unblock_urls = await _resolve_unblock_candidates(client, clean_title, clean_artist)
+            if unblock_urls:
+                await _try_download_list(client, unblock_urls)
+
+    if not audio_bytes and trial_backup is not None:
+        audio_bytes, detected = trial_backup
+
     if not audio_bytes or not detected:
-        raise RuntimeError('未能获取到可下载的完整音频（可能为 VIP 专属曲目，可配置自建网易云 API 与 Cookie）')
+        raise RuntimeError('未能获取到可下载的完整音频（可在「音乐设置」配置自建网易云 API 与 Cookie）')
 
     mime, ext = detected
     digest = hashlib.sha256(audio_bytes).hexdigest()
