@@ -402,6 +402,8 @@ class WatchMediaItem {
     required this.title,
     this.type = 'other',
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.backdrop = '',
     this.description = '',
     this.badge = '',
@@ -414,6 +416,8 @@ class WatchMediaItem {
   final String title;
   final String type;
   final String cover;
+  final Map<String, String> coverHeaders;
+  final Map<String, dynamic>? coverTransform;
   final String backdrop;
   final String description;
   final String badge;
@@ -426,6 +430,10 @@ class WatchMediaItem {
         title: (j['title'] ?? '').toString(),
         type: (j['type'] ?? 'other').toString(),
         cover: (j['cover'] ?? '').toString(),
+        coverHeaders: _strMap(j['cover_headers']),
+        coverTransform: (j['cover_transform'] is Map)
+            ? (j['cover_transform'] as Map).cast<String, dynamic>()
+            : null,
         backdrop: (j['backdrop'] ?? '').toString(),
         description: (j['description'] ?? '').toString(),
         badge: (j['badge'] ?? '').toString(),
@@ -510,6 +518,8 @@ class WatchMediaDetail {
     required this.title,
     this.type = 'other',
     this.cover = '',
+    this.coverHeaders = const {},
+    this.coverTransform,
     this.description = '',
     this.tags = const [],
     this.score,
@@ -521,6 +531,8 @@ class WatchMediaDetail {
   final String title;
   final String type;
   final String cover;
+  final Map<String, String> coverHeaders;
+  final Map<String, dynamic>? coverTransform;
   final String description;
   final List<String> tags;
   final double? score;
@@ -532,6 +544,10 @@ class WatchMediaDetail {
         title: (j['title'] ?? '').toString(),
         type: (j['type'] ?? 'other').toString(),
         cover: (j['cover'] ?? '').toString(),
+        coverHeaders: _strMap(j['cover_headers']),
+        coverTransform: (j['cover_transform'] is Map)
+            ? (j['cover_transform'] as Map).cast<String, dynamic>()
+            : null,
         description: (j['description'] ?? '').toString(),
         tags: ((j['tags'] ?? const []) as List).map((e) => e.toString()).toList(),
         score: (j['score'] as num?)?.toDouble(),
@@ -573,6 +589,8 @@ class WatchStreamOption {
     required this.kind,
     this.format = '',
     this.label = '',
+    this.url = '',
+    this.headers = const {},
     this.proxyUrl = '',
     this.externalUrl = '',
     this.serverId = '',
@@ -582,6 +600,8 @@ class WatchStreamOption {
   final String kind; // 'media' | 'external'
   final String format;
   final String label;
+  final String url;
+  final Map<String, String> headers;
   final String proxyUrl;
   final String externalUrl;
   final String serverId;
@@ -591,11 +611,22 @@ class WatchStreamOption {
         kind: (j['kind'] ?? 'media').toString(),
         format: (j['format'] ?? '').toString(),
         label: (j['label'] ?? '').toString(),
+        url: (j['url'] ?? '').toString(),
+        headers: _strMap(j['headers']),
         proxyUrl: (j['proxy_url'] ?? '').toString(),
         externalUrl: (j['external_url'] ?? '').toString(),
         serverId: (j['server_id'] ?? '').toString(),
         height: (j['height'] as num?)?.toInt(),
       );
+}
+
+Map<String, String> _strMap(dynamic raw) {
+  if (raw is! Map) return const {};
+  final out = <String, String>{};
+  for (final e in raw.entries) {
+    if (e.value != null) out[e.key.toString()] = e.value.toString();
+  }
+  return out;
 }
 
 class WatchServerOption {

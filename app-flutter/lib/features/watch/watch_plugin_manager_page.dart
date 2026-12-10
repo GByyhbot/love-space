@@ -1,13 +1,15 @@
-/// 一起看「插件与代理」管理页：VPN 代理设置与测速、HGhub HPP 1.0 订阅与 30+ 插件开关、Happy Capy 服务管理。
+/// 一起看「插件与片源」管理页：
+/// · 手机本地 HGhub HPP 1.0 订阅同步与插件启停（直接使用手机系统代理 / VPN）；
+/// · NAS 自建 Happy Capy 服务管理与片源开关。
 library;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ui/apple_ui.dart';
-import '../../core/ui/glass_button.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/watch/hpp_client_engine.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_models.dart';
 import '../chat/chat_toast.dart';
@@ -20,19 +22,13 @@ class WatchPluginManagerPage extends ConsumerStatefulWidget {
 }
 
 class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage> {
-  final _proxyCtrl = TextEditingController();
   final _filterCtrl = TextEditingController();
 
   WatchSourceCatalog? _catalog;
   bool _loading = true;
-  bool _savingProxy = false;
-  bool _testingProxy = false;
   bool _syncing = false;
   String? _loadError;
-  String? _proxyTestMsg;
-  String _defaultMode = 'direct';
-  bool _manifestUseProxy = true;
-  String _pluginFilter = 'all'; // 'all' | 'enabled' | 'vpn'
+  String _pluginFilter = 'all'; // 'all' | 'enabled'
 
   @override
   void initState() {
@@ -42,7 +38,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
 
   @override
   void dispose() {
-    _proxyCtrl.dispose();
     _filterCtrl.dispose();
     super.dispose();
   }
@@ -62,9 +57,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
       if (!mounted) return;
       setState(() {
         _catalog = cat;
-        _proxyCtrl.text = cat.proxy.proxyUrl;
-        _defaultMode = cat.proxy.defaultMode;
-        _manifestUseProxy = cat.proxy.manifestUseProxy;
         _loadError = null;
         _loading = false;
       });
@@ -75,49 +67,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
         _loadError = e.toString();
       });
       _toast(e.toString(), tone: ChatToastTone.error);
-    }
-  }
-
-  Future<void> _saveProxy() async {
-    setState(() => _savingProxy = true);
-    try {
-      await ref.read(watchApiProvider).saveProxy(
-            proxyUrl: _proxyCtrl.text.trim(),
-            defaultMode: _defaultMode,
-            manifestUseProxy: _manifestUseProxy,
-          );
-      _toast('代理设置已保存', tone: ChatToastTone.success);
-      await _load();
-    } catch (e) {
-      _toast(e.toString(), tone: ChatToastTone.error);
-    } finally {
-      if (mounted) setState(() => _savingProxy = false);
-    }
-  }
-
-  Future<void> _testProxy() async {
-    final url = _proxyCtrl.text.trim().isNotEmpty
-        ? _proxyCtrl.text.trim()
-        : (_catalog?.proxy.effectiveProxyUrl ?? '');
-    if (url.isEmpty) {
-      _toast('请先填写代理地址', tone: ChatToastTone.error);
-      return;
-    }
-    setState(() {
-      _testingProxy = true;
-      _proxyTestMsg = null;
-    });
-    try {
-      final res = await ref.read(watchApiProvider).testProxy(url);
-      final ok = res['ok'] == true;
-      final ms = res['ms'] ?? 0;
-      setState(() {
-        _proxyTestMsg = ok ? '代理可用 · 延迟 ${ms}ms' : '连接失败：${res['error'] ?? res['status']}';
-      });
-    } catch (e) {
-      setState(() => _proxyTestMsg = e.toString());
-    } finally {
-      if (mounted) setState(() => _testingProxy = false);
     }
   }
 
@@ -134,18 +83,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
       if (mounted) setState(() => _syncing = false);
     }
   }
-
-  String _nextProxyMode(String cur) => switch (cur) {
-        'inherit' => 'proxy',
-        'proxy' => 'direct',
-        _ => 'inherit',
-      };
-
-  String _proxyBadgeText(String mode, bool resolved, bool vpnRec) => switch (mode) {
-        'proxy' => '强制代理',
-        'direct' => '强制直连',
-        _ => resolved ? '自动·代理' : (vpnRec ? '自动·建议配代理' : '自动·直连'),
-      };
 
   Future<void> _showAddSubscriptionDialog() async {
     final urlCtrl = TextEditingController();
@@ -255,7 +192,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
     final q = _filterCtrl.text.trim().toLowerCase();
     final filteredPlugins = (cat?.plugins ?? const <HppPlugin>[]).where((p) {
       if (_pluginFilter == 'enabled' && !p.enabled) return false;
-      if (_pluginFilter == 'vpn' && !p.vpnRecommended && p.proxyMode != 'proxy') return false;
       if (q.isNotEmpty &&
           !p.name.toLowerCase().contains(q) &&
           !p.id.toLowerCase().contains(q) &&
@@ -270,7 +206,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
         backgroundColor: Colors.transparent,
         appBar: AppBar(
           backgroundColor: Colors.transparent,
-          title: const Text('插件与代理'),
+          title: const Text('插件与片源'),
           actions: [
             IconButton(
               tooltip: '刷新状态',
@@ -296,14 +232,12 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text('读取片源与插件失败',
-                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                    style: theme.textTheme.titleSmall
+                                        ?.copyWith(fontWeight: FontWeight.w700)),
                                 const SizedBox(height: 2),
-                                Text(
-                                  _loadError!.toLowerCase().contains('not found')
-                                      ? '$_loadError（请确认 NAS 服务端已更新至最新版）'
-                                      : _loadError!,
-                                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                                ),
+                                Text(_loadError!,
+                                    style: theme.textTheme.bodySmall
+                                        ?.copyWith(color: theme.colorScheme.outline)),
                               ],
                             ),
                           ),
@@ -316,84 +250,30 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                     ),
                     const SizedBox(height: 12),
                   ],
-                  // ── VPN / 代理设置 ────────────────────────────────────
+
+                  // ── 代理说明（HGhub 自动走手机 VPN / 系统代理）──────────
                   LiquidGlassCard(
                     padding: const EdgeInsets.all(14),
-                    child: Column(
+                    child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Row(
-                          children: [
-                            Icon(Icons.vpn_lock_rounded, color: theme.colorScheme.primary),
-                            const SizedBox(width: 8),
-                            Text('VPN / 代理配置',
-                                style: theme.textTheme.titleMedium
-                                    ?.copyWith(fontWeight: FontWeight.w700)),
-                          ],
-                        ),
-                        const SizedBox(height: 8),
-                        TextField(
-                          controller: _proxyCtrl,
-                          decoration: const InputDecoration(
-                            labelText: '代理地址（HTTP / HTTPS / SOCKS5）',
-                            hintText: 'http://192.168.31.x:7890 或 socks5://...',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                        Icon(Icons.vpn_lock_rounded, color: theme.colorScheme.primary),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text('代理说明',
+                                  style: theme.textTheme.titleSmall
+                                      ?.copyWith(fontWeight: FontWeight.w700)),
+                              const SizedBox(height: 4),
+                              Text(
+                                'HGhub 插件在手机本地直接运行，自动使用手机当前代理 / VPN，无需单独配置代理；Happy Capy 代理已在 NAS 容器内配置。',
+                                style: theme.textTheme.bodySmall
+                                    ?.copyWith(color: theme.colorScheme.outline),
+                              ),
+                            ],
                           ),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          '容器部署勿填 127.0.0.1，请填局域网代理 IP（如 http://192.168.31.x:7890 或 socks5://...）或 host.docker.internal:端口',
-                          style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-                        ),
-                        if (cat?.proxy.envProxy.isNotEmpty == true && _proxyCtrl.text.trim().isEmpty) ...[
-                          const SizedBox(height: 4),
-                          Text('当前使用环境变量 WATCH_PROXY：${cat!.proxy.envProxy}',
-                              style: theme.textTheme.bodySmall),
-                        ],
-                        const SizedBox(height: 10),
-                        Row(
-                          children: [
-                            const Text('未指定插件默认策略：', style: TextStyle(fontSize: 13)),
-                            const Spacer(),
-                            SegmentedButton<String>(
-                              segments: const [
-                                ButtonSegment(value: 'direct', label: Text('直连')),
-                                ButtonSegment(value: 'proxy', label: Text('代理')),
-                              ],
-                              selected: {_defaultMode},
-                              onSelectionChanged: (s) => setState(() => _defaultMode = s.first),
-                            ),
-                          ],
-                        ),
-                        SwitchListTile(
-                          contentPadding: EdgeInsets.zero,
-                          title: const Text('拉取 GitHub 订阅走代理', style: TextStyle(fontSize: 14)),
-                          value: _manifestUseProxy,
-                          onChanged: (v) => setState(() => _manifestUseProxy = v),
-                        ),
-                        if (_proxyTestMsg != null) ...[
-                          Text(_proxyTestMsg!,
-                              style: theme.textTheme.bodySmall?.copyWith(
-                                color: _proxyTestMsg!.contains('可用')
-                                    ? Colors.green
-                                    : theme.colorScheme.error,
-                              )),
-                          const SizedBox(height: 6),
-                        ],
-                        Row(
-                          children: [
-                            GlassButton(
-                              label: _testingProxy ? '测速中…' : '测试代理',
-                              onPressed: _testingProxy ? null : _testProxy,
-                            ),
-                            const SizedBox(width: 10),
-                            GlassButton(
-                              label: _savingProxy ? '保存中…' : '保存代理',
-                              variant: GlassButtonVariant.primary,
-                              onPressed: _savingProxy ? null : _saveProxy,
-                            ),
-                          ],
                         ),
                       ],
                     ),
@@ -436,10 +316,28 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                             ),
-                            trailing: IconButton(
-                              tooltip: '同步此订阅',
-                              icon: const Icon(Icons.cloud_download_outlined),
-                              onPressed: _syncing ? null : () => _syncAll(sub.id),
+                            trailing: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                IconButton(
+                                  tooltip: '同步此订阅',
+                                  icon: const Icon(Icons.cloud_download_outlined),
+                                  onPressed: _syncing ? null : () => _syncAll(sub.id),
+                                ),
+                                if (sub.id != kDefaultHppSubId)
+                                  IconButton(
+                                    tooltip: '删除订阅',
+                                    icon: const Icon(Icons.delete_outline_rounded),
+                                    onPressed: _syncing
+                                        ? null
+                                        : () async {
+                                            await ref
+                                                .read(watchApiProvider)
+                                                .removeHppSubscription(sub.id);
+                                            await _load();
+                                          },
+                                  ),
+                              ],
                             ),
                           ),
                       ],
@@ -457,11 +355,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                         label: const Text('已启用'),
                         selected: _pluginFilter == 'enabled',
                         onSelected: (_) => setState(() => _pluginFilter = 'enabled'),
-                      ),
-                      ChoiceChip(
-                        label: const Text('需代理'),
-                        selected: _pluginFilter == 'vpn',
-                        onSelected: (_) => setState(() => _pluginFilter = 'vpn'),
                       ),
                     ],
                   ),
@@ -502,37 +395,8 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                                   ),
                               ],
                             ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text('${p.id} · v${p.version}',
-                                    style: theme.textTheme.bodySmall),
-                                const SizedBox(height: 4),
-                                InkWell(
-                                  onTap: () async {
-                                    final nextMode = _nextProxyMode(p.proxyMode);
-                                    await ref
-                                        .read(watchApiProvider)
-                                        .patchHppPlugin(p.id, proxyMode: nextMode);
-                                    await _load();
-                                  },
-                                  child: Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: (p.resolvedProxy
-                                              ? Colors.orange
-                                              : theme.colorScheme.primary)
-                                          .withValues(alpha: 0.12),
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Text(
-                                      _proxyBadgeText(p.proxyMode, p.resolvedProxy, p.vpnRecommended),
-                                      style: const TextStyle(fontSize: 11),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            ),
+                            subtitle: Text('${p.id} · v${p.version}',
+                                style: theme.textTheme.bodySmall),
                             trailing: Switch(
                               value: p.enabled,
                               onChanged: (v) async {
@@ -575,44 +439,8 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                           for (final prov in svc.providers)
                             ListTile(
                               title: Text(prov.name),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(prov.builtin ? prov.reason : prov.id,
-                                      style: theme.textTheme.bodySmall),
-                                  if (prov.usable) ...[
-                                    const SizedBox(height: 4),
-                                    InkWell(
-                                      onTap: () async {
-                                        final nextMode = _nextProxyMode(prov.proxyMode);
-                                        await ref
-                                            .read(watchApiProvider)
-                                            .setCapyProxy(prov.key, nextMode);
-                                        await _load();
-                                      },
-                                      child: Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 2),
-                                        decoration: BoxDecoration(
-                                          color: (prov.resolvedProxy
-                                                  ? Colors.orange
-                                                  : theme.colorScheme.primary)
-                                              .withValues(alpha: 0.12),
-                                          borderRadius: BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          _proxyBadgeText(
-                                            prov.proxyMode,
-                                            prov.resolvedProxy,
-                                            prov.vpnRecommended,
-                                          ),
-                                          style: const TextStyle(fontSize: 11),
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ],
-                              ),
+                              subtitle: Text(prov.builtin ? prov.reason : prov.id,
+                                  style: theme.textTheme.bodySmall),
                               trailing: Switch(
                                 value: prov.enabled,
                                 onChanged: !prov.usable

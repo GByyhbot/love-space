@@ -1,0 +1,887 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>HPP 1.0 Host</title></head>
+<body>
+<script>
+(function () {
+  'use strict';
+
+  const hostGlobal = typeof window !== 'undefined' ? window : globalThis;
+  const nativeBridge = () => hostGlobal._hppNative;
+
+  // ── Byte / Codec Helpers (chunk-safe for large buffers) ──
+  const textEncoder = new TextEncoder();
+  const textDecoder = new TextDecoder('utf-8', { fatal: false });
+
+  function toUint8(val) {
+    if (typeof val === 'string') return textEncoder.encode(val);
+    if (val instanceof Uint8Array) return val;
+    if (ArrayBuffer.isView(val)) {
+      return new Uint8Array(val.buffer, val.byteOffset, val.byteLength);
+    }
+    if (val instanceof ArrayBuffer) return new Uint8Array(val);
+    if (val && typeof val === 'object' && typeof val.byteLength === 'number') {
+      return new Uint8Array(val);
+    }
+    throw new Error('Expected string or Uint8Array');
+  }
+
+  function bytesToBase64(bytes) {
+    const u8 = toUint8(bytes);
+    let bin = '';
+    const chunk = 0x8000;
+    for (let i = 0; i < u8.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, u8.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function base64ToBytes(str) {
+    let s = String(str ?? '').trim().replace(/-/g, '+').replace(/_/g, '/');
+    while (s.length % 4 !== 0) s += '=';
+    const bin = atob(s);
+    const out = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+    return out;
+  }
+
+  function bytesToHex(bytes) {
+    const u8 = toUint8(bytes);
+    let s = '';
+    for (let i = 0; i < u8.length; i++) {
+      s += u8[i].toString(16).padStart(2, '0');
+    }
+    return s;
+  }
+
+  function hexToBytes(hex) {
+    const clean = String(hex ?? '').replace(/\s+/g, '');
+    const out = new Uint8Array(Math.floor(clean.length / 2));
+    for (let i = 0; i < out.length; i++) {
+      out[i] = parseInt(clean.slice(i * 2, i * 2 + 2), 16) || 0;
+    }
+    return out;
+  }
+
+  // ── ESM export transform (identical lexer to backend hpp_runner.mjs) ──
+  function transformPluginModule(source) {
+    let code = String(source || '');
+    if (code.charCodeAt(0) === 0xfeff) code = code.slice(1);
+    const out = [];
+    let i = 0;
+    const n = code.length;
+    let braceDepth = 0;
+    let parenDepth = 0;
+    let bracketDepth = 0;
+    let canRegex = true;
+
+    const isIdentStart = (c) =>
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c === '_' || c === '$';
+    const isIdentPart = (c) => isIdentStart(c) || (c >= '0' && c <= '9');
+
+    function readString(quote, start) {
+      let j = start + 1;
+      while (j < n) {
+        const ch = code[j];
+        if (ch === '\\') { j += 2; continue; }
+        if (ch === quote) { j++; break; }
+        j++;
+      }
+      return j;
+    }
+
+    function readRegex(start) {
+      let j = start + 1;
+      let inClass = false;
+      while (j < n) {
+        const ch = code[j];
+        if (ch === '\\') { j += 2; continue; }
+        if (ch === '[') inClass = true;
+        else if (ch === ']' && inClass) inClass = false;
+        else if (ch === '/' && !inClass) {
+          j++;
+          while (j < n && /[a-z]/i.test(code[j])) j++;
+          break;
+        } else if (ch === '\n' || ch === '\r') {
+          break;
+        }
+        j++;
+      }
+      return j;
+    }
+
+    function readTemplate(start) {
+      let j = start + 1;
+      while (j < n) {
+        const ch = code[j];
+        if (ch === '\\') { j += 2; continue; }
+        if (ch === '`') { j++; break; }
+        if (ch === '$' && code[j + 1] === '{') {
+          j += 2;
+          let d = 1;
+          let subCanRegex = true;
+          while (j < n && d > 0) {
+            const c2 = code[j];
+            if (c2 === '\\') { j += 2; continue; }
+            if (c2 === '/' && code[j + 1] === '/') {
+              const end = code.indexOf('\n', j);
+              j = end < 0 ? n : end + 1;
+              continue;
+            }
+            if (c2 === '/' && code[j + 1] === '*') {
+              const end = code.indexOf('*/', j + 2);
+              j = end < 0 ? n : end + 2;
+              continue;
+            }
+            if (c2 === '/' && subCanRegex) {
+              j = readRegex(j);
+              subCanRegex = false;
+              continue;
+            }
+            if (c2 === "'" || c2 === '"') {
+              j = readString(c2, j);
+              subCanRegex = false;
+              continue;
+            }
+            if (c2 === '`') {
+              j = readTemplate(j);
+              subCanRegex = false;
+              continue;
+            }
+            if (c2 === '{') { d++; subCanRegex = true; }
+            else if (c2 === '}') { d--; subCanRegex = false; }
+            else if (!/\s/.test(c2)) {
+              subCanRegex = '([,;:=!&|?~+-*%^<>'.includes(c2);
+            }
+            j++;
+          }
+          continue;
+        }
+        j++;
+      }
+      return j;
+    }
+
+    const REGEX_PRE_WORDS = new Set([
+      'return', 'typeof', 'void', 'delete', 'throw', 'case',
+      'in', 'of', 'instanceof', 'await', 'yield', 'new', 'else',
+    ]);
+
+    outer: while (i < n) {
+      const ch = code[i];
+      if (ch === '/' && code[i + 1] === '/') {
+        const end = code.indexOf('\n', i);
+        const next = end < 0 ? n : end + 1;
+        out.push(code.slice(i, next));
+        i = next;
+        continue;
+      }
+      if (ch === '/' && code[i + 1] === '*') {
+        const end = code.indexOf('*/', i + 2);
+        const next = end < 0 ? n : end + 2;
+        out.push(code.slice(i, next));
+        i = next;
+        continue;
+      }
+      if (ch === '/' && canRegex) {
+        const next = readRegex(i);
+        out.push(code.slice(i, next));
+        i = next;
+        canRegex = false;
+        continue;
+      }
+      if (ch === "'" || ch === '"') {
+        const next = readString(ch, i);
+        out.push(code.slice(i, next));
+        i = next;
+        canRegex = false;
+        continue;
+      }
+      if (ch === '`') {
+        const next = readTemplate(i);
+        out.push(code.slice(i, next));
+        i = next;
+        canRegex = false;
+        continue;
+      }
+      if (ch === '{') { braceDepth++; out.push(ch); i++; canRegex = true; continue; }
+      if (ch === '}') { if (braceDepth > 0) braceDepth--; out.push(ch); i++; canRegex = true; continue; }
+      if (ch === '(') { parenDepth++; out.push(ch); i++; canRegex = true; continue; }
+      if (ch === ')') { if (parenDepth > 0) parenDepth--; out.push(ch); i++; canRegex = false; continue; }
+      if (ch === '[') { bracketDepth++; out.push(ch); i++; canRegex = true; continue; }
+      if (ch === ']') { if (bracketDepth > 0) bracketDepth--; out.push(ch); i++; canRegex = false; continue; }
+
+      if (braceDepth === 0 && parenDepth === 0 && bracketDepth === 0 &&
+          code.startsWith('export', i) &&
+          (i === 0 || !isIdentPart(code[i - 1])) &&
+          !isIdentPart(code[i + 6] || '')) {
+        let j = i + 6;
+        while (j < n && /\s/.test(code[j])) j++;
+        if (code.startsWith('default', j) && !isIdentPart(code[j + 7] || '')) {
+          out.push('__exports.default = ');
+          i = j + 7;
+          while (i < n && /[ \t]/.test(code[i])) i++;
+          canRegex = true;
+          continue outer;
+        }
+        for (const kw of ['const', 'let', 'var']) {
+          if (code.startsWith(kw, j) && !isIdentPart(code[j + kw.length] || '')) {
+            let k = j + kw.length;
+            while (k < n && /\s/.test(code[k])) k++;
+            let nameEnd = k;
+            while (nameEnd < n && isIdentPart(code[nameEnd])) nameEnd++;
+            const varName = code.slice(k, nameEnd);
+            let eq = nameEnd;
+            while (eq < n && /\s/.test(code[eq])) eq++;
+            if (varName && code[eq] === '=') {
+              out.push(`${kw} ${varName} = __exports.${varName} =`);
+              i = eq + 1;
+              canRegex = true;
+              continue outer;
+            }
+          }
+        }
+        if (code.startsWith('async', j) && !isIdentPart(code[j + 5] || '')) {
+          let k = j + 5;
+          while (k < n && /\s/.test(code[k])) k++;
+          if (code.startsWith('function', k) && !isIdentPart(code[k + 8] || '')) {
+            let m = k + 8;
+            while (m < n && /\s/.test(code[m])) m++;
+            let nameEnd = m;
+            while (nameEnd < n && isIdentPart(code[nameEnd])) nameEnd++;
+            const fnName = code.slice(m, nameEnd);
+            if (fnName) {
+              out.push(`__exports.${fnName} = async function ${fnName}`);
+              i = nameEnd;
+              canRegex = false;
+              continue outer;
+            }
+          }
+        }
+        if (code.startsWith('function', j) && !isIdentPart(code[j + 8] || '')) {
+          let m = j + 8;
+          while (m < n && /\s/.test(code[m])) m++;
+          let nameEnd = m;
+          while (nameEnd < n && isIdentPart(code[nameEnd])) nameEnd++;
+          const fnName = code.slice(m, nameEnd);
+          if (fnName) {
+            out.push(`__exports.${fnName} = function ${fnName}`);
+            i = nameEnd;
+            canRegex = false;
+            continue outer;
+          }
+        }
+      }
+
+      if (isIdentStart(ch)) {
+        let end = i + 1;
+        while (end < n && isIdentPart(code[end])) end++;
+        const word = code.slice(i, end);
+        out.push(word);
+        i = end;
+        canRegex = REGEX_PRE_WORDS.has(word);
+        continue;
+      }
+      if (!/\s/.test(ch)) {
+        if (ch === '=' && code[i + 1] === '>') {
+          out.push('=>');
+          i += 2;
+          canRegex = true;
+          continue;
+        }
+        canRegex = ',;:=!&|?~+-*%^<>'.includes(ch);
+      }
+      out.push(ch);
+      i++;
+    }
+    return `"use strict";\nconst __exports = {};\n${out.join('')}\nreturn __exports;`;
+  }
+
+  // ── Native DOMParser-backed hg.html wrapper (supports :contains fallback) ──
+  function queryWithContainsFallback(rootEl, selector) {
+    try {
+      return Array.from(rootEl.querySelectorAll(selector));
+    } catch (err) {
+      const m = String(selector || '').match(/^(.*?):contains\(\s*(?:"([^"]*)"|'([^']*)'|([^)]*))\s*\)(.*)$/);
+      if (!m) throw err;
+      const before = m[1].trim() || '*';
+      const needle = (m[2] ?? m[3] ?? m[4] ?? '').trim();
+      const after = m[5].trim();
+      const base = queryWithContainsFallback(rootEl, before).filter((el) =>
+        (el.textContent || '').includes(needle)
+      );
+      if (!after) return base;
+      const out = [];
+      for (const el of base) {
+        const sub = after.startsWith('>') ? `:scope ${after}` : after;
+        for (const hit of queryWithContainsFallback(el, sub)) {
+          if (!out.includes(hit)) out.push(hit);
+        }
+      }
+      return out;
+    }
+  }
+
+  function querySelectorSmart(rootEl, selectorListStr) {
+    const parts = [];
+    let cur = '';
+    let paren = 0;
+    let quote = null;
+    for (let i = 0; i < selectorListStr.length; i++) {
+      const c = selectorListStr[i];
+      if (quote) {
+        cur += c;
+        if (c === '\\' && i + 1 < selectorListStr.length) {
+          cur += selectorListStr[++i];
+        } else if (c === quote) {
+          quote = null;
+        }
+      } else {
+        if (c === "'" || c === '"') { quote = c; cur += c; }
+        else if (c === '(') { paren++; cur += c; }
+        else if (c === ')') { if (paren > 0) paren--; cur += c; }
+        else if (c === ',' && paren === 0) {
+          if (cur.trim()) parts.push(cur.trim());
+          cur = '';
+        } else {
+          cur += c;
+        }
+      }
+    }
+    if (cur.trim()) parts.push(cur.trim());
+
+    const seen = new Set();
+    const out = [];
+    for (const sel of parts) {
+      const normalized = sel.startsWith('>') ? `:scope ${sel}` : sel;
+      for (const el of queryWithContainsFallback(rootEl, normalized)) {
+        if (!seen.has(el)) { seen.add(el); out.push(el); }
+      }
+    }
+    return out;
+  }
+
+  function wrapDomNode(node, activeFlag) {
+    if (!node) return null;
+    const ensureActive = () => {
+      if (!activeFlag.alive) {
+        throw new Error('HTML node handle expired after plugin call finished');
+      }
+    };
+    return {
+      get tag() {
+        ensureActive();
+        return (node.tagName || '').toLowerCase();
+      },
+      get tagName() {
+        ensureActive();
+        return (node.tagName || '').toLowerCase();
+      },
+      select(selector) {
+        ensureActive();
+        return querySelectorSmart(node, String(selector || '')).map((el) =>
+          wrapDomNode(el, activeFlag)
+        );
+      },
+      first(selector) {
+        ensureActive();
+        const list = querySelectorSmart(node, String(selector || ''));
+        return list.length > 0 ? wrapDomNode(list[0], activeFlag) : null;
+      },
+      selectFirst(selector) {
+        return this.first(selector);
+      },
+      text() {
+        ensureActive();
+        return String(node.textContent || '').replace(/\s+/g, ' ').trim();
+      },
+      ownText() {
+        ensureActive();
+        let s = '';
+        for (let i = 0; i < node.childNodes.length; i++) {
+          const ch = node.childNodes[i];
+          if (ch.nodeType === 3) s += ch.nodeValue || '';
+        }
+        return s.replace(/\s+/g, ' ').trim();
+      },
+      attr(name) {
+        ensureActive();
+        const k = String(name || '');
+        return node.hasAttribute && node.hasAttribute(k) ? node.getAttribute(k) : null;
+      },
+      attrs() {
+        ensureActive();
+        const map = {};
+        if (node.attributes) {
+          for (let i = 0; i < node.attributes.length; i++) {
+            const a = node.attributes[i];
+            map[a.name.toLowerCase()] = a.value;
+          }
+        }
+        return map;
+      },
+      html() {
+        ensureActive();
+        return node.innerHTML || '';
+      },
+      outerHtml() {
+        ensureActive();
+        return node.outerHTML || '';
+      },
+      parent() {
+        ensureActive();
+        const p = node.parentElement;
+        return p && p.tagName !== 'HTML' ? wrapDomNode(p, activeFlag) : null;
+      },
+      children() {
+        ensureActive();
+        return Array.from(node.children || []).map((c) => wrapDomNode(c, activeFlag));
+      },
+      next() {
+        ensureActive();
+        return node.nextElementSibling ? wrapDomNode(node.nextElementSibling, activeFlag) : null;
+      },
+      prev() {
+        ensureActive();
+        return node.previousElementSibling ? wrapDomNode(node.previousElementSibling, activeFlag) : null;
+      },
+      closest(selector) {
+        ensureActive();
+        const hit = node.closest ? node.closest(String(selector || '')) : null;
+        return hit ? wrapDomNode(hit, activeFlag) : null;
+      },
+    };
+  }
+
+  function cloneValue(v) {
+    if (typeof structuredClone === 'function') {
+      try {
+        return structuredClone(v);
+      } catch (_) {}
+    }
+    if (v === null || typeof v !== 'object') return v;
+    if (v instanceof Uint8Array) return new Uint8Array(v);
+    if (Array.isArray(v)) return v.map(cloneValue);
+    const out = {};
+    for (const k of Object.keys(v)) out[k] = cloneValue(v[k]);
+    return out;
+  }
+
+  // ── Async RPC Callback Map (HTTP fetches via Kotlin HttpURLConnection) ──
+  const pendingHttp = new Map();
+  let httpSeq = 0;
+  const httpCache = new Map();
+
+  hostGlobal.__hppOnHttpResult = function (reqId, resultJson) {
+    const entry = pendingHttp.get(reqId);
+    if (!entry) return;
+    pendingHttp.delete(reqId);
+    let parsed;
+    try {
+      parsed = JSON.parse(resultJson);
+    } catch (e) {
+      entry.reject(new Error('Invalid HTTP bridge response'));
+      return;
+    }
+    if (parsed && parsed.ok) {
+      entry.resolve(parsed.result);
+    } else {
+      entry.reject((parsed && parsed.error) || { code: 'NETWORK', message: 'HTTP error' });
+    }
+  };
+
+  function createHg(pluginId, meta, userSettings, endpointObj, allowBridge, activeHtmlFlag) {
+    class PluginError extends Error {
+      constructor(code, message, options = {}) {
+        super(message || code);
+        this.name = 'PluginError';
+        this.code = String(code || 'UPSTREAM_ERROR');
+        this.retryable = Boolean(options.retryable);
+        this.retryAfterSec = options.retryAfterSec ?? null;
+        this.details = options.details ?? null;
+        if (options.cause !== undefined) this.cause = options.cause;
+      }
+    }
+
+    const mergedSettings = {};
+    if (Array.isArray(meta?.settings)) {
+      for (const s of meta.settings) {
+        if (s && s.key !== undefined && s.default !== undefined) mergedSettings[s.key] = s.default;
+      }
+    } else if (meta?.settings && typeof meta.settings === 'object') {
+      for (const [k, s] of Object.entries(meta.settings)) {
+        if (s && typeof s === 'object' && s.default !== undefined) mergedSettings[k] = s.default;
+      }
+    }
+    Object.assign(mergedSettings, userSettings || {});
+
+    const curEp = endpointObj || (Array.isArray(meta?.endpoints) && meta.endpoints[0]) || null;
+
+    function buildHttpFetch(req) {
+      return (async () => {
+        if (!allowBridge) {
+          throw new PluginError('UNSUPPORTED', 'hg.http unavailable during plugin initialization');
+        }
+        if (req?.signal?.aborted) throw new PluginError('CANCELLED', 'Request aborted');
+
+        const method = req?.method ? String(req.method).toUpperCase() : 'GET';
+        let targetUrl = String(req?.url || '').trim();
+        if (curEp && typeof curEp.url === 'string' && curEp.url && !/^https?:\/\//i.test(targetUrl)) {
+          try { targetUrl = new URL(targetUrl, curEp.url).toString(); } catch {}
+        }
+        if (req?.query && typeof req.query === 'object') {
+          try {
+            const u = new URL(targetUrl);
+            for (const [k, v] of Object.entries(req.query)) {
+              if (v !== undefined && v !== null) u.searchParams.set(k, String(v));
+            }
+            targetUrl = u.toString();
+          } catch {}
+        }
+
+        const mergedHeaders = {};
+        if (meta?.defaultHeaders && typeof meta.defaultHeaders === 'object') {
+          for (const [k, v] of Object.entries(meta.defaultHeaders)) {
+            if (v !== undefined && v !== null) mergedHeaders[String(k)] = String(v);
+          }
+        }
+        if (req?.headers && typeof req.headers === 'object') {
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (v !== undefined && v !== null) mergedHeaders[String(k)] = String(v);
+          }
+        }
+
+        const responseType = req?.responseType || 'text';
+        const ttlSec = Number(req?.cache?.ttlSec || 0);
+        const staleSec = Number(req?.cache?.staleIfErrorSec || 0);
+        const cacheable = (method === 'GET' || method === 'HEAD') && req?.body === undefined && ttlSec > 0;
+        const cacheKey = cacheable ? `${pluginId}|${method}|${targetUrl}|${responseType}` : '';
+        const now = Date.now() / 1000;
+        let cachedEntry = cacheable ? httpCache.get(cacheKey) : null;
+        if (cachedEntry && cachedEntry.exp > now) {
+          return cloneValue(cachedEntry.res);
+        }
+
+        const cleanReq = {
+          pluginId: String(pluginId || ''),
+          url: targetUrl,
+          method,
+          headers: mergedHeaders,
+          responseType,
+          charset: req?.charset || undefined,
+          timeoutMs: req?.timeoutMs || 15000,
+          redirect: req?.redirect || 'follow',
+          maxBytes: req?.maxBytes || 8 * 1024 * 1024,
+          retry: Number(req?.retry ?? 0),
+          credentials: req?.credentials || 'include',
+        };
+        if (req?.body !== undefined && req.body !== null) {
+          if (req.body instanceof Uint8Array || ArrayBuffer.isView(req.body)) {
+            cleanReq.body_b64 = bytesToBase64(req.body);
+          } else if (typeof req.body === 'object') {
+            if ('json' in req.body) {
+              cleanReq.body = JSON.stringify(req.body.json);
+              if (!Object.keys(mergedHeaders).some((k) => k.toLowerCase() === 'content-type')) {
+                cleanReq.headers['Content-Type'] = 'application/json';
+              }
+            } else if (req.body.form && typeof req.body.form === 'object') {
+              const sp = new URLSearchParams();
+              for (const [k, v] of Object.entries(req.body.form)) {
+                if (v !== undefined && v !== null) sp.set(k, String(v));
+              }
+              cleanReq.body = sp.toString();
+              if (!Object.keys(mergedHeaders).some((k) => k.toLowerCase() === 'content-type')) {
+                cleanReq.headers['Content-Type'] = 'application/x-www-form-urlencoded';
+              }
+            } else {
+              cleanReq.body = JSON.stringify(req.body);
+              if (!Object.keys(mergedHeaders).some((k) => k.toLowerCase() === 'content-type')) {
+                cleanReq.headers['Content-Type'] = 'application/json';
+              }
+            }
+          } else {
+            cleanReq.body = String(req.body);
+          }
+        }
+
+        const reqId = `http_${++httpSeq}`;
+        try {
+          const res = await new Promise((resolve, reject) => {
+            pendingHttp.set(reqId, { resolve, reject });
+            const nb = nativeBridge();
+            if (!nb || typeof nb.httpFetch !== 'function') {
+              pendingHttp.delete(reqId);
+              reject({ code: 'INTERNAL', message: 'Native HTTP bridge unavailable' });
+              return;
+            }
+            nb.httpFetch(reqId, JSON.stringify(cleanReq));
+          });
+          if (req?.signal?.aborted) throw new PluginError('CANCELLED', 'Request aborted');
+          if (res && res.data_b64 !== undefined) {
+            res.data = base64ToBytes(res.data_b64);
+            delete res.data_b64;
+          } else if (responseType === 'json' && typeof res?.data === 'string') {
+            try {
+              res.data = JSON.parse(res.data);
+            } catch (e) {
+              throw new PluginError('UPSTREAM_CHANGED', `上游返回不是合法 JSON: ${e?.message || e}`);
+            }
+          }
+          if (cacheable && res && Number(res.status || 0) < 400) {
+            if (httpCache.size > 150) {
+              const firstKey = httpCache.keys().next().value;
+              httpCache.delete(firstKey);
+            }
+            httpCache.set(cacheKey, {
+              exp: now + ttlSec,
+              staleExp: now + ttlSec + Math.max(0, staleSec),
+              res: cloneValue(res),
+            });
+          }
+          return res;
+        } catch (err) {
+          if (cachedEntry && cachedEntry.staleExp > now) {
+            return cloneValue(cachedEntry.res);
+          }
+          if (err instanceof PluginError) throw err;
+          throw new PluginError(err?.code || 'NETWORK', err?.message || String(err), {
+            retryable: Boolean(err?.retryable),
+            retryAfterSec: err?.retryAfterSec,
+          });
+        }
+      })();
+    }
+
+    return {
+      version: '1.0.0',
+      protocol: 1,
+      PluginError,
+      env: { platform: 'android', protocol: 1, appVersion: '1.0.0', features: [] },
+      endpoint: {
+        current: curEp,
+        get: () => curEp,
+        list: () => (Array.isArray(meta?.endpoints) ? meta.endpoints : []),
+        url(path) {
+          const p = String(path || '');
+          if (curEp && typeof curEp.url === 'string' && curEp.url) {
+            try { return new URL(p, curEp.url).toString(); } catch { return p; }
+          }
+          return p;
+        },
+      },
+      settings: {
+        get(k) { return mergedSettings[k]; },
+        all() { return { ...mergedSettings }; },
+        getAll() { return { ...mergedSettings }; },
+      },
+      log: {
+        debug() {},
+        info() {},
+        warn() {},
+        error() {},
+      },
+      codec: {
+        utf8Encode: (s) => textEncoder.encode(String(s ?? '')),
+        utf8Decode: (b) => textDecoder.decode(toUint8(b)),
+        base64Encode: (b) => bytesToBase64(b),
+        base64Decode: (s) => base64ToBytes(s),
+        base64UrlEncode: (b) => bytesToBase64(b).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''),
+        base64UrlDecode: (s) => base64ToBytes(s),
+        hexEncode: (b) => bytesToHex(b),
+        hexDecode: (s) => hexToBytes(s),
+        urlEncode: (s) => encodeURIComponent(String(s ?? '')),
+        urlDecode: (s) => decodeURIComponent(String(s ?? '')),
+      },
+      crypto: {
+        digest(algo, data) {
+          const b64 = nativeBridge().cryptoDigest(String(algo || ''), bytesToBase64(data));
+          if (String(b64).startsWith('ERR:')) throw new PluginError('INVALID_ARGUMENT', b64.slice(4));
+          return base64ToBytes(b64);
+        },
+        hmac(algo, key, data) {
+          const b64 = nativeBridge().cryptoHmac(String(algo || ''), bytesToBase64(key), bytesToBase64(data));
+          if (String(b64).startsWith('ERR:')) throw new PluginError('INVALID_ARGUMENT', b64.slice(4));
+          return base64ToBytes(b64);
+        },
+        aesEncrypt(opts, data) {
+          const mode = String(opts?.mode || 'cbc').toLowerCase();
+          const key = bytesToBase64(opts?.key);
+          const iv = opts?.iv ? bytesToBase64(opts.iv) : '';
+          const pad = String(opts?.padding || 'pkcs7').toLowerCase();
+          const b64 = nativeBridge().cryptoCipher('enc', mode, key, iv, bytesToBase64(data), pad);
+          if (String(b64).startsWith('ERR:')) throw new PluginError('INVALID_ARGUMENT', b64.slice(4));
+          return base64ToBytes(b64);
+        },
+        aesDecrypt(opts, data) {
+          const mode = String(opts?.mode || 'cbc').toLowerCase();
+          const key = bytesToBase64(opts?.key);
+          const iv = opts?.iv ? bytesToBase64(opts.iv) : '';
+          const pad = String(opts?.padding || 'pkcs7').toLowerCase();
+          const b64 = nativeBridge().cryptoCipher('dec', mode, key, iv, bytesToBase64(data), pad);
+          if (String(b64).startsWith('ERR:')) throw new PluginError('INVALID_ARGUMENT', b64.slice(4));
+          return base64ToBytes(b64);
+        },
+        randomBytes(len) {
+          const n = Math.max(0, Number(len) || 0);
+          const arr = new Uint8Array(n);
+          hostGlobal.crypto.getRandomValues(arr);
+          return arr;
+        },
+      },
+      html: {
+        parse(html) {
+          const str = String(html || '');
+          if (str.length > 8 * 1024 * 1024) {
+            throw new PluginError('INVALID_ARGUMENT', 'HTML exceeds 8 MiB limit');
+          }
+          const parser = new DOMParser();
+          const doc = parser.parseFromString(str, 'text/html');
+          return wrapDomNode(doc.documentElement || doc, activeHtmlFlag);
+        },
+      },
+      http: {
+        fetch: (req) => buildHttpFetch(req),
+        get: (url, opts) => buildHttpFetch({ ...(opts || {}), url, method: 'GET' }),
+        post: (url, opts) => buildHttpFetch({ ...(opts || {}), url, method: 'POST' }),
+      },
+      storage: {
+        async get(key) {
+          if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
+          const raw = nativeBridge().storageGet(String(pluginId || ''), String(key));
+          if (!raw || raw === 'null') return null;
+          try { return JSON.parse(raw); } catch { return null; }
+        },
+        async set(key, value, opts) {
+          if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
+          nativeBridge().storageSet(
+            String(pluginId || ''),
+            String(key),
+            JSON.stringify(value === undefined ? null : value),
+            Number(opts?.ttlSec || 0)
+          );
+        },
+        async delete(key) {
+          if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
+          nativeBridge().storageRemove(String(pluginId || ''), String(key));
+        },
+        remove(key) {
+          return this.delete(key);
+        },
+      },
+    };
+  }
+
+  function compilePlugin(source) {
+    const wrapped = transformPluginModule(source);
+    // Isolate plugin code away from window / document / _hppNative
+    const factory = new Function(
+      'window', 'document', 'globalThis', 'self', 'top', 'parent', 'frames',
+      'fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage',
+      'indexedDB', '_hppNative', '__hppRun', '__hppOnHttpResult',
+      'console',
+      wrapped
+    );
+    const noop = function () {};
+    const exp = factory(
+      undefined, undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined,
+      { log: noop, info: noop, warn: noop, error: noop, debug: noop }
+    );
+    if (!exp || !exp.meta || typeof exp.default !== 'function') {
+      throw new Error('Invalid HPP 1.0 plugin: missing meta or default factory');
+    }
+    return exp;
+  }
+
+  function discoverCaps(instance) {
+    const caps = [];
+    if (instance?.home && typeof instance.home.getSections === 'function') caps.push('home');
+    if (instance?.catalog && typeof instance.catalog.getCategories === 'function') caps.push('categories');
+    if (instance?.catalog && typeof instance.catalog.getFilters === 'function') caps.push('filters');
+    if (instance?.catalog && typeof instance.catalog.list === 'function') caps.push('catalog');
+    if (instance?.search && typeof instance.search.search === 'function') caps.push('search');
+    if (instance?.media && typeof instance.media.getDetail === 'function') caps.push('detail');
+    if (instance?.media && typeof instance.media.resolvePlayback === 'function') caps.push('playback');
+    if (instance?.media && typeof instance.media.matchUrl === 'function') caps.push('matchUrl');
+    return caps;
+  }
+
+  async function executeMsg(msg) {
+    const source = String(msg.code || '');
+    const exp = compilePlugin(source);
+    const meta = exp.meta;
+    const pluginId = String(msg.pluginId || meta.id || '');
+    const activeHtmlFlag = { alive: true };
+
+    if (msg.cmd === 'meta') {
+      const hg = createHg(pluginId, meta, msg.settings, msg.endpoint, false, activeHtmlFlag);
+      const instance = exp.default(hg);
+      const caps = discoverCaps(instance);
+      activeHtmlFlag.alive = false;
+      return {
+        meta: JSON.parse(JSON.stringify(meta)),
+        caps,
+      };
+    }
+
+    if (msg.cmd === 'invoke' || msg.cmd === 'call') {
+      const hg = createHg(pluginId, meta, msg.settings, msg.endpoint, true, activeHtmlFlag);
+      const instance = exp.default(hg);
+      const [ns, fnName] = String(msg.method || '').split('.');
+      const target = instance?.[ns]?.[fnName];
+      if (typeof target !== 'function') {
+        const err = new Error(`Method ${msg.method} not implemented`);
+        err.code = 'UNSUPPORTED';
+        throw err;
+      }
+      const ac = typeof AbortController !== 'undefined'
+        ? new AbortController()
+        : { signal: { aborted: false }, abort() { this.signal.aborted = true; } };
+      const ctxObj = { signal: ac.signal, deadline: Date.now() + (msg.timeoutMs || 25000) };
+      const result = await target(msg.params || {}, ctxObj);
+      activeHtmlFlag.alive = false;
+      return result === undefined ? null : result;
+    }
+
+    const err = new Error(`Unknown cmd: ${msg.cmd}`);
+    err.code = 'INVALID_ARGUMENT';
+    throw err;
+  }
+
+  hostGlobal.__hppRun = function (callId, reqJson) {
+    let msg;
+    try {
+      msg = JSON.parse(reqJson);
+    } catch (e) {
+      nativeBridge().onCallResult(callId, JSON.stringify({
+        ok: false,
+        error: { code: 'INVALID_ARGUMENT', message: 'Invalid request JSON' },
+      }));
+      return;
+    }
+    executeMsg(msg).then(
+      (result) => {
+        nativeBridge().onCallResult(callId, JSON.stringify({ ok: true, result }));
+      },
+      (err) => {
+        nativeBridge().onCallResult(callId, JSON.stringify({
+          ok: false,
+          error: {
+            code: String(err?.code || 'UPSTREAM_ERROR'),
+            message: String(err?.message || err),
+            retryable: Boolean(err?.retryable),
+            retryAfterSec: err?.retryAfterSec ?? null,
+          },
+        }));
+      }
+    );
+  };
+
+  if (nativeBridge() && typeof nativeBridge().onReady === 'function') {
+    nativeBridge().onReady();
+  }
+})();
+</script>
+</body>
+</html>

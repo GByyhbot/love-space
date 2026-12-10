@@ -1,7 +1,6 @@
 /// 一起看选片浏览器：聚合搜索 + HGhub HPP 1.0 插件 + Happy Capy + 相册/本机视频。
 library;
 
-import 'package:cached_network_image/cached_network_image.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -15,6 +14,7 @@ import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_controller.dart';
 import '../../core/watch/watch_models.dart';
 import '../chat/chat_toast.dart';
+import 'watch_cover_image.dart';
 
 class WatchBrowserPage extends ConsumerStatefulWidget {
   const WatchBrowserPage({super.key});
@@ -611,7 +611,6 @@ class _PosterCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final cover = item.cover.startsWith('/') && base.isNotEmpty ? '$base${item.cover}' : item.cover;
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(12),
@@ -624,14 +623,11 @@ class _PosterCard extends StatelessWidget {
               child: Container(
                 width: double.infinity,
                 color: Colors.black12,
-                child: cover.isNotEmpty
-                    ? CachedNetworkImage(
-                        imageUrl: cover,
-                        httpHeaders: cover.startsWith(base) ? headers : const {},
-                        fit: BoxFit.cover,
-                        errorWidget: (_, _, _) => const Icon(Icons.movie_outlined),
-                      )
-                    : const Icon(Icons.movie_outlined),
+                child: WatchCoverImage(
+                  item: item,
+                  base: base,
+                  cookieHeaders: headers,
+                ),
               ),
             ),
           ),

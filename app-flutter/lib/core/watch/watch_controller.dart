@@ -228,8 +228,9 @@ class WatchController extends Notifier<WatchRoomState> {
     );
     try {
       final base = await ref.read(chatBaseProvider.future);
-      final headers = await ref.read(mediaCookieHeadersProvider.future);
+      final cookieHeaders = await ref.read(mediaCookieHeadersProvider.future);
       Uri? targetUri;
+      Map<String, String> playHeaders = cookieHeaders;
       var servers = state.servers;
       var activeServer = serverId;
 
@@ -246,7 +247,9 @@ class WatchController extends Notifier<WatchRoomState> {
             );
         if (seq != _srcSeq) return;
         servers = pb.servers;
-        final mediaStreams = pb.streams.where((s) => s.kind == 'media' && s.proxyUrl.isNotEmpty).toList();
+        final mediaStreams = pb.streams
+            .where((s) => s.kind == 'media' && (s.url.isNotEmpty || s.proxyUrl.isNotEmpty))
+            .toList();
         if (mediaStreams.isEmpty) {
           final ext = pb.streams.where((s) => s.externalUrl.isNotEmpty).toList();
           state = state.copyWith(
@@ -263,7 +266,13 @@ class WatchController extends Notifier<WatchRoomState> {
               )
             : mediaStreams.first;
         activeServer = chosen.serverId;
-        targetUri = Uri.parse('$base${chosen.proxyUrl}');
+        if (chosen.url.isNotEmpty) {
+          // 手机本地解析出的直链直接经系统网络栈（自动走手机 VPN/代理）播放，绝不携带服务端 Cookie
+          targetUri = Uri.parse(chosen.url);
+          playHeaders = chosen.headers;
+        } else {
+          targetUri = Uri.parse('$base${chosen.proxyUrl}');
+        }
       } else if (st.dramaId.isNotEmpty) {
         final ep = st.dramaEp > 0 ? st.dramaEp : 1;
         targetUri = Uri.parse(
@@ -277,7 +286,7 @@ class WatchController extends Notifier<WatchRoomState> {
       }
 
       final factory = ref.read(watchVideoFactoryProvider);
-      final vc = await factory(networkUri: targetUri, localPath: null, headers: headers);
+      final vc = await factory(networkUri: targetUri, localPath: null, headers: playHeaders);
       if (seq != _srcSeq) {
         await vc.dispose();
         return;

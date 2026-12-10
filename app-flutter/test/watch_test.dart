@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart'
@@ -15,6 +16,7 @@ import 'package:love_space/core/chat/chat_models.dart';
 import 'package:love_space/core/chat/chat_state.dart';
 import 'package:love_space/core/notify/notify_decision.dart';
 import 'package:love_space/core/sse/sse_client.dart';
+import 'package:love_space/core/watch/hpp_client_engine.dart';
 import 'package:love_space/core/watch/watch_models.dart';
 import 'package:love_space/features/auth/auth_state.dart'
     show AuthNotifier, AuthPhase, MeData, SpaceUser, authProvider;
@@ -93,7 +95,93 @@ class _Adapter implements HttpClientAdapter {
   }
 }
 
-List<dynamic> _overrides(Object Function(RequestOptions o) handler) {
+class _FakeHppBridge implements HppNativeBridge {
+  @override
+  Future<String> httpGetText(String url, {Map<String, String>? headers}) async {
+    if (url.endsWith('manifest.json')) {
+      return jsonEncode({
+        'name': 'HGhub-Plugin',
+        'plugins': [
+          {'id': 'bfzy.source', 'name': '暴风资源', 'version': '1.0.4', 'url': 'https://example.com/bfzy.js'},
+          {'id': 'cg91.source', 'name': '91吃瓜', 'version': '1.0.2', 'url': 'https://example.com/cg91.js'},
+        ],
+      });
+    }
+    if (url.endsWith('bfzy.js')) return '// bfzy plugin';
+    if (url.endsWith('cg91.js')) return '// cg91 plugin';
+    return '';
+  }
+
+  @override
+  Future<Uint8List> fetchBytes(
+    String url, {
+    Map<String, String>? headers,
+    Map<String, dynamic>? transform,
+  }) async =>
+      Uint8List(0);
+
+  @override
+  Future<Map<String, dynamic>> meta(
+    String code, {
+    Map<String, dynamic>? settings,
+    Map<String, dynamic>? endpoint,
+  }) async {
+    if (code.contains('bfzy')) {
+      return {
+        'meta': {
+          'id': 'bfzy.source',
+          'name': '暴风资源',
+          'version': '1.0.4',
+          'mature': false,
+          'defaultHeaders': {'Referer': 'https://bfzy.example/'},
+        },
+        'caps': ['home', 'categories', 'search'],
+      };
+    }
+    return {
+      'meta': {'id': 'cg91.source', 'name': '91吃瓜', 'version': '1.0.2', 'mature': true},
+      'caps': ['categories', 'search'],
+    };
+  }
+
+  @override
+  Future<Map<String, dynamic>> invoke({
+    required String pluginId,
+    required String code,
+    required String method,
+    Map<String, dynamic>? params,
+    Map<String, dynamic>? settings,
+    Map<String, dynamic>? endpoint,
+    int timeoutMs = 35000,
+  }) async {
+    if (method == 'home.getSections') return {'items': []};
+    if (method == 'catalog.getCategories') return {'items': []};
+    if (method == 'media.resolvePlayback') {
+      return {
+        'servers': [
+          {'id': 's1', 'label': '主线'},
+        ],
+        'streams': [
+          {
+            'kind': 'media',
+            'format': 'hls',
+            'label': '1080P',
+            'url': 'https://cdn.example.com/video/master.m3u8',
+            'serverId': 's1',
+            'headers': {'Referer': 'https://cdn.example.com/'},
+          },
+        ],
+      };
+    }
+    return {};
+  }
+}
+
+List<dynamic> _overrides(
+  Object Function(RequestOptions o) handler, {
+  required Directory pluginsDir,
+  HppNativeBridge? bridge,
+}) {
   final dio = Dio(BaseOptions(
     baseUrl: 'https://test.local',
     validateStatus: api.validateAppStatus,
@@ -101,12 +189,14 @@ List<dynamic> _overrides(Object Function(RequestOptions o) handler) {
   return [
     api.dioProvider.overrideWith((ref) async => dio),
     chatBaseProvider.overrideWith((ref) async => 'https://test.local'),
-    mediaCookieHeadersProvider.overrideWith((ref) async => const <String, String>{}),
+    mediaCookieHeadersProvider.overrideWith((ref) async => const <String, String>{'Cookie': 'session=secret'}),
     authProvider.overrideWith(_FakeAuth.new),
     sseProvider.overrideWith(_FakeSse.new),
     sseEventsProvider.overrideWith((ref) => const Stream<SseEvent>.empty()),
     chatToastProvider.overrideWith(_NoTimerToast.new),
     chatPersistenceProvider.overrideWith((ref) async => _MemStore()),
+    hppNativeBridgeProvider.overrideWithValue(bridge ?? _FakeHppBridge()),
+    hppPluginsDirProvider.overrideWithValue(() async => pluginsDir),
   ];
 }
 
@@ -180,51 +270,19 @@ void main() {
     expect(find.text('WATCH_ROOM_DEST'), findsOneWidget);
   });
 
-  testWidgets('WatchRoomPage / WatchBrowserPage / WatchPluginManagerPage 渲染与交互', (tester) async {
+  testWidgets('WatchRoomPage / WatchBrowserPage / WatchPluginManagerPage 手机本地 HPP 运行与直连播放', (tester) async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDir = Directory.systemTemp.createTempSync('watch_hpp_test_');
+    addTearDown(() => tmpDir.deleteSync(recursive: true));
+
     final calls = <String>[];
-    final ov = _overrides((o) {
-      calls.add('${o.method} ${o.uri.path}');
-      if (o.uri.path == '/api/watch') return <String, dynamic>{};
-      if (o.uri.path == '/api/records') return <dynamic>[];
-      if (o.uri.path == '/api/watch/sources') {
-        return {
-          'proxy': {
-            'proxy_url': 'http://192.168.31.8:7890',
-            'effective_proxy_url': 'http://192.168.31.8:7890',
-            'default_mode': 'direct',
-            'manifest_use_proxy': true,
-            'plugin_proxy': {},
-          },
-          'hpp': {
-            'subscriptions': [
-              {'id': 'hghub-default', 'name': 'HGhub-Plugin', 'url': 'https://example.com/m.json'}
-            ],
-            'plugins': [
-              {
-                'id': 'bfzy.source',
-                'name': '暴风资源',
-                'version': '1.0.4',
-                'enabled': true,
-                'mature': false,
-                'caps': ['home', 'categories', 'search'],
-                'proxy_mode': 'inherit',
-                'resolved_proxy': false,
-                'vpn_recommended': false,
-              },
-              {
-                'id': 'cg91.source',
-                'name': '91吃瓜',
-                'version': '1.0.2',
-                'enabled': true,
-                'mature': true,
-                'caps': ['categories', 'search'],
-                'proxy_mode': 'inherit',
-                'resolved_proxy': true,
-                'vpn_recommended': true,
-              },
-            ],
-          },
-          'capy': {
+    final ov = _overrides(
+      (o) {
+        calls.add('${o.method} ${o.uri.path}');
+        if (o.uri.path == '/api/watch') return <String, dynamic>{};
+        if (o.uri.path == '/api/records') return <dynamic>[];
+        if (o.uri.path == '/api/drama-sources') {
+          return {
             'services': [
               {
                 'id': 'capy',
@@ -240,25 +298,19 @@ void main() {
                     'enabled': true,
                     'usable': true,
                     'categories': [{'id': 'short', 'label': '短剧'}],
-                    'proxy_mode': 'inherit',
-                    'resolved_proxy': false,
                   },
                 ],
               },
             ],
-          },
-        };
-      }
-      if (o.uri.path == '/api/watch/hpp/bfzy.source/home') {
-        return {'sections': []};
-      }
-      if (o.uri.path == '/api/watch/hpp/bfzy.source/categories') {
-        return {'categories': []};
-      }
-      return <String, dynamic>{};
-    });
+          };
+        }
+        return <String, dynamic>{};
+      },
+      pluginsDir: tmpDir,
+    );
 
     await tester.pumpWidget(ProviderScope(
+      key: const ValueKey('room'),
       overrides: [...ov.cast()],
       child: const MaterialApp(home: WatchRoomPage()),
     ));
@@ -266,25 +318,55 @@ void main() {
     expect(find.text('一起看'), findsOneWidget);
     expect(find.text('边看边说…'), findsOneWidget);
 
+    Future<void> pumpUntilLoaded() async {
+      for (var i = 0; i < 60; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 50));
+        if (find.byType(CircularProgressIndicator).evaluate().isEmpty) break;
+      }
+      await tester.pumpAndSettle();
+    }
+
     await tester.pumpWidget(ProviderScope(
+      key: const ValueKey('browser'),
       overrides: [...ov.cast()],
       child: const MaterialApp(home: WatchBrowserPage()),
     ));
-    await tester.pumpAndSettle();
+    await pumpUntilLoaded();
     expect(find.text('相册视频'), findsOneWidget);
     expect(find.text('暴风资源'), findsOneWidget);
     expect(find.text('红果短剧'), findsOneWidget);
+    // HPP 在手机本地执行，不再调用服务端 /api/watch/hpp/* 接口
+    expect(calls.any((c) => c.contains('/api/watch/hpp/')), isFalse);
 
     await tester.pumpWidget(ProviderScope(
+      key: const ValueKey('manager'),
       overrides: [...ov.cast()],
       child: const MaterialApp(home: WatchPluginManagerPage()),
     ));
-    await tester.pumpAndSettle();
-    expect(find.text('VPN / 代理配置'), findsOneWidget);
-    expect(find.textContaining('容器部署勿填 127.0.0.1'), findsOneWidget);
+    await pumpUntilLoaded();
+    expect(find.text('代理说明'), findsOneWidget);
+    expect(find.text('保存代理'), findsNothing);
+    expect(find.text('测试代理'), findsNothing);
     await tester.scrollUntilVisible(find.text('暴风资源'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('暴风资源'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('91吃瓜'), 200, scrollable: find.byType(Scrollable).first);
     expect(find.text('91吃瓜'), findsOneWidget);
+  });
+
+  test('WatchPlaybackInfo 解析直链与独立请求头（不含服务端 Cookie）', () async {
+    SharedPreferences.setMockInitialValues({});
+    final tmpDir = Directory.systemTemp.createTempSync('watch_hpp_pb_');
+    addTearDown(() => tmpDir.deleteSync(recursive: true));
+    final engine = HppClientEngine(_FakeHppBridge(), () async => tmpDir);
+    await engine.syncSubscriptions();
+    final pb = await engine.playback('bfzy.source', 'vid1', episodeId: 'ep1');
+    expect(pb.streams.length, 1);
+    expect(pb.streams.first.url, 'https://cdn.example.com/video/master.m3u8');
+    expect(pb.streams.first.headers['Referer'], 'https://cdn.example.com/');
+    expect(pb.streams.first.headers.containsKey('Cookie'), isFalse);
   });
 }

@@ -36,6 +36,7 @@ class MainActivity : AudioServiceActivity() {
         HomeWidgetChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         BiometricAuthChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         AutoLedgerChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
+        HppEngineChannel.register(flutterEngine.dartExecutor.binaryMessenger, this)
         flutterEngine.platformViewsController.registry.registerViewFactory(
             AmapConfigChannel.VIEW_TYPE,
             AmapTrackViewFactory(flutterEngine.dartExecutor.binaryMessenger)

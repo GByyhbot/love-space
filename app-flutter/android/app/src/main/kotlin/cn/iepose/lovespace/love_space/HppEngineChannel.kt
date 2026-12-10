@@ -1,0 +1,781 @@
+package cn.iepose.lovespace.love_space
+
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.SharedPreferences
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodCall
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.charset.Charset
+import java.security.MessageDigest
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.zip.GZIPInputStream
+import java.util.zip.InflaterInputStream
+import javax.crypto.Cipher
+import javax.crypto.Mac
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.IvParameterSpec
+import javax.crypto.spec.SecretKeySpec
+
+/**
+ * 原生 HGhub HPP 1.0 运行时（MethodChannel `watch_hpp/native`）：
+ * · JS 沙箱托管于无界面 WebView（Chromium 原生 DOMParser + CSS 选择器 + ES 模块隔离），
+ *   经 `JsBridge` 将 hg.http.fetch / hg.crypto / hg.storage 桥接到 Kotlin；
+ * · 所有网络请求走 Android 系统 `HttpURLConnection`，天然自动走手机当前 VPN 或系统 HTTP 代理，
+ *   无需单独配置代理地址。
+ */
+object HppEngineChannel {
+    private const val CHANNEL = "watch_hpp/native"
+    private const val PREF_NAME = "watch_hpp_kv"
+    private const val DEFAULT_UA =
+        "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36"
+    private const val MAX_BYTES_CAP = 8 * 1024 * 1024
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val ioExecutor = Executors.newCachedThreadPool()
+
+    @Volatile
+    private var appContext: Context? = null
+
+    @Volatile
+    private var webView: WebView? = null
+
+    @Volatile
+    private var webViewReady = false
+
+    private val pendingInitActions = ArrayList<() -> Unit>()
+    private val pendingCalls = ConcurrentHashMap<String, PendingCall>()
+    private val cookieJars = ConcurrentHashMap<String, ConcurrentHashMap<String, CookieEntry>>()
+
+    private data class PendingCall(
+        val result: MethodChannel.Result,
+        val settled: AtomicBoolean = AtomicBoolean(false),
+    )
+
+    private data class CookieEntry(
+        val value: String,
+        val path: String,
+        val expiresAtMs: Long?,
+    )
+
+    fun register(messenger: BinaryMessenger, context: Context) {
+        appContext = context.applicationContext
+        MethodChannel(messenger, CHANNEL).setMethodCallHandler { call, result ->
+            handleCall(call, result)
+        }
+    }
+
+    private fun handleCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "httpGetText" -> {
+                val url = call.argument<String>("url")?.trim().orEmpty()
+                val headers = toStringMap(call.argument<Any>("headers"))
+                if (url.isEmpty()) {
+                    result.error("INVALID_ARGUMENT", "URL 不能为空", null)
+                    return
+                }
+                val settled = AtomicBoolean(false)
+                ioExecutor.execute {
+                    try {
+                        val res = executeHttp(
+                            pluginId = "__sync__",
+                            urlStr = url,
+                            method = "GET",
+                            headers = headers,
+                            bodyBytes = null,
+                            followRedirects = true,
+                            timeoutMs = 20000,
+                            maxBytes = MAX_BYTES_CAP,
+                            credentials = "omit",
+                            requestedCharset = null,
+                        )
+                        if (res.status >= 400) {
+                            deliverError(result, settled, "NETWORK", "HTTP ${res.status}")
+                        } else {
+                            deliverSuccess(result, settled, res.decodeText(null))
+                        }
+                    } catch (t: Throwable) {
+                        deliverError(result, settled, "NETWORK", t.message ?: "请求失败")
+                    }
+                }
+            }
+
+            "fetchBytes" -> {
+                val url = call.argument<String>("url")?.trim().orEmpty()
+                val headers = toStringMap(call.argument<Any>("headers"))
+                val transform = call.argument<Map<*, *>>("transform")
+                if (url.isEmpty()) {
+                    result.error("INVALID_ARGUMENT", "URL 不能为空", null)
+                    return
+                }
+                val settled = AtomicBoolean(false)
+                ioExecutor.execute {
+                    try {
+                        val res = executeHttp(
+                            pluginId = "__img__",
+                            urlStr = url,
+                            method = "GET",
+                            headers = headers,
+                            bodyBytes = null,
+                            followRedirects = true,
+                            timeoutMs = 20000,
+                            maxBytes = MAX_BYTES_CAP,
+                            credentials = "include",
+                            requestedCharset = null,
+                        )
+                        if (res.status >= 400) {
+                            deliverError(result, settled, "NETWORK", "HTTP ${res.status}")
+                            return@execute
+                        }
+                        var data = res.bytes
+                        if (transform != null) {
+                            val type = transform["type"]?.toString()?.lowercase().orEmpty()
+                            if (type == "aes-cbc") {
+                                val keyB64 = transform["key"]?.toString().orEmpty()
+                                val ivB64 = transform["iv"]?.toString().orEmpty()
+                                val pad = transform["padding"]?.toString()?.lowercase() ?: "pkcs7"
+                                val key = Base64.decode(keyB64, Base64.DEFAULT)
+                                val iv = Base64.decode(ivB64, Base64.DEFAULT)
+                                val algName = if (pad == "none") "AES/CBC/NoPadding" else "AES/CBC/PKCS5Padding"
+                                val cipher = Cipher.getInstance(algName)
+                                cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), IvParameterSpec(iv))
+                                data = cipher.doFinal(data)
+                            }
+                        }
+                        deliverSuccess(result, settled, data)
+                    } catch (t: Throwable) {
+                        deliverError(result, settled, "NETWORK", t.message ?: "图片拉取失败")
+                    }
+                }
+            }
+
+            "meta" -> {
+                val code = call.argument<String>("code") ?: ""
+                val settings = call.argument<Any>("settings")
+                val endpoint = call.argument<Any>("endpoint")
+                val payload = JSONObject().apply {
+                    put("cmd", "meta")
+                    put("code", code)
+                    if (settings != null) put("settings", valueToJson(settings))
+                    if (endpoint != null) put("endpoint", valueToJson(endpoint))
+                }
+                dispatchWebViewCall(payload.toString(), timeoutMs = 15000, result = result)
+            }
+
+            "invoke" -> {
+                val pluginId = call.argument<String>("pluginId") ?: ""
+                val code = call.argument<String>("code") ?: ""
+                val method = call.argument<String>("method") ?: ""
+                val params = call.argument<Any>("params")
+                val settings = call.argument<Any>("settings")
+                val endpoint = call.argument<Any>("endpoint")
+                val timeoutMs = (call.argument<Number>("timeoutMs")?.toLong() ?: 35000L).coerceIn(3000L, 60000L)
+                val payload = JSONObject().apply {
+                    put("cmd", "invoke")
+                    put("pluginId", pluginId)
+                    put("code", code)
+                    put("method", method)
+                    put("timeoutMs", timeoutMs)
+                    if (params != null) put("params", valueToJson(params))
+                    if (settings != null) put("settings", valueToJson(settings))
+                    if (endpoint != null) put("endpoint", valueToJson(endpoint))
+                }
+                dispatchWebViewCall(payload.toString(), timeoutMs = timeoutMs + 5000L, result = result)
+            }
+
+            else -> result.notImplemented()
+        }
+    }
+
+    private fun deliverSuccess(result: MethodChannel.Result, settled: AtomicBoolean, value: Any?) {
+        if (settled.compareAndSet(false, true)) {
+            mainHandler.post { result.success(value) }
+        }
+    }
+
+    private fun deliverError(
+        result: MethodChannel.Result,
+        settled: AtomicBoolean,
+        code: String,
+        message: String,
+    ) {
+        if (settled.compareAndSet(false, true)) {
+            mainHandler.post { result.error(code, message, null) }
+        }
+    }
+
+    private fun dispatchWebViewCall(reqJson: String, timeoutMs: Long, result: MethodChannel.Result) {
+        val ctx = appContext
+        if (ctx == null) {
+            result.error("INTERNAL", "Android Context 未就绪", null)
+            return
+        }
+        val callId = UUID.randomUUID().toString()
+        val pending = PendingCall(result)
+        pendingCalls[callId] = pending
+
+        mainHandler.postDelayed({
+            val removed = pendingCalls.remove(callId)
+            if (removed != null && removed.settled.compareAndSet(false, true)) {
+                removed.result.error("TIMEOUT", "插件执行超时", null)
+            }
+        }, timeoutMs)
+
+        runWhenWebViewReady(ctx) {
+            val wv = webView ?: return@runWhenWebViewReady
+            val js = "window.__hppRun && window.__hppRun(${JSONObject.quote(callId)}, ${JSONObject.quote(reqJson)});"
+            wv.evaluateJavascript(js, null)
+        }
+    }
+
+    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+    private fun runWhenWebViewReady(ctx: Context, action: () -> Unit) {
+        mainHandler.post {
+            if (webViewReady && webView != null) {
+                action()
+                return@post
+            }
+            pendingInitActions.add(action)
+            if (webView == null) {
+                val html = try {
+                    ctx.assets.open("hpp_host.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
+                } catch (t: Throwable) {
+                    val copy = ArrayList(pendingInitActions)
+                    pendingInitActions.clear()
+                    copy.forEach { _ -> }
+                    pendingCalls.entries.removeIf { entry ->
+                        if (entry.value.settled.compareAndSet(false, true)) {
+                            entry.value.result.error("INTERNAL", "无法读取 hpp_host.html: ${t.message}", null)
+                        }
+                        true
+                    }
+                    return@post
+                }
+                val wv = WebView(ctx)
+                val ws = wv.settings
+                ws.javaScriptEnabled = true
+                ws.domStorageEnabled = false
+                ws.allowFileAccess = false
+                ws.allowContentAccess = false
+                ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                wv.addJavascriptInterface(JsBridge(), "_hppNative")
+                wv.webViewClient = object : WebViewClient() {
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        flushPendingInitActions()
+                    }
+                }
+                webView = wv
+                wv.loadDataWithBaseURL("https://hpp.local/", html, "text/html", "utf-8", null)
+            }
+        }
+    }
+
+    private fun flushPendingInitActions() {
+        mainHandler.post {
+            if (webViewReady) return@post
+            webViewReady = true
+            val copy = ArrayList(pendingInitActions)
+            pendingInitActions.clear()
+            for (fn in copy) {
+                try {
+                    fn()
+                } catch (_: Throwable) {
+                }
+            }
+        }
+    }
+
+    private inner class JsBridge {
+        @JavascriptInterface
+        fun onReady() {
+            flushPendingInitActions()
+        }
+
+        @JavascriptInterface
+        fun onCallResult(callId: String, resultJson: String) {
+            val pending = pendingCalls.remove(callId) ?: return
+            if (!pending.settled.compareAndSet(false, true)) return
+            mainHandler.post {
+                try {
+                    val obj = JSONObject(resultJson)
+                    if (obj.optBoolean("ok")) {
+                        val resVal = jsonToValue(obj.opt("result"))
+                        pending.result.success(resVal)
+                    } else {
+                        val errObj = obj.optJSONObject("error")
+                        val code = errObj?.optString("code")?.ifEmpty { "UPSTREAM_ERROR" } ?: "UPSTREAM_ERROR"
+                        val msg = errObj?.optString("message")?.ifEmpty { "插件执行失败" } ?: "插件执行失败"
+                        pending.result.error(code, msg, null)
+                    }
+                } catch (t: Throwable) {
+                    pending.result.error("INTERNAL", "解析插件返回异常: ${t.message}", null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun httpFetch(reqId: String, reqJson: String) {
+            ioExecutor.execute {
+                val resPayload = JSONObject()
+                try {
+                    val req = JSONObject(reqJson)
+                    val pluginId = req.optString("pluginId", "")
+                    val urlStr = req.optString("url", "")
+                    val method = req.optString("method", "GET").uppercase()
+                    val respType = req.optString("responseType", "text")
+                    val follow = req.optString("redirect", "follow") != "manual" &&
+                        method !in setOf("POST", "PUT", "PATCH", "DELETE")
+                    val timeoutMs = req.optInt("timeoutMs", 15000).coerceIn(1000, 30000)
+                    val maxBytes = req.optInt("maxBytes", 2 * 1024 * 1024).coerceIn(1024, MAX_BYTES_CAP)
+                    val retries = req.optInt("retry", 0).coerceIn(0, 2)
+                    val credentials = req.optString("credentials", "include")
+                    val requestedCharset = if (req.isNull("charset")) null else req.optString("charset")
+
+                    val hdrs = LinkedHashMap<String, String>()
+                    val rawHdrs = req.optJSONObject("headers")
+                    if (rawHdrs != null) {
+                        val keys = rawHdrs.keys()
+                        while (keys.hasNext()) {
+                            val k = keys.next()
+                            if (!rawHdrs.isNull(k)) hdrs[k] = rawHdrs.optString(k, "")
+                        }
+                    }
+
+                    var bodyBytes: ByteArray? = null
+                    if (method !in setOf("GET", "HEAD")) {
+                        if (!req.isNull("body_b64")) {
+                            bodyBytes = Base64.decode(req.optString("body_b64"), Base64.DEFAULT)
+                        } else if (!req.isNull("body")) {
+                            bodyBytes = req.optString("body").toByteArray(Charsets.UTF_8)
+                        }
+                    }
+
+                    var lastErr: Throwable? = null
+                    var httpRes: HttpResult? = null
+                    for (attempt in 0..retries) {
+                        try {
+                            httpRes = executeHttp(
+                                pluginId = pluginId,
+                                urlStr = urlStr,
+                                method = method,
+                                headers = hdrs,
+                                bodyBytes = bodyBytes,
+                                followRedirects = follow,
+                                timeoutMs = timeoutMs,
+                                maxBytes = maxBytes,
+                                credentials = credentials,
+                                requestedCharset = requestedCharset,
+                            )
+                            break
+                        } catch (t: Throwable) {
+                            lastErr = t
+                            if (attempt < retries) Thread.sleep(250L * (attempt + 1))
+                        }
+                    }
+                    if (httpRes == null) {
+                        throw lastErr ?: RuntimeException("网络请求失败")
+                    }
+
+                    val out = JSONObject().apply {
+                        put("status", httpRes.status)
+                        put("ok", httpRes.status in 200..299)
+                        put("url", httpRes.finalUrl)
+                        put("headers", JSONObject(httpRes.headers as Map<*, *>))
+                        put("setCookies", JSONArray(httpRes.setCookies))
+                        put("fromCache", false)
+                        if (respType == "bytes") {
+                            put("data_b64", Base64.encodeToString(httpRes.bytes, Base64.NO_WRAP))
+                        } else {
+                            put("data", httpRes.decodeText(requestedCharset))
+                        }
+                    }
+                    resPayload.put("ok", true)
+                    resPayload.put("result", out)
+                } catch (t: Throwable) {
+                    resPayload.put("ok", false)
+                    resPayload.put("error", JSONObject().apply {
+                        put("code", "NETWORK")
+                        put("message", t.message ?: "网络请求失败")
+                        put("retryable", true)
+                    })
+                }
+                val js = "window.__hppOnHttpResult && window.__hppOnHttpResult(${JSONObject.quote(reqId)}, ${JSONObject.quote(resPayload.toString())});"
+                mainHandler.post {
+                    webView?.evaluateJavascript(js, null)
+                }
+            }
+        }
+
+        @JavascriptInterface
+        fun cryptoDigest(alg: String, dataB64: String): String {
+            return try {
+                val jca = when (alg.lowercase()) {
+                    "md5" -> "MD5"
+                    "sha1" -> "SHA-1"
+                    "sha256" -> "SHA-256"
+                    "sha384" -> "SHA-384"
+                    "sha512" -> "SHA-512"
+                    else -> return "ERR:Unsupported digest: $alg"
+                }
+                val input = Base64.decode(dataB64, Base64.DEFAULT)
+                val out = MessageDigest.getInstance(jca).digest(input)
+                Base64.encodeToString(out, Base64.NO_WRAP)
+            } catch (t: Throwable) {
+                "ERR:${t.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun cryptoHmac(alg: String, keyB64: String, dataB64: String): String {
+            return try {
+                val jca = when (alg.lowercase().replace("-", "")) {
+                    "sha1" -> "HmacSHA1"
+                    "sha256" -> "HmacSHA256"
+                    "sha384" -> "HmacSHA384"
+                    "sha512" -> "HmacSHA512"
+                    "md5" -> "HmacMD5"
+                    else -> return "ERR:Unsupported hmac: $alg"
+                }
+                val key = Base64.decode(keyB64, Base64.DEFAULT)
+                val data = Base64.decode(dataB64, Base64.DEFAULT)
+                val mac = Mac.getInstance(jca)
+                mac.init(SecretKeySpec(key, jca))
+                Base64.encodeToString(mac.doFinal(data), Base64.NO_WRAP)
+            } catch (t: Throwable) {
+                "ERR:${t.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun cryptoCipher(
+            op: String,
+            mode: String,
+            keyB64: String,
+            ivB64: String,
+            dataB64: String,
+            padding: String,
+        ): String {
+            return try {
+                val key = Base64.decode(keyB64, Base64.DEFAULT)
+                if (key.size !in setOf(16, 24, 32)) return "ERR:Invalid AES key length"
+                val data = Base64.decode(dataB64, Base64.DEFAULT)
+                val iv = if (ivB64.isNotEmpty()) Base64.decode(ivB64, Base64.DEFAULT) else ByteArray(0)
+                val m = mode.uppercase()
+                val pad = if (padding.lowercase() == "none") "NoPadding" else "PKCS5Padding"
+                val transform = when (m) {
+                    "ECB" -> "AES/ECB/$pad"
+                    "GCM" -> "AES/GCM/NoPadding"
+                    "CTR" -> "AES/CTR/NoPadding"
+                    else -> "AES/$m/$pad"
+                }
+                val cipher = Cipher.getInstance(transform)
+                val opMode = if (op == "enc") Cipher.ENCRYPT_MODE else Cipher.DECRYPT_MODE
+                val keySpec = SecretKeySpec(key, "AES")
+                when (m) {
+                    "ECB" -> cipher.init(opMode, keySpec)
+                    "GCM" -> cipher.init(opMode, keySpec, GCMParameterSpec(128, iv))
+                    else -> cipher.init(opMode, keySpec, IvParameterSpec(iv))
+                }
+                Base64.encodeToString(cipher.doFinal(data), Base64.NO_WRAP)
+            } catch (t: Throwable) {
+                "ERR:${t.message}"
+            }
+        }
+
+        @JavascriptInterface
+        fun storageGet(pluginId: String, key: String): String {
+            val prefs = storagePrefs() ?: return "null"
+            val raw = prefs.getString("${pluginId}::$key", null) ?: return "null"
+            return try {
+                val obj = JSONObject(raw)
+                val exp = obj.optLong("exp", 0L)
+                if (exp > 0L && System.currentTimeMillis() > exp) {
+                    prefs.edit().remove("${pluginId}::$key").apply()
+                    "null"
+                } else {
+                    obj.optString("v", "null")
+                }
+            } catch (_: Throwable) {
+                "null"
+            }
+        }
+
+        @JavascriptInterface
+        fun storageSet(pluginId: String, key: String, valJson: String, ttlSec: Double) {
+            val prefs = storagePrefs() ?: return
+            val exp = if (ttlSec > 0) System.currentTimeMillis() + (ttlSec * 1000).toLong() else 0L
+            val wrapped = JSONObject().apply {
+                put("v", valJson)
+                put("exp", exp)
+            }
+            prefs.edit().putString("${pluginId}::$key", wrapped.toString()).apply()
+        }
+
+        @JavascriptInterface
+        fun storageRemove(pluginId: String, key: String) {
+            storagePrefs()?.edit()?.remove("${pluginId}::$key")?.apply()
+        }
+    }
+
+    private fun storagePrefs(): SharedPreferences? {
+        return appContext?.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
+    }
+
+    private data class HttpResult(
+        val status: Int,
+        val finalUrl: String,
+        val headers: Map<String, String>,
+        val setCookies: List<String>,
+        val bytes: ByteArray,
+        val serverCharset: String?,
+    ) {
+        fun decodeText(requestedCharset: String?): String {
+            val csName = requestedCharset?.takeIf { it.isNotBlank() } ?: serverCharset ?: "UTF-8"
+            val cs = try {
+                Charset.forName(csName)
+            } catch (_: Throwable) {
+                Charsets.UTF_8
+            }
+            return String(bytes, cs)
+        }
+    }
+
+    private fun executeHttp(
+        pluginId: String,
+        urlStr: String,
+        method: String,
+        headers: Map<String, String>,
+        bodyBytes: ByteArray?,
+        followRedirects: Boolean,
+        timeoutMs: Int,
+        maxBytes: Int,
+        credentials: String,
+        requestedCharset: String?,
+    ): HttpResult {
+        var currentUrl = urlStr
+        var redirects = 0
+        val collectedSetCookies = ArrayList<String>()
+
+        while (true) {
+            val parsedUrl = URL(currentUrl)
+            val proto = parsedUrl.protocol.lowercase()
+            if (proto != "http" && proto != "https") {
+                throw IllegalArgumentException("仅允许 http/https 地址")
+            }
+
+            // Use system network stack (honors phone VPN & system HTTP proxy)
+            val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                requestMethod = method
+                connectTimeout = timeoutMs
+                readTimeout = timeoutMs
+                setRequestProperty("User-Agent", DEFAULT_UA)
+                setRequestProperty("Accept-Encoding", "gzip")
+                for ((k, v) in headers) {
+                    if (k.lowercase() != "host") setRequestProperty(k, v)
+                }
+                if (credentials != "omit" && headers.keys.none { it.equals("cookie", ignoreCase = true) }) {
+                    val ck = cookiesFor(pluginId, parsedUrl)
+                    if (ck.isNotEmpty()) setRequestProperty("Cookie", ck)
+                }
+            }
+
+            try {
+                if (bodyBytes != null && method !in setOf("GET", "HEAD")) {
+                    conn.doOutput = true
+                    conn.outputStream.use { it.write(bodyBytes) }
+                }
+
+                val status = conn.responseCode
+                val respHeaders = LinkedHashMap<String, String>()
+                val rawSetCookies = ArrayList<String>()
+                var idx = 0
+                while (true) {
+                    val key = conn.getHeaderFieldKey(idx)
+                    val value = conn.getHeaderField(idx)
+                    if (key == null && value == null) break
+                    if (key != null && value != null) {
+                        val lower = key.lowercase()
+                        if (lower == "set-cookie") {
+                            rawSetCookies.add(value)
+                        }
+                        respHeaders[lower] = if (respHeaders.containsKey(lower)) {
+                            "${respHeaders[lower]}, $value"
+                        } else {
+                            value
+                        }
+                    }
+                    idx++
+                }
+                if (credentials != "omit" && rawSetCookies.isNotEmpty()) {
+                    storeSetCookies(pluginId, parsedUrl, rawSetCookies)
+                    collectedSetCookies.addAll(rawSetCookies)
+                }
+
+                if (followRedirects && status in setOf(301, 302, 303, 307, 308) && redirects < 5) {
+                    val loc = respHeaders["location"]
+                    if (!loc.isNullOrBlank()) {
+                        currentUrl = URL(parsedUrl, loc).toString()
+                        redirects++
+                        continue
+                    }
+                }
+
+                val rawStream = if (status >= 400) (conn.errorStream ?: conn.inputStream) else conn.inputStream
+                val decodedStream = when (respHeaders["content-encoding"]?.lowercase()) {
+                    "gzip" -> if (rawStream != null) GZIPInputStream(rawStream) else null
+                    "deflate" -> if (rawStream != null) InflaterInputStream(rawStream) else null
+                    else -> rawStream
+                }
+
+                val outBuf = ByteArrayOutputStream()
+                if (decodedStream != null) {
+                    decodedStream.use { stream ->
+                        val chunk = ByteArray(16384)
+                        var total = 0
+                        while (true) {
+                            val read = stream.read(chunk)
+                            if (read < 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                throw RuntimeException("响应体超过大小上限 ($maxBytes bytes)")
+                            }
+                            outBuf.write(chunk, 0, read)
+                        }
+                    }
+                }
+
+                val serverCharset = extractCharset(respHeaders["content-type"]) ?: requestedCharset
+                return HttpResult(
+                    status = status,
+                    finalUrl = currentUrl,
+                    headers = respHeaders,
+                    setCookies = collectedSetCookies,
+                    bytes = outBuf.toByteArray(),
+                    serverCharset = serverCharset,
+                )
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
+    private fun extractCharset(contentType: String?): String? {
+        if (contentType.isNullOrBlank()) return null
+        val match = Regex("charset=([A-Za-z0-9._-]+)", RegexOption.IGNORE_CASE).find(contentType)
+        return match?.groupValues?.getOrNull(1)?.trim()
+    }
+
+    private fun cookiesFor(pluginId: String, url: URL): String {
+        val jar = cookieJars[pluginId] ?: return ""
+        val host = url.host.lowercase()
+        val path = url.path.ifEmpty { "/" }
+        val now = System.currentTimeMillis()
+        val pairs = ArrayList<String>()
+        val it = jar.entries.iterator()
+        while (it.hasNext()) {
+            val (composite, entry) = it.next()
+            if (entry.expiresAtMs != null && entry.expiresAtMs < now) {
+                it.remove()
+                continue
+            }
+            val sep = composite.indexOf('|')
+            if (sep <= 0) continue
+            val cDomain = composite.substring(0, sep)
+            val cName = composite.substring(sep + 1)
+            if ((host == cDomain || host.endsWith(".$cDomain")) && path.startsWith(entry.path)) {
+                pairs.add("$cName=${entry.value}")
+            }
+        }
+        return pairs.joinToString("; ")
+    }
+
+    private fun storeSetCookies(pluginId: String, url: URL, rawList: List<String>) {
+        val host = url.host.lowercase()
+        val jar = cookieJars.getOrPut(pluginId) { ConcurrentHashMap() }
+        for (line in rawList) {
+            val parts = line.split(";").map { it.trim() }.filter { it.isNotEmpty() }
+            if (parts.isEmpty() || !parts[0].contains("=")) continue
+            val eqIdx = parts[0].indexOf('=')
+            val name = parts[0].substring(0, eqIdx).trim()
+            val value = parts[0].substring(eqIdx + 1).trim()
+            var domain = host
+            var path = "/"
+            var exp: Long? = null
+            for (attr in parts.drop(1)) {
+                val idx = attr.indexOf('=')
+                if (idx <= 0) continue
+                val k = attr.substring(0, idx).trim().lowercase()
+                val v = attr.substring(idx + 1).trim()
+                when (k) {
+                    "domain" -> if (v.isNotEmpty()) domain = v.trimStart('.').lowercase()
+                    "path" -> if (v.isNotEmpty()) path = v
+                    "max-age" -> v.toLongOrNull()?.let { exp = System.currentTimeMillis() + it * 1000L }
+                }
+            }
+            jar["$domain|$name"] = CookieEntry(value = value, path = path, expiresAtMs = exp)
+        }
+    }
+
+    private fun toStringMap(raw: Any?): Map<String, String> {
+        if (raw !is Map<*, *>) return emptyMap()
+        val out = LinkedHashMap<String, String>()
+        for ((k, v) in raw) {
+            if (k != null && v != null) out[k.toString()] = v.toString()
+        }
+        return out
+    }
+
+    private fun valueToJson(v: Any?): Any {
+        return when (v) {
+            null -> JSONObject.NULL
+            is Map<*, *> -> JSONObject().apply {
+                for ((k, item) in v) {
+                    if (k != null) put(k.toString(), valueToJson(item))
+                }
+            }
+            is Iterable<*> -> JSONArray().apply {
+                for (item in v) put(valueToJson(item))
+            }
+            else -> v
+        }
+    }
+
+    private fun jsonToValue(v: Any?): Any? {
+        return when (v) {
+            null, JSONObject.NULL -> null
+            is JSONObject -> {
+                val map = LinkedHashMap<String, Any?>()
+                val keys = v.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    map[k] = jsonToValue(v.opt(k))
+                }
+                map
+            }
+            is JSONArray -> {
+                val list = ArrayList<Any?>(v.length())
+                for (i in 0 until v.length()) {
+                    list.add(jsonToValue(v.opt(i)))
+                }
+                list
+            }
+            else -> v
+        }
+    }
+}

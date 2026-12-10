@@ -1,10 +1,13 @@
-/// 一起看 API 客户端：状态同步、代理设置、HGhub HPP 1.0、Happy Capy、相册视频与邀请卡。
+/// 一起看 API 客户端：
+/// · HGhub HPP 1.0 插件全部在手机本地原生运行（自动使用手机 VPN/代理）；
+/// · 房间进度同步、Happy Capy 聚合源、相册视频与邀请卡走服务端 API。
 library;
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
+import 'hpp_client_engine.dart';
 import 'watch_models.dart';
 
 class WatchApiException implements Exception {
@@ -20,6 +23,7 @@ class WatchApi {
   final Ref _ref;
 
   Future<Dio> get _dio => _ref.read(dioProvider.future);
+  HppClientEngine get _hpp => _ref.read(hppClientEngineProvider);
 
   Map<String, dynamic> _asMap(Response<dynamic> r) {
     final err = writeResponseError(r);
@@ -50,134 +54,65 @@ class WatchApi {
   }
 
   Future<WatchSourceCatalog> getSources({bool refresh = false}) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/sources', queryParameters: {
-      if (refresh) 'refresh': true,
-    });
-    return WatchSourceCatalog.fromJson(_asMap(r));
+    final hppCat = await _hpp.getCatalog();
+    var capyServers = const <CapyServer>[];
+    try {
+      final dio = await _dio;
+      final r = await dio.get('/api/drama-sources', queryParameters: {
+        if (refresh) 'refresh': true,
+      });
+      final map = _asMap(r);
+      capyServers = ((map['services'] ?? const []) as List)
+          .whereType<Map>()
+          .map((e) => CapyServer.fromJson(e.cast<String, dynamic>()))
+          .toList();
+    } catch (_) {
+      // NAS Happy Capy 离线或未配置时，仍正常展示手机本地 HGhub 插件与相册片源
+    }
+    return WatchSourceCatalog(
+      subscriptions: hppCat.subscriptions,
+      plugins: hppCat.plugins,
+      capyServers: capyServers,
+    );
   }
 
-  Future<WatchProxyConfig> saveProxy({
-    String? proxyUrl,
-    String? defaultMode,
-    bool? manifestUseProxy,
-    Map<String, String>? pluginProxy,
-  }) async {
-    final dio = await _dio;
-    final r = await dio.put('/api/watch/proxy', data: {
-      'proxy_url': ?proxyUrl,
-      'default_mode': ?defaultMode,
-      'manifest_use_proxy': ?manifestUseProxy,
-      'plugin_proxy': ?pluginProxy,
-    });
-    return WatchProxyConfig.fromJson(_asMap(r));
+  // ── 手机本地 HGhub HPP 1.0 APIs ─────────────────────────────────────────
+  Future<Map<String, dynamic>> syncHpp({String subId = ''}) =>
+      _hpp.syncSubscriptions(subId: subId);
+
+  Future<void> addHppSubscription(String url, {String name = ''}) =>
+      _hpp.addSubscription(url, name: name);
+
+  Future<void> removeHppSubscription(String subId) =>
+      _hpp.removeSubscription(subId);
+
+  Future<void> patchHppPlugin(String pluginId, {bool? enabled}) async {
+    if (enabled != null) {
+      await _hpp.setPluginEnabled(pluginId, enabled);
+    }
   }
 
-  Future<Map<String, dynamic>> testProxy(String proxyUrl) async {
-    final dio = await _dio;
-    final r = await dio.post('/api/watch/proxy/test', data: {'proxy_url': proxyUrl});
-    return _asMap(r);
-  }
+  Future<List<WatchHomeSection>> hppHome(String pluginId) => _hpp.home(pluginId);
 
-  Future<Map<String, dynamic>> syncHpp({String subId = ''}) async {
-    final dio = await _dio;
-    final r = await dio.post('/api/watch/hpp/sync', queryParameters: {
-      if (subId.isNotEmpty) 'sub_id': subId,
-    });
-    return _asMap(r);
-  }
-
-  Future<void> addHppSubscription(String url, {String name = ''}) async {
-    final dio = await _dio;
-    final r = await dio.post('/api/watch/hpp/subscriptions', data: {
-      'url': url,
-      if (name.isNotEmpty) 'name': name,
-    });
-    _asMap(r);
-  }
-
-  Future<void> removeHppSubscription(String subId) async {
-    final dio = await _dio;
-    final r = await dio.delete('/api/watch/hpp/subscriptions/$subId');
-    _asMap(r);
-  }
-
-  Future<void> patchHppPlugin(String pluginId, {bool? enabled, String? proxyMode}) async {
-    final dio = await _dio;
-    final r = await dio.put('/api/watch/hpp/plugins/$pluginId', data: {
-      'enabled': ?enabled,
-      'proxy_mode': ?proxyMode,
-    });
-    _asMap(r);
-  }
-
-  Future<List<WatchHomeSection>> hppHome(String pluginId) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/home');
-    final map = _asMap(r);
-    return ((map['sections'] ?? const []) as List)
-        .whereType<Map>()
-        .map((e) => WatchHomeSection.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
-
-  Future<List<WatchCategory>> hppCategories(String pluginId) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/categories');
-    final map = _asMap(r);
-    return ((map['categories'] ?? const []) as List)
-        .whereType<Map>()
-        .map((e) => WatchCategory.fromJson(e.cast<String, dynamic>()))
-        .toList();
-  }
+  Future<List<WatchCategory>> hppCategories(String pluginId) => _hpp.categories(pluginId);
 
   Future<({List<WatchMediaItem> items, String? next})> hppList(
     String pluginId, {
     String category = '',
     String section = '',
     String cursor = '',
-  }) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/list', queryParameters: {
-      if (category.isNotEmpty) 'category': category,
-      if (section.isNotEmpty) 'section': section,
-      if (cursor.isNotEmpty) 'cursor': cursor,
-    });
-    final map = _asMap(r);
-    return (
-      items: ((map['items'] ?? const []) as List)
-          .whereType<Map>()
-          .map((e) => WatchMediaItem.fromJson(e.cast<String, dynamic>()))
-          .toList(),
-      next: map['next']?.toString(),
-    );
-  }
+  }) =>
+      _hpp.list(pluginId, category: category, section: section, cursor: cursor);
 
   Future<({List<WatchMediaItem> items, String? next})> hppSearch(
     String pluginId,
     String query, {
     String cursor = '',
-  }) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/search', queryParameters: {
-      'q': query,
-      if (cursor.isNotEmpty) 'cursor': cursor,
-    });
-    final map = _asMap(r);
-    return (
-      items: ((map['items'] ?? const []) as List)
-          .whereType<Map>()
-          .map((e) => WatchMediaItem.fromJson(e.cast<String, dynamic>()))
-          .toList(),
-      next: map['next']?.toString(),
-    );
-  }
+  }) =>
+      _hpp.search(pluginId, query, cursor: cursor);
 
-  Future<WatchMediaDetail> hppDetail(String pluginId, String itemId) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/detail', queryParameters: {'id': itemId});
-    return WatchMediaDetail.fromJson(_asMap(r));
-  }
+  Future<WatchMediaDetail> hppDetail(String pluginId, String itemId) =>
+      _hpp.detail(pluginId, itemId);
 
   Future<WatchPlaybackInfo> hppPlayback(
     String pluginId,
@@ -186,32 +121,57 @@ class WatchApi {
     String episodeId = '',
     String serverId = '',
     String reason = '',
-  }) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/hpp/$pluginId/playback', queryParameters: {
-      'media_id': mediaId,
-      if (playlistId.isNotEmpty) 'playlist_id': playlistId,
-      if (episodeId.isNotEmpty) 'episode_id': episodeId,
-      if (serverId.isNotEmpty) 'server_id': serverId,
-      if (reason.isNotEmpty) 'reason': reason,
-    });
-    return WatchPlaybackInfo.fromJson(_asMap(r));
-  }
+  }) =>
+      _hpp.playback(
+        pluginId,
+        mediaId,
+        playlistId: playlistId,
+        episodeId: episodeId,
+        serverId: serverId,
+        reason: reason,
+      );
 
   Future<List<AggregateSearchGroup>> aggregateSearch(String query, {String source = ''}) async {
-    final dio = await _dio;
-    final r = await dio.get('/api/watch/search', queryParameters: {
-      'q': query,
-      if (source.isNotEmpty) 'source': source,
-    });
-    final map = _asMap(r);
-    return ((map['groups'] ?? const []) as List)
-        .whereType<Map>()
-        .map((e) => AggregateSearchGroup.fromJson(e.cast<String, dynamic>()))
-        .toList();
+    final q = query.trim();
+    if (q.isEmpty) return const [];
+    final groups = <AggregateSearchGroup>[];
+    if (source.isEmpty || !source.startsWith('capy:')) {
+      final hppGroups = await _hpp.aggregateSearch(q);
+      if (source.isEmpty) {
+        groups.addAll(hppGroups);
+      } else {
+        groups.addAll(hppGroups.where((g) => g.pluginId == source || g.key == source));
+      }
+    }
+    if (source.isEmpty || source.startsWith('capy:')) {
+      try {
+        final cat = await getSources();
+        final providers = cat.enabledCapyProviders
+            .where((p) => source.isEmpty || p.key == source)
+            .take(6)
+            .toList();
+        await Future.wait(providers.map((p) async {
+          try {
+            final res = await capyList(p.sid, p.id, page: 1, q: q)
+                .timeout(const Duration(seconds: 8));
+            if (res.items.isNotEmpty) {
+              groups.add(AggregateSearchGroup(
+                sourceType: 'capy',
+                key: p.key,
+                name: p.name,
+                dramaSrc: p.sid,
+                dramaProvider: p.id,
+                items: res.items.take(12).toList(),
+              ));
+            }
+          } catch (_) {}
+        }));
+      } catch (_) {}
+    }
+    return groups;
   }
 
-  // ── Happy Capy APIs ─────────────────────────────────────────────────────
+  // ── Happy Capy APIs（NAS 容器代理）─────────────────────────────────────
   Future<void> addCapyServer(String name, String base, {String token = ''}) async {
     final dio = await _dio;
     final r = await dio.post('/api/drama-sources', data: {
@@ -231,15 +191,6 @@ class WatchApi {
   Future<void> setCapyEnabled(List<String> enabled) async {
     final dio = await _dio;
     final r = await dio.put('/api/drama-sources/enabled', data: {'enabled': enabled});
-    _asMap(r);
-  }
-
-  Future<void> setCapyProxy(String key, String proxyMode) async {
-    final dio = await _dio;
-    final r = await dio.put('/api/drama-sources/proxy', data: {
-      'key': key,
-      'proxy_mode': proxyMode,
-    });
     _asMap(r);
   }
 

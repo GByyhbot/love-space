@@ -7,3 +7,9 @@
 -dontwarn com.amap.api.**
 -dontwarn com.autonavi.**
 -dontwarn com.loc.**
+
+# Keep HppEngineChannel WebView @JavascriptInterface methods in R8 release builds
+-keepattributes JavascriptInterface
+-keepclassmembers class cn.iepose.lovespace.love_space.HppEngineChannel$JsBridge {
+    @android.webkit.JavascriptInterface <methods>;
+}

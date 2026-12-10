@@ -60,6 +60,7 @@
         android:label="恋爱空间"
         android:name="cn.iepose.lovespace.love_space.LoveSpaceApplication"
         android:icon="@mipmap/ic_launcher"
+        android:usesCleartextTraffic="true"
         android:allowNativeHeapPointerTagging="false">
         <activity
             android:name="cn.iepose.lovespace.love_space.MainActivity"
