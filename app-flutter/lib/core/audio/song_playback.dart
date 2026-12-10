@@ -95,8 +95,9 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
             )
           : downloadAudioToCache(
               dio,
-              cacheKey: 'src_${item.src.isEmpty ? item.identity.hashCode : item.src.hashCode}',
+              cacheKey: 'src2_${item.src.isEmpty ? item.identity.hashCode : item.src.hashCode}',
               urlPath: '/api/music/stream',
+              minValidBytes: 950 * 1024,
               query: {
                 'u': item.src,
                 if (item.songId.isNotEmpty) 'id': item.songId,

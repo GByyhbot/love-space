@@ -3317,34 +3317,58 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
             title=title, artist=artist, include_unblock=bool(title.strip()),
         )
 
-    upstream = None
-    first_chunk = b''
-    for cand in candidates:
+    async def _open_candidate(cand: str, *, skip_short: bool) -> tuple | None:
+        nonlocal trial_backup_url
         try:
             hdrs = dict(music_online._NETEASE_HEADERS) if ('163.com' in cand or '126.net' in cand) else {'User-Agent': 'LoveSpace/1.0'}
             req = client.build_request('GET', cand, headers=hdrs)
             resp = await client.send(req, stream=True)
             if resp.status_code >= 400:
                 await resp.aclose()
-                continue
+                return None
             ct = (resp.headers.get('content-type') or '').lower()
             if not is_image and ('text/html' in ct or 'application/json' in ct):
                 await resp.aclose()
-                continue
+                return None
+            if not is_image and skip_short:
+                try:
+                    cl = int(resp.headers.get('content-length') or 0)
+                except (TypeError, ValueError):
+                    cl = 0
+                if 0 < cl < music_online.TRIAL_MAX_BYTES:
+                    await resp.aclose()
+                    if not trial_backup_url:
+                        trial_backup_url = cand
+                    return None
             ait = resp.aiter_bytes(64 * 1024)
             try:
                 chunk0 = await ait.__anext__()
             except StopAsyncIteration:
                 await resp.aclose()
-                continue
+                return None
             if not is_image and not music_online.sniff_audio_format(chunk0[:32], ct):
                 await resp.aclose()
-                continue
-            upstream = (resp, ait)
-            first_chunk = chunk0
-            break
+                return None
+            return (resp, ait, chunk0)
         except Exception as exc:
             log.debug('music stream candidate failed (%s): %s', cand, exc)
+            return None
+
+    upstream = None
+    first_chunk = b''
+    trial_backup_url = ''
+    for idx, cand in enumerate(candidates):
+        res = await _open_candidate(cand, skip_short=(idx < len(candidates) - 1))
+        if res is not None:
+            resp, ait, first_chunk = res
+            upstream = (resp, ait)
+            break
+
+    if upstream is None and trial_backup_url:
+        res = await _open_candidate(trial_backup_url, skip_short=False)
+        if res is not None:
+            resp, ait, first_chunk = res
+            upstream = (resp, ait)
 
     if upstream is None:
         await client.aclose()

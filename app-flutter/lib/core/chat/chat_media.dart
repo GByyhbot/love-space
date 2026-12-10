@@ -221,6 +221,7 @@ Future<String> downloadAudioToCache(
   required String cacheKey,
   required String urlPath,
   Map<String, String> query = const {},
+  int minValidBytes = 0,
 }) async {
   // 插件缺失/挂起兜底（测试环境 FakeAsync 下通道 Future 永不完成，必须
   // timeout 再回退；真机正常毫秒级返回）
@@ -231,7 +232,9 @@ Future<String> downloadAudioToCache(
   if (!dir.existsSync()) dir.createSync(recursive: true);
   final safeKey = cacheKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
   final file = File('${dir.path}${Platform.pathSeparator}$safeKey.m4a');
-  if (file.existsSync()) return file.path; // 命中缓存
+  if (file.existsSync() && (minValidBytes <= 0 || file.lengthSync() >= minValidBytes)) {
+    return file.path; // 命中缓存
+  }
   final r = await dio.get(urlPath, queryParameters: query,
       options: Options(responseType: ResponseType.bytes));
   final code = r.statusCode ?? 0;

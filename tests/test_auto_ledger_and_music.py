@@ -380,3 +380,57 @@ def test_music_import_unblocks_30s_trial_clip(client_a):
         with db.connect() as c:
             mrow = c.execute('SELECT size FROM media WHERE id=?', (mid,)).fetchone()
             assert mrow['size'] == len(full_mp3)
+
+
+def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
+    import asyncio
+
+    # 验证 allow_http_cdn 对合法解灰 CDN 放行，对内网 SSRF 仍拦截
+    assert music_online.music_url('http://bd-er.kuwo.cn/track.mp3') == ''
+    assert music_online.music_url('http://bd-er.kuwo.cn/track.mp3', allow_http_cdn=True) == 'http://bd-er.kuwo.cn/track.mp3'
+    assert music_online.music_url('http://127.0.0.1:8080/secret', allow_http_cdn=True) == ''
+
+    monkeypatch.setenv('MUSIC_API_BASE', 'http://netease-api:3000')
+    # 模拟历史 iTunes 30 秒试听记录（无 provider / song_id），通过自建 API 反查并优先返回解灰完整链接
+    async def fake_ncm_call(client, api_base, path, params, cookie=''):
+        req = httpx.Request('GET', f'{api_base}{path}')
+        if path == '/cloudsearch':
+            return httpx.Response(200, request=req, json={
+                'result': {'songs': [{'id': 254589, 'name': '很爱很爱你'}]},
+            })
+        if path == '/song/url/v1':
+            return httpx.Response(200, request=req, json={
+                'data': [{'id': 254589, 'url': 'https://music.163.com/trial.mp3', 'freeTrialInfo': {'start': 0, 'end': 30}, 'size': 480000}],
+            })
+        if path == '/song/url/match':
+            return httpx.Response(200, request=req, json={
+                'code': 200,
+                'data': 'http://bd-er.kuwo.cn/full.mp3',
+            })
+        return httpx.Response(404, request=req)
+
+    monkeypatch.setattr(music_online, '_ncm_api_call', fake_ncm_call)
+    preview = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/test.m4a'
+
+    async def _run():
+        async with httpx.AsyncClient() as client:
+            return await music_online.resolve_audio_candidates(
+                client,
+                provider='',
+                song_id='',
+                fallback_url=preview,
+                title='很爱很爱你 (翻唱版)',
+                artist='郝嘉玺',
+                include_unblock=False,
+            )
+
+    cands = asyncio.run(_run())
+    assert cands[0] == 'http://bd-er.kuwo.cn/full.mp3'
+    assert preview in cands
+    assert cands.index('http://bd-er.kuwo.cn/full.mp3') < cands.index(preview)
+
+    # 同时验证空 api_base 时 server_managed=True 且 get_api_base 回退到环境变量
+    pub = music_online.get_public_config()
+    assert pub['server_managed'] is True
+    assert pub['api_base'] == ''
+    assert music_online.get_api_base() == 'http://netease-api:3000'

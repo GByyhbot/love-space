@@ -15,6 +15,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -219,7 +220,7 @@ def is_music_host_ok(host: str | None) -> bool:
     return any(h.endswith(s) for s in MUSIC_MEDIA_SUFFIX)
 
 
-def music_url(raw, max_len: int = 700) -> str:
+def music_url(raw, max_len: int = 700, allow_http_cdn: bool = False) -> str:
     """校验并返回可安全存进 body.song 或转发的地址；不合格返回空串。"""
     if not isinstance(raw, str):
         return ''
@@ -241,10 +242,29 @@ def music_url(raw, max_len: int = 700) -> str:
     cfg_host = _configured_api_host()
     if parts.scheme == 'https':
         return raw
-    # 仅允许运维在环境变量里显式配置的自建内网服务使用 http（如 http://netease-api:3000）
-    if parts.scheme == 'http' and cfg_host and host == cfg_host:
+    # 仅允许运维在环境变量里显式配置的自建内网服务，或服务端解灰代理直取的合法音频 CDN 使用 http
+    if parts.scheme == 'http' and (allow_http_cdn or (cfg_host and host == cfg_host)):
         return raw
     return ''
+
+
+async def _ncm_api_call(
+    client: httpx.AsyncClient,
+    api_base: str,
+    path: str,
+    params: dict,
+    cookie: str = '',
+) -> httpx.Response:
+    """请求自建 NeteaseCloudMusicApi：有 Cookie 时优先 POST JSON，避免 URL 参数截断。"""
+    url = f'{api_base.rstrip("/")}{path}'
+    headers = dict(_NETEASE_HEADERS)
+    if cookie:
+        headers['Cookie'] = cookie
+        resp = await client.post(url, params=params, json={'cookie': cookie}, headers=headers)
+        if resp.status_code != 405:
+            return resp
+        return await client.get(url, params={**params, 'cookie': cookie}, headers=headers)
+    return await client.get(url, params=params, headers=headers)
 
 
 def _normalize_netease_song(row: dict) -> dict | None:
@@ -323,10 +343,9 @@ async def _search_self_hosted(client: httpx.AsyncClient, term: str, limit: int, 
         return items
 
     # 默认按 NeteaseCloudMusicApi (/cloudsearch)
-    params = {'keywords': term, 'limit': limit, 'type': 1}
-    if cookie:
-        params['cookie'] = cookie
-    resp = await client.get(f'{base}/cloudsearch', params=params, headers=headers)
+    resp = await _ncm_api_call(
+        client, base, '/cloudsearch', {'keywords': term, 'limit': limit, 'type': 1}, cookie,
+    )
     resp.raise_for_status()
     payload = resp.json()
     songs = (payload.get('result') or {}).get('songs') or []
@@ -773,7 +792,7 @@ async def _resolve_unblock_candidates(
             )
             if u_resp.status_code == 200:
                 payload = u_resp.json()
-                u = music_url(str(payload.get('url') or '')) if isinstance(payload, dict) else ''
+                u = music_url(str(payload.get('url') or ''), allow_http_cdn=True) if isinstance(payload, dict) else ''
                 if u and u not in urls:
                     urls.append(u)
         except Exception as exc:
@@ -788,6 +807,62 @@ def _looks_like_trial_clip(audio_bytes: bytes, expected_dur: int) -> bool:
     return False
 
 
+async def _find_netease_song_id_via_api(
+    client: httpx.AsyncClient,
+    api_base: str,
+    title: str,
+    artist: str = '',
+) -> str:
+    """当旧歌曲缺少 song_id（如历史 iTunes 试听入库）时，通过自建 API 反查最匹配的网易云 ID。"""
+    clean_title = (title or '').strip()
+    if not clean_title:
+        return ''
+    stripped = re.sub(r'\s*[\(（][^\)）]{1,24}[\)）]\s*$', '', clean_title).strip()
+    queries: list[str] = []
+    if artist.strip():
+        queries.append(f'{clean_title} {artist.strip()}')
+    queries.append(clean_title)
+    if stripped and stripped != clean_title:
+        if artist.strip():
+            queries.append(f'{stripped} {artist.strip()}')
+        queries.append(stripped)
+
+    cookie = get_netease_cookie()
+    target_title = (stripped or clean_title).lower()
+    for q in queries:
+        try:
+            resp = await _ncm_api_call(
+                client, api_base, '/cloudsearch', {'keywords': q, 'limit': 5, 'type': 1}, cookie,
+            )
+            if resp.status_code != 200:
+                continue
+            songs = (resp.json().get('result') or {}).get('songs') or []
+            best_id = ''
+            best_score = -1
+            for row in songs:
+                if not isinstance(row, dict):
+                    continue
+                rid = str(row.get('id') or '').strip()
+                rname = str(row.get('name') or '').strip().lower()
+                if not rid or not rname:
+                    continue
+                score = 0
+                if rname == clean_title.lower() or rname == target_title:
+                    score += 5
+                elif target_title in rname or rname in target_title:
+                    score += 3
+                if score > best_score:
+                    best_score = score
+                    best_id = rid
+            if best_id and best_score >= 3:
+                return best_id
+            if not best_id and songs and isinstance(songs[0], dict) and songs[0].get('id'):
+                return str(songs[0]['id']).strip()
+        except Exception as exc:
+            log.debug('cloudsearch song_id lookup failed (%s): %s', q, exc)
+    return ''
+
+
 async def resolve_audio_candidates(
     client: httpx.AsyncClient,
     *,
@@ -798,63 +873,62 @@ async def resolve_audio_candidates(
     artist: str = '',
     include_unblock: bool = False,
 ) -> list[str]:
-    """解析歌曲的可播放/可下载音频地址候选列表（按优先级从高到低，支持多源解灰）。"""
-    candidates: list[str] = []
+    """解析歌曲的可播放/可下载音频地址候选列表（完整源优先，试听源垫底，支持多源解灰）。"""
+    full_candidates: list[str] = []
+    fallback_candidates: list[str] = []
     api_base = get_api_base()
     prov = (provider or get_provider()).strip().lower()
     sid = (song_id or '').strip()
 
-    # 1. 自建 NeteaseCloudMusicApi 优先（支持 Cookie 解锁高音质 + /song/url/match 内置 UnblockNeteaseMusic 解灰）
+    def _add(target: list[str], u: str):
+        if u and u not in full_candidates and u not in fallback_candidates:
+            target.append(u)
+
+    # 0. 旧歌缺少网易云 ID（例如早期 iTunes 30 秒试听记录）时，先通过自建 API 反查网易云 ID
+    if not sid and title.strip() and api_base and prov in ('netease', 'itunes', ''):
+        sid = await _find_netease_song_id_via_api(client, api_base, title, artist)
+        if sid and prov == 'itunes':
+            prov = 'netease'
+
+    # 1. 自建 NeteaseCloudMusicApi 优先（Cookie 解锁完整/VIP + /song/url/match 内置解灰）
     if api_base and sid and prov in ('netease', ''):
+        cookie = get_netease_cookie()
         try:
-            params = {'id': sid, 'level': get_quality()}
-            cookie = get_netease_cookie()
-            if cookie:
-                params['cookie'] = cookie
-            resp = await client.get(f'{api_base}/song/url/v1', params=params, headers=_NETEASE_HEADERS)
+            resp = await _ncm_api_call(
+                client, api_base, '/song/url/v1', {'id': sid, 'level': get_quality()}, cookie,
+            )
             if resp.status_code == 200:
                 data = resp.json().get('data') or []
                 if data and isinstance(data[0], dict):
-                    u = music_url(str(data[0].get('url') or ''))
-                    # 若返回 freeTrialInfo（30 秒 VIP 试听），先留作兜底，优先再试 /song/url/match 解灰完整版
-                    is_trial = bool(data[0].get('freeTrialInfo'))
+                    u = music_url(str(data[0].get('url') or ''), allow_http_cdn=True)
+                    try:
+                        size_bytes = int(data[0].get('size') or 0)
+                    except (TypeError, ValueError):
+                        size_bytes = 0
+                    is_trial = bool(data[0].get('freeTrialInfo')) or (0 < size_bytes < TRIAL_MAX_BYTES)
                     if u and not is_trial:
-                        candidates.append(u)
+                        _add(full_candidates, u)
                     elif u:
-                        # 先尝试自建服务内置 UnblockNeteaseMusic (/song/url/match)
-                        try:
-                            m_resp = await client.get(
-                                f'{api_base}/song/url/match',
-                                params={'id': sid},
-                                headers=_NETEASE_HEADERS,
-                            )
-                            if m_resp.status_code == 200:
-                                mu = music_url(str((m_resp.json().get('data') or '') if isinstance(m_resp.json(), dict) else ''))
-                                if mu and mu not in candidates:
-                                    candidates.append(mu)
-                        except Exception:
-                            pass
-                        if u not in candidates:
-                            candidates.append(u)
+                        _add(fallback_candidates, u)
         except Exception as exc:
             log.debug('self-hosted song url resolve failed: %s', exc)
-        # 若 /song/url/v1 无结果，也尝试 /song/url/match 解灰
-        if not candidates:
+        # 若 /song/url/v1 未拿到完整直链（无版权 404 或仅 30 秒试听），立即走 /song/url/match 解灰完整版
+        if not full_candidates:
             try:
-                m_resp = await client.get(
-                    f'{api_base}/song/url/match',
-                    params={'id': sid},
-                    headers=_NETEASE_HEADERS,
-                )
+                m_resp = await _ncm_api_call(client, api_base, '/song/url/match', {'id': sid}, '')
                 if m_resp.status_code == 200:
                     payload = m_resp.json()
-                    mu = music_url(str(payload.get('data') or '')) if isinstance(payload, dict) else ''
-                    if mu:
-                        candidates.append(mu)
+                    mu = music_url(str(payload.get('data') or ''), allow_http_cdn=True) if isinstance(payload, dict) else ''
+                    _add(full_candidates, mu)
             except Exception:
                 pass
 
-    # 2. 开源 GDStudio 网易云解析
+    # 2. 多源解灰（酷我/JOOX/酷狗/咪咕完整版），优先于外链 30 秒试听
+    if include_unblock and title:
+        for u in await _resolve_unblock_candidates(client, title, artist):
+            _add(full_candidates, u)
+
+    # 3. 开源 GDStudio 网易云解析
     if sid and prov in ('netease', 'gdstudio', ''):
         try:
             resp = await client.get(
@@ -864,30 +938,19 @@ async def resolve_audio_candidates(
             )
             if resp.status_code == 200:
                 payload = resp.json()
-                u = music_url(str(payload.get('url') or '')) if isinstance(payload, dict) else ''
-                if u and u not in candidates:
-                    candidates.append(u)
+                u = music_url(str(payload.get('url') or ''), allow_http_cdn=True) if isinstance(payload, dict) else ''
+                _add(full_candidates, u)
         except Exception as exc:
             log.debug('gdstudio url resolve failed: %s', exc)
 
-    # 3. 网易云官方外链
+    # 4. 网易云官方外链（VIP 曲目会返回 30 秒试听，放在完整解灰源之后兜底）
     if sid and prov in ('netease', ''):
-        outer = f'https://music.163.com/song/media/outer/url?id={sid}.mp3'
-        if outer not in candidates:
-            candidates.append(outer)
+        _add(fallback_candidates, f'https://music.163.com/song/media/outer/url?id={sid}.mp3')
 
-    # 4. 多源解灰（酷我/JOOX/酷狗/咪咕完整版），突破 VIP 30 秒试听限制
-    if include_unblock and title:
-        for u in await _resolve_unblock_candidates(client, title, artist):
-            if u not in candidates:
-                candidates.append(u)
+    # 5. 传入的 fallback_url（如历史 iTunes preview 或已知直链）
+    _add(fallback_candidates, music_url(fallback_url, allow_http_cdn=True))
 
-    # 5. 传入的 fallback_url（如 iTunes preview 或已知直链）
-    safe_fallback = music_url(fallback_url)
-    if safe_fallback and safe_fallback not in candidates:
-        candidates.append(safe_fallback)
-
-    return candidates
+    return full_candidates + fallback_candidates
 
 
 def sniff_audio_format(head: bytes, content_type: str = '') -> tuple[str, str] | None:
