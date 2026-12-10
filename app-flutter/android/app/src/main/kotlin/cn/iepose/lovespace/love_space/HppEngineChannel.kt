@@ -300,7 +300,7 @@ object HppEngineChannel {
         }
     }
 
-    private inner class JsBridge {
+    private class JsBridge {
         @JavascriptInterface
         fun onReady() {
             flushPendingInitActions()
