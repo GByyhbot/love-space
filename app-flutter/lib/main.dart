@@ -125,7 +125,12 @@ Future<void> main() async {
 final routerProvider = Provider<GoRouter>((ref) {
   final notifier = ValueNotifier(0);
   var enteringFromSplash = false;
-  ref.listen(authProvider, (_, _) => notifier.value++);
+  ref.listen(authProvider, (_, phase) {
+    if (phase == AuthPhase.out) {
+      unawaited(ref.read(songPlaybackProvider.notifier).stop());
+    }
+    notifier.value++;
+  });
   return GoRouter(
     initialLocation: '/home',
     refreshListenable: notifier,

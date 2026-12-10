@@ -35,7 +35,7 @@ KIND_LABELS = {
     'anniversary': '纪念日', 'wish': '共同愿望', 'personal_wish': '个人心愿',
     'mood': '每日心情', 'note': '留言板', 'question': '情侣问答', 'habit': '共同打卡',
     'chat': '聊天', 'album': '相册', 'quest': '恋爱清单', 'ledger': '共同账本',
-    'period': '生理期', 'music': '共同歌单',
+    'period': '生理期', 'music': '音乐',
 }
 
 # 固定东八区：Debian slim 镜像常常没有 tzdata，用 zoneinfo 会直接抛异常

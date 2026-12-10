@@ -1,7 +1,7 @@
 /* 2.4.7 乙组（我们专区美化）护栏测试：
    ① 恋爱清单：悬浮钮 primary token + meta 胶囊 chips（文案逐字保留）
    ② 共同账本：悬浮钮 primary token；分类徽章 token 化（写死色清零见源码护栏）
-   ③ 共同歌单：悬浮钮 primary（搜索图标同源 toolFab）
+   ③ 音乐：悬浮钮 primary（搜索图标同源 toolFab）
    ④ 纪念日列表：悬浮钮 primary + 倒计时主题色浅底胶囊 + 作者行头像
    ⑤ 数据看板/回忆周报：四联卡数字 headlineSmall+primary（文本不变）
    ⑥ 源码护栏：乙组触碰文件写死色 Color(0x…) 为零 */

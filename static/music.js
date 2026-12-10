@@ -1,11 +1,10 @@
 'use strict';
 
-/* ── 共同歌单 / 歌曲分享（自 app.js 拆出）────────────────────────────────
+/* ── 音乐 / 歌曲分享（自 app.js 拆出）────────────────────────────────
    两条线：
    · 聊天里分享歌（songCardMarkup / songPicker / sendSong / sendOnlineSong）——
      气泡里只存摘要（歌名/歌手/媒体 id 或在线试听地址），不复制音频文件；
-   · 「共同歌单」页（musicPage / musicCard / musicForm）——每首歌就是一个原生
-     <audio>，能拖进度能暂停，手机上也不会被浏览器拦自动播放。
+   · 音乐页复用同一播放器，切歌、歌词、进度和聊天试听共享播放状态。
 
    播放器是手画的，没用原生 <audio controls>：原生控件在深色气泡里会带一条
    系统菜单，老 WebView 上还会多画一层边框。
@@ -21,7 +20,7 @@ let songAudio=null,songCur=null;   // songCur={node,kind:'bubble'|'preview'}
 function songSrcOf(s){
  if(!s)return '';
  if(s.mid)return '/media/'+s.mid;
- if(s.src)return '/api/music/stream?u='+encodeURIComponent(s.src);
+ if(s.src||s.song_id)return '/api/music/stream?'+new URLSearchParams({u:s.src||'',id:s.song_id||'',provider:s.provider||''});
  return '';
 }
 /* 封面同样走同源转发：Apple 的图床不在 CSP 的 img-src 里，直连会被拦成空白 */
@@ -32,12 +31,13 @@ function audioCtl(){
   songAudio=new Audio();
   songAudio.preload='none';
   ['timeupdate','loadedmetadata','play','pause','durationchange'].forEach(ev=>songAudio.addEventListener(ev,()=>paintSong()));
-  songAudio.addEventListener('ended',()=>{paintSong(true);songReset();});
+  songAudio.addEventListener('ended',()=>{if(songCur?.kind==='library')return stepMusic(1,true);paintSong(true);songReset();});
  }
  return songAudio;
 }
 function paintSong(idle){
  if(!songCur)return;
+ if(songCur.kind==='library')return paintMusicProgress();
  const a=audioCtl(),paused=idle||a.paused;
  let node=songCur.node;
  if(songCur.kind==='bubble'&&node&&!node.isConnected){
@@ -60,6 +60,11 @@ function paintSong(idle){
 function songReset(){
  const cur=songCur;if(!cur)return;
  songCur=null;
+ if(cur.kind==='library'){
+  Object.assign(libraryPlayer,{lines:[],error:false,loading:false});
+  refreshMusicPanel();
+  return;
+ }
  if(cur.kind==='bubble'){
   const bar=cur.node.querySelector('.cs-track i'),c=cur.node.querySelector('[data-role=cur]'),btn=cur.node.querySelector('.cs-play');
   if(bar)bar.style.width='0%';if(c)c.textContent='0:00';if(btn)btn.innerHTML=icon('play');
@@ -102,13 +107,13 @@ function songCardMarkup(song){
         :'<small class="cs-warn">这首歌没有音频文件</small>'}
  </div>`;
 }
-/* ── 选歌弹窗：共同歌单 + 在线搜歌两个面板 ─────────────────────────── */
+/* ── 选歌弹窗：音乐 + 在线搜歌两个面板 ─────────────────────────── */
 let songSearchSeq=0;
 function songPicker(){
  state.songTab=state.songTab||'list';
  openModal('发一首歌',`<div class="song-sheet">
   <div class="ss-tabs">
-   <button type="button" class="ss-tab${state.songTab==='list'?' active':''}" data-action="song-tab" data-id="list">共同歌单</button>
+   <button type="button" class="ss-tab${state.songTab==='list'?' active':''}" data-action="song-tab" data-id="list">音乐</button>
    <button type="button" class="ss-tab${state.songTab==='online'?' active':''}" data-action="song-tab" data-id="online">在线搜歌</button>
   </div>
   <div id="song-pane"></div>
@@ -116,7 +121,7 @@ function songPicker(){
  renderSongPane();
 }
 function songListRow(r){
- const b=r.body||{},m=songMedia(r),src=m?'/media/'+m.id:'';
+ const b=r.body||{},m=songMedia(r),src=musicSource(r);
  return `<div class="song-pick" role="button" tabindex="0" data-action="chat-song-send" data-id="${r.id}">
   <span class="sp-cover">${icon('music')}</span>
   <span class="sp-body"><b>${esc(b.title||'未命名')}</b><small>${esc(b.content||(m?'你们放进来的音频':'没配音频文件'))}</small></span>
@@ -135,7 +140,7 @@ function renderSongPane(){
  const pane=$('#song-pane');if(!pane)return;
  if(state.songTab==='online'){
   pane.innerHTML=`<div class="ss-search"><span class="ss-lens">${icon('search')}</span><input id="song-q" type="search" placeholder="搜歌名或歌手，例如：晚安" autocomplete="off" enterkeyhint="search" value="${esc(state.songQuery||'')}"></div>
-   <div id="song-results" class="song-picks"><p class="meta ss-tip">已对接网易云/开源曲库，选用后会自动下载保存到共同歌单。</p></div>`;
+   <div id="song-results" class="song-picks"><p class="meta ss-tip">已对接网易云/开源曲库，选用后会自动下载保存到音乐库。</p></div>`;
   const inp=$('#song-q');if(!inp)return;
   inp.addEventListener('input',()=>{
    state.songQuery=inp.value;
@@ -149,7 +154,7 @@ function renderSongPane(){
  }
  const songs=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
  if(!songs.length){
-  pane.innerHTML='<p class="meta ss-tip">共同歌单还空着。换成「在线搜歌」直接搜一首发出去，或者去歌单页添加你们自己的音频文件。</p><div class="form-actions"><button type="button" class="button soft" data-action="chat-song-golist">去歌单添加</button></div>';
+  pane.innerHTML='<p class="meta ss-tip">音乐库还空着。换成「在线搜歌」直接搜一首发出去，或者去「音乐」页添加你们自己的音频文件。</p><div class="form-actions"><button type="button" class="button soft" data-action="chat-song-golist">去音乐页添加</button></div>';
   return;
  }
  pane.innerHTML=`<div class="song-picks">${songs.map(songListRow).join('')}</div><p class="small-note ss-note">点一首直接发出去，右边的小按钮只在本机试听。</p>`;
@@ -174,12 +179,14 @@ async function sendSong(rid){
  const r=recordsOf('music').find(x=>x.id===rid);
  if(!r)return;
  const m=songMedia(r);
+ if(!musicSource(r))return toast('这首歌没有音频文件');
  closeModal();
  try{
   await sendChat({content:'',date:today(),media:[],song:{
-   title:String(r.body?.title||'未命名').slice(0,120),
-   artist:String(r.body?.content||'').slice(0,120),
-   mid:m?m.id:''}});
+   ...r.body?.song,
+   title:String(r.body?.title||r.body?.song?.title||'未命名').slice(0,120),
+   artist:String(r.body?.song?.artist||r.body?.content||'').slice(0,120),
+   mid:m?.id||r.body?.song?.mid||''}});
   await refresh();scrollChat();toast('已分享这首');
  }catch(e){toast(e.message||'分享失败');}
 }
@@ -214,18 +221,178 @@ async function sendOnlineSong(idx){
  }catch(e){toast(e.message||'分享失败');}
 }
 
-/* ———— 共同歌单 ————
-   不放隐藏播放器：每首歌就是一个原生 <audio>，能拖进度、能暂停，
-   手机上也不会有被浏览器拦下来的自动播放。 */
+
+function musicSource(record){
+ const media=songMedia(record);
+ return media?'/media/'+encodeURIComponent(media.id):songSrcOf(record.body?.song);
+}
+function libraryQueue(){
+ return recordsOf('music').filter(musicSource).sort((a,b)=>b.created-a.created);
+}
+const libraryPlayer={mode:0,lyrics:false,lines:[],order:[],loading:false,error:false};
+const musicModes=['顺序播放','列表循环','单曲循环','随机播放'];
+
+function musicPanel(){
+ const current=songCur?.kind==='library'?songCur:null;
+ const record=current?.record;
+ const b=record?.body||{};
+ const title=b.title||b.song?.title||'未命名';
+ const artist=b.song?.artist||b.content||'';
+ const art=artSrcOf(b.song?.art);
+ if(!current)return !libraryQueue().length?'':'<button class="button" data-action="music-start">播放全部</button>';
+ const lines=libraryPlayer.lines.map(({time,text})=>
+   '<button data-action="music-line" data-time="'+time+'">'+esc(text)+'</button>').join('');
+ const lyricBody=libraryPlayer.loading?'正在获取歌词…':libraryPlayer.error?
+   '<button data-action="music-retry">歌词加载失败，点击重试</button>':lines||'暂无歌词';
+ return '<div class="music-meta">'+(art?'<img src="'+esc(art)+'" alt="">':icon('music'))+
+   '<div><strong>'+esc(title)+'</strong><small>'+esc(artist)+'</small></div></div>'+
+   '<div class="music-controls"><button data-action="music-prev">上一首</button>'+
+   '<button class="button" data-action="music-toggle">'+(songAudio.paused?'播放':'暂停')+'</button>'+
+   '<button data-action="music-next">下一首</button><button data-action="music-mode">'+musicModes[libraryPlayer.mode]+'</button>'+
+   '<button data-action="music-lyrics">'+(libraryPlayer.lyrics?'收起歌词':'歌词')+'</button><button data-action="music-stop">停止</button></div>'+
+   '<div class="music-seek"><small data-clock></small><input type="range" aria-label="播放进度" min="0" max="1" step="0.1" value="0" data-music-seek></div>'+
+   (libraryPlayer.lyrics?'<div class="music-lyrics">'+lyricBody+'</div>':'');
+}
+function refreshMusicPanel(){
+ const panel=document.querySelector('[data-music-library]');
+ if(panel){panel.innerHTML=musicPanel();paintMusicProgress();}
+}
+function paintMusicProgress(){
+ const panel=document.querySelector('[data-music-library]');
+ if(!panel||songCur?.kind!=='library')return;
+ const a=songAudio,range=panel.querySelector('input');
+ if(!range)return;
+ const duration=Number.isFinite(a.duration)?a.duration:0;
+ range.disabled=duration<=0;
+ range.max=duration||1;
+ if(!range.matches(':active'))range.value=a.currentTime;
+ panel.querySelector('[data-clock]').textContent=fmtDur(a.currentTime)+' / '+fmtDur(duration);
+ panel.querySelector('[data-action="music-toggle"]').textContent=a.paused?'播放':'暂停';
+ const box=panel.querySelector('.music-lyrics');
+ if(!box)return;
+ const lines=libraryPlayer.lines;
+ let i=lines.length-1;
+ while(i>=0&&lines[i].time>a.currentTime)i--;
+ if(box.dataset.active===String(i))return;
+ box.dataset.active=String(i);
+ box.querySelector('.current')?.classList.remove('current');
+ const line=box.children[i];
+ if(line){
+  line.classList.add('current');
+  box.scrollTop=line.offsetTop-(box.clientHeight-line.offsetHeight)/2;
+ }
+}
+function parseMusicLyrics(raw,translation){
+ const rows=new Map();
+ for(const [i,text] of [raw,translation].entries()){
+  const offset=Number(text?.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1]||0);
+  for(const line of (text||'').split('\n')){
+   const stamp=/\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
+   const words=line.replace(stamp,'').trim();
+   if(!words)continue;
+   for(const match of line.matchAll(stamp)){
+    const ms=Number(match[1])*60000+Number(match[2])*1000+Number((match[3]||'').padEnd(3,'0'))-offset;
+    if(i&&!rows.has(ms))continue;
+    const row=rows.get(ms)||new Set();
+    row.add(words);rows.set(ms,row);
+   }
+  }
+ }
+ return [...rows].sort((a,b)=>a[0]-b[0]).map(([ms,row])=>({time:ms/1000,text:[...row].join('\n')}));
+}
+async function loadMusicLyrics(){
+ const current=songCur;
+ if(current?.kind!=='library'||libraryPlayer.loading)return;
+ const song=current.record.body?.song||{};
+ const id=song.song_id||song.id||song.src?.match(/^https?:\/\/music\.163\.com\/song\/media\/outer\/url\?id=(\d+)/)?.[1];
+ if(!id)return;
+ libraryPlayer.loading=true;libraryPlayer.error=false;
+ refreshMusicPanel();
+ try{
+  const data=await api('/music/lyrics?'+new URLSearchParams({id,provider:song.provider||'netease'}));
+  if(songCur===current)libraryPlayer.lines=parseMusicLyrics(data.lrc,data.translation);
+ }catch{
+  if(songCur===current)libraryPlayer.error=true;
+ }finally{
+  if(songCur===current){libraryPlayer.loading=false;refreshMusicPanel();}
+ }
+}
+async function playMusicRecord(record){
+ if(!record)return;
+ const a=audioCtl();
+ a.pause();songReset();
+ const current={kind:'library',record,src:musicSource(record)};
+ songCur=current;
+ Object.assign(libraryPlayer,{lines:[],loading:false,error:false});
+ a.src=current.src;
+ refreshMusicPanel();
+ if(libraryPlayer.lyrics)loadMusicLyrics();
+ try{await a.play();}catch{
+  if(songCur===current){toast('播放失败，请检查音源后重试');refreshMusicPanel();}
+ }
+}
+function stepMusic(delta,ended=false){
+ if(songCur?.kind!=='library')return;
+ const items=libraryQueue();
+ if(!items.length)return songReset();
+ const mode=libraryPlayer.mode;
+ if(mode===3)items.sort((a,b)=>libraryPlayer.order.indexOf(a.id)-libraryPlayer.order.indexOf(b.id));
+ const i=items.findIndex(r=>r.id===songCur.record.id);
+ if(i<0)return songReset();
+ let next=ended&&mode===2?i:i+delta;
+ if(next<0||next>=items.length){
+  if(mode===0){
+   if(ended)songReset();
+   else toast(next<0?'已经是第一首':'已经是最后一首');
+   return;
+  }
+  next=(next+items.length)%items.length;
+ }
+ return playMusicRecord(items[next]);
+}
+function musicAction(action,el){
+ const a=audioCtl();
+ if(action==='music-start')return playMusicRecord(libraryQueue()[0]);
+ if(action==='music-play')return playMusicRecord(libraryQueue().find(r=>r.id===el.dataset.id));
+ if(songCur?.kind!=='library')return;
+ switch(action){
+  case 'music-toggle':return a.paused?a.play().catch(()=>toast('播放失败')):a.pause();
+  case 'music-prev':return stepMusic(-1);
+  case 'music-next':return stepMusic(1);
+  case 'music-stop':a.pause();songReset();return;
+  case 'music-mode':{
+   libraryPlayer.mode=(libraryPlayer.mode+1)%musicModes.length;
+   const order=libraryQueue().map(r=>r.id);
+   for(let i=order.length-1;i>0;i--){
+    const j=Math.floor(Math.random()*(i+1));
+    [order[i],order[j]]=[order[j],order[i]];
+   }
+   libraryPlayer.order=order;
+   return refreshMusicPanel();
+  }
+  case 'music-lyrics':
+   libraryPlayer.lyrics=!libraryPlayer.lyrics;
+   refreshMusicPanel();
+   if(libraryPlayer.lyrics&&!libraryPlayer.lines.length)loadMusicLyrics();
+   return;
+  case 'music-retry':return loadMusicLyrics();
+  case 'music-line':
+   if(Number.isFinite(a.duration))a.currentTime=Math.max(0,Math.min(a.duration,Number(el.dataset.time)));
+ }
+}
+document.addEventListener('input',event=>{
+ if(event.target.matches('[data-music-seek]')&&songCur?.kind==='library')songAudio.currentTime=Number(event.target.value);
+});
 function songMedia(r){return (r.media||[]).find(m=>String(m.mime||'').startsWith('audio/'))||null;}
 function musicCard(r){
- const b=r.body||{},m=songMedia(r),own=r.author===state.me.user.id;
- return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu">${own?`<details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button><button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button></div></details>`:''}</div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${m?`<audio class="song-audio" controls preload="none" src="/media/${m.id}"></audio>`:(b.song?`<div class="chat-song" data-src="${esc(songSrcOf(b.song))}"><div class="cs-main"><span class="cs-cover">${b.song.art?`<img src="${esc(artSrcOf(b.song.art))}" alt="" loading="lazy">`:icon('music')}</span><span class="cs-body"><b>${esc(b.song.title||b.title||'未命名')}</b><small>${esc(b.song.artist||b.content||'在线试听 · 30 秒')}</small></span><button type="button" class="cs-play" data-action="song-toggle" aria-label="播放">${icon('play')}</button></div></div>`:'<p class="small-note">这首歌还没有音频文件，编辑时补上一个。</p>')}</article>`;
+ const b=r.body||{},own=r.author===state.me.user.id;
+ return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu">${own?`<details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button><button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button></div></details>`:''}</div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
 }
 function musicPage(){
  const items=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
- const back='';
- return `${heading('共同歌单','把属于我们的歌，放在一起。','new-music','添加一首歌','heart')}${back}<p class="hint">放进来的一定要是你们自己的音频文件（mp3 / m4a / wav 都行）。歌单只有你们两个人能听，不会上传到任何第三方音乐平台。</p>${items.length?items.map(musicCard).join(''):empty('歌单还空着','那首一听就想起对方的歌，值得放进来。','new-music','添加第一首')}`;
+ const player=items.some(musicSource)?`<section class="card" data-music-library>${musicPanel()}</section>`:'<div data-music-library></div>';
+ queueMicrotask(paintMusicProgress);
+ return `${heading('音乐','一起听歌，收藏喜欢的旋律。','new-music','添加一首歌','heart')}${player}${items.length?items.map(musicCard).join(''):empty('音乐库还空着','那首一听就想起对方的歌，值得放进来。','new-music','添加第一首')}`;
 }
 function musicForm(record=null){
  const b=record?.body||{};

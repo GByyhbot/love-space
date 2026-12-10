@@ -20,6 +20,7 @@
 library;
 
 import 'dart:async';
+import 'dart:math';
 
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
@@ -35,6 +36,9 @@ class SongItem {
     this.src = '',
     this.art = '',
     this.duration = Duration.zero,
+    this.recordId = '',
+    this.provider = '',
+    this.songId = '',
   });
 
   final String title;
@@ -43,21 +47,40 @@ class SongItem {
   final String src;
   final String art;
   final Duration duration;
+  final String recordId;
+  final String provider;
+  final String songId;
 
-  bool get isOnline => mid.isEmpty && src.isNotEmpty;
+  String get sourceId {
+    if (songId.isNotEmpty) return songId;
+    final uri = Uri.tryParse(src);
+    if (uri?.host != 'music.163.com') return '';
+    return (uri?.queryParameters['id'] ?? '').split('.').first;
+  }
+
+  String get identity => mid.isNotEmpty
+      ? 'mid:$mid'
+      : sourceId.isNotEmpty
+      ? '$provider:$sourceId'
+      : 'src:$src';
+  bool get playable => mid.isNotEmpty || src.isNotEmpty || songId.isNotEmpty;
+
+  bool get isOnline => mid.isEmpty && playable;
 
   MediaItem toMediaItem() => MediaItem(
-        id: mid.isNotEmpty ? 'mid:$mid' : 'src:$src',
-        title: title,
-        artist: artist,
-        artUri: art.isEmpty ? null : Uri.parse(art),
-        duration: duration == Duration.zero ? null : duration,
-        playable: true,
-      );
+    id: identity,
+    title: title,
+    artist: artist,
+    artUri: art.isEmpty ? null : Uri.tryParse(art),
+    duration: duration == Duration.zero ? null : duration,
+    playable: true,
+  );
 
   /// 队列标识：同曲判定（页面级 toggle 用）。
-  bool sameAs(SongItem other) => mid == other.mid && src == other.src;
+  bool sameAs(SongItem other) => identity == other.identity;
 }
+
+enum MusicMode { sequential, repeatAll, repeatOne, shuffle }
 
 /// 队列游标（纯逻辑，无 IO）：方法级替身测试直接构造。
 class SongQueue {
@@ -69,16 +92,37 @@ class SongQueue {
   SongItem? get current => index >= 0 && index < items.length ? items[index] : null;
   bool get canSkip => queueMode && items.length > 1;
 
-  /// 下一首游标：队列内前进；越界返回 null（播完即止）。
-  int? nextIndex() {
-    final i = index + 1;
-    return (canSkip && i < items.length) ? i : null;
+  MusicMode mode = MusicMode.sequential;
+  List<int> _order = const [];
+
+  void setMode(MusicMode value, {Random? random}) {
+    mode = value;
+    _order = List.generate(items.length, (i) => i);
+    if (value == MusicMode.shuffle && current != null) {
+      _order.remove(index);
+      _order.shuffle(random);
+      _order.insert(0, index);
+    }
   }
 
-  /// 上一首游标：队列内后退；首曲返回 null。
-  int? previousIndex() {
-    final i = index - 1;
-    return (canSkip && i >= 0) ? i : null;
+  int? _step(int delta) {
+    if (!canSkip) return null;
+    if (mode == MusicMode.shuffle) {
+      return _order[(_order.indexOf(index) + delta) % items.length];
+    }
+    final i = index + delta;
+    if (mode != MusicMode.sequential) return i % items.length;
+    return i >= 0 && i < items.length ? i : null;
+  }
+
+  int? nextIndex() => _step(1);
+  int? previousIndex() => _step(-1);
+  int? onEnd() {
+    if (current == null) return null;
+    if (mode == MusicMode.repeatOne || (mode != MusicMode.sequential && items.length == 1)) {
+      return index;
+    }
+    return nextIndex();
   }
 }
 
@@ -97,8 +141,7 @@ class SongAudioHandler extends BaseAudioHandler {
   AudioPlayer get player => _player;
 
   /// 当前队列快照（引擎 state 同步用）。
-  (List<SongItem>, bool, int) get snapshot =>
-      (_queue.items, _queue.queueMode, _queue.index);
+  (List<SongItem>, bool, int) get snapshot => (_queue.items, _queue.queueMode, _queue.index);
 
   SongItem? get current => _queue.current;
 
@@ -108,107 +151,191 @@ class SongAudioHandler extends BaseAudioHandler {
 
   bool get canSkip => _queue.canSkip;
 
-  /// 启动订阅：播放态 → 广播 playbackState；播完 → 队列语义。
-  /// handler 首次被引擎使用时调用一次（幂等）。
+  void Function()? onChange;
+  int _generation = 0;
+  String? error;
+  MusicMode get mode => _queue.mode;
+  bool get hasNext => _queue.nextIndex() != null;
+  bool get hasPrevious => _queue.previousIndex() != null;
+  Timer? _timer;
+  DateTime? sleepAt;
+  double _speed = 1.0;
+  double get speed => _speed;
+
+  @override
+  Future<void> setSpeed(double speed) async {
+    _speed = speed.clamp(0.5, 2.0);
+    try {
+      await _player.setSpeed(_speed);
+    } catch (_) {}
+    _broadcast(playing: playing);
+  }
+
+  void setSleep(Duration? delay) {
+    _timer?.cancel();
+    sleepAt = delay == null ? null : DateTime.now().add(delay);
+    if (delay != null) _timer = Timer(delay, stopPlayback);
+    onChange?.call();
+  }
+
+  void setMode(MusicMode value) {
+    _queue.setMode(value);
+    _broadcast(playing: playing);
+  }
+
   void observe(Future<String> Function(SongItem) resolve) {
     _resolve = resolve;
     if (_observed) return;
     unawaited(_stateSub?.cancel());
     _observed = true;
     _stateSub = _player.playerStateStream.listen((st) {
+      if (current == null || _loading || error != null) return;
       if (st.processingState == ProcessingState.completed) {
-        unawaited(_onCompleted());
+        if (st.playing) unawaited(_onCompleted());
         return;
       }
-      // 🔴 2.4.15：processingState 永远不发 idle——idle 在插件里触发
-      // AudioService._stop()（杀前台服务+撤通知）。只有 stopPlayback 显式撤。
       _broadcast(playing: st.playing);
     });
+    _player.playbackEventStream.listen(
+      (event) {
+        if (current == null || _loading || error != null) return;
+        if (event.duration != null && mediaItem.value?.duration != event.duration) {
+          mediaItem.add(current!.toMediaItem().copyWith(duration: event.duration));
+        }
+        _broadcast(playing: playing, notify: false);
+      },
+      onError: (Object e) {
+        if (!_loading && current != null) _fail(e);
+      },
+    );
   }
 
-  /// 装载并播放当前曲（单源带 tag；skip 由本方法按队列下标重入）。
+  void _fail(Object e) {
+    error = '播放失败：$e';
+    _loading = false;
+    _broadcast(playing: false, stopped: true);
+  }
+
   Future<void> _loadCurrent() async {
     final item = current;
     if (item == null || _resolve == null) return;
+    final request = ++_generation;
     _loading = true;
+    error = null;
+    queue.add([for (final q in _queue.items) q.toMediaItem()]);
+    mediaItem.add(item.toMediaItem());
+    queueTitle.add(_queue.queueMode ? '音乐' : '单曲');
     _broadcast(playing: false);
     try {
-      final file = await _resolve!(item);
       final player = _player;
       await player.stop();
-      await player.setAudioSource(taggedFileSource(file, item.toMediaItem()))
+      if (request != _generation) return;
+      final file = await _resolve!(item);
+      if (request != _generation) return;
+      final source = taggedFileSource(file, item.toMediaItem());
+      final duration = await player.setAudioSource(source)
           .timeout(const Duration(seconds: 15));
-      // 广播当前曲目/队列（通知按钮与 App 内按钮双向同步的单一事实源）
-      queue.add([for (final q in _queue.items) q.toMediaItem()]);
-      mediaItem.add(item.toMediaItem());
-      queueTitle.add(_queue.queueMode ? '共同歌单' : '单曲');
-      _broadcast(playing: true);
-      unawaited(player.play());
-    } finally {
+      if (request != _generation) return;
+      if (_speed != 1.0) {
+        try {
+          await player.setSpeed(_speed);
+        } catch (_) {}
+      }
+      if (duration != null) mediaItem.add(item.toMediaItem().copyWith(duration: duration));
       _loading = false;
+      unawaited(resume());
+      _broadcast(playing: player.playing);
+    } catch (e) {
+      if (request == _generation) _fail(e);
     }
   }
 
-  /// 引擎入口：装载指定曲目（带队列上下文）并播放。
-  Future<void> load(SongItem item, {required List<SongItem> items,
-      required int index, required bool queueMode}) async {
-    _queue = SongQueue(items, queueMode: queueMode, index: index);
+  Future<void> load(
+    SongItem item, {
+    required List<SongItem> items,
+    required int index,
+    required bool queueMode,
+  }) async {
+    final previousMode = mode;
+    _queue = SongQueue(List.unmodifiable(items), queueMode: queueMode, index: index);
+    if (queueMode) _queue.setMode(previousMode);
     await _loadCurrent();
   }
 
-  @override
-  /// 通知栏播放键回调 → 续播
   @override
   Future<void> play() => resume();
 
   @override
   Future<void> pause() => _player.pause();
 
-  Future<void> resume() => _player.play();
+  Future<void> resume() async {
+    if (_loading || current == null) return;
+    if (error != null) return _loadCurrent();
+    final generation = _generation;
+    try {
+      await _player.play();
+    } catch (e) {
+      if (generation == _generation) _fail(e);
+    }
+  }
 
-  /// 通知栏停止键回调 → 停播并撤下前台
   @override
   Future<void> stop() => stopPlayback();
 
-  /// 停止并复位（离页/互斥/手动停止/通知关闭/播完末曲）。
-  /// 🔴 2.4.15：显式 stopped=true 发 idle → 插件 stopService 撤通知。
   Future<void> stopPlayback() async {
-    await _player.stop();
-    await _player.seek(Duration.zero);
+    ++_generation;
+    _timer?.cancel();
+    sleepAt = null;
+    _loading = false;
+    error = null;
+    _queue = SongQueue(const [], queueMode: false, index: -1);
+    queue.add(const []);
+    mediaItem.add(null);
     _broadcast(playing: false, stopped: true);
+    await _player.stop();
   }
 
-  /// 通知/锁屏拖动进度回调。
   @override
-  Future<void> seek(Duration position) => _player.seek(position);
+  Future<void> seek(Duration position) async {
+    if (!_loading && current != null && error == null) {
+      await _player.seek(position);
+    }
+  }
 
+  @override
+  Future<void> skipToQueueItem(int index) async {
+    if (index < 0 || index >= _queue.items.length) return;
+    _queue.index = index;
+    await _loadCurrent();
+  }
 
-  /// 通知按钮「下一首」：队列内前进（download-first 重新装载）。
   @override
   Future<void> skipToNext() async {
     final i = _queue.nextIndex();
-    if (i == null) return;
-    _queue.index = i;
-    await _loadCurrent();
+    if (i != null) await skipToQueueItem(i);
   }
 
-  /// 通知按钮「上一首」：队列内后退。
   @override
   Future<void> skipToPrevious() async {
     final i = _queue.previousIndex();
-    if (i == null) return;
-    _queue.index = i;
-    await _loadCurrent();
+    if (i != null) await skipToQueueItem(i);
   }
 
-  /// 播完：队列模式自动下一首；单曲/最后一首播完即止。
   Future<void> _onCompleted() async {
-    final i = _queue.nextIndex();
-    if (i == null) {
-      await stopPlayback();
-    } else {
-      _queue.index = i;
-      await _loadCurrent();
+    final i = _queue.onEnd();
+    if (i == null) return stopPlayback();
+    if (i != _queue.index) return skipToQueueItem(i);
+    // Repeat without downloading or replacing the source.
+    final generation = _generation;
+    _loading = true;
+    try {
+      await _player.seek(Duration.zero);
+      if (_generation != generation) return;
+      _loading = false;
+      unawaited(resume());
+      _broadcast(playing: true);
+    } catch (e) {
+      if (_generation == generation) _fail(e);
     }
   }
 
@@ -218,21 +345,27 @@ class SongAudioHandler extends BaseAudioHandler {
   /// androidStopForegroundOnPause:false 口径一致）——此前把暂停/未播标成
   /// idle，每次 player.stop() 都触发插件 AudioService._stop() 杀前台服务，
   /// 媒体通知从未有机会出现（真机「零通知栏播放器」根因）。
-  void _broadcast({required bool playing, bool stopped = false}) {
-    playbackState.add(PlaybackState(
-      playing: playing,
-      processingState: stopped
-          ? AudioProcessingState.idle
-          : (_loading
-              ? AudioProcessingState.buffering
-              : AudioProcessingState.ready),
-      controls: [
-        if (canSkip) MediaControl.skipToPrevious,
-        if (playing) MediaControl.pause else MediaControl.play,
-        if (stopped) MediaControl.stop,
-        if (canSkip) MediaControl.skipToNext,
-      ],
-      systemActions: const {MediaAction.seek},
-    ));
+  void _broadcast({required bool playing, bool stopped = false, bool notify = true}) {
+    playbackState.add(
+      PlaybackState(
+        playing: playing,
+        updatePosition: _loading || stopped ? Duration.zero : _player.position,
+        bufferedPosition: _loading || stopped ? Duration.zero : _player.bufferedPosition,
+        queueIndex: current == null ? null : _queue.index,
+        processingState: stopped
+            ? AudioProcessingState.idle
+            : (_loading || _player.processingState == ProcessingState.buffering
+                  ? AudioProcessingState.buffering
+                  : AudioProcessingState.ready),
+        controls: [
+          if (hasPrevious) MediaControl.skipToPrevious,
+          if (playing) MediaControl.pause else MediaControl.play,
+          if (!stopped) MediaControl.stop,
+          if (hasNext) MediaControl.skipToNext,
+        ],
+        systemActions: const {MediaAction.seek},
+      ),
+    );
+    if (notify) onChange?.call();
   }
 }

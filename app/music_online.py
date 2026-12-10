@@ -6,7 +6,7 @@
 2. 自建开源服务模式：配置 MUSIC_API_BASE（如 NeteaseCloudMusicApiEnhanced / Meting-API
    容器地址 `http://netease-api:3000`），可配合 NETEASE_COOKIE 解锁完整/高音质曲目；
 3. 使用后自动下载入库：当用户在歌单、聊天或动态中选用一首在线音乐时，自动将音频下载到
-   `media`（zone='music'）并去重写入共同歌单，同时回填原记录的 `song.mid`（后续播放直走本地库）。
+   `media`（zone='music'）并去重写入音乐库，同时回填原记录的 `song.mid`（后续播放直走本地库）。
 
 本模块不 import app.main（遵守 test_import_graph 无环守卫）。
 """
@@ -455,6 +455,52 @@ def _annotate_library_status(items: list[dict]) -> list[dict]:
     return out
 
 
+async def fetch_lyrics(provider: str, song_id: str) -> dict:
+    """Only look up known catalogue IDs. Never send private titles or uploads."""
+    sid = song_id.strip()
+    if (provider.lower() not in ('netease', 'gdstudio', 'meting', '')
+            or not sid.isascii() or not sid.isdecimal() or len(sid) > 20):
+        return {'lrc': '', 'translation': ''}
+    sources = []
+    base = get_api_base()
+    if base and get_provider() != 'meting' and 'meting' not in base.lower():
+        sources.append(('netease', base.rstrip('/') + '/lyric', {'id': sid}))
+    sources.append(('netease', 'https://music.163.com/api/song/lyric',
+                    {'id': sid, 'lv': -1, 'kv': -1, 'tv': -1}))
+    sources.append(('gdstudio', GDSTUDIO_API_URL,
+                    {'types': 'lyric', 'source': 'netease', 'id': sid}))
+    async with httpx.AsyncClient(timeout=6, trust_env=False) as client:
+        for kind, url, params in sources:
+            try:
+                hdrs = {'Referer': 'https://music.163.com/', 'User-Agent': _NETEASE_HEADERS['User-Agent']}
+                response = await client.get(url, params=params, headers=hdrs)
+                response.raise_for_status()
+                body = response.json()
+                if not isinstance(body, dict):
+                    continue
+                if kind == 'gdstudio':
+                    orig = str(body.get('lyric') or '').strip()[:100000]
+                    trans = str(body.get('tlyric') or '').strip()[:100000]
+                    if orig:
+                        return {'lrc': orig, 'translation': trans}
+                    continue
+                if body.get('code', 200) != 200:
+                    continue
+                def lyric(key):
+                    entry = body.get(key)
+                    text = entry.get('lyric') if isinstance(entry, dict) else None
+                    return text.strip()[:100000] if isinstance(text, str) else ''
+                original = lyric('lrc')
+                if original or body.get('nolyric'):
+                    return {'lrc': original, 'translation': lyric('tlyric')}
+                if not body.get('uncollected'):
+                    continue
+                return {'lrc': '', 'translation': ''}
+            except (httpx.HTTPError, ValueError):
+                continue
+    raise RuntimeError('歌词服务暂时不可用')
+
+
 async def check_song_downloadable(
     *,
     provider: str = 'netease',
@@ -686,7 +732,7 @@ def song_source_key(provider: str, song_id: str, title: str, artist: str) -> str
 
 
 def find_existing_library_song(c, *, source_key: str, sha256: str = '') -> dict | None:
-    """在共同歌单（kind='music'）中查找已入库的同一首歌（含有效本地媒体）。"""
+    """在音乐（kind='music'）中查找已入库的同一首歌（含有效本地媒体）。"""
     rows = c.execute(
         "SELECT id, body FROM records WHERE kind='music' AND deleted IS NULL ORDER BY created DESC"
     ).fetchall()
@@ -768,7 +814,7 @@ async def import_song_to_library(
     add_to_playlist: bool = True,
     target_record_id: str = '',
 ) -> dict:
-    """下载在线音乐到媒体库（zone='music'）并自动去重写入共同歌单。"""
+    """下载在线音乐到媒体库（zone='music'）并自动去重写入音乐。"""
     clean_title = (title or '').strip()[:120] or '未命名'
     clean_artist = (artist or '').strip()[:200]
     prov = (provider or '').strip().lower()
@@ -868,7 +914,7 @@ async def import_song_to_library(
                 },
             }
 
-    # 4. 写入媒体库（zone='music'）并建/更新共同歌单记录
+    # 4. 写入媒体库（zone='music'）并建/更新音乐记录
     ts = now()
     mid = db.uid()
     folder = db.media_dir('music', mime, ts)

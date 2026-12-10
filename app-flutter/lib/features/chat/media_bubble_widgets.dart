@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../together/music_player.dart' show openMusicPlayer;
 import '../../core/audio/song_playback.dart' show songPlaybackProvider;
 import 'package:video_player/video_player.dart';
 
@@ -611,8 +612,11 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
   /// 从 songPlaybackProvider 读 playing/loading，通知栏与锁屏同步由引擎负责。
   bool get _isCurrent {
     final cur = ref.watch(songPlaybackProvider).current;
-    return cur != null && cur.mid == widget.song.mid && cur.src == widget.song.src &&
-        (cur.mid.isNotEmpty || cur.src.isNotEmpty);
+    return cur != null && (cur.mid.isNotEmpty
+        ? cur.mid == widget.song.mid
+        : widget.song.mid.isEmpty && (cur.src.isNotEmpty
+            ? cur.src == widget.song.src
+            : cur.songId.isNotEmpty && cur.songId == widget.song.songId && cur.provider == widget.song.provider));
   }
 
   Future<void> _toggle() async {
@@ -643,7 +647,9 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
         border: Border.all(color: theme.colorScheme.outlineVariant),
       ),
       child: Row(children: [
-        ClipRRect(
+        GestureDetector(
+          onTap: !widget.unavailable && _isCurrent ? () => openMusicPlayer(context) : null,
+          child: ClipRRect(
           borderRadius: BorderRadius.circular(8),
           child: (base != null && widget.song.art.isNotEmpty)
               ? CachedNetworkImage(
@@ -653,7 +659,7 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
                   placeholder: (_, _) => _noteIcon(theme),
                   errorWidget: (_, _, _) => _noteIcon(theme))
               : _noteIcon(theme),
-        ),
+        )),
         const SizedBox(width: 10),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start,

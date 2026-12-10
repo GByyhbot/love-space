@@ -346,7 +346,7 @@ CalendarMonth parseCalendarMonth(Object? data) {
   return CalendarMonth(month: month, days: days);
 }
 
-// ── 段 D · 恋爱清单 / 共同账本 / 共同歌单 ─────────────────────────
+// ── 段 D · 恋爱清单 / 共同账本 / 音乐 ─────────────────────────
 // 契约（Web 实读）：quest 完成机制 = 记录级 PUT body {...r.body, done:!done}
 // （app.js:2537 toggle-quest，与 wish 同口径，非 check 子资源）；
 // ledger 金额 = body.amount 数值（元，可两位小数，0–1 亿，clean_body 校验），
@@ -492,7 +492,7 @@ const kindLabel = {
   'personal_wish': '个人心愿', 'mood': '每日心情', 'note': '留言板',
   'question': '情侣问答', 'habit': '共同打卡', 'chat': '聊天',
   'album': '相册', 'quest': '恋爱清单', 'ledger': '共同账本',
-  'period': '生理期', 'music': '共同歌单',
+  'period': '生理期', 'music': '音乐',
 };
 
 class MonthCount {

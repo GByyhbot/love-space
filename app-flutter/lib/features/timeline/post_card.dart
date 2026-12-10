@@ -211,7 +211,7 @@ class PostCard extends ConsumerWidget {
             padding: const EdgeInsets.only(top: 8),
             child: LayoutBuilder(builder: (context, c) {
               final song = ChatSong.fromJson((b['song'] as Map).cast<String, dynamic>());
-              final unavailable = song.mid.isEmpty && song.src.isEmpty;
+              final unavailable = song.mid.isEmpty && song.src.isEmpty && song.songId.isEmpty;
               return SongCardView(
                 song: song,
                 width: c.maxWidth,

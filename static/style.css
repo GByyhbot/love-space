@@ -828,7 +828,7 @@ body.chat-full .fn-panel{height:var(--fn-h,0px)}
 .chat-panel.immersive .mine .chat-bubble .cs-track{background:rgba(255,255,255,.3)}
 .chat-panel.immersive .mine .chat-bubble .cs-track i{background:#fff}
 
-/* 选歌弹窗：共同歌单 / 在线搜歌两个面板 */
+/* 选歌弹窗：音乐 / 在线搜歌两个面板 */
 .song-sheet{display:flex;flex-direction:column;gap:12px}
 .ss-tabs{display:flex;gap:4px;padding:3px;background:var(--soft);border-radius:12px;flex:none}
 .ss-tab{flex:1;height:36px;border:0;background:transparent;border-radius:9px;color:var(--muted);font-size:var(--fs-md);font-weight:600;cursor:pointer;font-family:inherit}
@@ -1909,7 +1909,7 @@ body.cal-full{overflow:hidden;height:100dvh}
   .seg-btn{min-width:50px}
 }
 
-/* ———— 每日一句 / 共同歌单 ———— */
+/* ———— 每日一句 / 音乐 ———— */
 .daily-quote{display:flex;align-items:center;gap:10px;margin:0 0 18px;padding:14px 18px;border-radius:var(--radius-s);background:var(--soft);color:var(--primary-dark)}
 .daily-quote .icon{width:18px;height:18px;flex:none;stroke:var(--primary)}
 .daily-quote span{font-size:var(--fs-lg);line-height:1.6;flex:1}
@@ -2805,3 +2805,14 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
 .photo-map-cell{padding:0;border:0;background:#eef0f4;border-radius:8px;overflow:hidden;
   aspect-ratio:1;cursor:pointer}
 .photo-map-cell img{width:100%;height:100%;object-fit:cover;display:block}
+
+.music-meta,.music-controls,.music-seek{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-block:10px}
+.music-meta img{width:64px;height:64px;object-fit:cover;border-radius:16px}
+.music-meta div{min-width:0;flex:1;overflow-wrap:anywhere}
+.music-meta small{display:block;color:var(--muted)}
+.music-controls button,.music-lyrics button{min-height:44px}
+.music-seek input{min-width:100px;flex:1;accent-color:var(--primary)}
+.music-seek small{font-variant-numeric:tabular-nums}
+.music-lyrics{position:relative;max-height:240px;overflow:auto;text-align:center;color:var(--muted);overscroll-behavior:contain}
+.music-lyrics button{display:block;width:100%;white-space:pre-line;overflow-wrap:anywhere;color:inherit}
+.music-lyrics .current{color:var(--primary);font-weight:700}

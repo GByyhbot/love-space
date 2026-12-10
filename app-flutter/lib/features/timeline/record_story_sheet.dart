@@ -267,7 +267,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                   return SongCardView(
                     song: song,
                     width: c.maxWidth,
-                    unavailable: song.mid.isEmpty && song.src.isEmpty,
+                    unavailable: song.mid.isEmpty && song.src.isEmpty && song.songId.isEmpty,
                   );
                 }),
               ),

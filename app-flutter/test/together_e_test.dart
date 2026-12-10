@@ -161,7 +161,7 @@ void main() {
     await pumpPage(tester, container, page: const MusicPage());
 
     expect(find.text('唯一'), findsOneWidget, reason: '存量上传音乐必须可见');
-    expect(find.byTooltip('试听'), findsOneWidget, reason: '本地音频可播');
+    expect(find.byTooltip('播放'), findsOneWidget, reason: '本地音频可播');
 
     // 清缓存：downloadAudioToCache 命中即直接回本地文件、不发请求——
     // 回归要断言请求本身，必须先删上一轮留下的 song_cache。
@@ -183,7 +183,7 @@ void main() {
     // 点试听 → 下载优先：GET /media/{mid}?preview=true（无 Range 流播）。
     // 测试环境无音频插件：下载成功后 setFilePath 挂起 → 8s 播放器超时
     // （FakeAsync 需 pump 推进时钟触发）→ 被 UI 兜底捕获；下载请求本身必须发生
-    await tester.tap(find.byTooltip('试听'));
+    await tester.tap(find.byTooltip('播放'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
     await tester.pump(const Duration(seconds: 12));

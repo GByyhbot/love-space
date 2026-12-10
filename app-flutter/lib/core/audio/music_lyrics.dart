@@ -1,0 +1,101 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api/api_client.dart';
+import 'song_audio_handler.dart';
+
+class LyricLine {
+  const LyricLine(this.time, this.text);
+  final Duration? time;
+  final String text;
+}
+
+class SongLyrics {
+  SongLyrics(this.lines);
+  final List<LyricLine> lines;
+  bool get timed => lines.isNotEmpty && lines.first.time != null;
+
+  int activeIndex(Duration position) {
+    if (!timed) return -1;
+    int low = 0, high = lines.length;
+    while (low < high) {
+      final mid = (low + high) ~/ 2;
+      if (lines[mid].time! <= position) {
+        low = mid + 1;
+      } else {
+        high = mid;
+      }
+    }
+    return low - 1;
+  }
+
+  static final _stamp = RegExp(r'\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]');
+  static final _tag = RegExp(r'^\[[a-z]+:.*\]$', caseSensitive: false);
+  static final _offset = RegExp(r'\[offset:\s*([+-]?\d+)\]', caseSensitive: false);
+
+  factory SongLyrics.parse(String input, [String translation = '']) {
+    final plain = <LyricLine>[];
+    final timed = <int, List<String>>{};
+    void collect(String raw, bool translated) {
+      final offset = int.tryParse(_offset.firstMatch(raw)?.group(1) ?? '') ?? 0;
+      for (final line in raw.replaceAll('\uFEFF', '').split('\n')) {
+        final text = line.replaceAll(_stamp, '').trim();
+        if (text.isEmpty || _tag.hasMatch(text)) continue;
+        final stamps = _stamp.allMatches(line);
+        if (stamps.isEmpty && !translated) plain.add(LyricLine(null, text));
+        for (final stamp in stamps) {
+          final ms =
+              int.parse(stamp[1]!) * 60000 +
+              int.parse(stamp[2]!) * 1000 +
+              int.parse((stamp[3] ?? '').padRight(3, '0')) -
+              offset;
+          if (translated && !timed.containsKey(ms)) continue;
+          final row = timed.putIfAbsent(ms, () => []);
+          if (!row.contains(text)) row.add(text);
+        }
+      }
+    }
+
+    collect(input, false);
+    if (timed.isEmpty) return SongLyrics(plain);
+    collect(translation, true);
+    return SongLyrics([
+      for (final ms in timed.keys.toList()..sort())
+        LyricLine(Duration(milliseconds: ms), timed[ms]!.join('\n')),
+    ]);
+  }
+}
+
+String localLyricsKey(String user, SongItem item) => 'lyrics.$user.${item.identity}';
+
+final lyricsProvider = FutureProvider.autoDispose.family<SongLyrics, (String, SongItem)>((
+  ref,
+  key,
+) async {
+  final (user, item) = key;
+  final prefs = await SharedPreferences.getInstance();
+  final saved = prefs.getString(localLyricsKey(user, item));
+  if (saved != null) return SongLyrics.parse(saved);
+  if (item.sourceId.isEmpty || !ref.mounted) return SongLyrics([]);
+  final dio = await ref.read(dioProvider.future);
+  final response = await dio.get(
+    '/api/music/lyrics',
+    queryParameters: {
+      'id': item.sourceId,
+      'provider': item.provider.isEmpty ? 'netease' : item.provider,
+    },
+  );
+  final data = response.data;
+  if (response.statusCode != 200 || data is! Map) {
+    throw StateError('歌词服务暂时不可用');
+  }
+  return SongLyrics.parse(data['lrc'] as String? ?? '', data['translation'] as String? ?? '');
+});
+
+final musicFavoritesProvider = FutureProvider.autoDispose.family<Set<String>, String>((
+  ref,
+  user,
+) async {
+  final prefs = await SharedPreferences.getInstance();
+  return (prefs.getStringList('music.favorites.$user') ?? []).toSet();
+});

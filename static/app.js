@@ -53,6 +53,8 @@ function clearUserLocalData(userId) {
  for (const key of Object.keys(localStorage)) if (prefixes.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key);
 }
 async function clearPrivateSession(userId) {
+ if(songAudio){songAudio.pause();songReset();songAudio.removeAttribute('src');songAudio.load();}
+ libraryPlayer.order=[];libraryPlayer.lyrics=false;libraryPlayer.mode=0;
  clearUserLocalData(userId);
  state.stream?.close(); state.stream=null;
  clearTimeout(state.sseTimer); clearTimeout(state.ntfyTimer);
@@ -92,7 +94,7 @@ const avatar = (id, extra='') => {const u=person(id);return `<span class="avatar
 const dateLabel = timestamp => new Date(timestamp*1000).toLocaleString('zh-CN',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const daysBetween = (a,b) => Math.round((new Date(b+'T00:00:00Z')-new Date(a+'T00:00:00Z'))/86400000);
-const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'共同歌单'};
+const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'音乐'};
 /* 心情的六种表情：首页快捷记录和心情手记的完整表单共用同一份，选项别分叉 */
 const MOOD_OPTIONS=[['☀️','☀️ 开心'],['🥰','🥰 想你'],['😌','😌 平静'],['✨','✨ 小确幸'],['☁️','☁️ 有点低落'],['🌧️','🌧️ 想要抱抱'],['🌱','🌱 充满期待'],['🌊','🌊 疲惫'],['😵','😵 压力大'],['🥱','🥱 无聊']];
 const recordsOf = kind => state.records.filter(r=>r.kind===kind);
@@ -1285,7 +1287,7 @@ function calendarPage(){
  <p class="cal-legend">${DOT_KINDS.map(([,c,label])=>`<span class="cal-legend-item"><i style="background:${c}"></i>${label}</span>`).join('')}<span class="cal-legend-hint">点一格看看那天</span></p>
  <div id="cal-detail">${calDetailHTML()}</div></div>`;
 }
-const toolsList=[['calendar','🗓️','共同年历','重要的日子，一眼看清'],['anniversary','📅','纪念日','每个重要的日子，都认真对待'],['quest','💫','恋爱清单','一起做完这些小事，就是我们的故事'],['wish','✨','共同愿望','把一起想做的事，一件件实现'],['ledger','💰','共同账本','为了彼此花过的钱，也是一段回忆'],['personal-wish','💝','个人心愿','对方看得到心愿名称，输入一次密码后就能读到内容'],['mood','🌤','心情手记','晴天雨天，都想陪着你'],['note','💌','悄悄留言','有些喜欢，值得慢慢读'],['question','💭','情侣问答','每天再多了解彼此一点'],['music','🎵','共同歌单','把属于我们的歌，放在一起'],['habit','🌱','共同打卡','和你一起，成为更好的我们']];
+const toolsList=[['calendar','🗓️','共同年历','重要的日子，一眼看清'],['anniversary','📅','纪念日','每个重要的日子，都认真对待'],['quest','💫','恋爱清单','一起做完这些小事，就是我们的故事'],['wish','✨','共同愿望','把一起想做的事，一件件实现'],['ledger','💰','共同账本','为了彼此花过的钱，也是一段回忆'],['personal-wish','💝','个人心愿','对方看得到心愿名称，输入一次密码后就能读到内容'],['mood','🌤','心情手记','晴天雨天，都想陪着你'],['note','💌','悄悄留言','有些喜欢，值得慢慢读'],['question','💭','情侣问答','每天再多了解彼此一点'],['music','🎵','音乐','一起听歌，收藏喜欢的旋律'],['habit','🌱','共同打卡','和你一起，成为更好的我们']];
 function togetherPage() {
  if(state.tab==='calendar')return calendarPage();
  if(state.tab==='personal-wish')return personalWishPage();
@@ -1366,7 +1368,7 @@ function ledgerPage(){
 /* ── 生理期：已拆分到 static/period.js（原 1846–2667 行）── */
 
 
-/* ── 共同歌单页：已拆分到 static/music.js（原 1249–1279 行）── */
+/* ── 音乐页：已拆分到 static/music.js（原 1249–1279 行）── */
 
 function personalWishPage(){const wishes=recordsOf('personal_wish');return `${heading('个人心愿','写下的人可以直接回看，对方输入一次密码后就能一直看到。','new-personal-wish','许下心愿','heart')}<p class="hint">心愿名称彼此可见。密码至少 6 位（建议纯数字），每条心愿都要不同；告诉对方后，对方解锁一次即可永久查看。</p>${wishes.length?wishes.map(personalWishCard).join(''):empty('留一份只差密码就能打开的心愿','对方能看见心愿名称，具体内容仍由你掌握。','new-personal-wish','许下第一份心愿')}`;}
 function dashboardPage(){
@@ -2728,6 +2730,7 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
  }
  if(action==='chat-song'){fnCloseNow();return songPicker();}
  if(action==='song-tab'){state.songTab=id;$$('.ss-tab').forEach(b=>b.classList.toggle('active',b.dataset.id===id));return renderSongPane();}
+ if(action.startsWith('music-'))return musicAction(action,el);
  if(action==='song-toggle')return songToggle(el);
  if(action==='song-try')return songTry(el);
  if(action==='chat-song-online')return sendOnlineSong(Number(el.dataset.idx||0));

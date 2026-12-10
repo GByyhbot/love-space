@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:audio_service/audio_service.dart' show MediaItem;
 import 'package:just_audio/just_audio.dart';
 
+import '../../core/audio/song_playback.dart';
 import '../../core/audio/tagged_sources.dart' show taggedFileSource;
 import '../../core/chat/chat_models.dart';
 
@@ -138,7 +139,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   AudioPlayer? _previewPlayer;
   int? _previewingIdx;
   StreamSubscription<PlayerState>? _previewSub; // 播完归位订阅
-  // 共同歌单 tab（定版反转补齐：只做选择+发送，歌单管理归条目 6）
+  // 音乐 tab（定版反转补齐：只做选择+发送，歌单管理归条目 6）
   String _tab = 'online';
   List<ChatRecord> _playlist = const [];
   bool _playlistLoading = false;
@@ -151,7 +152,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     super.dispose();
   }
 
-  /// 共同歌单：GET /api/records?kind=music（对齐 Web renderSongPane 歌单 tab）
+  /// 音乐：GET /api/records?kind=music（对齐 Web renderSongPane 歌单 tab）
   Future<void> _loadPlaylist() async {
     if (_playlistLoading) return;
     _playlistLoading = true;
@@ -170,28 +171,30 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     }
   }
 
-  /// 歌单记录的音频媒体（对齐 Web songMedia：首个 audio/* 附件）
-  ChatMedia? _songMedia(ChatRecord r) {
-    for (final m in r.media) {
-      if (m.mime.startsWith('audio/')) return m;
-    }
-    return null;
+  SongItem _libraryItem(ChatRecord r) {
+    final song = r.body.song;
+    final media = r.media.where((m) => m.mime.startsWith('audio/')).firstOrNull;
+    return SongItem(title: r.body.title.isNotEmpty ? r.body.title : song?.title ?? '',
+      artist: song != null && song.artist.isNotEmpty ? song.artist : r.body.content,
+      mid: media?.id ?? song?.mid ?? '', src: song?.src ?? '',
+      provider: song?.provider ?? '', songId: song?.songId ?? '', art: song?.art ?? '');
   }
 
   /// 发送歌单里的歌（对齐 Web sendSong body：song{title,artist,mid}）
   Future<void> _sendPlaylistSong(ChatRecord r) async {
-    final m = _songMedia(r);
+    final item = _libraryItem(r);
     _previewPlayer?.dispose();
     _previewPlayer = null;
+    final chat = ref.read(chatControllerProvider.notifier);
     Navigator.of(context).pop();
-    final title = r.body.title;
-    final artist = r.body.content;
-    await ref.read(chatControllerProvider.notifier).sendPlaylistSong(
+    final title = item.title;
+    final artist = item.artist;
+    await chat.sendPlaylistSong(
           title: title.isEmpty
               ? '未命名'
               : (title.length > 120 ? title.substring(0, 120) : title),
           artist: artist.length > 200 ? artist.substring(0, 200) : artist,
-          mid: m?.id ?? '',
+          mid: item.mid, art: item.art, provider: item.provider, songId: item.songId, src: item.src,
         );
   }
 
@@ -201,8 +204,8 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   /// 🔴 play() 不 await（just_audio 的 Future 在播完才完成——2.1.3 真机
   /// 假失败根因），播完经 playerStateStream 自动归位。
   Future<void> _togglePlaylistPreview(int i, ChatRecord r) async {
-    final m = _songMedia(r);
-    if (m == null) return;
+    final item = _libraryItem(r);
+    if (!item.playable) return;
     if (_previewingIdx == i && _previewPlayer != null) {
       final st = _previewPlayer!.playerState;
       if (st.playing) {
@@ -214,14 +217,17 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     }
     try {
       final dio = await ref.read(dioProvider.future);
-      final file = await downloadAudioToCache(dio,
-          cacheKey: 'mid_${m.id}',
-          urlPath: '/media/${m.id}',
-          query: const {'preview': 'true'});
+      final file = item.mid.isNotEmpty
+          ? await downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}', urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
+          : await downloadAudioToCache(dio, cacheKey: 'src_${item.identity.hashCode}', urlPath: '/api/music/stream',
+              query: {'u': item.src, 'id': item.songId, 'provider': item.provider});
+      if (!mounted) return;
+      await ref.read(songPlaybackProvider.notifier).stop();
+      if (!mounted) return;
       final player = _previewPlayer ?? AudioPlayer();
       await player.stop().timeout(const Duration(seconds: 3));
       await player.setAudioSource(taggedFileSource(file, MediaItem(
-          id: 'mid:${m.id}', title: (r.body.song?.title ?? r.body.title).toString(), artist: (r.body.song?.artist ?? '').toString())))
+          id: item.identity, title: item.title, artist: item.artist)))
           .timeout(const Duration(seconds: 15));
       _listenPreviewEnd(player);
       _previewPlayer = player;
@@ -264,6 +270,9 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           cacheKey: 'src_${it.preview.hashCode}',
           urlPath: '/api/music/stream',
           query: {'u': it.preview});
+      if (!mounted) return;
+      await ref.read(songPlaybackProvider.notifier).stop();
+      if (!mounted) return;
       final player = _previewPlayer ?? AudioPlayer();
       await player.stop().timeout(const Duration(seconds: 3));
       await player.setAudioSource(taggedFileSource(file, MediaItem(
@@ -316,15 +325,16 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     final title = it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120));
     final artist = it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200));
     final chatCtrl = ref.read(chatControllerProvider.notifier);
+    final dioFuture = ref.read(dioProvider.future);
     final toast = ref.read(chatToastProvider.notifier);
     Navigator.of(context).pop();
     toast.show('正在下载并加入音乐库…', tone: ChatToastTone.info);
     try {
-      final dio = await ref.read(dioProvider.future);
+      final dio = await dioFuture;
       final imported = await importOnlineMusicToLibrary(dio, it, addToPlaylist: true);
       final mid = (imported?['mid'] ?? '').toString();
       if (mid.isNotEmpty) {
-        await chatCtrl.sendPlaylistSong(title: title, artist: artist, mid: mid);
+        await chatCtrl.sendPlaylistSong(title: title, artist: artist, mid: mid, art: it.art, provider: it.provider, songId: it.id);
         final dedup = imported?['deduplicated'] == true;
         toast.show(dedup ? '已发送（音乐库已有缓存）' : '已发送并自动下载到音乐库',
             tone: ChatToastTone.success);
@@ -332,6 +342,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
       }
     } catch (_) {}
     await chatCtrl.sendOnlineSong(
+          provider: it.provider, songId: it.id,
           title: title,
           artist: artist,
           src: it.preview,
@@ -356,7 +367,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
                 child: SegmentedButton<String>(
                   segments: const [
                     ButtonSegment(value: 'online', label: Text('在线搜歌')),
-                    ButtonSegment(value: 'playlist', label: Text('共同歌单')),
+                    ButtonSegment(value: 'playlist', label: Text('音乐')),
                   ],
                   selected: {_tab},
                   onSelectionChanged: (s) {
@@ -390,7 +401,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           const SizedBox(height: 4),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('已对接网易云/开源曲库，点选使用后会自动下载保存到共同歌单。',
+            child: Text('已对接网易云/开源曲库，点选使用后会自动下载保存到音乐库。',
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: theme.colorScheme.outline)),
           ),
@@ -458,7 +469,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     }
     if (_playlist.isEmpty) {
       return Center(
-        child: Text('共同歌单还空着。去「我们」页的歌单添加歌曲，或用上面的「在线搜歌」直接发一首。',
+        child: Text('音乐库还空着。去「我们 → 音乐」添加歌曲，或用上面的「在线搜歌」直接发一首。',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium
                 ?.copyWith(color: theme.colorScheme.outline)),
@@ -469,22 +480,22 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
       itemCount: _playlist.length,
       itemBuilder: (context, i) {
         final r = _playlist[i];
-        final m = _songMedia(r);
-        final title = r.body.title;
-        final sub = r.body.content;
+        final item = _libraryItem(r);
+        final title = item.title;
+        final sub = item.artist;
         return ListTile(
           leading: _noteIcon(theme),
           title: Text(title.isEmpty ? '未命名' : title,
               maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(
               sub.isEmpty
-                  ? (m != null ? '你们放进来的音频' : '没配音频文件')
+                  ? (item.playable ? '你们放进来的音频' : '没配音频文件')
                   : sub,
               maxLines: 1, overflow: TextOverflow.ellipsis),
-          onTap: () => _sendPlaylistSong(r),
+          onTap: !item.playable ? null : () => _sendPlaylistSong(r),
           trailing: IconButton(
             tooltip: '试听',
-            onPressed: m == null ? null : () => _togglePlaylistPreview(i, r),
+            onPressed: !item.playable ? null : () => _togglePlaylistPreview(i, r),
             icon: Icon(_previewingIdx == i
                 ? Icons.pause_rounded
                 : Icons.play_arrow_rounded),

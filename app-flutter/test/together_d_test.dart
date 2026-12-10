@@ -408,7 +408,7 @@ void main() {
     });
   });
 
-  group('⑤ 共同歌单页', () {
+  group('⑤ 音乐页', () {
     ProviderContainer widgetSetup(_FakeAdapter adapter) {
       final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
         ..httpClientAdapter = adapter;
@@ -568,9 +568,9 @@ void main() {
       await tester.scrollUntilVisible(find.text('共同账本'), 200,
           scrollable: find.byType(Scrollable).first);
       expect(find.text('共同账本'), findsOneWidget);
-      await tester.scrollUntilVisible(find.text('共同歌单'), 200,
+      await tester.scrollUntilVisible(find.text('音乐'), 200,
           scrollable: find.byType(Scrollable).first);
-      expect(find.text('共同歌单'), findsOneWidget);
+      expect(find.text('音乐'), findsOneWidget);
     });
   });
 }

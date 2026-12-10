@@ -1,10 +1,10 @@
 /// 2.4.12 / 2.9.9：发布器「音乐」入口选择单。
-/// 底部弹层 + 页签分段器（库音乐 | 在线音乐 | 本地上传），与 2.4.1 showFormSheet 家族同语言。
-/// · 库音乐 = kind='music' 记录（togetherControllerProvider 同源 provider）；
+/// 底部弹层 + 页签分段器（音乐库 | 在线音乐 | 本地上传），与 2.4.1 showFormSheet 家族同语言。
+/// · 音乐库 = kind='music' 记录（togetherControllerProvider 同源 provider）；
 /// · 在线音乐 = 复用 chat/song_picker_sheet.dart 的 searchOnlineMusic（GET /api/music/search）；
 /// · 本地上传（2.9.9）= file_picker 选音频（FileType.audio，支持多选）→ validateUploadFile +
 ///   uploadChatMedia → togetherController.add('music', {'title': ..., 'content': ..., 'media': [mid]})
-///   落库成 kind='music'，自动进库并切回「库音乐」立即可选。
+///   落库成 kind='music'，自动进库并切回「音乐库」立即可选。
 /// 返回 song Map {title,artist,mid,src,art,dur}；在线歌先落库再引用。
 library;
 
@@ -281,7 +281,7 @@ class ComposerSongSheet extends ConsumerStatefulWidget {
 }
 
 class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
-  int _tab = 0; // 0=库音乐 1=在线音乐 2=本地上传
+  int _tab = 0; // 0=音乐库 1=在线音乐 2=本地上传
   final _query = TextEditingController();
   List<MusicSearchResult> _online = const [];
   bool _searching = false;
@@ -433,15 +433,15 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
     if (uploadedCount > 0) {
       _toast(
         uploadedCount == 1
-            ? '已上传并放入库音乐'
-            : '已上传 $uploadedCount 首并放入库音乐',
+            ? '已上传并放入音乐库'
+            : '已上传 $uploadedCount 首并放入音乐库',
         tone: ChatToastTone.success,
       );
       setState(() {
         _uploadingLocal = false;
         _uploadStatus = null;
         _error = lastError;
-        _tab = 0; // 自动切回库音乐立即可选
+        _tab = 0; // 自动切回音乐库立即可选
       });
     } else {
       setState(() {
@@ -491,7 +491,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
             ),
           ]),
           const SizedBox(height: 10),
-          // 页签分段器（库音乐 | 在线音乐 | 本地上传）
+          // 页签分段器（音乐库 | 在线音乐 | 本地上传）
           Container(
             padding: const EdgeInsets.all(3),
             decoration: BoxDecoration(
@@ -499,7 +499,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
                 borderRadius: BorderRadius.circular(AppRadius.sm)),
             child: Row(children: [
               Expanded(
-                child: _tabButton(0, '库音乐', key: const Key('song-tab-library')),
+                child: _tabButton(0, '音乐库', key: const Key('song-tab-library')),
               ),
               Expanded(
                 child: _tabButton(1, '在线音乐', key: const Key('song-tab-online')),
@@ -564,7 +564,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
     if (records.isEmpty) {
       return Center(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('歌单还是空的，先去上传或搜一首吧。'),
+          const Text('音乐库还是空的，先去上传或搜一首吧。'),
           const SizedBox(height: 12),
           FilledButton.tonalIcon(
             onPressed: () => setState(() => _tab = 2),
@@ -594,7 +594,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
         final result = Map<String, dynamic>.from(song);
         result['title'] ??= (r.body['title'] ?? '').toString();
         result['artist'] ??= artist;
-        if (!online) result['mid'] ??= r.audioMid;
+        if (r.audioMid.isNotEmpty) result['mid'] = r.audioMid;
         result.putIfAbsent('src', () => '');
         result.putIfAbsent('art', () => '');
         result.putIfAbsent('dur', () => 0);
@@ -636,6 +636,8 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
                     'title': it.title,
                     'artist': it.artist,
                     'mid': mid,
+                    'provider': it.provider,
+                    'song_id': it.id,
                     'src': it.preview,
                     'art': it.art,
                     'dur': (imported?['dur'] as num?)?.round() ?? it.dur.round(),
@@ -697,7 +699,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
           ),
           const SizedBox(height: 6),
           Text(
-            '支持 mp3 / m4a / wav / aac / ogg 等格式，传完自动放进共享歌单「库音乐」。',
+            '支持 mp3 / m4a / wav / aac / ogg 等格式，传完自动放进音乐库。',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
           ),

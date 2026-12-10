@@ -22,9 +22,9 @@ import '../chat/chat_media.dart' show downloadAudioToCache;
 import '../chat/chat_models.dart' show ChatSong;
 import '../../features/chat/voice_playback.dart' show voicePlaybackProvider;
 import 'audio_init_status.dart' show audioInitStatusProvider;
-import 'song_audio_handler.dart' show SongAudioHandler, SongItem;
+import 'song_audio_handler.dart' show SongAudioHandler, SongItem, MusicMode;
 
-export 'song_audio_handler.dart' show SongItem;
+export 'song_audio_handler.dart' show SongItem, MusicMode;
 
 /// 引擎状态（UI 只读这个）。
 class SongPlaybackState {
@@ -35,6 +35,13 @@ class SongPlaybackState {
     this.index = -1,
     this.queueLength = 0,
     this.queueMode = false,
+    this.items = const [],
+    this.mode = MusicMode.sequential,
+    this.hasNext = false,
+    this.hasPrevious = false,
+    this.sleepAt,
+    this.speed = 1.0,
+    this.error,
   });
 
   final SongItem? current;
@@ -43,6 +50,13 @@ class SongPlaybackState {
   final int index;
   final int queueLength;
   final bool queueMode;
+  final List<SongItem> items;
+  final MusicMode mode;
+  final bool hasNext;
+  final bool hasPrevious;
+  final DateTime? sleepAt;
+  final double speed;
+  final String? error;
 
   bool get canSkip => queueMode && queueLength > 1;
 }
@@ -59,6 +73,7 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
   SongPlaybackState build() {
     ref.onDispose(() {
       // handler 的 player 由 AudioService 生命周期管理；这里只断引用
+      _handler?.onChange = null;
       _handler = null;
     });
     return const SongPlaybackState();
@@ -66,14 +81,28 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
 
   /// main 启动时注入（AudioService.init 的产物）。
   void attachHandler(SongAudioHandler handler) {
+    _handler?.onChange = null;
     _handler = handler;
+    handler.onChange = _syncFromHandler;
     handler.observe((item) async {
       final dio = await ref.read(api.dioProvider.future);
       return item.mid.isNotEmpty
-          ? downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}',
-              urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
-          : downloadAudioToCache(dio, cacheKey: 'src_${item.src.hashCode}',
-              urlPath: '/api/music/stream', query: {'u': item.src});
+          ? downloadAudioToCache(
+              dio,
+              cacheKey: 'mid_${item.mid}',
+              urlPath: '/media/${item.mid}',
+              query: const {'preview': 'true'},
+            )
+          : downloadAudioToCache(
+              dio,
+              cacheKey: 'src_${item.src.isEmpty ? item.identity.hashCode : item.src.hashCode}',
+              urlPath: '/api/music/stream',
+              query: {
+                'u': item.src,
+                if (item.songId.isNotEmpty) 'id': item.songId,
+                if (item.provider.isNotEmpty) 'provider': item.provider,
+              },
+            );
     });
     _syncFromHandler();
   }
@@ -89,20 +118,12 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
     final h = _handler;
     if (h != null) return h;
     if (lazyHandlerForTest) return _handler ??= _createLocalHandler();
-    throw StateError(
-        '系统播放器未就绪：${ref.read(audioInitStatusProvider).error ?? "媒体系统初始化未完成"}');
+    throw StateError('系统播放器未就绪：${ref.read(audioInitStatusProvider).error ?? "媒体系统初始化未完成"}');
   }
 
   SongAudioHandler _createLocalHandler() {
     final h = SongAudioHandler();
-    h.observe((item) async {
-      final dio = await ref.read(api.dioProvider.future);
-      return item.mid.isNotEmpty
-          ? downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}',
-              urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
-          : downloadAudioToCache(dio, cacheKey: 'src_${item.src.hashCode}',
-              urlPath: '/api/music/stream', query: {'u': item.src});
-    });
+    attachHandler(h);
     return h;
   }
 
@@ -112,7 +133,14 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
     final (items, queueMode, index) = h.snapshot;
     state = SongPlaybackState(
       current: h.current,
-      playing: h.playing,
+      playing: !h.loading && h.error == null && h.current != null && h.playing,
+      items: items,
+      mode: h.mode,
+      sleepAt: h.sleepAt,
+      speed: h.speed,
+      error: h.error,
+      hasNext: h.hasNext,
+      hasPrevious: h.hasPrevious,
       loading: h.loading,
       index: index,
       queueLength: items.length,
@@ -122,20 +150,35 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
 
   /// 统一入口：播单曲（动态/聊天歌曲卡）——单曲模式。
   Future<String?> playSong(ChatSong song) {
-    final item = SongItem(title: song.title, artist: song.artist,
-        mid: song.mid, src: song.src, art: song.art);
+    final item = SongItem(
+      title: song.title,
+      artist: song.artist,
+      mid: song.mid,
+      src: song.src,
+      art: song.art,
+      provider: song.provider,
+      songId: song.songId,
+    );
     return _play(item, items: [item], index: 0, queueMode: false);
   }
 
   /// 统一入口：从歌单列表点播——队列=列表顺序。
-  Future<String?> playQueue(List<SongItem> queue, int index) =>
-      _play(queue[index], items: queue, index: index, queueMode: true);
+  Future<String?> playQueue(List<SongItem> queue, int index) {
+    if (index < 0 || index >= queue.length) return Future.value('歌曲不可用');
+    return _play(queue[index], items: queue, index: index, queueMode: true);
+  }
+
+  Future<void> seek(Duration position) => _requireHandler.seek(position);
+  Future<void> select(int index) => _requireHandler.skipToQueueItem(index);
+  void setMode(MusicMode mode) => _requireHandler.setMode(mode);
+  void setSleep(Duration? delay) => _requireHandler.setSleep(delay);
+  Future<void> setSpeed(double speed) => _requireHandler.setSpeed(speed);
 
   /// 播/暂停（各处按钮共用）：同一首切换播放态。
   Future<void> toggle() async {
     final h = _requireHandler;
-    if (h.current == null) return;
-    if (h.playing) {
+    if (h.current == null || h.loading) return;
+    if (h.playing && h.error == null) {
       await h.pause();
     } else {
       unawaited(h.resume());
@@ -144,7 +187,8 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
   }
 
   Future<void> stop() async {
-    await _requireHandler.stopPlayback();
+    ++_request;
+    await _handler?.stopPlayback();
     _syncFromHandler();
   }
 
@@ -157,34 +201,52 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
     _syncFromHandler();
   }
 
-  Future<String?> _play(SongItem item, {required List<SongItem> items,
-      required int index, required bool queueMode}) async {
-    final h = _requireHandler;
-    final same = state.current?.sameAs(item) ?? false;
+  int _request = 0;
+
+  Future<String?> _play(
+    SongItem item, {
+    required List<SongItem> items,
+    required int index,
+    required bool queueMode,
+  }) async {
+    final SongAudioHandler h;
+    try {
+      h = _requireHandler;
+    } catch (e) {
+      return '试听失败：$e';
+    }
+    final same = !queueMode && (state.current?.sameAs(item) ?? false);
     if (same) {
       await toggle();
       return null;
     }
+    final request = ++_request;
+    state = SongPlaybackState(
+      current: item,
+      loading: true,
+      index: index,
+      items: items,
+      queueLength: items.length,
+      queueMode: queueMode,
+    );
     // 🔴 与语音互斥：播歌先停语音（反向由语音控制器 voiceInterruptHook 停歌）
     try {
       await ref.read(voicePlaybackProvider.notifier).stop();
     } catch (_) {
       // 语音停失败不阻断播歌
     }
-    state = SongPlaybackState(loading: true, index: index,
-        queueLength: items.length, queueMode: queueMode);
+    if (request != _request) return null;
     try {
       await h.load(item, items: items, index: index, queueMode: queueMode);
-      _syncFromHandler();
-      return null;
+      return request == _request ? h.error : null;
     } catch (e) {
-      state = const SongPlaybackState();
+      if (request != _request) return null;
       // 2.4.13 定案：透出真实异常，不吞成无信息通用文案
       return '试听失败：$e';
     }
   }
 }
 
-final songPlaybackProvider =
-    NotifierProvider<SongPlaybackController, SongPlaybackState>(
-        SongPlaybackController.new);
+final songPlaybackProvider = NotifierProvider<SongPlaybackController, SongPlaybackState>(
+  SongPlaybackController.new,
+);

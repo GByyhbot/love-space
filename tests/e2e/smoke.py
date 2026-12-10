@@ -227,13 +227,13 @@ def run():
                         catch (e) { return 'ERR ' + (e && e.message || e); }
                         const txt = document.querySelector('#page')?.textContent || '';
                         return {
-                            titled: txt.includes('共同歌单'),
+                            titled: document.querySelector('[data-music-library]') !== null && txt.includes('音乐'),
                             page: typeof musicPage, card: typeof musicCard,
                             pick: typeof songPicker, send: typeof sendSong,
                         };
                     }""")
                     ok(isinstance(mus, dict) and mus['titled'],
-                       '歌单页渲染出「共同歌单」（music.js 已生效）', str(mus))
+                       '音乐页渲染出「音乐」（music.js 已生效）', str(mus))
                     if isinstance(mus, dict):
                         ok(all(mus[k] != 'undefined' for k in ('page', 'card', 'pick', 'send')),
                            'music.js 的全局对 app.js 可见',

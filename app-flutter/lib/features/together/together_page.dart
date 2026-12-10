@@ -161,8 +161,8 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
                           AppleGroupedRow(
                             icon: Icons.music_note_rounded,
                             tone: AppleIconTone.pink,
-                            title: '共同歌单',
-                            subtitle: '把属于我们的歌，放在一起',
+                            title: '音乐',
+                            subtitle: '一起听歌，收藏喜欢的旋律',
                             onTap: () => context.push('/together/music'),
                           ),
                           AppleGroupedRow(

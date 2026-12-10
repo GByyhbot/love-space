@@ -476,15 +476,21 @@ class ChatController extends Notifier<ChatState> {
     }, content: text);
   }
 
-  /// 发送共同歌单里的歌（对齐 Web sendSong body：song{title,artist,mid}；
+  /// 发送音乐里的歌（对齐 Web sendSong body：song{title,artist,mid}；
   /// mid=歌单记录的音频媒体 id，气泡试听走 /media/{mid} preview）
   Future<void> sendPlaylistSong(
-      {required String title, required String artist, required String mid}) async {
+      {required String title, required String artist, required String mid,
+       String art = '', String provider = '', String songId = '', String src = ''}) async {
     final clientId = newChatClientId();
     await _sendPending(clientId, {
       'content': '',
       'media': [],
-      'song': {'title': title, 'artist': artist, 'mid': mid},
+      'song': {'title': title, 'artist': artist, 'mid': mid,
+        if (art.isNotEmpty) 'art': art,
+        if (songId.isNotEmpty) 'song_id': songId,
+        if (provider.isNotEmpty) 'provider': provider,
+        if (src.isNotEmpty) 'src': src,
+      },
     });
   }
 
@@ -505,12 +511,16 @@ class ChatController extends Notifier<ChatState> {
     required String src,
     required String art,
     required double dur,
+    String provider = '', String songId = '',
   }) async {
     final clientId = newChatClientId();
     await _sendPending(clientId, {
       'content': '',
       'media': [],
-      'song': {'title': title, 'artist': artist, 'mid': '', 'src': src, 'art': art, 'dur': dur},
+      'song': {'title': title, 'artist': artist, 'mid': '', 'src': src, 'art': art, 'dur': dur,
+        if (provider.isNotEmpty) 'provider': provider,
+        if (songId.isNotEmpty) 'song_id': songId,
+      },
     });
   }
 

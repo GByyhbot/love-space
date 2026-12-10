@@ -81,6 +81,8 @@ class ChatSong {
     this.src = '',
     this.art = '',
     this.dur = 0,
+    this.provider = '',
+    this.songId = '',
   });
   final String title;
   final String artist;
@@ -88,6 +90,8 @@ class ChatSong {
   final String src;
   final String art;
   final double dur;
+  final String provider;
+  final String songId;
 
   factory ChatSong.fromJson(Map<String, dynamic> j) => ChatSong(
         title: (j['title'] ?? '').toString(),
@@ -95,7 +99,9 @@ class ChatSong {
         mid: (j['mid'] ?? '').toString(),
         src: (j['src'] ?? '').toString(),
         art: (j['art'] ?? '').toString(),
-        dur: (j['dur'] as num?)?.toDouble() ?? 0,
+        dur: double.tryParse(j['dur'].toString()) ?? 0,
+        provider: (j['provider'] ?? '').toString(),
+        songId: (j['song_id'] ?? j['id'] ?? '').toString(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -105,6 +111,8 @@ class ChatSong {
         'src': src,
         'art': art,
         'dur': dur,
+        if (provider.isNotEmpty) 'provider': provider,
+        if (songId.isNotEmpty) 'song_id': songId,
       };
 
   @override
@@ -115,10 +123,10 @@ class ChatSong {
       other.mid == mid &&
       other.src == src &&
       other.art == art &&
-      other.dur == dur;
+      other.dur == dur && other.provider == provider && other.songId == songId;
 
   @override
-  int get hashCode => Object.hash(title, artist, mid, src, art, dur);
+  int get hashCode => Object.hash(title, artist, mid, src, art, dur, provider, songId);
 }
 
 /// 聊天消息 body（服务端 clean_body 白名单内的字段，缺失一律容错为默认值）

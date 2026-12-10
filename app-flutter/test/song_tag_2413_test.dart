@@ -78,7 +78,7 @@ void main() {
     final page = src('lib/features/together/music_page.dart');
     expect(page.contains('required int index'), isTrue);
     expect(page.contains('engine.playQueue(items, index)'), isTrue);
-    expect(page.contains("_playingRecordId == recordId"), isTrue,
+    expect(page.contains('current.current?.recordId == items[index].recordId'), isTrue,
         reason: '页面级同曲 toggle 用记录 id 对照');
     expect(page.contains(r"'${online ? 'src' : 'mid'}"),
         isFalse, reason: '不许再用 key 字符串反推下标');

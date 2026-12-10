@@ -262,7 +262,7 @@ def test_music_search_netease_and_auto_import_dedup(client_a):
         assert d1['mid']
         assert d1['record_id']
 
-        # 验证已落盘到 media（zone='music'）并出现在共同歌单中
+        # 验证已落盘到 media（zone='music'）并出现在音乐库中
         with db.connect() as c:
             mrow = c.execute('SELECT * FROM media WHERE id=?', (d1['mid'],)).fetchone()
             assert mrow is not None
@@ -287,3 +287,29 @@ def test_music_search_netease_and_auto_import_dedup(client_a):
         assert d2['deduplicated'] is True
         assert d2['mid'] == d1['mid']
         assert len(client_a.get('/api/records', params={'kind': 'music'}).json()) == 1
+
+
+def test_lyrics_lookup_and_privacy(client_a, monkeypatch):
+    monkeypatch.setattr(music_online, 'get_api_base', lambda: 'https://catalog.test')
+    monkeypatch.setattr(music_online, 'get_provider', lambda: 'netease')
+    requests = []
+
+    async def fake_get(self, url, **kwargs):
+        requests.append((url, kwargs['params']))
+        return music_online.httpx.Response(
+            200, request=music_online.httpx.Request('GET', url),
+            json={'code': 200, 'lrc': {'lyric': '[00:01.00]A'}, 'tlyric': {'lyric': '[00:01.00]甲'}})
+
+    monkeypatch.setattr(music_online.httpx.AsyncClient, 'get', fake_get)
+    for params in ({'id': 'private title'}, {'id': '234', 'provider': 'itunes'}):
+        assert client_a.get('/api/music/lyrics', params=params).json()['lrc'] == ''
+    assert not requests
+    result = client_a.get('/api/music/lyrics', params={'id': '42'})
+    assert result.json() == {'lrc': '[00:01.00]A', 'translation': '[00:01.00]甲'}
+    assert requests == [('https://catalog.test/lyric', {'id': '42'})]
+
+    async def broken_get(self, url, **kwargs):
+        raise music_online.httpx.ConnectTimeout('timeout')
+
+    monkeypatch.setattr(music_online.httpx.AsyncClient, 'get', broken_get)
+    assert client_a.get('/api/music/lyrics?id=42').status_code == 502
