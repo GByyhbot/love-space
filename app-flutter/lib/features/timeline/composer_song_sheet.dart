@@ -260,8 +260,7 @@ Future<Map<String, dynamic>?> showComposerSongSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    backgroundColor: Colors.transparent,
     builder: (_) => const ComposerSongSheet(),
   );
 }
@@ -466,31 +465,11 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
       initialChildSize: 0.75,
       maxChildSize: 0.92,
       minChildSize: 0.4,
-      builder: (context, scrollCtrl) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+      builder: (context, scrollCtrl) => AppleSheetContainer(
+        title: '选一首歌',
+        onClose: () => Navigator.of(context).pop(),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
         child: Column(children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4.5,
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: cs.onSurface.withValues(alpha: 0.22),
-                borderRadius: BorderRadius.circular(99),
-              ),
-            ),
-          ),
-          Row(children: [
-            Expanded(
-              child: Text('选一首歌',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-            ),
-            AppleSheetCloseButton(
-              onPressed: () => Navigator.of(context).pop(),
-            ),
-          ]),
-          const SizedBox(height: 10),
           // 页签分段器（音乐库 | 在线音乐 | 本地上传）
           Container(
             padding: const EdgeInsets.all(3),

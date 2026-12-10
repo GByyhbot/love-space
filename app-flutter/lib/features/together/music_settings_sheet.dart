@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
-import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show filledFieldDecoration;
@@ -15,9 +14,7 @@ Future<void> showMusicSettingsSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-    ),
+    backgroundColor: Colors.transparent,
     builder: (_) => const _MusicSettingsSheet(),
   );
 }
@@ -165,47 +162,17 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 12,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-      ),
+    return AppleSheetContainer(
+      title: '在线音乐设置',
+      subtitle: '默认直连网易云与开源曲库，无需额外配置即可使用；也可接入自建 NeteaseCloudMusicApi / Meting-API 并填写 Cookie 解锁完整高音质。',
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.9,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: cs.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ),
-            Row(children: [
-              Expanded(
-                child: Text(
-                  '在线音乐设置',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Text(
-              '默认直连网易云与开源曲库，无需额外配置即可使用；也可接入自建 NeteaseCloudMusicApi / Meting-API 并填写 Cookie 解锁完整高音质。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
-            ),
-            const SizedBox(height: 12),
             if (_loading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 24),

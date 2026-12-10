@@ -13,6 +13,7 @@ import 'timeline_controller.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 
 /// 打开评论 Sheet（footer 评论数点击 / 「回复」入口）
@@ -55,9 +56,9 @@ class _CommentSheetState extends ConsumerState<CommentSheet> {
 
   /// 删评论确认弹层（可取消 → 返回路径验收点）
   Future<void> _confirmDelete(String cid) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('删除这条评论？'),
         content: const Text('删除后无法恢复。'),
         actions: [

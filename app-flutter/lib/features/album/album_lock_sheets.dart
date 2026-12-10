@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/album/album_data.dart';
 import '../../core/album/album_lock_service.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
     show filledFieldDecoration, showFormSheet;
@@ -346,10 +347,9 @@ Future<void> showAlbumLockSettingsSheet(
   if (!context.mounted) return;
   await showModalBottomSheet<void>(
     context: context,
-    showDragHandle: true,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-    ),
+    isScrollControlled: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
     builder: (bctx) => Consumer(
       builder: (cctx, cref, _) {
         final st = cref.watch(albumLockProvider);
@@ -358,27 +358,18 @@ Future<void> showAlbumLockSettingsSheet(
         final avail = st.availability;
         final configured = st.isConfigured(scope);
         final unlocked = st.isUnlocked(scope);
-        return SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+        return AppleSheetContainer(
+          title: '${scope.scopeTitle} · 安全设置',
+          subtitle: scope == AlbumLockMode.personal
+              ? '个人私密相册仅自己可见，独立密码同步至服务端。'
+              : '共享加密相册双人共用一套密码，本机生物识别开关各自独立。',
+          onClose: () => Navigator.of(cctx).pop(),
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+          child: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Text(
-                  '${scope.scopeTitle} · 安全设置',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: Spacing.xs),
-                Text(
-                  scope == AlbumLockMode.personal
-                      ? '个人私密相册仅自己可见，独立密码同步至服务端。'
-                      : '共享加密相册双人共用一套密码，本机生物识别开关各自独立。',
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
-                ),
-                const SizedBox(height: Spacing.md),
                 SwitchListTile.adaptive(
                   contentPadding: EdgeInsets.zero,
                   secondary: Icon(

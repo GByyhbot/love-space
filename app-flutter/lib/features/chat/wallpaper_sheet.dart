@@ -26,8 +26,7 @@ Future<void> showWallpaperSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    backgroundColor: Colors.transparent,
     builder: (_) => const WallpaperSheet(),
   );
 }
@@ -177,36 +176,8 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
     final me = ref.watch(authProvider.notifier).me;
     if (me == null) return const SizedBox();
     final partner = me.users.where((u) => u.id != me.user.id).firstOrNull;
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Column(mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // embedded（设置独立页）：标题行不渲染（页 AppBar 已有「聊天背景」，
-          // 避免重复）；sheet 模式保留标题 + 关闭钮。
-          if (!widget.embedded) ...[
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ),
-            Row(children: [
-              Expanded(
-                  child: Text('聊天背景',
-                      style: theme.textTheme.titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700))),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-          ],
-          SizedBox(height: widget.embedded ? 0 : 4),
+    final content = Column(mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           if (partner != null)
             Row(children: [
               // 2.4.1 第 4 项②：「设给谁」三字删除（yang 明确）——分段器
@@ -287,8 +258,21 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
                   : const Text('保存'),
             ),
           ],
-        ]),
-      ),
+        ]);
+    if (widget.embedded) {
+      return SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
+          child: content,
+        ),
+      );
+    }
+    return AppleSheetContainer(
+      title: '聊天背景',
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.9,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      child: SingleChildScrollView(child: content),
     );
   }
 

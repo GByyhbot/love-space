@@ -22,6 +22,7 @@ import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart' show chatBaseProvider;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/voice_diag.dart';
@@ -197,9 +198,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
   }
 
   Future<void> _logout() async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('退出登录'),
         content: const Text('确定要暂时离开我们的小世界吗？'),
         actions: [
@@ -224,9 +225,9 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
       return;
     }
     if (!mounted) return;
-    await showDialog(
+    await showGlassDialog<void>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('语音诊断'),
         content: SizedBox(
           width: double.maxFinite,

@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -257,5 +259,34 @@ void main() {
     await tester.tap(find.byKey(const Key('playground-a2-open-dialog')));
     await tester.pumpAndSettle();
     expect(find.text('A2 玻璃弹窗示例'), findsOneWidget);
+  });
+
+  test('源码守卫：全库弹窗统一走 GlassDialog，底部弹层统一透明底 + AppleSheetContainer', () {
+    final files = Directory('lib')
+        .listSync(recursive: true)
+        .whereType<File>()
+        .where((f) => f.path.endsWith('.dart'));
+    final alertRe = RegExp(r'\b(AlertDialog|showDialog)\s*\(');
+    final sheetRe = RegExp(r'\bshowModalBottomSheet(?:<[^>]+>)?\s*\(');
+    final offenders = <String>[];
+    for (final f in files) {
+      final src = f.readAsStringSync();
+      final lines = src.split('\n');
+      for (var i = 0; i < lines.length; i++) {
+        final trimmed = lines[i].trimLeft();
+        if (trimmed.startsWith('//') || trimmed.startsWith('///')) continue;
+        if (alertRe.hasMatch(lines[i])) {
+          offenders.add('${f.path}:${i + 1}: AlertDialog/showDialog');
+        }
+        if (sheetRe.hasMatch(lines[i])) {
+          final end = (i + 15 < lines.length) ? i + 15 : lines.length;
+          final block = lines.sublist(i, end).join('\n');
+          if (!block.contains('Colors.transparent')) {
+            offenders.add('${f.path}:${i + 1}: showModalBottomSheet missing Colors.transparent');
+          }
+        }
+      }
+    }
+    expect(offenders, isEmpty, reason: offenders.join('\n'));
   });
 }

@@ -14,6 +14,7 @@ import '../../core/audio/music_lyrics.dart';
 import '../../core/audio/song_playback.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/theme/glass_theme.dart';
+import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart';
 
@@ -463,52 +464,45 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
   Future<void> _queue() => showModalBottomSheet<void>(
     context: context,
     useSafeArea: true,
-    showDragHandle: true,
+    isScrollControlled: true,
+    showDragHandle: false,
+    backgroundColor: Colors.transparent,
     builder: (sheet) => Consumer(
       builder: (_, ref, _) {
         final state = ref.watch(songPlaybackProvider);
         final cs = Theme.of(sheet).colorScheme;
-        return SafeArea(
-          child: Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Text(
-                  '播放队列 · ${state.items.length} 首',
-                  style: Theme.of(sheet).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600),
+        return AppleSheetContainer(
+          title: '播放队列 · ${state.items.length} 首',
+          onClose: () => Navigator.pop(sheet),
+          maxHeightFactor: 0.65,
+          padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+          child: ListView.builder(
+            itemCount: state.items.length,
+            itemBuilder: (_, index) {
+              final item = state.items[index];
+              final active = index == state.index;
+              return ListTile(
+                leading: MusicCover(item, size: 42, radius: 10),
+                selected: active,
+                title: Text(
+                  item.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontWeight: active ? FontWeight.w600 : FontWeight.normal),
                 ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  itemCount: state.items.length,
-                  itemBuilder: (_, index) {
-                    final item = state.items[index];
-                    final active = index == state.index;
-                    return ListTile(
-                      leading: MusicCover(item, size: 42, radius: 10),
-                      selected: active,
-                      title: Text(
-                        item.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontWeight: active ? FontWeight.w600 : FontWeight.normal),
-                      ),
-                      subtitle: Text(
-                        item.artist.isEmpty ? '未知歌手' : item.artist,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      trailing: active ? Icon(Icons.equalizer_rounded, color: cs.primary) : null,
-                      onTap: () {
-                        final engine = ref.read(songPlaybackProvider.notifier);
-                        if (index != state.index) unawaited(engine.select(index));
-                        Navigator.pop(sheet);
-                      },
-                    );
-                  },
+                subtitle: Text(
+                  item.artist.isEmpty ? '未知歌手' : item.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-              ),
-            ],
+                trailing: active ? Icon(Icons.equalizer_rounded, color: cs.primary) : null,
+                onTap: () {
+                  final engine = ref.read(songPlaybackProvider.notifier);
+                  if (index != state.index) unawaited(engine.select(index));
+                  Navigator.pop(sheet);
+                },
+              );
+            },
           ),
         );
       },

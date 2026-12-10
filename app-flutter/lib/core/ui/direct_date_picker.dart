@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import 'glass_dialog.dart';
+
 /// 日历主体固定高度（按 6 行月份定死：表头 20 + 间距 8 + 6×40 + 5×4 = 288dp），
 /// 5 行月与 6 行月、日/月/年三视图切换均保持零高度跳动。
 const double kDirectCalendarBodyHeight = 288.0;
@@ -16,7 +18,7 @@ Future<DateTime?> showDirectDatePicker({
   String? cancelText,
   String? confirmText,
 }) {
-  return showDialog<DateTime>(
+  return showGlassDialog<DateTime>(
     context: context,
     builder: (_) => DirectDatePicker(
       initialDate: DateUtils.dateOnly(initialDate),
@@ -126,9 +128,9 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
     final cs = theme.colorScheme;
     final localizations = MaterialLocalizations.of(context);
 
-    return AlertDialog(
+    return GlassDialog(
       title: Text(widget.helpText ?? localizations.datePickerHelpText),
-      contentPadding: const EdgeInsets.fromLTRB(12, 10, 12, 0),
+      padding: const EdgeInsets.fromLTRB(14, 16, 14, 10),
       content: SizedBox(
         width: 320,
         child: Column(

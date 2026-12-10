@@ -18,6 +18,7 @@ import '../../core/timeline/timeline_data.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/media_bubble_widgets.dart' show MediaImageView, VideoCardView, VoiceChipView;
 import '../shell/web_chrome.dart' show WebSemanticColors;
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/like_burst.dart' show LikeBurstIcon, LikeCountLabel;
 import '../../core/ui/liquid_glass.dart';
@@ -358,9 +359,9 @@ class _OwnMenu extends ConsumerWidget {
   }
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('删除这一刻？'),
         content: const Text('删除后会进入回收站，回收站不会自动删除，可随时恢复。'),
         actions: [
@@ -430,9 +431,9 @@ class _CommentRow extends ConsumerWidget {
 
   Future<void> _confirmDelete(BuildContext context, WidgetRef ref, String cid) async {
     final controller = ref.read(timelineControllerProvider.notifier);
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('删除这条评论？'),
         content: const Text('删除后无法恢复。'),
         actions: [

@@ -220,169 +220,120 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final ver = widget.release.appVersion;
-    return Container(
-      margin: const EdgeInsets.only(top: 60),
-      child: Container(
-        padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
-        decoration: BoxDecoration(
-          color: dark ? cs.surfaceContainerHigh : cs.surface,
-          borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppRadius.xl)),
-          border: Border(
-            top: BorderSide(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : cs.outlineVariant.withValues(alpha: 0.55),
-              width: 0.8,
+    return AppleSheetContainer(
+      title: '发现新版本 v$ver',
+      icon: Icons.system_update_rounded,
+      iconTone: AppleIconTone.blue,
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.88,
+      padding: const EdgeInsets.fromLTRB(18, 0, 18, 16),
+      child: Column(mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const SizedBox(height: Spacing.gap),
+        // Release 说明全文（纯文本）
+        Flexible(
+          child: SingleChildScrollView(
+            child: Text(
+              widget.release.body.isEmpty
+                  ? '本次更新包含问题修复与体验优化。'
+                  : widget.release.body,
+              style: theme.textTheme.bodySmall,
             ),
           ),
-          boxShadow: appleCardShadows(dark, elevated: true),
         ),
-        child: SafeArea(
-          top: false,
-          child: Column(mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            // 抓手（既有 sheet 家族同款 38×4.5）
-            Padding(
-              padding: const EdgeInsets.only(top: 10, bottom: 10),
-              child: Center(
-                child: Container(
-                  width: 38,
-                  height: 4.5,
-                  decoration: BoxDecoration(
-                    color: dark
-                        ? Colors.white.withValues(alpha: 0.28)
-                        : cs.onSurface.withValues(alpha: 0.22),
-                    borderRadius: BorderRadius.circular(99),
+        if (_phase == _Phase.failed && _failureText.isNotEmpty) ...[
+          const SizedBox(height: Spacing.gap),
+          Container(
+            key: const Key('update-failure-box'),
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(AppRadius.sm),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(_failureText, style: theme.textTheme.bodySmall),
+                const SizedBox(height: 6),
+                // 一键复制完整 JSON 快照（含脱敏后的 URL 与每次通道尝试）
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: TextButton.icon(
+                    key: const Key('update-copy-diag'),
+                    onPressed: () async {
+                      await Clipboard.setData(
+                          ClipboardData(text: _trace.toPrettyJson()));
+                      if (mounted) _toast('诊断信息已复制');
+                    },
+                    icon: const Icon(Icons.copy_all, size: 16),
+                    label: const Text('复制诊断信息'),
                   ),
                 ),
-              ),
-            ),
-            Row(children: [
-              const AppleIconBadge(
-                icon: Icons.system_update_rounded,
-                tone: AppleIconTone.blue,
-                size: 34,
-              ),
-              const SizedBox(width: Spacing.md),
-              Expanded(
-                child: Text('发现新版本 v$ver',
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700)),
-              ),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-          const SizedBox(height: Spacing.gap),
-          // Release 说明全文（纯文本）
-          Flexible(
-            child: SingleChildScrollView(
-              child: Text(
-                widget.release.body.isEmpty
-                    ? '本次更新包含问题修复与体验优化。'
-                    : widget.release.body,
-                style: theme.textTheme.bodySmall,
-              ),
+              ],
             ),
           ),
-          if (_phase == _Phase.failed && _failureText.isNotEmpty) ...[
-            const SizedBox(height: Spacing.gap),
-            Container(
-              key: const Key('update-failure-box'),
-              width: double.infinity,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
-                borderRadius: BorderRadius.circular(AppRadius.sm),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(_failureText, style: theme.textTheme.bodySmall),
-                  const SizedBox(height: 6),
-                  // 一键复制完整 JSON 快照（含脱敏后的 URL 与每次通道尝试）
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton.icon(
-                      key: const Key('update-copy-diag'),
-                      onPressed: () async {
-                        await Clipboard.setData(
-                            ClipboardData(text: _trace.toPrettyJson()));
-                        if (mounted) _toast('诊断信息已复制');
-                      },
-                      icon: const Icon(Icons.copy_all, size: 16),
-                      label: const Text('复制诊断信息'),
-                    ),
-                  ),
-                ],
-              ),
+        ],
+        if (_phase == _Phase.downloading) ...[
+          const SizedBox(height: Spacing.gap),
+          LinearProgressIndicator(
+            value: _total > 0 ? _received / _total : null,
+          ),
+          const SizedBox(height: 4),
+          Text(
+            _total > 0
+                ? '${_channel.isEmpty ? '下载中' : _channel} · ${(_received / _total * 100).toStringAsFixed(0)}%（${_sizeLabel(_received)} / ${_sizeLabel(_total)}）'
+                : '${_channel.isEmpty ? '下载中' : _channel} · 连接中…',
+            style: AppType.numeric(
+              theme,
+              base: theme.textTheme.bodySmall,
+              color: theme.colorScheme.outline,
             ),
-          ],
-          if (_phase == _Phase.downloading) ...[
-            const SizedBox(height: Spacing.gap),
-            LinearProgressIndicator(
-              value: _total > 0 ? _received / _total : null,
-            ),
-            const SizedBox(height: 4),
+          ),
+          if (_channelStatus.isNotEmpty)
             Text(
-              _total > 0
-                  ? '${_channel.isEmpty ? '下载中' : _channel} · ${(_received / _total * 100).toStringAsFixed(0)}%（${_sizeLabel(_received)} / ${_sizeLabel(_total)}）'
-                  : '${_channel.isEmpty ? '下载中' : _channel} · 连接中…',
-              style: AppType.numeric(
-                theme,
-                base: theme.textTheme.bodySmall,
-                color: theme.colorScheme.outline,
+              _channelStatus,
+              key: const Key('update-channel-status'),
+              style: theme.textTheme.bodySmall
+                  ?.copyWith(color: theme.colorScheme.tertiary),
+            ),
+        ],
+        const SizedBox(height: Spacing.gap),
+        Row(children: [
+          // 主按钮：下载更新 / 下载中=取消下载
+          Expanded(
+            child: FilledButton(
+              key: Key(_phase == _Phase.downloading
+                  ? 'update-cancel'
+                  : 'update-download'),
+              onPressed:
+                  (_phase == _Phase.verifying || _phase == _Phase.readyToInstall)
+                      ? null
+                      : _startDownload,
+              child: Text(
+                _phase == _Phase.downloading
+                    ? '取消下载'
+                    : (_phase == _Phase.verifying
+                        ? '校验中…'
+                        : '下载更新'),
               ),
             ),
-            if (_channelStatus.isNotEmpty)
-              Text(
-                _channelStatus,
-                key: const Key('update-channel-status'),
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.tertiary),
-              ),
-          ],
-          const SizedBox(height: Spacing.gap),
-          Row(children: [
-            // 主按钮：下载更新 / 下载中=取消下载
-            Expanded(
-              child: FilledButton(
-                key: Key(_phase == _Phase.downloading
-                    ? 'update-cancel'
-                    : 'update-download'),
-                onPressed:
-                    (_phase == _Phase.verifying || _phase == _Phase.readyToInstall)
-                        ? null
-                        : _startDownload,
-                child: Text(
-                  _phase == _Phase.downloading
-                      ? '取消下载'
-                      : (_phase == _Phase.verifying
-                          ? '校验中…'
-                          : '下载更新'),
-                ),
-              ),
+          ),
+          const SizedBox(width: 8),
+          // 次按钮：以后再说（本次冷启动不再弹；下次冷启动仍可提示）
+          Expanded(
+            child: OutlinedButton(
+              key: const Key('update-later'),
+              onPressed: () {
+                sessionDeferredVersions.add(ver);
+                Navigator.of(context).pop();
+              },
+              child: const Text('以后再说'),
             ),
-            const SizedBox(width: 8),
-            // 次按钮：以后再说（本次冷启动不再弹；下次冷启动仍可提示）
-            Expanded(
-              child: OutlinedButton(
-                key: const Key('update-later'),
-                onPressed: () {
-                  sessionDeferredVersions.add(ver);
-                  Navigator.of(context).pop();
-                },
-                child: const Text('以后再说'),
-              ),
-            ),
-          ]),
+          ),
         ]),
-        ),
-      ),
+      ]),
     );
   }
 }

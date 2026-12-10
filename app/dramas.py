@@ -808,6 +808,15 @@ async def list_items(base, provider, category='', page=1, keyword='', rank='',
     except (TypeError, ValueError):
         page = 1
     keyword = (keyword or '').strip()
+    if not keyword and not category:
+        try:
+            provs = await providers(base, token=token)
+            matched = next((p for p in provs if p.get('id') == provider), None)
+            cats = (matched or {}).get('categories') or []
+            if cats and cats[0].get('id'):
+                category = str(cats[0]['id'])
+        except DramaError:
+            pass
     cache_key = (base, provider, category or '', page, keyword, rank or '')
     now = time.time()
     with _lock:

@@ -26,6 +26,7 @@ import '../../core/theme/typography.dart';
 import '../../core/timeline/timeline_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/avatar_media.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/ui/like_burst.dart' show LikeBurstIcon, LikeCountLabel;
@@ -143,9 +144,9 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
 
   /// 删本人评论：确认弹层 → DELETE /comments/{cid} → 本地移除（失败回滚）。
   Future<void> _deleteComment(String cid) async {
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('删除这条评论？'),
         content: const Text('删除后无法恢复。'),
         actions: [
@@ -204,48 +205,13 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
     final yearsAgo = DateTime.now().year - recYear;
     final liked = cur.likes.contains(widget.me.user.id);
 
-    final dark = theme.brightness == Brightness.dark;
-    final cs = theme.colorScheme;
-    return Container(
-      margin: const EdgeInsets.only(top: 60),
-      decoration: const BoxDecoration(
-        color: Colors.transparent,
-      ),
-      child: Container(
-        constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.86),
-        decoration: BoxDecoration(
-          color: dark ? cs.surfaceContainerHigh : cs.surface,
-          borderRadius: const BorderRadius.vertical(
-              top: Radius.circular(AppRadius.xl)),
-          border: Border(
-            top: BorderSide(
-              color: dark
-                  ? Colors.white.withValues(alpha: 0.12)
-                  : cs.outlineVariant.withValues(alpha: 0.55),
-              width: 0.8,
-            ),
-          ),
-          boxShadow: appleCardShadows(dark, elevated: true),
-        ),
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min, children: [
-            // 抓手（既有 sheet 家族同款 38×4.5）
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 12),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.outlineVariant
-                      .withValues(alpha: 0.8),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            // ① 媒体区（媒体优先；无媒体整段跳过不留白）
+    return AppleSheetContainer(
+      maxHeightFactor: 0.86,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+      child: SingleChildScrollView(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min, children: [
+          // ① 媒体区（媒体优先；无媒体整段跳过不留白）
             if (images.isNotEmpty)
               _imagesGrid(context, images)
             else if (videos.isNotEmpty)
@@ -432,7 +398,6 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
             ),
           ]),
         ),
-      ),
     );
   }
 

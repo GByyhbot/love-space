@@ -606,7 +606,8 @@ ThemeData buildAppTheme(
     timePickerTheme: TimePickerThemeData(
       backgroundColor: sheetSurface,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.large),
+        borderRadius: BorderRadius.circular(AppRadius.xl),
+        side: BorderSide(color: sheetBorder, width: 0.8),
       ),
     ),
     dividerTheme: DividerThemeData(

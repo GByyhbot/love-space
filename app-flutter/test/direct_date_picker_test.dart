@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/ui/direct_date_picker.dart';
+import 'package:love_space/core/ui/glass_dialog.dart';
 
 void main() {
   testWidgets('jump directly to year and month, then select a permitted day', (
@@ -35,13 +36,13 @@ void main() {
     expect(find.byKey(const ValueKey('date-picker-next-month')), findsOneWidget);
 
     // 固定 6 行高度：2025-06（6 行月）与 2025-07（5 行月）及年月网格切态弹窗高度完全一致
-    final dialogHeightJune = tester.getSize(find.byType(AlertDialog)).height;
+    final dialogHeightJune = tester.getSize(find.byType(GlassDialog)).height;
     final bodyHeight = tester.getSize(find.byKey(const ValueKey('date-picker-body'))).height;
     expect(bodyHeight, kDirectCalendarBodyHeight);
     await tester.tap(find.byKey(const ValueKey('date-picker-next-month')));
     await tester.pumpAndSettle();
     expect(
-      tester.getSize(find.byType(AlertDialog)).height,
+      tester.getSize(find.byType(GlassDialog)).height,
       dialogHeightJune,
       reason: '5 行月与 6 行月弹窗高度必须零变化',
     );
@@ -50,7 +51,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('date-picker-year')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('date-picker-year-grid')), findsOneWidget);
-    expect(tester.getSize(find.byType(AlertDialog)).height, dialogHeightJune);
+    expect(tester.getSize(find.byType(GlassDialog)).height, dialogHeightJune);
     await tester.tap(find.byKey(const Key('selection-2024')));
     await tester.pumpAndSettle();
 
@@ -58,7 +59,7 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('date-picker-month')));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('date-picker-month-grid')), findsOneWidget);
-    expect(tester.getSize(find.byType(AlertDialog)).height, dialogHeightJune);
+    expect(tester.getSize(find.byType(GlassDialog)).height, dialogHeightJune);
     final february = find.byKey(const Key('selection-2'));
     await tester.tap(february);
     await tester.pumpAndSettle();

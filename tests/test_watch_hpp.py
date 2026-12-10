@@ -363,5 +363,58 @@ def test_happy_capy_token_and_default_enabled(client_a):
         r_en = client_a.put('/api/drama-sources/enabled', json={'enabled': ['capy:hongguo']}, headers=HEADERS)
         assert r_en.status_code == 200
         assert client_a.get('/api/dramas/capy/hanime1').status_code == 403
+
+        # 未传 category 时自动补全首个分类（适配 Happy Capy browse 必填 category）
+        browse_urls = [u for u, _ in captured_auth if '/api/v1/providers/hongguo/browse' in u]
+        assert any('category=short' in u for u in browse_urls)
     finally:
         dramas._transport = prev_t
+
+
+def test_watch_sources_auto_syncs_when_plugins_empty(client_a, monkeypatch):
+    synced = {'calls': 0}
+
+    async def _fake_sync(sub_id=None):
+        synced['calls'] += 1
+        with db.connect() as c:
+            cfg = hpp_host.load_hpp_config(c)
+            cfg['plugins']['auto.synced.test'] = {
+                'id': 'auto.synced.test',
+                'name': '自动同步插件',
+                'version': '1.0.0',
+                'description': '首次加载自动拉取',
+                'url': 'https://example.com/auto.js',
+                'sub_id': hpp_host.DEFAULT_SUB_ID,
+                'enabled': True,
+                'mature': False,
+                'caps': ['home', 'search'],
+                'default_headers': {},
+                'meta': {},
+                'user_settings': {},
+                'updated_at': 123,
+            }
+            hpp_host.save_hpp_config(c, cfg)
+        return {'ok': True, 'synced': 1, 'total_plugins': 1, 'errors': []}
+
+    async def _fake_catalog(c, refresh=False):
+        return {'services': []}
+
+    monkeypatch.setattr(hpp_host, 'sync_subscription', _fake_sync)
+    monkeypatch.setattr(dramas, 'catalog', _fake_catalog)
+
+    with db.connect() as c:
+        cfg = hpp_host.load_hpp_config(c)
+        cfg['plugins'] = {}
+        hpp_host.save_hpp_config(c, cfg)
+
+    r1 = client_a.get('/api/watch/sources')
+    assert r1.status_code == 200, r1.text
+    assert synced['calls'] == 1
+    plugins = r1.json()['hpp']['plugins']
+    assert len(plugins) == 1
+    assert plugins[0]['id'] == 'auto.synced.test'
+
+    # 已有插件时不再重复自动同步
+    r2 = client_a.get('/api/watch/sources')
+    assert r2.status_code == 200
+    assert synced['calls'] == 1

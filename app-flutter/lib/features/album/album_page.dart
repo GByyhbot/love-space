@@ -26,6 +26,7 @@ import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/selection_sheet.dart';
@@ -1104,9 +1105,9 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
     final msg = meta!.mediaCount > 1
         ? '这个$kindLabel与同批直传的共 ${meta.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
         : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassDialog<bool>(
       context: context,
-      builder: (dctx) => AlertDialog(
+      builder: (dctx) => GlassDialog(
         title: Text('删除$kindLabel'),
         content: Text(msg),
         actions: [
@@ -1268,9 +1269,9 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
 
   /// 删除相册确认弹层（可取消，软删，服务端自动清归属）。
   Future<void> _showDeleteConfirm(BuildContext context, AlbumInfo album) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassDialog<bool>(
       context: context,
-      builder: (dctx) => AlertDialog(
+      builder: (dctx) => GlassDialog(
         title: const Text('删除相册'),
         content: Text(
             '确定删除「${album.title}」吗？\n\n照片会保留在全部照片里，但恢复相册不会自动还原照片的归类。'),
@@ -1913,9 +1914,9 @@ class _VideoThumb extends ConsumerWidget {
                             final msg = (meta?.mediaCount ?? 1) > 1
                                 ? '这个视频与同批直传的共 ${meta!.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
                                 : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
-                            final confirmed = await showDialog<bool>(
+                            final confirmed = await showGlassDialog<bool>(
                               context: pctx,
-                              builder: (dctx) => AlertDialog(
+                              builder: (dctx) => GlassDialog(
                                 title: const Text('删除视频'),
                                 content: Text(msg),
                                 actions: [

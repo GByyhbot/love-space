@@ -504,10 +504,10 @@ void main() {
         isTrue);
 
     // ⑧ 删除确认弹层统一：2.4.10 起确认钮换 HoldToConfirmButton（长按
-    // 1.5s 进度环）；AlertDialog + 长按确认钮组合仍在四页。
+    // 1.5s 进度环）；GlassDialog + 长按确认钮组合仍在四页。
     expect(src.entries
         .where((e) =>
-            e.value.contains('AlertDialog') &&
+            e.value.contains('GlassDialog') &&
             e.value.contains('HoldToConfirmButton'))
         .map((e) => e.key.split(RegExp(r'[\\/]')).last), containsAll(<String>[
       'album_page.dart',

@@ -14,7 +14,7 @@ import '../../core/chat/chat_media.dart'
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/ui/apple_ui.dart' show ApplePageBackground;
+import '../../core/ui/apple_ui.dart' show ApplePageBackground, AppleSheetContainer;
 import 'album_controller.dart' show albumPhotoRevisionProvider;
 
 /// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
@@ -393,71 +393,48 @@ class PhotoClusterSheet extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final h = MediaQuery.of(context).size.height;
     final base = ref.watch(chatBaseProvider).value ?? '';
     final headers = ref.watch(mediaCookieHeadersProvider).value ?? const <String, String>{};
-    return Container(
-      height: h * 0.5,
-      decoration: BoxDecoration(
-        color: cs.surface,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(18)),
-      ),
-      child: Column(children: [
-        const SizedBox(height: 10),
-        Container(
-          width: 36,
-          height: 4,
-          decoration: BoxDecoration(
-              color: cs.outlineVariant, borderRadius: BorderRadius.circular(2)),
-        ),
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 6),
-          child: Row(children: [
-            Text('这个位置有 ${photos.length} 张',
-                style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w600)),
-            const Spacer(),
-            Text('按拍摄时间',
-                style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
-          ]),
-        ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, Spacing.pageBottom),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
-            itemCount: photos.length,
-            itemBuilder: (_, i) {
-              final item = photos[i];
-              return GestureDetector(
-                onTap: () => onTap(i),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: CachedNetworkImage(
-                    imageUrl: mediaUrl(base, item.id),
-                    httpHeaders: headers,
-                    memCacheWidth:
-                        (MediaQuery.sizeOf(context).width / 3 *
-                                MediaQuery.devicePixelRatioOf(context))
-                            .round()
-                            .clamp(180, 540),
-                    fit: BoxFit.cover,
-                    width: double.infinity,
-                    height: double.infinity,
-                    fadeInDuration: Motion.base,
-                    placeholder: (_, _) => Container(color: cs.surfaceContainerHighest),
-                    errorWidget: (_, _, _) => Container(
-                      color: cs.surfaceContainerHighest,
-                      alignment: Alignment.center,
-                      child: Icon(Icons.broken_image_outlined,
-                          size: 22, color: cs.outline),
-                    ),
-                  ),
+    return AppleSheetContainer(
+      maxHeightFactor: 0.52,
+      title: '这个位置有 ${photos.length} 张',
+      subtitle: '按拍摄时间',
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, Spacing.pageBottom),
+      child: GridView.builder(
+        padding: const EdgeInsets.only(top: 4),
+        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: 3, mainAxisSpacing: 6, crossAxisSpacing: 6),
+        itemCount: photos.length,
+        itemBuilder: (_, i) {
+          final item = photos[i];
+          return GestureDetector(
+            onTap: () => onTap(i),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: CachedNetworkImage(
+                imageUrl: mediaUrl(base, item.id),
+                httpHeaders: headers,
+                memCacheWidth:
+                    (MediaQuery.sizeOf(context).width / 3 *
+                            MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(180, 540),
+                fit: BoxFit.cover,
+                width: double.infinity,
+                height: double.infinity,
+                fadeInDuration: Motion.base,
+                placeholder: (_, _) => Container(color: cs.surfaceContainerHighest),
+                errorWidget: (_, _, _) => Container(
+                  color: cs.surfaceContainerHighest,
+                  alignment: Alignment.center,
+                  child: Icon(Icons.broken_image_outlined,
+                      size: 22, color: cs.outline),
                 ),
-              );
-            },
-          ),
-        ),
-      ]),
+              ),
+            ),
+          );
+        },
+      ),
     );
   }
 }

@@ -18,6 +18,7 @@ import 'package:love_space/core/chat/chat_chrome.dart';
 import 'package:love_space/core/chat/chat_media.dart';
 import 'package:love_space/core/chat/chat_models.dart';
 import 'package:love_space/core/chat/chat_state.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 import 'package:love_space/features/chat/chat_compose.dart'
     show kChatPanelPadding, kChatPanelRadius;
 import 'package:love_space/features/chat/messages_page.dart';
@@ -230,7 +231,9 @@ void main() {
     final menuColor = chatMediaSurfaceColor(context, menu: true);
     final menu = find.ancestor(
       of: find.text('复制'),
-      matching: find.byWidgetPredicate((w) => w is Material && w.color == menuColor),
+      matching: find.byWidgetPredicate(
+        (w) => w is LiquidGlassSurface && w.accentTint == menuColor,
+      ),
     );
     expect(menu, findsOneWidget);
     await tester.binding.handlePopRoute();

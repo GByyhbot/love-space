@@ -25,6 +25,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'notify_api.dart';
@@ -145,9 +146,9 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
 
   /// 删除确认（对齐 `app.js:2674` confirmAction 文案，可取消）。
   Future<void> _confirmDelete(ChannelItem c) async {
-    final bool? ok = await showDialog<bool>(
+    final bool? ok = await showGlassDialog<bool>(
       context: context,
-      builder: (BuildContext ctx) => AlertDialog(
+      builder: (BuildContext ctx) => GlassDialog(
         title: const Text('移除这个通知渠道？'),
         content: const Text('该渠道的配置和发送日志会一并移除。'),
         actions: <Widget>[

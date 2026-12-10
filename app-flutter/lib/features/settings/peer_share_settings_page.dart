@@ -27,6 +27,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -368,9 +369,9 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           toast: '已恢复报备');
       return;
     }
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('完全关闭报备？'),
         content: const Text('关闭后对方立刻看不到你的任何数据（包括位置、电量、使用）。'
             '随时可以在这里恢复。'),

@@ -49,6 +49,7 @@ class GlassDialog extends StatelessWidget {
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
+    final surfaceGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -64,7 +65,8 @@ class GlassDialog extends StatelessWidget {
         constraints: BoxConstraints(maxWidth: maxWidth),
         child: Container(
           decoration: BoxDecoration(
-            color: fill,
+            color: surfaceGrad == null ? fill : null,
+            gradient: surfaceGrad,
             borderRadius: br,
             boxShadow: glass.glassShadows(tier, elevated: true),
           ),

@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
+import '../../core/theme/glass_tokens.dart' show GlassRole;
+import '../../core/ui/liquid_glass.dart';
 
 Future<String?> showMessageActionMenu(
   BuildContext context, {
@@ -48,41 +50,43 @@ Future<String?> showMessageActionMenu(
             left: left,
             width: width,
             child: TextFieldTapRegion(
-              child: Material(
-                color: background,
-                elevation: 6,
+              child: LiquidGlassSurface(
+                role: GlassRole.floatingGroup,
                 borderRadius: BorderRadius.circular(16),
-                clipBehavior: Clip.antiAlias,
-                child: Row(
-                  children: [
-                    for (final item in items)
-                      Expanded(
-                        child: InkWell(
-                          key: ValueKey('message-action-${item.value}'),
-                          canRequestFocus: false,
-                          onTap: () => Navigator.pop(context, item.value),
-                          child: SizedBox(
-                            height: 56,
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              children: [
-                                Icon(item.icon, color: item.color, size: 20),
-                                const SizedBox(height: 4),
-                                Text(
-                                  item.label,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: item.color,
-                                    fontSize: 12,
+                accentTint: background,
+                child: Material(
+                  type: MaterialType.transparency,
+                  child: Row(
+                    children: [
+                      for (final item in items)
+                        Expanded(
+                          child: InkWell(
+                            key: ValueKey('message-action-${item.value}'),
+                            canRequestFocus: false,
+                            onTap: () => Navigator.pop(context, item.value),
+                            child: SizedBox(
+                              height: 56,
+                              child: Column(
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(item.icon, color: item.color, size: 20),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    item.label,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: item.color,
+                                      fontSize: 12,
+                                    ),
                                   ),
-                                ),
-                              ],
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             ),

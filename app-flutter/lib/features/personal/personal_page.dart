@@ -19,6 +19,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/page_heading.dart';
 import '../settings/settings_widgets.dart'
     show SettingsGlassBar, filledFieldDecoration, SettingsFootnote;
@@ -438,9 +439,9 @@ void _toast(WidgetRef ref, String? err, {required String okMsg}) {
 Future<void> confirmPrivateDelete(
     BuildContext context, WidgetRef ref, String rid,
     {bool wish = false}) async {
-  final confirmed = await showDialog<bool>(
+  final confirmed = await showGlassDialog<bool>(
     context: context,
-    builder: (dctx) => AlertDialog(
+    builder: (dctx) => GlassDialog(
       title: const Text('删除这条记录'),
       content: const Text(privateDeleteText),
       actions: [
@@ -1256,9 +1257,9 @@ class _TrashTile extends ConsumerWidget {
               // 服务端按 kind 分发 records / period purge。
               TextButton.icon(
                 onPressed: () async {
-                  final confirmed = await showDialog<bool>(
+                  final confirmed = await showGlassDialog<bool>(
                     context: context,
-                    builder: (dctx) => AlertDialog(
+                    builder: (dctx) => GlassDialog(
                       title: const Text('彻底删除'),
                       content: const Text(
                           '彻底删除后无法恢复，这条记录及其独占的附件会被永久删除。'),

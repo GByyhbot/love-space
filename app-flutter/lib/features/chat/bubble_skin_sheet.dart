@@ -25,15 +25,13 @@ import '../../core/ui/apple_ui.dart';
 import '../../core/ui/jelly_switch.dart' show JellySwitch;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'skin_bubble.dart';
-import '../../core/theme/tokens.dart';
 
 Future<void> showBubbleSkinSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    backgroundColor: Colors.transparent,
     builder: (_) => const BubbleSkinSheet(),
   );
 }
@@ -241,52 +239,35 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
     final Widget body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (!widget.embedded)
+        // 头部：embedded 模式下内联渲染（sheet 模式由 AppleSheetContainer 统一承载抓手、标题与关闭钮）
+        if (widget.embedded)
           Padding(
-            padding: const EdgeInsets.only(top: 10, bottom: 4),
-            child: Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                decoration: BoxDecoration(
-                  color: cs.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
+            padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '聊天气泡',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '只换你发出的气泡，对方的由对方设置',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+              ],
             ),
           ),
-        // 头部：标题 + 副标题 + 关闭圆钮
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-          child: Row(
-            children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '聊天气泡',
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      '只换你发出的气泡，对方的由对方设置',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (!widget.embedded)
-                AppleSheetCloseButton(
-                  onPressed: () => Navigator.of(context).pop(),
-                ),
-            ],
-          ),
-        ),
         // 三档样式分段器（与 App 分段器口径一致：圆角 14 槽位 + 选中卡描边阴影）
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
@@ -504,9 +485,16 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
       ],
     );
     if (widget.embedded) return body;
-    return SizedBox(
-      height: MediaQuery.of(context).size.height * 0.80,
-      child: body,
+    return AppleSheetContainer(
+      title: '聊天气泡',
+      subtitle: '只换你发出的气泡，对方的由对方设置',
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.84,
+      padding: EdgeInsets.zero,
+      child: SizedBox(
+        height: MediaQuery.of(context).size.height * 0.72,
+        child: body,
+      ),
     );
   }
 

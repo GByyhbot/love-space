@@ -635,49 +635,19 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
-      shape: const RoundedRectangleBorder(
-          borderRadius:
-              BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+      backgroundColor: Colors.transparent,
       builder: (dctx) => StatefulBuilder(
-        builder: (dctx, setDialogState) => Padding(
-          padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 12,
-              bottom: MediaQuery.of(dctx).viewInsets.bottom + 12),
-          child: Form(
-            key: formKey,
-            child: Column(mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              // 外壳（同 composer sheet）：抓手 + 标题 + 关闭圆钮。
-              Column(children: [
-                Center(
-                  child: Container(
-                    width: 38,
-                    height: 4.5,
-                    margin: const EdgeInsets.only(bottom: 10),
-                    decoration: BoxDecoration(
-                      color: Theme.of(dctx)
-                          .colorScheme
-                          .onSurface
-                          .withValues(alpha: 0.22),
-                      borderRadius: BorderRadius.circular(99),
-                    ),
-                  ),
-                ),
-                Row(children: [
-                  Expanded(
-                      child: Text(editing ? '编辑这笔' : '记一笔',
-                          style: Theme.of(dctx)
-                              .textTheme
-                              .titleMedium
-                              ?.copyWith(fontWeight: FontWeight.w700))),
-                  AppleSheetCloseButton(
-                    onPressed: () => Navigator.of(dctx).pop(false),
-                  ),
-                ]),
-              ]),
-              const SizedBox(height: 10),
+        builder: (dctx, setDialogState) => AppleSheetContainer(
+          title: editing ? '编辑这笔' : '记一笔',
+          onClose: () => Navigator.of(dctx).pop(false),
+          maxHeightFactor: 0.9,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          child: SingleChildScrollView(
+            child: Form(
+              key: formKey,
+              child: Column(mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const SizedBox(height: 4),
               // 记入账本：共同账单 / 我的账单
               SegmentedButton<String>(
                 segments: const [
@@ -848,7 +818,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                   }
                 },
               ),
-            ]),
+              ]),
+            ),
           ),
         ),
       ),

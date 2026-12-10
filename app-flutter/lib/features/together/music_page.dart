@@ -334,44 +334,16 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
-      shape: const RoundedRectangleBorder(
-          borderRadius:
-              BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+      backgroundColor: Colors.transparent,
       builder: (sheetCtx) => StatefulBuilder(
-        builder: (sheetCtx, setSheetState) => Padding(
-          padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 12,
-              bottom: MediaQuery.of(sheetCtx).viewInsets.bottom + 12),
+        builder: (sheetCtx, setSheetState) => AppleSheetContainer(
+          title: '搜歌入单',
+          onClose: () => Navigator.of(sheetCtx).pop(),
+          maxHeightFactor: 0.85,
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           child: Column(mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: Theme.of(sheetCtx)
-                      .colorScheme
-                      .onSurface
-                      .withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ),
-            Row(children: [
-              Expanded(
-                  child: Text('搜歌入单',
-                      style: Theme.of(sheetCtx)
-                          .textTheme
-                          .titleMedium
-                          ?.copyWith(fontWeight: FontWeight.w700))),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(sheetCtx).pop(),
-              ),
-            ]),
-            const SizedBox(height: 10),
+            const SizedBox(height: 4),
             TextField(
               controller: queryCtrl,
               autofocus: true,

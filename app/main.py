@@ -1231,6 +1231,14 @@ async def watch_sources(refresh: bool = False, user=Depends(current_user)):
     with connect() as c:
         proxy_cfg = hpp_host.load_proxy_config(c)
         hpp_data = hpp_host.hpp_catalog_payload(c)
+    if not hpp_data.get('plugins') and hpp_data.get('subscriptions'):
+        try:
+            await asyncio.wait_for(hpp_host.sync_subscription(), timeout=25.0)
+        except Exception as exc:
+            log.warning('auto sync hpp subscriptions failed: %s', exc)
+        with connect() as c:
+            hpp_data = hpp_host.hpp_catalog_payload(c)
+    with connect() as c:
         capy_data = await dramas.catalog(c, refresh=refresh)
     return {
         'proxy': proxy_cfg,

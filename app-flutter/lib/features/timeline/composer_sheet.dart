@@ -69,8 +69,7 @@ Future<void> showComposerSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    backgroundColor: Colors.transparent,
     builder: (_) => ComposerSheet(
       editRecord: editRecord,
       editKind: editKind,
@@ -785,38 +784,14 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: EdgeInsets.only(
-          left: 16, right: 16, top: 12,
-          bottom: MediaQuery.of(context).viewInsets.bottom + 12),
+    return AppleSheetContainer(
+      title: widget.isEdit ? '编辑这一刻' : '记录此刻',
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.92,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          // 顶部通知由 App 根部全局 ChatToastHost 承载（覆盖弹层）
-          // 2.4.1 第 12 项①外壳：顶部小抓手（Dock 抽屉同款 38×4.5）+
-          // 关闭钮收进圆钮（半透圆底）。
-          Column(children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.outlineVariant.withValues(alpha: 0.8),
-                  borderRadius: BorderRadius.circular(3),
-                ),
-              ),
-            ),
-            Row(children: [
-              Expanded(child: Text(
-                  widget.isEdit ? '编辑这一刻' : '记录此刻',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700))),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-          ]),
           if (_pendingMediaNotice)
             Padding(
               padding: const EdgeInsets.only(bottom: 8),

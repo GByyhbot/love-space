@@ -21,6 +21,7 @@ import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/progress.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
@@ -235,9 +236,9 @@ class ToolTile extends ConsumerWidget {
 
   Future<void> _confirmDelete(
       BuildContext context, WidgetRef ref, TogetherRecord record) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassDialog<bool>(
       context: context,
-      builder: (dctx) => AlertDialog(
+      builder: (dctx) => GlassDialog(
         title: const Text('删除这条记录'),
         content: const Text('删除后可在网页端「我的小角落 → 回收站」里恢复，回收站不会自动删除。'),
         actions: [

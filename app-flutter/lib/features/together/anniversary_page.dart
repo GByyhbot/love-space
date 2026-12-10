@@ -18,6 +18,7 @@ import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -174,9 +175,9 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
 
   Future<void> _confirmDelete(
       BuildContext context, WidgetRef ref, TogetherRecord record) async {
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showGlassDialog<bool>(
       context: context,
-      builder: (dctx) => AlertDialog(
+      builder: (dctx) => GlassDialog(
         title: const Text('删除这条纪念日'),
         content: Text(
             '确定删除「${(record.body['title'] ?? '纪念日')}」吗？\n\n删除后进入回收站，回收站不会自动删除，可随时恢复。'),

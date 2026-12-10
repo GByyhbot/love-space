@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_button.dart';
+import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_models.dart';
@@ -27,6 +28,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
   bool _savingProxy = false;
   bool _testingProxy = false;
   bool _syncing = false;
+  String? _loadError;
   String? _proxyTestMsg;
   String _defaultMode = 'direct';
   bool _manifestUseProxy = true;
@@ -51,7 +53,10 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
   }
 
   Future<void> _load({bool refresh = false}) async {
-    setState(() => _loading = true);
+    setState(() {
+      _loading = true;
+      _loadError = null;
+    });
     try {
       final cat = await ref.read(watchApiProvider).getSources(refresh: refresh);
       if (!mounted) return;
@@ -60,11 +65,15 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
         _proxyCtrl.text = cat.proxy.proxyUrl;
         _defaultMode = cat.proxy.defaultMode;
         _manifestUseProxy = cat.proxy.manifestUseProxy;
+        _loadError = null;
         _loading = false;
       });
     } catch (e) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      setState(() {
+        _loading = false;
+        _loadError = e.toString();
+      });
       _toast(e.toString(), tone: ChatToastTone.error);
     }
   }
@@ -141,9 +150,9 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
   Future<void> _showAddSubscriptionDialog() async {
     final urlCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('添加 HPP 订阅或插件'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -191,9 +200,9 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
     final nameCtrl = TextEditingController(text: 'Capy');
     final baseCtrl = TextEditingController(text: 'http://192.168.31.95:8788');
     final tokenCtrl = TextEditingController();
-    final ok = await showDialog<bool>(
+    final ok = await showGlassDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
+      builder: (ctx) => GlassDialog(
         title: const Text('添加 Happy Capy 服务'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
@@ -275,6 +284,38 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
             : ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
                 children: [
+                  if (_loadError != null) ...[
+                    LiquidGlassCard(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(
+                        children: [
+                          Icon(Icons.error_outline_rounded, color: theme.colorScheme.error),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text('读取片源与插件失败',
+                                    style: theme.textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 2),
+                                Text(
+                                  _loadError!.toLowerCase().contains('not found')
+                                      ? '$_loadError（请确认 NAS 服务端已更新至最新版）'
+                                      : _loadError!,
+                                  style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
+                                ),
+                              ],
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () => _load(refresh: true),
+                            child: const Text('重试'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
                   // ── VPN / 代理设置 ────────────────────────────────────
                   LiquidGlassCard(
                     padding: const EdgeInsets.all(14),

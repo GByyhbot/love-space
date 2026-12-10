@@ -5,7 +5,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../core/theme/tokens.dart';
 import '../../core/together/auto_ledger_service.dart';
 import '../../core/together/together_data.dart';
 import '../../core/ui/apple_ui.dart';
@@ -17,9 +16,7 @@ Future<void> showAutoLedgerSheet(BuildContext context) {
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-      borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl)),
-    ),
+    backgroundColor: Colors.transparent,
     builder: (_) => const _AutoLedgerSheet(),
   );
 }
@@ -123,47 +120,17 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
 
-    return Padding(
-      padding: EdgeInsets.only(
-        left: 16,
-        right: 16,
-        top: 12,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 16,
-      ),
+    return AppleSheetContainer(
+      title: '自动记账',
+      subtitle: '支持微信/支付宝/银行消费，以及美团代付、淘宝帮付、抖音帮付；自动识别屏幕订单号与购买内容，跨端防重不重复记账。',
+      onClose: () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.9,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
       child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: cs.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ),
-            Row(children: [
-              Expanded(
-                child: Text(
-                  '自动记账',
-                  style: theme.textTheme.titleMedium
-                      ?.copyWith(fontWeight: FontWeight.w700),
-                ),
-              ),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-            const SizedBox(height: 6),
-            Text(
-              '支持微信/支付宝/银行消费，以及美团代付、淘宝帮付、抖音帮付；自动识别屏幕订单号与购买内容，跨端防重不重复记账。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
-            ),
-            const SizedBox(height: 12),
             if (st.status.supported) ...[
               Card(
                 margin: EdgeInsets.zero,

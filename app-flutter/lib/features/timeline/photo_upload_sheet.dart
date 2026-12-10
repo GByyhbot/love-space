@@ -25,7 +25,6 @@ import '../../core/chat/chat_models.dart' show ChatLocalFile;
 import 'photo_loc_gate.dart';
 import '../../core/chat/chat_repository.dart' show newChatClientId;
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
-import '../../core/theme/tokens.dart';
 import '../chat/video_player_page.dart' show VideoPlayerPage;
 import 'image_viewer.dart' show openLocalImageViewer;
 import '../../core/ui/apple_ui.dart';
@@ -45,8 +44,7 @@ Future<bool?> showPhotoUploadSheet(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
-    shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
+    backgroundColor: Colors.transparent,
     builder: (_) => PhotoUploadSheet(initialAlbum: initialAlbum),
   );
 }
@@ -293,37 +291,13 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(left: 16, right: 16, top: 12, bottom: 12),
+    return AppleSheetContainer(
+      title: '传照片',
+      onClose: _uploading ? () {} : () => Navigator.of(context).pop(),
+      maxHeightFactor: 0.9,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       child: Column(mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        // 外壳（同 composer sheet）：抓手 + 标题 + 关闭圆钮。
-        Column(children: [
-          Center(
-            child: Container(
-              width: 38,
-              height: 4.5,
-              margin: const EdgeInsets.only(bottom: 10),
-              decoration: BoxDecoration(
-                color: theme.colorScheme.outlineVariant.withValues(alpha: 0.8),
-                borderRadius: BorderRadius.circular(3),
-              ),
-            ),
-          ),
-          Row(children: [
-            Expanded(
-              child: Text(
-                '传照片',
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700),
-              ),
-            ),
-            AppleSheetCloseButton(
-              onPressed: _uploading ? () {} : () => Navigator.of(context).pop(),
-            ),
-          ]),
-        ]),
-        const SizedBox(height: 10),
         // 媒体区：虚线「图片」「视频」双格 + 已选缩略网格（视频播放徽标 +
         // 可移除；上传中进度条）。🔴 限高容器：min Column 内 Flexible 包
         // shrinkWrap GridView 会取内容全高溢出（C 组门禁 widget 场景抓出），
