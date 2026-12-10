@@ -57,6 +57,9 @@ import 'features/together/question_habit_pages.dart';
 import 'features/together/quest_page.dart';
 import 'features/together/tool_pages.dart';
 import 'features/together/weekly_page.dart';
+import 'features/watch/watch_browser_page.dart';
+import 'features/watch/watch_plugin_manager_page.dart';
+import 'features/watch/watch_room_page.dart';
 import 'core/audio/audio_init_status.dart' show AudioInitStatus, audioInitStatusProvider;
 import 'core/audio/song_playback.dart' show songPlaybackProvider;
 import 'core/notify/notify_service.dart'
@@ -296,6 +299,9 @@ final routerProvider = Provider<GoRouter>((ref) {
       GoRoute(path: '/together/quest', builder: (_, _) => const QuestPage()),
       GoRoute(path: '/together/ledger', builder: (_, _) => const LedgerPage()),
       GoRoute(path: '/together/music', builder: (_, _) => const MusicPage()),
+      GoRoute(path: '/watch', builder: (_, _) => const WatchRoomPage()),
+      GoRoute(path: '/watch/browse', builder: (_, _) => const WatchBrowserPage()),
+      GoRoute(path: '/watch/plugins', builder: (_, _) => const WatchPluginManagerPage()),
       GoRoute(
         path: '/together/dashboard',
         builder: (_, _) => const DashboardPage(),

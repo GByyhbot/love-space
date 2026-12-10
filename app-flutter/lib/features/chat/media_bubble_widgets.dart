@@ -15,6 +15,7 @@ import 'dart:math' as math;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
 import '../together/music_player.dart' show openMusicPlayer;
 import '../../core/audio/song_playback.dart' show songPlaybackProvider;
 import 'package:video_player/video_player.dart';
@@ -729,6 +730,58 @@ class LocationCardView extends StatelessWidget {
           ])),
           Icon(Icons.chevron_right_rounded, color: theme.colorScheme.outline),
         ]),
+      ),
+    );
+  }
+}
+
+/// 一起看邀请卡（body.watch_invite = {v: 1, title?, source_label?}）
+class WatchInviteCardView extends StatelessWidget {
+  const WatchInviteCardView({super.key, required this.invite});
+  final ChatWatchInvite invite;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final sub = invite.title.isNotEmpty
+        ? '《${invite.title}》 · 点开加入放映室'
+        : '点开加入同步放映室';
+    return InkWell(
+      onTap: () => context.push('/watch'),
+      child: Container(
+        width: 236,
+        padding: const EdgeInsets.all(10),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primaryContainer,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.live_tv_rounded, color: theme.colorScheme.primary),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text('邀请你一起看', style: theme.textTheme.titleSmall),
+                  Text(
+                    sub,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.outline),
+                  ),
+                ],
+              ),
+            ),
+            Icon(Icons.chevron_right_rounded, color: theme.colorScheme.outline),
+          ],
+        ),
       ),
     );
   }

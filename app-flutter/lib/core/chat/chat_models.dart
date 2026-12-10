@@ -129,6 +129,40 @@ class ChatSong {
   int get hashCode => Object.hash(title, artist, mid, src, art, dur, provider, songId);
 }
 
+/// 一起看邀请卡（body.watch_invite = {v: 1, title?, source_label?}）
+class ChatWatchInvite {
+  const ChatWatchInvite({
+    this.v = 1,
+    this.title = '',
+    this.sourceLabel = '',
+  });
+  final int v;
+  final String title;
+  final String sourceLabel;
+
+  factory ChatWatchInvite.fromJson(Map<String, dynamic> j) => ChatWatchInvite(
+        v: (j['v'] as num?)?.toInt() ?? 1,
+        title: (j['title'] ?? '').toString(),
+        sourceLabel: (j['source_label'] ?? '').toString(),
+      );
+
+  Map<String, dynamic> toJson() => {
+        'v': v,
+        if (title.isNotEmpty) 'title': title,
+        if (sourceLabel.isNotEmpty) 'source_label': sourceLabel,
+      };
+
+  @override
+  bool operator ==(Object other) =>
+      other is ChatWatchInvite &&
+      other.v == v &&
+      other.title == title &&
+      other.sourceLabel == sourceLabel;
+
+  @override
+  int get hashCode => Object.hash(v, title, sourceLabel);
+}
+
 /// 聊天消息 body（服务端 clean_body 白名单内的字段，缺失一律容错为默认值）
 class ChatBody {
   const ChatBody({
@@ -142,6 +176,7 @@ class ChatBody {
     this.recalled = false,
     this.location,
     this.song,
+    this.watchInvite,
   });
   final String content;
 
@@ -159,11 +194,13 @@ class ChatBody {
   final bool recalled;
   final ChatLocation? location;
   final ChatSong? song;
+  final ChatWatchInvite? watchInvite;
 
   factory ChatBody.fromJson(Map<String, dynamic> j) {
     final reply = j['reply_to'];
     final loc = j['location'];
     final song = j['song'];
+    final watchInv = j['watch_invite'];
     return ChatBody(
       content: (j['content'] ?? '').toString(),
       title: (j['title'] ?? '').toString(),
@@ -177,6 +214,9 @@ class ChatBody {
           ? ChatLocation(lat: (loc['lat'] as num).toDouble(), lng: (loc['lng'] as num).toDouble())
           : null,
       song: song is Map ? ChatSong.fromJson(song.cast<String, dynamic>()) : null,
+      watchInvite: watchInv is Map
+          ? ChatWatchInvite.fromJson(watchInv.cast<String, dynamic>())
+          : null,
     );
   }
 
@@ -192,6 +232,7 @@ class ChatBody {
         if (location != null)
           'location': {'lat': location!.lat, 'lng': location!.lng},
         if (song != null) 'song': song!.toJson(),
+        if (watchInvite != null) 'watch_invite': watchInvite!.toJson(),
       };
 }
 
@@ -380,6 +421,7 @@ class ChatVisual {
     this.sticker,
     this.song,
     this.location,
+    this.watchInvite,
     this.quote,
   });
 
@@ -402,6 +444,9 @@ class ChatVisual {
   /// 非 null → 整条渲染为位置卡片（段三）
   final ChatLocation? location;
 
+  /// 非 null → 整条渲染为「一起看邀请卡」
+  final ChatWatchInvite? watchInvite;
+
   /// 引用块（段三升级：可点跳回原消息+高亮；id + 原文）
   final (String, String)? quote;
 
@@ -413,6 +458,7 @@ class ChatVisual {
       sticker == null &&
       song == null &&
       location == null &&
+      watchInvite == null &&
       quote == null;
 }
 
@@ -433,6 +479,9 @@ ChatVisual chatVisualOf(ChatRecord r) {
   final b = r.body;
   // 分支优先级对齐 Web chatRows：songCard → locCard → sticker → 文本+媒体
   final quote = b.replyToId != null ? (b.replyToId!, (b.replyToText ?? '')) : null;
+  if (b.watchInvite != null) {
+    return ChatVisual(quote: quote, watchInvite: b.watchInvite);
+  }
   if (b.song != null && b.song!.title.isNotEmpty) {
     return ChatVisual(quote: quote, song: b.song);
   }

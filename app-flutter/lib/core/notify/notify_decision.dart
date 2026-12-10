@@ -108,6 +108,10 @@ String chatNotifySnippet(ChatRecord r) {
   }
   if (b.sticker != null) return '[表情]';
   if (b.location != null) return '[位置]';
+  if (b.watchInvite != null) {
+    final t = b.watchInvite!.title.trim();
+    return t.isNotEmpty ? '[一起看] $t' : '[一起看邀请]';
+  }
   if (b.song != null && b.song!.title.isNotEmpty) return '[歌曲] ${b.song!.title}';
   for (final m in r.media) {
     if (m.id.isEmpty) continue;
@@ -212,6 +216,7 @@ const Map<String, String> kNoticeRoutes = <String, String>{
   'quest': '/together/quest',
   'ledger': '/together/ledger',
   'music': '/together/music',
+  'watch': '/watch',
   'backup': '/backups',
   'storage': '/backups',
   'system': '/settings',

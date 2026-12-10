@@ -17,7 +17,15 @@ import '../api/api_client.dart';
 import '../config.dart';
 
 class SseEvent {
-  const SseEvent({required this.raw, this.chat = false, this.other = false, this.refresh = false, this.typing = false, this.peer = false});
+  const SseEvent({
+    required this.raw,
+    this.chat = false,
+    this.other = false,
+    this.refresh = false,
+    this.typing = false,
+    this.peer = false,
+    this.watch = false,
+  });
   final String raw;
   final bool chat;
   final bool other;
@@ -31,6 +39,9 @@ class SseEvent {
   /// 相关呈现，不整站刷新；旧后端无此字段=false 自然降级（报备页另有
   /// 打开时拉取一次兜底）。
   final bool peer;
+
+  /// 第 8 段（`watch_revision`）：一起看播放状态变了——只拉一次 `/api/watch`。
+  final bool watch;
 }
 
 enum SsePhase { idle, connecting, connected, stopped, unauthorized }
@@ -232,6 +243,7 @@ SseParseResult parseSseChunk(String carry, String chunk) {
       refresh: j?['refresh'] == true,
       typing: j?['typing'] == true,
       peer: j?['peer'] == true,
+      watch: j?['watch'] == true,
     ));
   }
   return SseParseResult(rest, events);

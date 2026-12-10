@@ -166,6 +166,13 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
                             onTap: () => context.push('/together/music'),
                           ),
                           AppleGroupedRow(
+                            icon: Icons.live_tv_rounded,
+                            tone: AppleIconTone.coral,
+                            title: '一起看',
+                            subtitle: '同步看剧看片，边看边聊',
+                            onTap: () => context.push('/watch'),
+                          ),
+                          AppleGroupedRow(
                             icon: Icons.insights_rounded,
                             tone: AppleIconTone.indigo,
                             title: '数据看板',

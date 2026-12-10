@@ -72,3 +72,7 @@ services:
       NETEASE_COOKIE: ${NETEASE_COOKIE:-}
       MUSIC_QUALITY: ${MUSIC_QUALITY:-standard}
       MUSIC_AUTO_DOWNLOAD: ${MUSIC_AUTO_DOWNLOAD:-true}
+      # 一起看：可选代理（HTTP/HTTPS/SOCKS5）与自建 Happy Capy 服务地址/令牌
+      WATCH_PROXY: ${WATCH_PROXY:-}
+      CAPY_BASE: ${CAPY_BASE:-http://192.168.31.95:8788}
+      CAPY_TOKEN: ${CAPY_TOKEN:-}

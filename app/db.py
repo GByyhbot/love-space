@@ -311,8 +311,15 @@ def init():
           PRIMARY KEY(user, day, seg_hash));
         CREATE INDEX IF NOT EXISTS peer_track_snap_cache_created
           ON peer_track_snap_cache(created);
+        CREATE TABLE IF NOT EXISTS watch_plugin_kv(
+          plugin_id TEXT NOT NULL,
+          key TEXT NOT NULL,
+          value TEXT NOT NULL,
+          expires_at REAL,
+          PRIMARY KEY(plugin_id, key));
         ''')
         c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('content_revision',0)")
+        c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('watch_revision',0)")
         # 刷新的颗粒度：内容变了不等于"整站都变了"。
         # chat_revision 只统计 kind='chat'，other_revision 统计聊天以外的共享记录。
         # 对方每发一条消息都要触发一轮刷新，而聊天占全部记录的 88%——不分开的话，
@@ -478,18 +485,19 @@ def init():
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
         CREATE TRIGGER IF NOT EXISTS revision_checks_delete AFTER DELETE ON checks
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
-        -- settings 是张杂项表（space 背景、last_backup 备份时间等），任何一处改动
-        -- 都算"整站数据变了"，推进 content_revision。
-        -- 先 DROP 再建：老库里的这三条触发器带着 WHEN NEW.key <> 'watch' 的条件，
-        -- IF NOT EXISTS 不会覆盖它们，只能显式重建。
+        -- settings 是张杂项表，'watch' 键（一起看播放状态）单独走 watch_revision 计数器，
+        -- 不在这里推进 content_revision：否则拖进度条或暂停都要触发整站刷新。
         DROP TRIGGER IF EXISTS revision_settings_insert;
         DROP TRIGGER IF EXISTS revision_settings_update;
         DROP TRIGGER IF EXISTS revision_settings_delete;
         CREATE TRIGGER revision_settings_insert AFTER INSERT ON settings
+          WHEN NEW.key <> 'watch'
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
         CREATE TRIGGER revision_settings_update AFTER UPDATE ON settings
+          WHEN NEW.key <> 'watch'
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
         CREATE TRIGGER revision_settings_delete AFTER DELETE ON settings
+          WHEN OLD.key <> 'watch'
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
         CREATE TRIGGER IF NOT EXISTS revision_users_insert AFTER INSERT ON users
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;

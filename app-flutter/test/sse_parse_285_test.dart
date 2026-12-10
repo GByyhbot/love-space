@@ -15,9 +15,9 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/sse/sse_client.dart';
 
 void main() {
-  test('合法 data 帧：解析出 raw 与五个布尔标志', () {
+  test('合法 data 帧：解析出 raw 与六个布尔标志', () {
     const chunk = 'data: {"refresh":true,"chat":true,"other":false,'
-        '"typing":false,"peer":true,"rev":"1:2:3:4:5:0:6"}\n\n';
+        '"typing":false,"peer":true,"watch":true,"rev":"1:2:3:4:5:0:6:7"}\n\n';
     final r = parseSseChunk('', chunk);
     expect(r.carry, '');
     expect(r.events.length, 1);
@@ -27,6 +27,7 @@ void main() {
     expect(e.other, isFalse);
     expect(e.typing, isFalse);
     expect(e.peer, isTrue);
+    expect(e.watch, isTrue);
     expect(e.raw.contains('"rev"'), isTrue, reason: '原始帧保留，便于排障');
   });
 

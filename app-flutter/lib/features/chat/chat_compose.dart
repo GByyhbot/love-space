@@ -710,8 +710,9 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
       case 'weekly': // 回忆周报（条目 6 段 E 已交付页，main.dart /together/weekly）
         _pickFunction();
         context.push('/together/weekly');
-      case 'figure': // 情侣摆拍：功能确实不存在（Web 专属页），列清单报告
-        _snack('情侣摆拍为 Web 专属页，不在 App 迁移范围');
+      case 'watch': // 一起看（双人同步放映室 + HPP 插件 / Happy Capy / 相册视频）
+        _pickFunction();
+        context.push('/watch');
     }
   }
 
@@ -1066,7 +1067,7 @@ class _FnPanel extends StatelessWidget {
     ('tool-period', Icons.favorite_rounded, '生理期'),
     ('dashboard', Icons.grid_view_rounded, '数据看板'),
     ('weekly', Icons.schedule_rounded, '回忆周报'),
-    ('figure', Icons.movie_rounded, '情侣摆拍'),
+    ('watch', Icons.live_tv_rounded, '一起看'),
   ];
 
   @override
@@ -1124,6 +1125,7 @@ class _FnCell extends StatelessWidget {
         'tool-period' => AppleIconTone.rose,
         'dashboard' => AppleIconTone.indigo,
         'weekly' => AppleIconTone.sky,
+        'watch' => AppleIconTone.pink,
         _ => AppleIconTone.slate,
       };
 

@@ -37,8 +37,10 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
 from . import db
+from . import dramas
 from . import exif_meta
 from . import asr as asr_mod
+from . import hpp_host
 from . import notice_title
 from . import peer
 from . import peer_agg
@@ -135,7 +137,8 @@ class SelectiveGZip(GZipMiddleware):
     而且压缩过的流不支持 Range，视频拖动进度条会直接坏掉。
     """
 
-    PASSTHROUGH = ('/api/events', '/media/', '/api/export', '/api/music/stream')
+    PASSTHROUGH = ('/api/events', '/media/', '/api/export', '/api/music/stream',
+                   '/api/watch/stream', '/api/watch/part', '/api/watch/image', '/api/drama-part')
 
     async def __call__(self, scope, receive, send):
         if scope['type'] == 'http' and scope['path'].startswith(self.PASSTHROUGH):
@@ -1049,6 +1052,628 @@ def space(body: Space, user=Depends(current_user)):
     return {'ok': True}
 
 
+# ── 一起看：状态同步、代理配置、HGhub HPP 1.0 插件、Happy Capy ──────────
+class WatchState(BaseModel):
+    source_type: str | None = Field(default=None, max_length=16)
+    title: str | None = Field(default=None, max_length=200)
+    cover: str | None = Field(default=None, max_length=1024)
+    media: str | None = Field(default=None, max_length=64)
+    plugin_id: str | None = Field(default=None, max_length=64)
+    item_id: str | None = Field(default=None, max_length=256)
+    playlist_id: str | None = Field(default=None, max_length=128)
+    episode_id: str | None = Field(default=None, max_length=256)
+    episode_label: str | None = Field(default=None, max_length=64)
+    episode_index: int | None = None
+    drama_src: str | None = Field(default=None, max_length=16)
+    drama_provider: str | None = Field(default=None, max_length=32)
+    drama_id: str | None = Field(default=None, max_length=160)
+    drama_ep: int | None = None
+    position: float | None = None
+    duration: float | None = None
+    playing: bool | None = None
+    rate: float | None = None
+
+
+class WatchProxyIn(BaseModel):
+    proxy_url: str | None = Field(default=None, max_length=256)
+    default_mode: str | None = Field(default=None, max_length=16)
+    manifest_use_proxy: bool | None = None
+    plugin_proxy: dict[str, str] | None = None
+
+
+class WatchProxyTestIn(BaseModel):
+    proxy_url: str = Field(min_length=1, max_length=256)
+
+
+class HppSubIn(BaseModel):
+    url: str = Field(min_length=1, max_length=512)
+    name: str = Field(default='', max_length=60)
+
+
+class HppPluginPatchIn(BaseModel):
+    enabled: bool | None = None
+    proxy_mode: str | None = Field(default=None, max_length=16)
+
+
+class DramaServiceIn(BaseModel):
+    name: str = Field(default='', max_length=24)
+    base: str = Field(min_length=1, max_length=200)
+    token: str = Field(default='', max_length=256)
+
+
+class DramaEnabledIn(BaseModel):
+    enabled: list[str] = Field(default_factory=list, max_length=200)
+
+
+class DramaProxyIn(BaseModel):
+    key: str = Field(min_length=1, max_length=64)
+    proxy_mode: str = Field(min_length=1, max_length=16)
+
+
+def _watch_bump(c):
+    c.execute("INSERT INTO app_state(key,value) VALUES ('watch_revision',1) "
+              "ON CONFLICT(key) DO UPDATE SET value=value+1")
+
+
+@app.get('/api/watch')
+def get_watch(user=Depends(current_user)):
+    with connect() as c:
+        st = dict(db.setting(c, 'watch', {}) or {})
+        if st.get('drama_id') and not st.get('drama_src'):
+            st['drama_src'], st['drama_provider'] = dramas.first_enabled(c)
+    if st.get('playing'):
+        elapsed = max(0.0, now() - float(st.get('updated') or 0))
+        dur = float(st.get('duration') or 0)
+        st['position'] = min(float(st.get('position') or 0) + elapsed, dur if dur > 0 else 1e9)
+    return st
+
+
+@app.put('/api/watch')
+def put_watch(body: WatchState, user=Depends(current_user)):
+    data = body.model_dump(exclude_none=True)
+    if data.get('media'):
+        with connect() as c:
+            if not db.media_visible(c, data['media'], user['id']):
+                raise HTTPException(404, '这个视频不能一起看')
+    if data.get('plugin_id'):
+        if not hpp_host.PLUGIN_ID_RE.match(data['plugin_id']):
+            raise HTTPException(400, '插件编号不对')
+        with connect() as c:
+            hpp_cfg = hpp_host.load_hpp_config(c)
+            if data['plugin_id'] not in (hpp_cfg.get('plugins') or {}):
+                raise HTTPException(404, '找不到这个片源插件')
+    if data.get('drama_id'):
+        sid, pid = data.get('drama_src') or '', data.get('drama_provider') or ''
+        with connect() as c:
+            if not sid or not pid:
+                sid, pid = dramas.first_enabled(c)
+            try:
+                dramas.resolve(c, sid, pid or None)
+            except dramas.DramaError as exc:
+                raise HTTPException(exc.status, str(exc))
+        data['drama_src'], data['drama_provider'] = sid, pid
+        if '..' in data['drama_id'] or not dramas.ITEM_RE.match(data['drama_id']):
+            raise HTTPException(400, '这个内容的编号不对')
+        ep = int(data.get('drama_ep') or 1)
+        if not 1 <= ep <= dramas.EPISODE_MAX:
+            raise HTTPException(400, '集数超出范围')
+
+    with connect() as c:
+        old = dict(db.setting(c, 'watch', {}) or {})
+        st = dict(old)
+        st.update(data)
+        src_type = data.get('source_type')
+        if src_type == 'hpp' or (data.get('plugin_id') and data.get('item_id')):
+            st['source_type'] = 'hpp'
+            st['media'] = ''
+            for k in ('drama_src', 'drama_provider', 'drama_id'):
+                st[k] = ''
+            st['drama_ep'] = 0
+        elif src_type == 'capy' or data.get('drama_id'):
+            st['source_type'] = 'capy'
+            st['media'] = ''
+            for k in ('plugin_id', 'item_id', 'playlist_id', 'episode_id', 'episode_label'):
+                st[k] = ''
+            st['episode_index'] = 0
+        elif src_type == 'media' or data.get('media'):
+            st['source_type'] = 'media'
+            for k in ('plugin_id', 'item_id', 'playlist_id', 'episode_id', 'episode_label',
+                      'drama_src', 'drama_provider', 'drama_id'):
+                st[k] = ''
+            st['episode_index'] = 0
+            st['drama_ep'] = 0
+        st['by'] = user['id']
+        st['updated'] = now()
+        db.set_setting(c, 'watch', st)
+        _watch_bump(c)
+
+        was_playing = bool(old.get('playing'))
+        now_playing = bool(st.get('playing'))
+        src_key = st.get('media') or (f"{st.get('plugin_id')}:{st.get('item_id')}" if st.get('plugin_id') and st.get('item_id') else '') or (f"{st.get('drama_provider')}:{st.get('drama_id')}" if st.get('drama_id') else '')
+        if not was_playing and now_playing and src_key:
+            bucket = int(now() // (6 * 3600))
+            title_txt = (st.get('title') or '一段视频').strip()
+            db.notice(
+                c, 'activity',
+                f'{user["name"]} 开始一起看《{title_txt}》',
+                None, user['id'],
+                dedupe=f'watch:{src_key}:{bucket}',
+            )
+            nudge_worker()
+    return st
+
+
+@app.get('/api/watch/proxy')
+def get_watch_proxy(user=Depends(current_user)):
+    with connect() as c:
+        return hpp_host.load_proxy_config(c)
+
+
+@app.put('/api/watch/proxy')
+def put_watch_proxy(body: WatchProxyIn, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            return hpp_host.save_proxy_config(c, body.model_dump(exclude_none=True))
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.post('/api/watch/proxy/test')
+async def post_watch_proxy_test(body: WatchProxyTestIn, user=Depends(current_user)):
+    try:
+        return await hpp_host.test_proxy(body.proxy_url)
+    except hpp_host.HppError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/sources')
+async def watch_sources(refresh: bool = False, user=Depends(current_user)):
+    with connect() as c:
+        proxy_cfg = hpp_host.load_proxy_config(c)
+        hpp_data = hpp_host.hpp_catalog_payload(c)
+        capy_data = await dramas.catalog(c, refresh=refresh)
+    return {
+        'proxy': proxy_cfg,
+        'hpp': hpp_data,
+        'capy': capy_data,
+    }
+
+
+@app.post('/api/watch/hpp/subscriptions')
+async def add_hpp_subscription(body: HppSubIn, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            sub = hpp_host.add_subscription(c, body.url, body.name)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    try:
+        sync_res = await hpp_host.sync_subscription(sub['id'])
+    except hpp_host.HppError as exc:
+        raise HTTPException(exc.status, str(exc))
+    return {'subscription': sub, 'sync': sync_res}
+
+
+@app.delete('/api/watch/hpp/subscriptions/{sub_id}')
+def delete_hpp_subscription(sub_id: str, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            hpp_host.remove_subscription(c, sub_id)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return {'ok': True}
+
+
+@app.post('/api/watch/hpp/sync')
+async def sync_hpp_subscriptions(sub_id: str = '', user=Depends(current_user)):
+    try:
+        return await hpp_host.sync_subscription(sub_id.strip() or None)
+    except hpp_host.HppError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.put('/api/watch/hpp/plugins/{plugin_id}')
+def patch_hpp_plugin(plugin_id: str, body: HppPluginPatchIn, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            plugin = hpp_host.update_plugin_config(c, plugin_id, enabled=body.enabled, proxy_mode=body.proxy_mode)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return {'ok': True, 'plugin': plugin}
+
+
+@app.get('/api/watch/hpp/{plugin_id}/home')
+async def hpp_home(plugin_id: str, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            return await hpp_host.get_home(c, plugin_id)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/hpp/{plugin_id}/categories')
+async def hpp_categories(plugin_id: str, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            return await hpp_host.get_categories(c, plugin_id)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/hpp/{plugin_id}/list')
+async def hpp_list(plugin_id: str, category: str = '', section: str = '', cursor: str = '',
+                   user=Depends(current_user)):
+    with connect() as c:
+        try:
+            return await hpp_host.list_items(c, plugin_id, category=category, section=section, cursor=cursor)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/hpp/{plugin_id}/search')
+async def hpp_search(plugin_id: str, q: str = '', cursor: str = '', user=Depends(current_user)):
+    if not q.strip():
+        return {'items': [], 'next': None}
+    with connect() as c:
+        try:
+            return await hpp_host.search_items(c, plugin_id, q.strip(), cursor=cursor)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/hpp/{plugin_id}/detail')
+async def hpp_detail(plugin_id: str, id: str = '', user=Depends(current_user)):
+    if not id.strip():
+        raise HTTPException(400, '缺少作品编号')
+    with connect() as c:
+        try:
+            return await hpp_host.get_detail(c, plugin_id, id.strip())
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/hpp/{plugin_id}/playback')
+async def hpp_playback(plugin_id: str, media_id: str = '', playlist_id: str = '',
+                       episode_id: str = '', server_id: str = '', reason: str = '',
+                       user=Depends(current_user)):
+    if not media_id.strip():
+        raise HTTPException(400, '缺少作品编号')
+    with connect() as c:
+        try:
+            return await hpp_host.resolve_playback(
+                c, plugin_id, media_id.strip(),
+                playlist_id=playlist_id, episode_id=episode_id,
+                server_id=server_id, reason=reason,
+            )
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/watch/search')
+async def watch_aggregate_search(q: str = '', source: str = '', user=Depends(current_user)):
+    query = q.strip()
+    if not query:
+        return {'groups': []}
+    with connect() as c:
+        hpp_cfg = hpp_host.load_hpp_config(c)
+        capy_cat = await dramas.catalog(c, refresh=False)
+        capy_cfg = dramas.load_config(c)
+        proxy_cfg = hpp_host.load_proxy_config(c)
+
+    sem = asyncio.Semaphore(6)
+    tasks = []
+
+    async def _search_hpp(pid: str, pname: str):
+        async with sem:
+            try:
+                with connect() as c:
+                    res = await asyncio.wait_for(hpp_host.search_items(c, pid, query), timeout=10.0)
+                return {
+                    'source_type': 'hpp',
+                    'key': pid,
+                    'name': pname,
+                    'plugin_id': pid,
+                    'items': (res.get('items') or [])[:20],
+                    'error': '',
+                }
+            except Exception as exc:
+                return {'source_type': 'hpp', 'key': pid, 'name': pname, 'plugin_id': pid, 'items': [], 'error': str(exc)[:120]}
+
+    async def _search_capy(svc: dict, prov: dict):
+        async with sem:
+            key = f'{svc["id"]}:{prov["id"]}'
+            try:
+                _, use_p, _ = hpp_host.effective_proxy_decision(proxy_cfg, key, provider_id=prov['id'])
+                res = await asyncio.wait_for(
+                    dramas.list_items(
+                        svc['base'], prov['id'], keyword=query, page=1,
+                        token=svc.get('token') or '', use_proxy=use_p, plugin_key=key,
+                    ),
+                    timeout=10.0,
+                )
+                return {
+                    'source_type': 'capy',
+                    'key': key,
+                    'name': f'{svc["name"]} · {prov.get("name") or prov["title"]}',
+                    'drama_src': svc['id'],
+                    'drama_provider': prov['id'],
+                    'items': (res.get('items') or [])[:20],
+                    'error': '',
+                }
+            except Exception as exc:
+                return {
+                    'source_type': 'capy', 'key': key,
+                    'name': f'{svc["name"]} · {prov.get("name") or prov["title"]}',
+                    'drama_src': svc['id'], 'drama_provider': prov['id'],
+                    'items': [], 'error': str(exc)[:120],
+                }
+
+    for pid, pinfo in (hpp_cfg.get('plugins') or {}).items():
+        if not pinfo.get('enabled', True):
+            continue
+        if 'search' not in (pinfo.get('caps') or []):
+            continue
+        if source and source != pid:
+            continue
+        tasks.append(_search_hpp(pid, pinfo.get('name') or pid))
+
+    svc_by_id = {s['id']: s for s in capy_cfg['services']}
+    for svc_out in capy_cat.get('services') or []:
+        svc_raw = svc_by_id.get(svc_out['id'])
+        if not svc_raw or not svc_out.get('online'):
+            continue
+        for prov in svc_out.get('providers') or []:
+            if not prov.get('usable') or not prov.get('enabled'):
+                continue
+            if source and source != prov['key']:
+                continue
+            tasks.append(_search_capy(svc_raw, prov))
+
+    groups = await asyncio.gather(*tasks) if tasks else []
+    non_empty = [g for g in groups if g.get('items')]
+    return {'groups': non_empty}
+
+
+@app.get('/api/watch/image')
+async def watch_image_proxy(t: str = '', user=Depends(current_user)):
+    with connect() as c:
+        try:
+            data, mime = await hpp_host.fetch_image(c, t)
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return Response(data, media_type=mime, headers={'Cache-Control': 'private, max-age=3600'})
+
+
+@app.get('/api/watch/stream')
+async def watch_stream_proxy(request: Request, t: str = '', user=Depends(current_user)):
+    with connect() as c:
+        try:
+            kind, headers, status, body_bytes, relay_pair = await hpp_host.serve_stream(
+                c, t, request.headers.get('range', ''))
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    if kind == 'hls':
+        return Response(body_bytes or b'', media_type='application/vnd.apple.mpegurl', headers=headers)
+    upstream, client = relay_pair
+    media_type = headers.pop('content-type', None) or 'video/mp4'
+
+    async def relay():
+        try:
+            async for chunk in upstream.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(relay(), status_code=status, media_type=media_type, headers=headers)
+
+
+@app.get('/api/watch/part')
+async def watch_part_proxy(request: Request, t: str = '', user=Depends(current_user)):
+    with connect() as c:
+        try:
+            kind, headers, status, body_bytes, relay_pair = await hpp_host.serve_part(
+                c, t, request.headers.get('range', ''))
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    if kind == 'hls':
+        return Response(body_bytes or b'', media_type='application/vnd.apple.mpegurl', headers=headers)
+    if kind == 'bytes':
+        media_type = headers.pop('Content-Type', None) or 'application/octet-stream'
+        return Response(body_bytes or b'', media_type=media_type, headers=headers)
+    upstream, client = relay_pair
+    media_type = headers.pop('content-type', None) or 'application/octet-stream'
+
+    async def relay():
+        try:
+            async for chunk in upstream.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(relay(), status_code=status, media_type=media_type, headers=headers)
+
+
+# ── Happy Capy（/api/drama*）─────────────────────────────────────────────
+def _drama_svc(c, sid: str, provider: str | None = None):
+    try:
+        return dramas.resolve(c, sid, provider)
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/drama-sources')
+async def drama_sources(refresh: bool = False, user=Depends(current_user)):
+    with connect() as c:
+        return await dramas.catalog(c, refresh)
+
+
+@app.post('/api/drama-sources')
+def add_drama_source(body: DramaServiceIn, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            dramas.add_service(c, body.name, body.base, token=body.token)
+        except dramas.DramaError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return {'ok': True}
+
+
+@app.put('/api/drama-sources/enabled')
+def set_drama_enabled(body: DramaEnabledIn, user=Depends(current_user)):
+    with connect() as c:
+        dramas.set_enabled(c, body.enabled)
+    return {'ok': True}
+
+
+@app.put('/api/drama-sources/proxy')
+def set_drama_proxy(body: DramaProxyIn, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            hpp_host.save_proxy_config(c, {'plugin_proxy': {body.key: body.proxy_mode}})
+        except hpp_host.HppError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return {'ok': True}
+
+
+@app.get('/api/drama-sources/diagnostics')
+async def drama_diagnostics(probe: bool = False, user=Depends(current_user)):
+    with connect() as c:
+        cfg = dramas.load_config(c)
+    report = []
+    for svc in cfg['services']:
+        rows = []
+        tok = svc.get('token') or ''
+        try:
+            items = await asyncio.wait_for(
+                dramas.providers(svc['base'], refresh=probe, token=tok), dramas.PROBE_TIMEOUT * 3)
+            online, error = True, ''
+        except Exception as exc:
+            items, online, error = [], False, str(exc) or '这台服务连不上'
+        nets = await dramas.diagnostics(svc['base'], token=tok) if online else {}
+        reports = await dramas.diagnose_many(svc['base'], items) if (probe and online) else []
+        for item, extra in zip(items, reports or [{} for _ in items]):
+            row = {'id': item['id'], 'title': item['title'], 'version': item['version'],
+                   'caps': item['caps'], 'categories': len(item['categories']),
+                   'health': dramas.health_of(svc['base'], item['id']),
+                   'net': nets.get(item['id']) or {}}
+            row.update(extra)
+            rows.append(row)
+        report.append({'id': svc['id'], 'name': svc['name'], 'base': svc['base'],
+                       'online': online, 'error': error, 'providers': rows})
+    return {'services': report}
+
+
+@app.delete('/api/drama-sources/{sid}')
+def drop_drama_source(sid: str, user=Depends(current_user)):
+    with connect() as c:
+        try:
+            dramas.remove_service(c, sid)
+        except dramas.DramaError as exc:
+            raise HTTPException(exc.status, str(exc))
+    return {'ok': True}
+
+
+@app.get('/api/dramas/{sid}/{provider}')
+async def drama_list(sid: str, provider: str, category: str = '', page: int = 1,
+                     q: str = '', rank: str = '', user=Depends(current_user)):
+    with connect() as c:
+        svc = _drama_svc(c, sid, provider)
+        proxy_cfg = hpp_host.load_proxy_config(c)
+        key = f'{sid}:{provider}'
+        _, use_p, _ = hpp_host.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
+    try:
+        return await dramas.list_items(
+            svc['base'], provider, category, page, q, rank,
+            token=svc.get('token') or '', use_proxy=use_p, plugin_key=key,
+        )
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/dramas/{sid}/{provider}/{item_id}')
+async def drama_detail(sid: str, provider: str, item_id: str, user=Depends(current_user)):
+    with connect() as c:
+        svc = _drama_svc(c, sid, provider)
+        proxy_cfg = hpp_host.load_proxy_config(c)
+        key = f'{sid}:{provider}'
+        _, use_p, _ = hpp_host.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
+    try:
+        return await dramas.detail(
+            svc['base'], provider, item_id,
+            token=svc.get('token') or '', use_proxy=use_p, plugin_key=key,
+        )
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/dramas/{sid}/{provider}/{item_id}/stream/{episode}')
+async def drama_stream(sid: str, provider: str, item_id: str, episode: int,
+                       request: Request, user=Depends(current_user)):
+    with connect() as c:
+        svc = _drama_svc(c, sid, provider)
+        proxy_cfg = hpp_host.load_proxy_config(c)
+        proxy_url, _, _ = hpp_host.effective_proxy_decision(proxy_cfg, f'{sid}:{provider}', provider_id=provider)
+    tok = svc.get('token') or ''
+    try:
+        if await dramas.probe_stream(svc['base'], provider, item_id, episode, token=tok, proxy_url=proxy_url):
+            text = await dramas.hls_playlist(svc['base'], provider, item_id, episode, token=tok, proxy_url=proxy_url)
+            return Response(text, media_type='application/vnd.apple.mpegurl',
+                            headers={'Cache-Control': 'private, max-age=0, must-revalidate',
+                                     'X-Love-Stream': 'hls'})
+        upstream, client = await dramas.proxy(
+            svc['base'], provider, item_id, episode,
+            request.headers.get('range', ''), token=tok, proxy_url=proxy_url,
+        )
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+    headers = {'Cache-Control': 'private, max-age=0, must-revalidate'}
+    for name in ('content-range', 'accept-ranges', 'content-length'):
+        value = upstream.headers.get(name)
+        if value:
+            headers[name] = value
+    media_type = upstream.headers.get('content-type') or 'video/mp4'
+
+    async def relay():
+        try:
+            async for chunk in upstream.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(relay(), status_code=upstream.status_code,
+                             media_type=media_type, headers=headers)
+
+
+@app.get('/api/drama-part')
+async def drama_part(request: Request, t: str = '', user=Depends(current_user)):
+    with connect() as c:
+        proxy_url = hpp_host.load_proxy_config(c).get('effective_proxy_url') or None
+    try:
+        upstream, client = await dramas.part_proxy(t, request.headers.get('range', ''), proxy_url=proxy_url)
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+    headers = {'Cache-Control': 'private, max-age=3600'}
+    for name in ('content-range', 'accept-ranges', 'content-length'):
+        value = upstream.headers.get(name)
+        if value:
+            headers[name] = value
+    media_type = upstream.headers.get('content-type') or 'application/octet-stream'
+
+    async def relay():
+        try:
+            async for chunk in upstream.aiter_bytes(64 * 1024):
+                yield chunk
+        finally:
+            await upstream.aclose()
+            await client.aclose()
+
+    return StreamingResponse(relay(), status_code=upstream.status_code,
+                             media_type=media_type, headers=headers)
+
+
 class RecordInput(BaseModel):
     kind: str
     body: dict
@@ -1075,10 +1700,23 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'category', 'done', 'emoji', 'target', 'completion_post', 'sticker', 'amount',
                  'start', 'cycle', 'length', 'flow', 'symptoms',
                  'color', 'pain', 'sex', 'mood', 'weight', 'discharge', 'temp',
-                 'reply_to', 'pinned', 'location', 'song', 'album_only', 'dur', 'lock_mode',
+                 'reply_to', 'pinned', 'location', 'song', 'watch_invite',
+                 'album_only', 'dur', 'lock_mode',
                  'order_no', 'merchant', 'item_name', 'source_app', 'pay_mode', 'daifu_role',
                  'auto_captured', 'dedup_key', 'scope'}
     body = {k: v for k, v in data.items() if k in permitted}
+    if 'watch_invite' in body:
+        invite = body['watch_invite']
+        if not isinstance(invite, dict) or invite.get('v') != 1:
+            raise HTTPException(422, '邀请卡片格式不正确')
+        clean_inv = {'v': 1}
+        inv_title = str(invite.get('title') or '').strip()[:120]
+        inv_src = str(invite.get('source_label') or '').strip()[:40]
+        if inv_title:
+            clean_inv['title'] = inv_title
+        if inv_src:
+            clean_inv['source_label'] = inv_src
+        body['watch_invite'] = clean_inv
     # 2.4.12 裁定1：顶层 dur（秒）= 投放文件夹入库的本地歌曲时长。
     # 非负数校验、非法直接丢弃（不报错——手造请求的脏值不该毁掉整条记录）。
     if 'dur' in body:
@@ -1333,7 +1971,7 @@ def clean_body(c, kind, data, user_id, previous=None):
         raise HTTPException(422, '请填写标题')
     if kind in {'post', 'diary', 'surprise', 'note', 'chat'} and not (
             body.get('content', '').strip() or mids or body.get('sticker')
-            or body.get('location') or body.get('song')):
+            or body.get('location') or body.get('song') or body.get('watch_invite')):
         raise HTTPException(422, '写点什么或添加一个附件吧')
     if kind == 'question' and mids:
         raise HTTPException(422, '问答暂不支持附件')
@@ -1563,7 +2201,8 @@ def create_record(body: RecordInput, user=Depends(current_user)):
             event = 'chat' if body.kind == 'chat' else ('note' if body.kind == 'note' else 'activity')
             if body.kind == 'chat':
                 # 红线：聊天不解密，标题恒不带内容
-                title = '收到一条新消息'
+                title = ('TA 邀请你一起看视频，快来' if cleaned.get('watch_invite')
+                         else '收到一条新消息')
             else:
                 n_mime, n_album = _notice_meta(c, cleaned)
                 title = notice_title.build_title(body.kind, cleaned,
@@ -3501,7 +4140,8 @@ def _sse_probe(token: str, user_id: str, check_session: bool):
             "       (SELECT count(*) FROM notices WHERE user_id=:u AND seen=0),"
             "       (SELECT value FROM app_state WHERE key='chat_revision'),"
             "       (SELECT value FROM app_state WHERE key='other_revision'),"
-            "       (SELECT value FROM app_state WHERE key='peer_revision')",
+            "       (SELECT value FROM app_state WHERE key='peer_revision'),"
+            "       (SELECT value FROM app_state WHERE key='watch_revision')",
             {'u': user_id}).fetchone()
         # 对方正在输入（内存态，TTL 过期顺手清理；单人单空间 → 其余任一
         # 用户即对方）
@@ -3510,12 +4150,12 @@ def _sse_probe(token: str, user_id: str, check_session: bool):
             for k in expired:
                 _typing.pop(k, None)
             peer_typing = 1 if any(uid != user_id for uid in _typing) else 0
-        return (row[0], row[1] or 0, row[2], row[3] or 0, row[4] or 0, peer_typing, row[5] or 0)
+        return (row[0], row[1] or 0, row[2], row[3] or 0, row[4] or 0, peer_typing, row[5] or 0, row[6] or 0)
 
 
 def _sse_payload(revision, private_revision, unread, previous,
                  chat_revision=0, other_revision=0, peer_typing=0,
-                 peer_revision=0):
+                 peer_revision=0, watch_revision=0):
     """这一轮 SSE 该推什么。
 
     refresh —— 整站数据变了（记录/聊天/照片），客户端要重拉一遍；
@@ -3536,20 +4176,22 @@ def _sse_payload(revision, private_revision, unread, previous,
     if len(parts) < 5:
         # 签名只有三段（升级瞬间的旧连接）：拿不到分类计数就当作两类都变了，
         # 让客户端走整站刷新——兼容优先，不能因为缺字段就把变化漏过去。
-        chat = other = peer = True
+        chat = other = peer = watch = True
     else:
         chat = chat_revision != prev(3)
         other = other_revision != prev(4)
         # 第 7 段（2.8.0 定位守护）：peer 位置/报备更新——客户端只刷地图
         # 标记与报备动态，不整站刷新；旧签名缺段按「变了」兜底（宁多不漏）。
         peer = len(parts) < 7 or peer_revision != prev(6)
+        # 第 8 段：一起看播放状态变化（watch_revision）——客户端只拉一次 /api/watch
+        watch = len(parts) < 8 or watch_revision != prev(7)
     # 第 6 段：对方正在输入（2.4.10）。typing 字段 = 当前状态（非变化
     # 标志——变化检测由 6 段 signature 对比承担）；旧签名缺段时推送与
     # 否由 signature 差异决定，这里只如实给状态。旧客户端只解析已知
     # 字段，多余段/字段自然忽略（硬顺序双向兼容）。
     return {'refresh': changed, 'unread': unread,
             'chat': chat, 'other': other, 'typing': bool(peer_typing),
-            'peer': peer}
+            'peer': peer, 'watch': watch}
 
 
 @app.get('/api/events')
@@ -3576,10 +4218,10 @@ async def events(request: Request, user=Depends(current_user)):
                 if probe is None:
                     break
                 revision, private_revision, unread, chat_revision, other_revision, \
-                    peer_typing, peer_revision = probe
+                    peer_typing, peer_revision, watch_revision = probe
                 signature = (f'{revision}:{private_revision}:{unread}'
                              f':{chat_revision}:{other_revision}:{peer_typing}'
-                             f':{peer_revision}')
+                             f':{peer_revision}:{watch_revision}')
                 if previous is None:
                     # 首轮只建立基线，不推 data；发 2KB : padding 注释帧顶破代理首包缓冲
                     previous = signature
@@ -3588,7 +4230,7 @@ async def events(request: Request, user=Depends(current_user)):
                     payload = _sse_payload(revision, private_revision, unread,
                                            previous, chat_revision,
                                            other_revision, peer_typing,
-                                           peer_revision)
+                                           peer_revision, watch_revision)
                     payload['rev'] = signature
                     payload['ts'] = int(time.time() * 1000)
                     yield 'data: ' + dumps(payload) + '\n\n'

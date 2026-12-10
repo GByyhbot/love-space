@@ -1161,10 +1161,13 @@ class _BubbleRow extends ConsumerWidget {
     final skinName = skin.authorMessageUrl;
     final lightText = skin.fg == 'light';
 
-    // 歌卡 / 位置卡：整条卡片渲染（对齐 Web songCard/locCard 分支）
+    // 歌卡 / 位置卡 / 一起看邀请卡：整条卡片渲染
     Widget? card;
-    if (visual.song != null) card = SongCardView(song: visual.song!);
-    if (visual.location != null) {
+    if (visual.watchInvite != null) {
+      card = WatchInviteCardView(invite: visual.watchInvite!);
+    } else if (visual.song != null) {
+      card = SongCardView(song: visual.song!);
+    } else if (visual.location != null) {
       card = LocationCardView(location: visual.location!);
     }
 
