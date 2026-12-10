@@ -1,0 +1,29 @@
+# 开源音乐服务叠加编排（NeteaseCloudMusicApiEnhanced，内置 UnblockNeteaseMusic 解灰）
+# 在 NAS 上与主 compose 一起启动：
+#   docker compose -f docker-compose.yml -f docker-compose.music.yml up -d
+services:
+  love:
+    environment:
+      MUSIC_PROVIDER: ${MUSIC_PROVIDER:-netease}
+      MUSIC_API_BASE: ${MUSIC_API_BASE:-http://netease-api:3000}
+    depends_on:
+      - netease-api
+
+  netease-api:
+    image: ${NCM_API_IMAGE:-moefurina/ncm-api:latest}
+    container_name: love-netease-api
+    restart: unless-stopped
+    mem_limit: 512m
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      # 仅绑定本机回环，不对外暴露；love-space 通过同网段 http://netease-api:3000 访问
+      - "127.0.0.1:3000:3000"
+    environment:
+      TZ: Asia/Shanghai
+      ENABLE_GENERAL_UNBLOCK: "true"
+      http_proxy: ""
+      https_proxy: ""

@@ -155,8 +155,9 @@ def get_provider() -> str:
 
 def get_api_base() -> str:
     saved = load_saved_config()
-    if 'api_base' in saved:
-        return str(saved.get('api_base') or '').strip().rstrip('/')
+    saved_base = str(saved.get('api_base') or '').strip().rstrip('/')
+    if saved_base:
+        return saved_base
     return (os.environ.get('MUSIC_API_BASE') or '').strip().rstrip('/')
 
 
@@ -182,14 +183,17 @@ def auto_download_enabled() -> bool:
 
 
 def get_public_config() -> dict:
-    api_base = get_api_base()
+    saved = load_saved_config()
+    saved_base = str(saved.get('api_base') or '').strip().rstrip('/')
+    env_base = (os.environ.get('MUSIC_API_BASE') or '').strip().rstrip('/')
     return {
         'provider': get_provider(),
-        'api_base': api_base,
+        'api_base': saved_base,
         'quality': get_quality(),
         'auto_download': auto_download_enabled(),
         'has_cookie': bool(get_netease_cookie()),
-        'self_hosted': bool(api_base),
+        'self_hosted': bool(saved_base or env_base),
+        'server_managed': bool(env_base) and not saved_base,
     }
 
 
@@ -800,7 +804,7 @@ async def resolve_audio_candidates(
     prov = (provider or get_provider()).strip().lower()
     sid = (song_id or '').strip()
 
-    # 1. 自建 NeteaseCloudMusicApi 优先（支持 Cookie 解锁完整高音质）
+    # 1. 自建 NeteaseCloudMusicApi 优先（支持 Cookie 解锁高音质 + /song/url/match 内置 UnblockNeteaseMusic 解灰）
     if api_base and sid and prov in ('netease', ''):
         try:
             params = {'id': sid, 'level': get_quality()}
@@ -812,10 +816,43 @@ async def resolve_audio_candidates(
                 data = resp.json().get('data') or []
                 if data and isinstance(data[0], dict):
                     u = music_url(str(data[0].get('url') or ''))
-                    if u:
+                    # 若返回 freeTrialInfo（30 秒 VIP 试听），先留作兜底，优先再试 /song/url/match 解灰完整版
+                    is_trial = bool(data[0].get('freeTrialInfo'))
+                    if u and not is_trial:
                         candidates.append(u)
+                    elif u:
+                        # 先尝试自建服务内置 UnblockNeteaseMusic (/song/url/match)
+                        try:
+                            m_resp = await client.get(
+                                f'{api_base}/song/url/match',
+                                params={'id': sid},
+                                headers=_NETEASE_HEADERS,
+                            )
+                            if m_resp.status_code == 200:
+                                mu = music_url(str((m_resp.json().get('data') or '') if isinstance(m_resp.json(), dict) else ''))
+                                if mu and mu not in candidates:
+                                    candidates.append(mu)
+                        except Exception:
+                            pass
+                        if u not in candidates:
+                            candidates.append(u)
         except Exception as exc:
             log.debug('self-hosted song url resolve failed: %s', exc)
+        # 若 /song/url/v1 无结果，也尝试 /song/url/match 解灰
+        if not candidates:
+            try:
+                m_resp = await client.get(
+                    f'{api_base}/song/url/match',
+                    params={'id': sid},
+                    headers=_NETEASE_HEADERS,
+                )
+                if m_resp.status_code == 200:
+                    payload = m_resp.json()
+                    mu = music_url(str(payload.get('data') or '')) if isinstance(payload, dict) else ''
+                    if mu:
+                        candidates.append(mu)
+            except Exception:
+                pass
 
     # 2. 开源 GDStudio 网易云解析
     if sid and prov in ('netease', 'gdstudio', ''):

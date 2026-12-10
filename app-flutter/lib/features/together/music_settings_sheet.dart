@@ -36,6 +36,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
   bool _autoDownload = true;
   bool _hasCookie = false;
   bool _clearCookie = false;
+  bool _serverManaged = false;
   bool _loading = true;
   bool _saving = false;
   bool _testing = false;
@@ -70,6 +71,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
           _quality = (d['quality'] ?? 'standard').toString();
           _autoDownload = d['auto_download'] != false;
           _hasCookie = d['has_cookie'] == true;
+          _serverManaged = d['server_managed'] == true;
           _apiBaseCtrl.text = (d['api_base'] ?? '').toString();
           _loading = false;
         });
@@ -248,13 +250,20 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
                 onSelectionChanged: (s) => setState(() => _quality = s.first),
               ),
               const SizedBox(height: 12),
-              Text('自建开源音乐 API 地址（可选）', style: theme.textTheme.labelSmall),
+              Text(
+                _serverManaged
+                    ? '自定义音乐 API 地址（已自动使用服务器内置代理）'
+                    : '自建开源音乐 API 地址（可选）',
+                style: theme.textTheme.labelSmall,
+              ),
               const SizedBox(height: 6),
               TextField(
                 key: const Key('music-api-base-input'),
                 controller: _apiBaseCtrl,
                 decoration: filledFieldDecoration(
-                  hint: '留空使用内置接口；如 http://netease-api:3000',
+                  hint: _serverManaged
+                      ? '服务器已连接内网开源音乐服务，留空即可外网直连'
+                      : '留空使用内置接口；如 http://netease-api:3000',
                 ),
               ),
               const SizedBox(height: 12),
