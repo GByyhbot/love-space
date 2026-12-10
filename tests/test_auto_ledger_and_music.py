@@ -434,3 +434,62 @@ def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
     assert pub['server_managed'] is True
     assert pub['api_base'] == ''
     assert music_online.get_api_base() == 'http://netease-api:3000'
+
+
+def test_import_song_attaches_mid_to_existing_record(client_a):
+    import asyncio
+    import json
+
+    fake_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (1100 * 1024))
+    with db.connect() as c:
+        uid = c.execute('SELECT id FROM users LIMIT 1').fetchone()['id']
+        rid = db.uid()
+        ts = db.now()
+        body = {
+            'title': '旧歌回填测试',
+            'content': '测试歌手',
+            'song': {'title': '旧歌回填测试', 'artist': '测试歌手', 'mid': '', 'src': 'https://music.163.com/a.mp3', 'dur': 30},
+        }
+        c.execute(
+            'INSERT INTO records(id,kind,author,body,created,updated,deleted,published)'
+            ' VALUES (?,?,?,?,?,?,NULL,?)',
+            (rid, 'music', uid, db.dumps(body), ts, ts, ts),
+        )
+
+    class _FakeResp:
+        status_code = 200
+        headers = {'content-type': 'audio/mpeg'}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            return False
+
+        async def aiter_bytes(self, chunk_size=65536):
+            yield fake_mp3
+
+    with patch.object(
+        music_online,
+        'resolve_audio_candidates',
+        new=AsyncMock(return_value=['https://sycdn.kuwo.cn/full.mp3']),
+    ), patch.object(httpx.AsyncClient, 'stream', return_value=_FakeResp()):
+        res = asyncio.run(music_online.import_song_to_library(
+            owner_id=uid,
+            title='旧歌回填测试',
+            artist='测试歌手',
+            src='https://music.163.com/a.mp3',
+            dur=240,
+            add_to_playlist=False,
+            target_record_id=rid,
+        ))
+
+    mid = res['mid']
+    assert mid
+    with db.connect() as c:
+        row = c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone()
+        updated = json.loads(row['body'])
+        assert updated['song']['mid'] == mid
+        assert mid in updated['media']
+        assert updated['dur'] == 240
+        assert updated['song']['dur'] == 240

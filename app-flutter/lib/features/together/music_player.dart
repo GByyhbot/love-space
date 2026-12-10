@@ -912,26 +912,18 @@ class _SeekBarState extends ConsumerState<_SeekBar> {
         final ms = (drag ?? player.position.inMilliseconds.toDouble()).clamp(0.0, max.toDouble());
         return Column(
           children: [
-            SliderTheme(
-              data: SliderTheme.of(context).copyWith(
-                trackHeight: 3.5,
-                activeTrackColor: Colors.white,
-                inactiveTrackColor: Colors.white.withValues(alpha: 0.22),
-                thumbColor: Colors.white,
-                overlayColor: Colors.white.withValues(alpha: 0.14),
-                thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 5.5),
-                overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
-              ),
-              child: Slider(
-                padding: const EdgeInsets.fromLTRB(0, 14, 0, 6),
-                value: ms,
-                max: math.max(1.0, max.toDouble()),
-                onChanged: max <= 0 ? null : (v) => setState(() => drag = v),
-                onChangeEnd: (v) async {
-                  await engine.seek(Duration(milliseconds: v.round()));
-                  if (mounted) setState(() => drag = null);
-                },
-              ),
+            Slider(
+              padding: const EdgeInsets.fromLTRB(0, 12, 0, 4),
+              activeColor: Colors.white,
+              inactiveColor: Colors.white.withValues(alpha: 0.22),
+              thumbColor: Colors.white,
+              value: ms,
+              max: math.max(1.0, max.toDouble()),
+              onChanged: max <= 0 ? null : (v) => setState(() => drag = v),
+              onChangeEnd: (v) async {
+                await engine.seek(Duration(milliseconds: v.round()));
+                if (mounted) setState(() => drag = null);
+              },
             ),
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,

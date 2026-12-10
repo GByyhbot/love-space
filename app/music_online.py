@@ -1050,13 +1050,13 @@ def _attach_mid_to_record(c, rid: str, mid: str, dur: int, source_key: str, sha2
     row = c.execute('SELECT * FROM records WHERE id=? AND deleted IS NULL', (rid,)).fetchone()
     if not row:
         return
-    body = db.body_decode(row['kind'], row['id'], row['body'])
+    body = db.body_decode(row)
     changed = False
     if isinstance(body.get('song'), dict):
         if body['song'].get('mid') != mid:
             body['song']['mid'] = mid
             changed = True
-        if dur > 0 and not body['song'].get('dur'):
+        if dur > 0 and body['song'].get('dur') != dur:
             body['song']['dur'] = dur
             changed = True
         if source_key and not body['song'].get('source_key'):
@@ -1071,7 +1071,7 @@ def _attach_mid_to_record(c, rid: str, mid: str, dur: int, source_key: str, sha2
             mids.insert(0, mid)
             body['media'] = mids
             changed = True
-        if dur > 0 and not body.get('dur'):
+        if dur > 0 and body.get('dur') != dur:
             body['dur'] = dur
             changed = True
     if changed:
