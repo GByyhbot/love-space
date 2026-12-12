@@ -9,6 +9,7 @@
 """
 import cryptography.fernet
 import json
+import os
 import pytest
 import zipfile
 
@@ -121,8 +122,11 @@ def test_secret_key_cached_by_mtime(tmp_path, monkeypatch):
     b2 = security.secret_key()
     assert b1 is b2, '同一 mtime 下必须返回缓存对象（不重复读盘）'
 
-    # 重建密钥文件（mtime 变化）→ 缓存刷新
-    (tmp_path / 'secret.key').write_bytes(b'new-key-material-32-bytes-long!!')
+    # 同一时钟刻度内覆盖文件，长度变化也必须让缓存失效。
+    path = tmp_path / 'secret.key'
+    stamp = path.stat().st_mtime_ns
+    path.write_bytes(b'new-key-material-32-bytes-long!!')
+    os.utime(path, ns=(stamp, stamp))
     b3 = security.secret_key()
     assert b3 == b'new-key-material-32-bytes-long!!'
 
@@ -146,7 +150,10 @@ def test_key_cache_invalidates_on_mtime_change(tmp_path, monkeypatch):
     sealed = old_f.encrypt(b'before-rotation')
 
     from cryptography.fernet import Fernet
-    (tmp_path / 'secret.key').write_bytes(Fernet.generate_key())
+    path = tmp_path / 'secret.key'
+    stamp = path.stat().st_mtime_ns + 2_000_000_000
+    path.write_bytes(Fernet.generate_key())
+    os.utime(path, ns=(stamp, stamp))
     new_f = security.cipher(PURPOSE_CHANNEL_CONFIG)
     assert new_f is not old_f
     with pytest.raises(cryptography.fernet.InvalidToken):

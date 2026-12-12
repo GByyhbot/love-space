@@ -31,10 +31,11 @@ def secret_key():
             path.chmod(0o600)
         except FileExistsError:
             pass
-    mtime = path.stat().st_mtime
+    stat = path.stat()
+    stamp = (path, stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns)
     cached = _key_cache.get('raw')
-    if cached is None or cached[0] != mtime:
-        cached = (mtime, path.read_bytes())
+    if cached is None or cached[0] != stamp:
+        cached = (stamp, path.read_bytes())
         _key_cache['raw'] = cached
         _key_cache.pop('fernet', None)
         _key_cache.pop('derived', None)
