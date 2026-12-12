@@ -67,7 +67,8 @@ def test_other_posts_still_require_csrf_header(client_a):
     r2 = client_a.put('/api/space', json={'name': '家'})
     assert r2.status_code == 200  # 带默认头的客户端照常可用
     with TestClient(app, base_url='https://testserver') as anon:
-        r3 = anon.put('/api/space', cookies=client_a.cookies, json={'name': '家'})
+        anon.cookies.update(client_a.cookies)
+        r3 = anon.put('/api/space', json={'name': '家'})
     assert r3.status_code == 403
 
 

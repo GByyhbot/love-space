@@ -4641,17 +4641,14 @@ def _calendar_compute(user_id: str, month: str) -> dict:
             body = r['body']
             if body.get('annual') == 'lunar':
                 try:
-                    from lunardate import LunarDate
+                    from . import lunar_compat
                     base = dt.date.fromisoformat(body['date'])
-                    lunar = LunarDate.fromSolarDate(base.year, base.month, base.day)
+                    lunar = lunar_compat.from_solar(base)
                     for y in (year, year + 1):
-                        try:
-                            candidate = LunarDate(y, lunar.month, lunar.day, False).toSolarDate()
-                            if first <= candidate <= last:
-                                due = candidate
-                                break
-                        except ValueError:
-                            continue
+                        candidate = lunar_compat.anniversary(lunar, y)
+                        if candidate is not None and first <= candidate <= last:
+                            due = candidate
+                            break
                 except Exception:
                     due = None
             elif body.get('annual', True):
@@ -4913,10 +4910,10 @@ def export_ics(user=Depends(current_user)):
 
     def lunar_due(day, year):
         try:
-            from lunardate import LunarDate
+            from . import lunar_compat
             base = dt.date.fromisoformat(day)
-            lunar = LunarDate.fromSolarDate(base.year, base.month, base.day)
-            return LunarDate(year, lunar.month, lunar.day, False).toSolarDate()
+            lunar = lunar_compat.from_solar(base)
+            return lunar_compat.anniversary(lunar, year)
         except Exception:
             return None
 

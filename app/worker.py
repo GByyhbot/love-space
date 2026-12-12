@@ -247,21 +247,11 @@ def due_date(value, annual, today):
     # 农历年度纪念日：把存储的公历日期反推为农历，再用当前/下一年的同一农历日转回公历
     if annual == 'lunar':
         try:
-            from lunardate import LunarDate
-            lunar = LunarDate.fromSolarDate(date.year, date.month, date.day)
+            from . import lunar_compat
+            lunar = lunar_compat.from_solar(date)
             for year in (today.year, today.year + 1):
-                # Keep leap-month anniversaries when that lunar year has the
-                # leap month; when it does not, fall back to the regular month.
-                candidates = [(lunar.month, lunar.day, lunar.isLeapMonth)]
-                if lunar.isLeapMonth:
-                    candidates.append((lunar.month, lunar.day, False))
-                for month, day, is_leap in candidates:
-                    for lunar_day in (day, 29) if day == 30 else (day,):
-                        try:
-                            candidate = LunarDate(year, month, lunar_day, is_leap).toSolarDate()
-                        except ValueError:
-                            continue
-                if candidate >= today:
+                candidate = lunar_compat.anniversary(lunar, year)
+                if candidate is not None and candidate >= today:
                     return candidate
         except Exception:
             # 农历换算失败就退回公历日期，但要知道它失败过
