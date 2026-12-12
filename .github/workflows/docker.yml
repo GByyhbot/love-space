@@ -30,7 +30,7 @@ jobs:
       HUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           fetch-depth: 0   # 下面要用 git describe 拿版本号
 
