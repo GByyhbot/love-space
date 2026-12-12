@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/selection_sheet.dart';
 import '../../core/watch/hpp_client_engine.dart';
 import '../../core/watch/hpp_settings.dart';
 import '../../core/watch/watch_models.dart';
@@ -55,6 +56,50 @@ class _HppSettingsDialogState extends State<HppSettingsDialog> {
     }
   }
 
+  Widget _selection<T extends Object>({
+    required InputDecoration decoration,
+    required Map<T, String> options,
+    required T? value,
+    required ValueChanged<T> onChanged,
+    FormFieldValidator<T>? validator,
+  }) {
+    return FormField<T>(
+      initialValue: options.containsKey(value) ? value : null,
+      validator: validator,
+      autovalidateMode: AutovalidateMode.onUserInteraction,
+      builder: (field) => InkWell(
+        onTap: _saving
+            ? null
+            : () async {
+                FocusScope.of(context).unfocus();
+                final picked = await showSelectionSheet<T?>(
+                  context: context,
+                  title: decoration.labelText!,
+                  selected: field.value,
+                  options: [
+                    for (final entry in options.entries)
+                      SelectionOption<T?>(value: entry.key, label: entry.value),
+                  ],
+                );
+                if (!field.mounted || picked == null) return;
+                field.didChange(picked);
+                onChanged(picked);
+              },
+        child: InputDecorator(
+          decoration: decoration.copyWith(
+            errorText: field.errorText,
+            suffixIcon: const Icon(Icons.expand_more_rounded),
+          ),
+          child: Text(
+            options[field.value] ?? '请选择',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _field(HppField field) {
     final key = field.key;
     final value = _values[key] ?? field.initial;
@@ -74,18 +119,11 @@ class _HppSettingsDialogState extends State<HppSettingsDialog> {
 
     final options = field.options;
     if (options.isNotEmpty) {
-      return DropdownButtonFormField<Object>(
-        isExpanded: true,
-        initialValue: options.containsKey(value) ? value : null,
+      return _selection<Object>(
         decoration: decoration,
-        items: [
-          for (final option in options.entries)
-            DropdownMenuItem(
-              value: option.key,
-              child: Text(option.value, overflow: TextOverflow.ellipsis),
-            ),
-        ],
-        onChanged: (v) => setState(() => _values[key] = v),
+        value: value,
+        options: options,
+        onChanged: (v) => _values[key] = v,
         validator: validate,
       );
     }
@@ -133,26 +171,20 @@ class _HppSettingsDialogState extends State<HppSettingsDialog> {
                 style: Theme.of(context).textTheme.bodySmall,
               ),
               if (config.endpoints.length > 1)
-                DropdownButtonFormField<String>(
-                  isExpanded: true,
-                  initialValue: _endpoint ?? '',
+                _selection<String>(
                   decoration: const InputDecoration(labelText: '服务线路'),
-                  items: [
-                    const DropdownMenuItem(value: '', child: Text('跟随插件默认线路')),
+                  value: _endpoint ?? '',
+                  options: {
+                    '': '跟随插件默认线路',
                     for (final entry in config.endpoints.entries)
-                      DropdownMenuItem(
-                        value: entry.key,
-                        child: Text(
+                      entry.key:
                           (entry.value['name'] ??
                                   entry.value['label'] ??
                                   Uri.tryParse(entry.key)?.host ??
                                   '线路')
                               .toString(),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                  ],
-                  onChanged: (v) => _endpoint = v,
+                  },
+                  onChanged: (v) => _endpoint = v.isEmpty ? null : v,
                 ),
               for (final field in config.fields)
                 Padding(
