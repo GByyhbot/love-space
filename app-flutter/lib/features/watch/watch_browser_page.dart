@@ -101,7 +101,11 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     }
   }
 
+  // A previous tab or category may finish after the current one.
+  int _contentRequest = 0;
+
   Future<void> _loadSelectedSource() async {
+    final request = ++_contentRequest;
     setState(() {
       _loadingContent = true;
       _contentError = null;
@@ -117,7 +121,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       final api = ref.read(watchApiProvider);
       if (_selectedTab == 'album') {
         final vids = await api.albumVideos();
-        if (mounted) setState(() => _albumVideos = vids);
+        if (mounted && request == _contentRequest) setState(() => _albumVideos = vids);
       } else if (_selectedTab.startsWith('hpp:')) {
         final pid = _selectedTab.substring(4);
         final plugin = _catalog?.enabledPlugins.where((p) => p.id == pid).firstOrNull;
@@ -140,9 +144,10 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
           final page = await api.hppList(pid, category: firstCat);
           listItems = page.items;
           next = page.next;
+          if (!mounted || request != _contentRequest) return;
           _selectedCat = firstCat;
         }
-        if (mounted) {
+        if (mounted && request == _contentRequest) {
           setState(() {
             _homeSections = secs;
             _categories = cats;
@@ -157,7 +162,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
           final cats = prov.categories;
           final catId = cats.isNotEmpty ? cats.first.id : '';
           final page = await api.capyList(prov.sid, prov.id, category: catId, page: 1);
-          if (mounted) {
+          if (mounted && request == _contentRequest) {
             setState(() {
               _categories = cats;
               _selectedCat = catId;
@@ -168,14 +173,16 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() => _contentError = e.toString());
+      if (mounted && request == _contentRequest) setState(() => _contentError = e.toString());
     } finally {
-      if (mounted) setState(() => _loadingContent = false);
+      if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
     }
   }
 
   Future<void> _selectCategory(String catId) async {
+    final request = ++_contentRequest;
     setState(() {
+      _capyHasMore = false;
       _selectedCat = catId;
       _loadingContent = true;
       _contentError = null;
@@ -188,7 +195,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       if (_selectedTab.startsWith('hpp:')) {
         final pid = _selectedTab.substring(4);
         final res = await api.hppList(pid, category: catId);
-        if (mounted) {
+        if (mounted && request == _contentRequest) {
           setState(() {
             _items = res.items;
             _nextCursor = res.next;
@@ -199,7 +206,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         final prov = _catalog?.enabledCapyProviders.where((p) => p.key == key).firstOrNull;
         if (prov != null) {
           final res = await api.capyList(prov.sid, prov.id, category: catId, page: 1);
-          if (mounted) {
+          if (mounted && request == _contentRequest) {
             setState(() {
               _items = res.items;
               _capyHasMore = res.hasMore;
@@ -208,21 +215,22 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         }
       }
     } catch (e) {
-      if (mounted) setState(() => _contentError = e.toString());
+      if (mounted && request == _contentRequest) setState(() => _contentError = e.toString());
     } finally {
-      if (mounted) setState(() => _loadingContent = false);
+      if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
     }
   }
 
   Future<void> _loadMore() async {
     if (_loadingContent) return;
+    final request = ++_contentRequest;
     setState(() => _loadingContent = true);
     try {
       final api = ref.read(watchApiProvider);
       if (_selectedTab.startsWith('hpp:') && _nextCursor != null) {
         final pid = _selectedTab.substring(4);
         final res = await api.hppList(pid, category: _selectedCat, cursor: _nextCursor!);
-        if (mounted) {
+        if (mounted && request == _contentRequest) {
           setState(() {
             _items = [..._items, ...res.items];
             _nextCursor = res.next;
@@ -234,7 +242,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         if (prov != null) {
           final nextP = _capyPage + 1;
           final res = await api.capyList(prov.sid, prov.id, category: _selectedCat, page: nextP);
-          if (mounted) {
+          if (mounted && request == _contentRequest) {
             setState(() {
               _capyPage = nextP;
               _items = [..._items, ...res.items];
@@ -244,11 +252,11 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         }
       }
     } catch (e) {
-      if (mounted) {
+      if (mounted && request == _contentRequest) {
         ref.read(chatToastProvider.notifier).show(e.toString(), tone: ChatToastTone.error);
       }
     } finally {
-      if (mounted) setState(() => _loadingContent = false);
+      if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
     }
   }
 

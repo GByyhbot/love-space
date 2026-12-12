@@ -213,7 +213,7 @@ class WatchApi {
           .whereType<Map>()
           .map((e) => WatchMediaItem.fromJson(e.cast<String, dynamic>()))
           .toList(),
-      hasMore: map['hasMore'] == true,
+      hasMore: capyHasMore(map, page),
     );
   }
 

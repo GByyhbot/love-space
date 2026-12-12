@@ -396,6 +396,19 @@ class WatchSourceCatalog {
   }
 }
 
+// Capy sends years as text (including an empty string). A bad optional
+// number must not discard the entire page or throw on conversion to int.
+num? watchMediaNumber(Object? value) {
+  final n = value is num ? value : value is String ? num.tryParse(value.trim()) : null;
+  return n != null && n.isFinite ? n : null;
+}
+
+bool capyHasMore(Map<String, dynamic> data, int page) {
+  final more = data['hasMore'];
+  if (more is bool) return more;
+  return (watchMediaNumber(data['pageCount'])?.toInt() ?? 0) > page;
+}
+
 class WatchMediaItem {
   const WatchMediaItem({
     required this.id,
@@ -428,17 +441,17 @@ class WatchMediaItem {
   factory WatchMediaItem.fromJson(Map<String, dynamic> j) => WatchMediaItem(
         id: (j['id'] ?? '').toString(),
         title: (j['title'] ?? '').toString(),
-        type: (j['type'] ?? 'other').toString(),
-        cover: (j['cover'] ?? '').toString(),
+        type: (j['type'] ?? j['mediaType'] ?? 'other').toString(),
+        cover: (j['cover'] ?? j['poster'] ?? '').toString(),
         coverHeaders: _strMap(j['cover_headers']),
         coverTransform: (j['cover_transform'] is Map)
             ? (j['cover_transform'] as Map).cast<String, dynamic>()
             : null,
         backdrop: (j['backdrop'] ?? '').toString(),
-        description: (j['description'] ?? '').toString(),
-        badge: (j['badge'] ?? '').toString(),
-        score: (j['score'] as num?)?.toDouble(),
-        year: (j['year'] as num?)?.toInt(),
+        description: (j['description'] ?? j['desc'] ?? '').toString(),
+        badge: (j['badge'] ?? j['remark'] ?? '').toString(),
+        score: watchMediaNumber(j['score'] ?? j['rating'])?.toDouble(),
+        year: watchMediaNumber(j['year'])?.toInt(),
         tags: ((j['tags'] ?? const []) as List).map((e) => e.toString()).toList(),
       );
 }
@@ -482,9 +495,9 @@ class WatchEpisode {
 
   factory WatchEpisode.fromJson(Map<String, dynamic> j) => WatchEpisode(
         id: (j['id'] ?? '').toString(),
-        index: (j['index'] as num?)?.toInt() ?? 1,
+        index: watchMediaNumber(j['index'])?.toInt() ?? 1,
         label: (j['label'] ?? j['title'] ?? '').toString(),
-        episodeNumber: j['episodeNumber'] as num?,
+        episodeNumber: watchMediaNumber(j['episodeNumber']),
       );
 }
 
@@ -542,16 +555,16 @@ class WatchMediaDetail {
   factory WatchMediaDetail.fromJson(Map<String, dynamic> j) => WatchMediaDetail(
         id: (j['id'] ?? '').toString(),
         title: (j['title'] ?? '').toString(),
-        type: (j['type'] ?? 'other').toString(),
-        cover: (j['cover'] ?? '').toString(),
+        type: (j['type'] ?? j['mediaType'] ?? 'other').toString(),
+        cover: (j['cover'] ?? j['poster'] ?? '').toString(),
         coverHeaders: _strMap(j['cover_headers']),
         coverTransform: (j['cover_transform'] is Map)
             ? (j['cover_transform'] as Map).cast<String, dynamic>()
             : null,
-        description: (j['description'] ?? '').toString(),
+        description: (j['description'] ?? j['desc'] ?? '').toString(),
         tags: ((j['tags'] ?? const []) as List).map((e) => e.toString()).toList(),
-        score: (j['score'] as num?)?.toDouble(),
-        year: (j['year'] as num?)?.toInt(),
+        score: watchMediaNumber(j['score'] ?? j['rating'])?.toDouble(),
+        year: watchMediaNumber(j['year'])?.toInt(),
         playlists: ((j['playlists'] ?? const []) as List)
             .whereType<Map>()
             .map((e) => WatchPlaylist.fromJson(e.cast<String, dynamic>()))
@@ -562,7 +575,7 @@ class WatchMediaDetail {
   factory WatchMediaDetail.fromCapyJson(Map<String, dynamic> j) {
     final eps = <WatchEpisode>[];
     for (final raw in ((j['episodes'] ?? const []) as List).whereType<Map>()) {
-      final n = (raw['n'] as num?)?.toInt() ?? (eps.length + 1);
+      final n = watchMediaNumber(raw['n'])?.toInt() ?? (eps.length + 1);
       final title = (raw['title'] ?? '').toString().trim();
       eps.add(WatchEpisode(
         id: n.toString(),
@@ -574,9 +587,9 @@ class WatchMediaDetail {
     return WatchMediaDetail(
       id: (j['id'] ?? '').toString(),
       title: (j['title'] ?? '').toString(),
-      cover: (j['cover'] ?? '').toString(),
+      cover: (j['cover'] ?? j['poster'] ?? '').toString(),
       description: (j['desc'] ?? j['description'] ?? '').toString(),
-      year: (j['year'] as num?)?.toInt(),
+      year: watchMediaNumber(j['year'])?.toInt(),
       playlists: [
         if (eps.isNotEmpty) WatchPlaylist(id: 'capy', label: '正片', episodes: eps),
       ],
@@ -616,7 +629,7 @@ class WatchStreamOption {
         proxyUrl: (j['proxy_url'] ?? '').toString(),
         externalUrl: (j['external_url'] ?? '').toString(),
         serverId: (j['server_id'] ?? '').toString(),
-        height: (j['height'] as num?)?.toInt(),
+        height: watchMediaNumber(j['height'])?.toInt(),
       );
 }
 

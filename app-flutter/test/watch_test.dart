@@ -380,4 +380,29 @@ void main() {
     expect(pb.streams.first.headers['Referer'], 'https://cdn.example.com/');
     expect(pb.streams.first.headers.containsKey('Cookie'), isFalse);
   });
+
+  test('Happy Capy 连续解析不同片源时兼容文本年份、空值、封面及分页', () {
+    for (final year in [2026, '2025', '', null, '未知', 'NaN', 'Infinity', 2024.0]) {
+      final items = [
+        WatchMediaItem.fromJson({'year': year, 'poster': '/api/watch/image?t=x', 'rating': '8.5'}),
+        WatchMediaItem.fromJson({'year': '2023', 'remark': '更新中', 'desc': '简介'}),
+      ];
+      expect(items.first.year, int.tryParse(year.toString()) ?? (year == 2024.0 ? 2024 : null));
+      expect(items.first.cover, '/api/watch/image?t=x');
+      expect(items.first.score, 8.5);
+      expect(items.last.year, 2023);
+      expect(items.last.badge, '更新中');
+      expect(items.last.description, '简介');
+    }
+    expect(capyHasMore({'pageCount': '2'}, 1), true);
+    expect(capyHasMore({'pageCount': 2}, 2), false);
+    expect(capyHasMore({'hasMore': false, 'pageCount': 2}, 1), false);
+    final detail = WatchMediaDetail.fromCapyJson({
+      'year': '', 'poster': 'cover.jpg',
+      'episodes': [{'n': '3'}, {'n': ''}],
+    });
+    expect(detail.cover, 'cover.jpg');
+    expect(detail.playlists.single.episodes.first.index, 3);
+    expect(detail.playlists.single.episodes.last.index, 2);
+  });
 }

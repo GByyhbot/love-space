@@ -630,8 +630,8 @@ class HppClientEngine {
       backdrop: bg.url,
       description: (m['description'] ?? '').toString(),
       badge: (m['badge'] ?? '').toString(),
-      score: (m['score'] as num?)?.toDouble(),
-      year: (m['year'] as num?)?.toInt(),
+      score: watchMediaNumber(m['score'])?.toDouble(),
+      year: watchMediaNumber(m['year'])?.toInt(),
       tags: ((m['tags'] as List?) ?? const []).map((e) => e.toString()).toList(),
     );
   }
@@ -712,9 +712,9 @@ class HppClientEngine {
       for (final ep in ((pl['episodes'] as List?) ?? const []).whereType<Map>()) {
         eps.add(WatchEpisode(
           id: (ep['id'] ?? '').toString(),
-          index: (ep['index'] as num?)?.toInt() ?? (eps.length + 1),
+          index: watchMediaNumber(ep['index'])?.toInt() ?? (eps.length + 1),
           label: (ep['label'] ?? ep['title'] ?? '第${eps.length + 1}集').toString(),
-          episodeNumber: ep['episodeNumber'] as num?,
+          episodeNumber: watchMediaNumber(ep['episodeNumber']),
         ));
       }
       playlists.add(WatchPlaylist(
@@ -733,8 +733,8 @@ class HppClientEngine {
       coverTransform: cov.transform,
       description: (res['description'] ?? '').toString(),
       tags: ((res['tags'] as List?) ?? const []).map((e) => e.toString()).toList(),
-      score: (res['score'] as num?)?.toDouble(),
-      year: (res['year'] as num?)?.toInt(),
+      score: watchMediaNumber(res['score'])?.toDouble(),
+      year: watchMediaNumber(res['year'])?.toInt(),
       playlists: playlists,
     );
   }
@@ -776,7 +776,7 @@ class HppClientEngine {
           label: (s['label'] ?? '').toString(),
           externalUrl: url,
           serverId: (s['serverId'] ?? '').toString(),
-          height: (s['height'] as num?)?.toInt(),
+          height: watchMediaNumber(s['height'])?.toInt(),
         ));
       } else {
         final ownHdrs = s['headers'] is Map ? (s['headers'] as Map) : null;
@@ -787,7 +787,7 @@ class HppClientEngine {
           url: url,
           headers: _mergeExternalHeaders(defHeaders, ownHdrs),
           serverId: (s['serverId'] ?? '').toString(),
-          height: (s['height'] as num?)?.toInt(),
+          height: watchMediaNumber(s['height'])?.toInt(),
         ));
       }
     }
