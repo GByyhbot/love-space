@@ -431,3 +431,40 @@ def test_watch_sources_auto_syncs_when_plugins_empty(client_a, monkeypatch):
     r2 = client_a.get('/api/watch/sources')
     assert r2.status_code == 200
     assert synced['calls'] == 1
+
+
+def test_local_android_selection_does_not_require_server_install(client_a, client_b):
+    body = {'source_type': 'hpp', 'local_plugin': True, 'plugin_id': 'android.only',
+            'item_id': 'ep-1', 'playing': False}
+    result = client_a.put('/api/watch', json=body, headers=HEADERS)
+    assert result.status_code == 200
+    shared = client_b.get('/api/watch').json()
+    assert shared['plugin_id'] == 'android.only' and 'local_plugin' not in shared
+    for invalid in ({'plugin_id': '../bad'}, {'item_id': ''}, {'source_type': 'media'}):
+        assert client_a.put('/api/watch', json={**body, **invalid}, headers=HEADERS).status_code == 400
+
+
+def test_server_catalog_exposes_only_enabled_public_fields(client_a, monkeypatch):
+    monkeypatch.setattr(hpp_host, 'hpp_catalog_payload', lambda c: {'plugins': [
+        {'id': 'demo', 'enabled': True, 'name': 'Demo', 'user_settings': {'token': 'secret'}},
+        {'id': 'hidden', 'enabled': False},
+    ]})
+    assert client_a.get('/api/watch/hpp/catalog').json() == {'plugins': [{'id': 'demo', 'name': 'Demo'}]}
+
+
+def test_server_hpp_can_be_disabled_without_disabling_capy():
+    # Separate import so the production route table in the current test process is untouched.
+    import os
+    import subprocess
+    import sys
+
+    probe = '''
+from app.main import app
+paths = app.openapi()['paths']
+assert '/api/watch' in paths and '/api/watch/image' in paths
+assert '/api/dramas/{sid}/{provider}' in paths
+assert not any(p.startswith('/api/watch/hpp/') for p in paths)
+assert not any(p.startswith('/api/watch/proxy') for p in paths)
+'''
+    subprocess.run([sys.executable, '-c', probe], check=True, timeout=30,
+                   env={**os.environ, 'WATCH_SERVER_HPP': '0'})

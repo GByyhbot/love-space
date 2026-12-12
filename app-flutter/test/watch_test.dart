@@ -19,6 +19,7 @@ import 'package:love_space/core/notify/notify_decision.dart';
 import 'package:love_space/core/sse/sse_client.dart';
 import 'package:love_space/core/watch/hpp_client_engine.dart';
 import 'package:love_space/core/watch/watch_models.dart';
+import 'package:love_space/core/watch/watch_api.dart';
 import 'package:love_space/features/auth/auth_state.dart'
     show AuthNotifier, AuthPhase, MeData, SpaceUser, authProvider;
 import 'package:love_space/features/chat/chat_toast.dart';
@@ -456,5 +457,29 @@ void main() {
     await engine.playback(id, 'video');
     expect(bridge.lastSettings, isEmpty);
     expect(bridge.lastEndpoint?['url'], 'https://first.example');
+  });
+
+  test('iOS 服务端兼容模式只读插件目录和签名播放地址', () async {
+    final tmp = Directory.systemTemp.createTempSync('watch_server_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final overrides = _overrides((o) {
+      if (o.path == '/api/watch/hpp/catalog') {
+        return {'plugins': [{'id': 'demo', 'name': 'Demo'}]};
+      }
+      if (o.path == '/api/drama-sources') return {'services': []};
+      if (o.path == '/api/watch/hpp/demo/playback') {
+        expect(o.queryParameters['media_id'], 'video');
+        return {'streams': [{'format': 'hls', 'proxy_url': '/api/watch/stream?t=signed'}]};
+      }
+      throw StateError('unexpected route ${o.path}');
+    }, pluginsDir: tmp);
+    final container = ProviderContainer(overrides: [...overrides.cast(), serverHppProvider.overrideWithValue(true)]);
+    addTearDown(container.dispose);
+    final api = container.read(watchApiProvider);
+    final catalog = await api.getSources();
+    expect(catalog.enabledPlugins.single.id, 'demo');
+    expect(catalog.subscriptions, isEmpty);
+    final pb = await api.hppPlayback('demo', 'video');
+    expect(pb.streams.single.proxyUrl, '/api/watch/stream?t=signed');
   });
 }

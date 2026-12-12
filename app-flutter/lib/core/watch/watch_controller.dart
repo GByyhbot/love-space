@@ -269,11 +269,15 @@ class WatchController extends Notifier<WatchRoomState> {
               )
             : mediaStreams.first;
         activeServer = chosen.serverId;
+        if (chosen.format.toLowerCase() == 'hls') formatHint = VideoFormat.hls;
         if (chosen.url.isNotEmpty) {
           // 手机本地解析出的直链直接经系统网络栈（自动走手机 VPN/代理）播放，绝不携带服务端 Cookie
           targetUri = Uri.parse(chosen.url);
           playHeaders = chosen.headers;
         } else {
+          if (!chosen.proxyUrl.startsWith('/api/watch/stream?')) {
+            throw const WatchApiException('服务端播放地址无效');
+          }
           targetUri = Uri.parse('$base${chosen.proxyUrl}');
         }
       } else if (st.dramaId.isNotEmpty) {
@@ -468,7 +472,7 @@ class WatchController extends Notifier<WatchRoomState> {
       'episode_label': episode.label,
       'episode_index': episode.index,
       'title': detail.title,
-      'cover': detail.cover,
+      'cover': detail.cover.length <= 1024 ? detail.cover : '',
       'position': 0,
       'playing': true,
     }, immediate: true);

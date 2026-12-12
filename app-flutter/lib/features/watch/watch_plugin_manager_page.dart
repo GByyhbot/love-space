@@ -269,6 +269,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cat = _catalog;
+    final server = ref.watch(serverHppProvider);
     final q = _filterCtrl.text.trim().toLowerCase();
     final filteredPlugins = (cat?.plugins ?? const <HppPlugin>[]).where((p) {
       if (_pluginFilter == 'enabled' && !p.enabled) return false;
@@ -348,7 +349,9 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                                       ?.copyWith(fontWeight: FontWeight.w700)),
                               const SizedBox(height: 4),
                               Text(
-                                'HGhub 插件在手机本地直接运行，自动使用手机当前代理 / VPN，无需单独配置代理；Happy Capy 代理已在 NAS 容器内配置。',
+                                server
+                                    ? 'iOS 使用服务器上已启用的插件。搜索和播放请求由服务器处理，插件及订阅由服务器管理。'
+                                    : 'HGhub 插件在手机运行，外部地址需要 HTTPS。Happy Capy 使用服务器配置的线路。',
                                 style: theme.textTheme.bodySmall
                                     ?.copyWith(color: theme.colorScheme.outline),
                               ),
@@ -368,7 +371,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                             style: theme.textTheme.titleMedium
                                 ?.copyWith(fontWeight: FontWeight.w700)),
                       ),
-                      TextButton.icon(
+                      if (!server) TextButton.icon(
                         onPressed: _syncing ? null : () => _syncAll(),
                         icon: _syncing
                             ? const SizedBox(
@@ -378,14 +381,14 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                             : const Icon(Icons.sync_rounded, size: 18),
                         label: const Text('同步全部'),
                       ),
-                      IconButton(
+                      if (!server) IconButton(
                         tooltip: '添加订阅',
                         icon: const Icon(Icons.add_circle_outline_rounded),
                         onPressed: _showAddSubscriptionDialog,
                       ),
                     ],
                   ),
-                  if (cat != null)
+                  if (cat != null && !server)
                     AppleGroupedSection(
                       children: [
                         for (final sub in cat.subscriptions)
@@ -451,16 +454,16 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                   ),
                   const SizedBox(height: 10),
                   if (filteredPlugins.isEmpty)
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 20),
-                      child: Center(child: Text('暂无插件，点击右上角「同步全部」拉取')),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 20),
+                      child: Center(child: Text(server ? '服务端没有可用插件，请检查服务状态和版本' : '暂无插件，点击右上角「同步全部」拉取')),
                     )
                   else
                     AppleGroupedSection(
                       children: [
                         for (final p in filteredPlugins)
                           ListTile(
-                            leading: PopupMenuButton<String>(
+                            leading: server ? null : PopupMenuButton<String>(
                               icon: const Icon(Icons.tune_rounded),
                               tooltip: '插件选项',
                               onSelected: (value) {
@@ -493,7 +496,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                             ),
                             subtitle: Text('${p.id} · v${p.version}',
                                 style: theme.textTheme.bodySmall),
-                            trailing: Switch(
+                            trailing: server ? null : Switch(
                               value: p.enabled,
                               onChanged: (v) async {
                                 await ref
