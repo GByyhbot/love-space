@@ -338,7 +338,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
               onPressed: _pickLocalVideo,
             ),
             IconButton(
-              tooltip: '插件与代理',
+              tooltip: '插件管理',
               icon: const Icon(Icons.extension_rounded),
               onPressed: () async {
                 await context.push('/watch/plugins');

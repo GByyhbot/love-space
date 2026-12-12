@@ -96,8 +96,12 @@ class _Adapter implements HttpClientAdapter {
 }
 
 class _FakeHppBridge implements HppNativeBridge {
+  String? lastSubscription;
+  String? lastCode;
+
   @override
   Future<String> httpGetText(String url, {Map<String, String>? headers}) async {
+    if (url.endsWith('duplicate.js')) return '// bfzy duplicate';
     if (url.endsWith('manifest.json')) {
       return jsonEncode({
         'name': 'HGhub-Plugin',
@@ -147,6 +151,7 @@ class _FakeHppBridge implements HppNativeBridge {
   @override
   Future<Map<String, dynamic>> invoke({
     required String pluginId,
+    required String subscriptionId,
     required String code,
     required String method,
     Map<String, dynamic>? params,
@@ -154,6 +159,8 @@ class _FakeHppBridge implements HppNativeBridge {
     Map<String, dynamic>? endpoint,
     int timeoutMs = 35000,
   }) async {
+    lastSubscription = subscriptionId;
+    lastCode = code;
     if (method == 'home.getSections') return {'items': []};
     if (method == 'catalog.getCategories') return {'items': []};
     if (method == 'media.resolvePlayback') {
@@ -361,9 +368,13 @@ void main() {
     SharedPreferences.setMockInitialValues({});
     final tmpDir = Directory.systemTemp.createTempSync('watch_hpp_pb_');
     addTearDown(() => tmpDir.deleteSync(recursive: true));
-    final engine = HppClientEngine(_FakeHppBridge(), () async => tmpDir);
+    final bridge = _FakeHppBridge();
+    final engine = HppClientEngine(bridge, () async => tmpDir);
     await engine.syncSubscriptions();
+    await engine.addSubscription('https://example.com/duplicate.js');
     final pb = await engine.playback('bfzy.source', 'vid1', episodeId: 'ep1');
+    expect(bridge.lastSubscription, kDefaultHppSubId);
+    expect(bridge.lastCode, '// bfzy plugin');
     expect(pb.streams.length, 1);
     expect(pb.streams.first.url, 'https://cdn.example.com/video/master.m3u8');
     expect(pb.streams.first.headers['Referer'], 'https://cdn.example.com/');

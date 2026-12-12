@@ -1,6 +1,6 @@
 <!doctype html>
 <html>
-<head><meta charset="utf-8"><title>HPP 1.0 Host</title></head>
+<head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval'; base-uri 'none'; form-action 'none'"><title>HPP 1.0 Host</title></head>
 <body>
 <script>
 (function () {
@@ -563,7 +563,6 @@
         }
 
         const cleanReq = {
-          pluginId: String(pluginId || ''),
           url: targetUrl,
           method,
           headers: mergedHeaders,
@@ -747,14 +746,13 @@
       storage: {
         async get(key) {
           if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
-          const raw = nativeBridge().storageGet(String(pluginId || ''), String(key));
+          const raw = nativeBridge().storageGet(String(key));
           if (!raw || raw === 'null') return null;
           try { return JSON.parse(raw); } catch { return null; }
         },
         async set(key, value, opts) {
           if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
           nativeBridge().storageSet(
-            String(pluginId || ''),
             String(key),
             JSON.stringify(value === undefined ? null : value),
             Number(opts?.ttlSec || 0)
@@ -762,7 +760,7 @@
         },
         async delete(key) {
           if (!allowBridge) throw new PluginError('UNSUPPORTED', 'hg.storage unavailable during init');
-          nativeBridge().storageRemove(String(pluginId || ''), String(key));
+          nativeBridge().storageRemove(String(key));
         },
         remove(key) {
           return this.delete(key);
@@ -773,7 +771,7 @@
 
   function compilePlugin(source) {
     const wrapped = transformPluginModule(source);
-    // Isolate plugin code away from window / document / _hppNative
+    // Shadow globals for compatibility. Only the per-call native bridge enforces identity.
     const factory = new Function(
       'window', 'document', 'globalThis', 'self', 'top', 'parent', 'frames',
       'fetch', 'XMLHttpRequest', 'WebSocket', 'localStorage', 'sessionStorage',

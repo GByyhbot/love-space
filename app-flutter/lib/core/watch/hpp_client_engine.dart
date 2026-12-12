@@ -46,6 +46,7 @@ abstract class HppNativeBridge {
   });
   Future<Map<String, dynamic>> invoke({
     required String pluginId,
+    required String subscriptionId,
     required String code,
     required String method,
     Map<String, dynamic>? params,
@@ -117,6 +118,7 @@ class MethodChannelHppNativeBridge implements HppNativeBridge {
   @override
   Future<Map<String, dynamic>> invoke({
     required String pluginId,
+    required String subscriptionId,
     required String code,
     required String method,
     Map<String, dynamic>? params,
@@ -127,6 +129,7 @@ class MethodChannelHppNativeBridge implements HppNativeBridge {
     try {
       final raw = await _channel.invokeMethod<dynamic>('invoke', {
         'pluginId': pluginId,
+        'subscriptionId': subscriptionId,
         'code': code,
         'method': method,
         'params': ?params,
@@ -392,9 +395,18 @@ class HppClientEngine {
     if (!_kPluginIdRe.hasMatch(pid)) {
       throw HppEngineException('插件 ID 非法: $pid', code: 'INVALID_ARGUMENT');
     }
-    final file = await _pluginFile(pid);
-    await file.writeAsString(code);
+    final declared = entry['id'] ?? '';
+    if (declared.isNotEmpty && declared != pid) {
+      throw HppEngineException('清单与插件 ID 不一致: $pid', code: 'INVALID_ARGUMENT');
+    }
     final prev = pluginsMap[pid] is Map ? (pluginsMap[pid] as Map).cast<String, dynamic>() : const {};
+    if (prev.isNotEmpty && (prev['sub_id'] ?? kDefaultHppSubId) != subId) {
+      throw HppEngineException('其他订阅已安装此插件: $pid', code: 'CONFLICT');
+    }
+    final file = await _pluginFile(pid);
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(code, flush: true);
+    await temp.rename(file.path);
     final defHeaders = meta['defaultHeaders'] is Map ? meta['defaultHeaders'] : const {};
     pluginsMap[pid] = {
       'id': pid,
@@ -536,6 +548,7 @@ class HppClientEngine {
     try {
       final res = await _bridge.invoke(
         pluginId: pluginId,
+        subscriptionId: (info['sub_id'] ?? kDefaultHppSubId).toString(),
         code: loaded.code,
         method: method,
         params: params ?? const {},

@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -52,20 +53,14 @@ object HppEngineChannel {
     @Volatile
     private var appContext: Context? = null
 
-    @Volatile
-    private var webView: WebView? = null
-
-    @Volatile
-    private var webViewReady = false
-
-    private val pendingInitActions = ArrayList<() -> Unit>()
-    private val pendingCalls = ConcurrentHashMap<String, PendingCall>()
+    // All WebView ownership and completion transitions run on the main looper.
+    private const val MAX_ACTIVE_CALLS = 5
+    private val waiting = java.util.ArrayDeque<Invocation>()
+    private val running = mutableSetOf<Invocation>()
     private val cookieJars = ConcurrentHashMap<String, ConcurrentHashMap<String, CookieEntry>>()
-
-    private data class PendingCall(
-        val result: MethodChannel.Result,
-        val settled: AtomicBoolean = AtomicBoolean(false),
-    )
+    private val hostHtml by lazy {
+        requireNotNull(appContext).assets.open("hpp_host.html").bufferedReader().use { it.readText() }
+    }
 
     private data class CookieEntry(
         val value: String,
@@ -195,7 +190,13 @@ object HppEngineChannel {
                     if (settings != null) put("settings", valueToJson(settings))
                     if (endpoint != null) put("endpoint", valueToJson(endpoint))
                 }
-                dispatchWebViewCall(payload.toString(), timeoutMs = timeoutMs + 5000L, result = result)
+                val subscription = call.argument<String>("subscriptionId").orEmpty()
+                if (!Regex("[A-Za-z0-9._-]{1,80}").matches(pluginId) || subscription.isBlank()) {
+                    result.error("INVALID_ARGUMENT", "缺少有效的插件身份", null)
+                    return
+                }
+                val namespace = "v2:" + JSONObject.quote(subscription) + ":" + pluginId
+                dispatchWebViewCall(payload.toString(), timeoutMs + 5000L, result, namespace)
             }
 
             else -> result.notImplemented()
@@ -219,122 +220,138 @@ object HppEngineChannel {
         }
     }
 
-    private fun dispatchWebViewCall(reqJson: String, timeoutMs: Long, result: MethodChannel.Result) {
-        val ctx = appContext
-        if (ctx == null) {
-            result.error("INTERNAL", "Android Context 未就绪", null)
-            return
-        }
-        val callId = UUID.randomUUID().toString()
-        val pending = PendingCall(result)
-        pendingCalls[callId] = pending
-
-        mainHandler.postDelayed({
-            val removed = pendingCalls.remove(callId)
-            if (removed != null && removed.settled.compareAndSet(false, true)) {
-                removed.result.error("TIMEOUT", "插件执行超时", null)
-            }
-        }, timeoutMs)
-
-        runWhenWebViewReady(ctx) {
-            val wv = webView ?: return@runWhenWebViewReady
-            val js = "window.__hppRun && window.__hppRun(${JSONObject.quote(callId)}, ${JSONObject.quote(reqJson)});"
-            wv.evaluateJavascript(js, null)
-        }
-    }
-
-    @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private fun runWhenWebViewReady(ctx: Context, action: () -> Unit) {
+    private fun dispatchWebViewCall(
+        request: String, timeoutMs: Long, result: MethodChannel.Result, namespace: String? = null,
+    ) {
         mainHandler.post {
-            if (webViewReady && webView != null) {
-                action()
-                return@post
+            val call = Invocation(request, result, namespace)
+            waiting.addLast(call)
+            mainHandler.postDelayed(call.timeout, timeoutMs)
+            drainQueue()
+        }
+    }
+
+    private fun drainQueue() {
+        while (running.size < MAX_ACTIVE_CALLS && waiting.isNotEmpty()) {
+            val call = waiting.removeFirst()
+            running.add(call)
+            call.start()
+        }
+    }
+
+    // One JS realm and bridge per invocation. A metadata probe has no storage or HTTP authority.
+    private class Invocation(
+        private val request: String,
+        private val result: MethodChannel.Result,
+        val namespace: String?,
+    ) {
+        val id = UUID.randomUUID().toString()
+        val timeout = Runnable { fail("TIMEOUT", "插件执行超时") }
+        @Volatile var active = true
+            private set
+        private var view: WebView? = null
+        private var dispatched = false
+
+        @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
+        fun start() {
+            try {
+                val browser = WebView(requireNotNull(appContext))
+                view = browser
+                browser.settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = false
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    blockNetworkLoads = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+                }
+                browser.addJavascriptInterface(JsBridge(this), "_hppNative")
+                browser.webViewClient = object : WebViewClient() {
+                    override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                        fail("RENDERER_GONE", "插件进程已退出，请重试")
+                        return true
+                    }
+
+                    @Suppress("OVERRIDE_DEPRECATION")
+                    override fun shouldOverrideUrlLoading(view: WebView, url: String) = true
+                }
+                browser.loadDataWithBaseURL("https://$id.hpp.invalid/", hostHtml, "text/html", "utf-8", null)
+            } catch (e: Exception) {
+                fail("INTERNAL", "插件环境初始化失败：${e.message}")
             }
-            pendingInitActions.add(action)
-            if (webView == null) {
-                val html = try {
-                    ctx.assets.open("hpp_host.html").bufferedReader(Charsets.UTF_8).use { it.readText() }
-                } catch (t: Throwable) {
-                    val copy = ArrayList(pendingInitActions)
-                    pendingInitActions.clear()
-                    copy.forEach { _ -> }
-                    pendingCalls.entries.removeIf { entry ->
-                        if (entry.value.settled.compareAndSet(false, true)) {
-                            entry.value.result.error("INTERNAL", "无法读取 hpp_host.html: ${t.message}", null)
-                        }
-                        true
-                    }
-                    return@post
+        }
+
+        fun ready() {
+            if (!active || dispatched) return
+            dispatched = true
+            evaluate("window.__hppRun(${JSONObject.quote(id)}, ${JSONObject.quote(request)});")
+        }
+
+        fun evaluate(script: String) {
+            if (!active) return
+            try {
+                view?.evaluateJavascript(script, null)
+            } catch (e: Exception) {
+                fail("INTERNAL", "插件调用失败：${e.message}")
+            }
+        }
+
+        private fun release(): Boolean {
+            if (!active) return false
+            active = false
+            mainHandler.removeCallbacks(timeout)
+            waiting.remove(this)
+            running.remove(this)
+            val old = view
+            view = null
+            mainHandler.post {
+                runCatching { old?.destroy() }
+                drainQueue()
+            }
+            return true
+        }
+
+        fun fail(code: String, message: String) {
+            if (release()) result.error(code, message, null)
+        }
+
+        fun complete(json: String) {
+            if (!active || !dispatched) return
+            try {
+                val obj = JSONObject(json)
+                if (obj.optBoolean("ok")) {
+                    val value = jsonToValue(obj.opt("result"))
+                    if (release()) result.success(value)
+                } else {
+                    val err = obj.optJSONObject("error")
+                    fail(err?.optString("code")?.ifEmpty { "UPSTREAM_ERROR" } ?: "UPSTREAM_ERROR",
+                        err?.optString("message")?.ifEmpty { "插件执行失败" } ?: "插件执行失败")
                 }
-                val wv = WebView(ctx)
-                val ws = wv.settings
-                ws.javaScriptEnabled = true
-                ws.domStorageEnabled = false
-                ws.allowFileAccess = false
-                ws.allowContentAccess = false
-                ws.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-                wv.addJavascriptInterface(JsBridge(), "_hppNative")
-                wv.webViewClient = object : WebViewClient() {
-                    override fun onPageFinished(view: WebView?, url: String?) {
-                        flushPendingInitActions()
-                    }
-                }
-                webView = wv
-                wv.loadDataWithBaseURL("https://hpp.local/", html, "text/html", "utf-8", null)
+            } catch (e: Exception) {
+                fail("INTERNAL", "插件返回格式异常：${e.message}")
             }
         }
     }
 
-    private fun flushPendingInitActions() {
-        mainHandler.post {
-            if (webViewReady) return@post
-            webViewReady = true
-            val copy = ArrayList(pendingInitActions)
-            pendingInitActions.clear()
-            for (fn in copy) {
-                try {
-                    fn()
-                } catch (_: Throwable) {
-                }
-            }
-        }
-    }
-
-    private class JsBridge {
+    private class JsBridge(private val call: Invocation) {
         @JavascriptInterface
         fun onReady() {
-            flushPendingInitActions()
+            mainHandler.post { call.ready() }
         }
 
         @JavascriptInterface
         fun onCallResult(callId: String, resultJson: String) {
-            val pending = pendingCalls.remove(callId) ?: return
-            if (!pending.settled.compareAndSet(false, true)) return
-            mainHandler.post {
-                try {
-                    val obj = JSONObject(resultJson)
-                    if (obj.optBoolean("ok")) {
-                        val resVal = jsonToValue(obj.opt("result"))
-                        pending.result.success(resVal)
-                    } else {
-                        val errObj = obj.optJSONObject("error")
-                        val code = errObj?.optString("code")?.ifEmpty { "UPSTREAM_ERROR" } ?: "UPSTREAM_ERROR"
-                        val msg = errObj?.optString("message")?.ifEmpty { "插件执行失败" } ?: "插件执行失败"
-                        pending.result.error(code, msg, null)
-                    }
-                } catch (t: Throwable) {
-                    pending.result.error("INTERNAL", "解析插件返回异常: ${t.message}", null)
-                }
-            }
+            if (callId == call.id) mainHandler.post { call.complete(resultJson) }
         }
 
         @JavascriptInterface
         fun httpFetch(reqId: String, reqJson: String) {
+            val pluginId = call.namespace ?: return
+            if (!call.active) return
             ioExecutor.execute {
                 val resPayload = JSONObject()
                 try {
                     val req = JSONObject(reqJson)
-                    val pluginId = req.optString("pluginId", "")
                     val urlStr = req.optString("url", "")
                     val method = req.optString("method", "GET").uppercase()
                     val respType = req.optString("responseType", "text")
@@ -368,6 +385,7 @@ object HppEngineChannel {
                     var lastErr: Throwable? = null
                     var httpRes: HttpResult? = null
                     for (attempt in 0..retries) {
+                        if (!call.active) return@execute
                         try {
                             httpRes = executeHttp(
                                 pluginId = pluginId,
@@ -380,6 +398,7 @@ object HppEngineChannel {
                                 maxBytes = maxBytes,
                                 credentials = credentials,
                                 requestedCharset = requestedCharset,
+                                invocation = call,
                             )
                             break
                         } catch (t: Throwable) {
@@ -416,7 +435,7 @@ object HppEngineChannel {
                 }
                 val js = "window.__hppOnHttpResult && window.__hppOnHttpResult(${JSONObject.quote(reqId)}, ${JSONObject.quote(resPayload.toString())});"
                 mainHandler.post {
-                    webView?.evaluateJavascript(js, null)
+                    call.evaluate(js)
                 }
             }
         }
@@ -498,7 +517,8 @@ object HppEngineChannel {
         }
 
         @JavascriptInterface
-        fun storageGet(pluginId: String, key: String): String {
+        fun storageGet(key: String): String {
+            val pluginId = call.namespace?.takeIf { call.active } ?: return "null"
             val prefs = storagePrefs() ?: return "null"
             val raw = prefs.getString("${pluginId}::$key", null) ?: return "null"
             return try {
@@ -516,7 +536,8 @@ object HppEngineChannel {
         }
 
         @JavascriptInterface
-        fun storageSet(pluginId: String, key: String, valJson: String, ttlSec: Double) {
+        fun storageSet(key: String, valJson: String, ttlSec: Double) {
+            val pluginId = call.namespace?.takeIf { call.active } ?: return
             val prefs = storagePrefs() ?: return
             val exp = if (ttlSec > 0) System.currentTimeMillis() + (ttlSec * 1000).toLong() else 0L
             val wrapped = JSONObject().apply {
@@ -527,7 +548,8 @@ object HppEngineChannel {
         }
 
         @JavascriptInterface
-        fun storageRemove(pluginId: String, key: String) {
+        fun storageRemove(key: String) {
+            val pluginId = call.namespace?.takeIf { call.active } ?: return
             storagePrefs()?.edit()?.remove("${pluginId}::$key")?.apply()
         }
     }
@@ -566,12 +588,14 @@ object HppEngineChannel {
         maxBytes: Int,
         credentials: String,
         requestedCharset: String?,
+        invocation: Invocation? = null,
     ): HttpResult {
         var currentUrl = urlStr
         var redirects = 0
         val collectedSetCookies = ArrayList<String>()
 
         while (true) {
+            check(invocation?.active != false)
             val parsedUrl = URL(currentUrl)
             val proto = parsedUrl.protocol.lowercase()
             if (proto != "http" && proto != "https") {
@@ -623,6 +647,7 @@ object HppEngineChannel {
                     idx++
                 }
                 if (credentials != "omit" && rawSetCookies.isNotEmpty()) {
+                    check(invocation?.active != false)
                     storeSetCookies(pluginId, parsedUrl, rawSetCookies)
                     collectedSetCookies.addAll(rawSetCookies)
                 }

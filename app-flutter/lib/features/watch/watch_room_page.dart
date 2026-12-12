@@ -179,7 +179,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
               onPressed: () => context.push('/watch/browse'),
             ),
             IconButton(
-              tooltip: '插件与代理',
+              tooltip: '插件管理',
               icon: const Icon(Icons.extension_rounded),
               onPressed: () => context.push('/watch/plugins'),
             ),
@@ -346,7 +346,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                   onPressed: () => context.push('/watch/browse'),
                 ),
                 GlassButton(
-                  label: '插件与代理',
+                  label: '插件管理',
                   onPressed: () => context.push('/watch/plugins'),
                 ),
               ],
