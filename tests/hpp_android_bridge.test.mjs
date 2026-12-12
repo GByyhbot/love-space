@@ -40,3 +40,20 @@ test('Android host leaves plugin identity to the native bridge', { timeout: 2000
   assert.deepEqual(await result, ['token', {ok:true, result:42}]);
   assert.deepEqual(calls, ['ready', ['key','42',5], ['key'], ['key'], 'https://example.org/']);
 });
+
+
+test('settings override defaults and use the selected endpoint', async () => {
+  let done;
+  const result = new Promise(resolve => { done = resolve; });
+  const context = { TextEncoder, TextDecoder, URL, setTimeout, clearTimeout,
+    _hppNative: { onCallResult: (_, json) => done(JSON.parse(json)) } };
+  runInNewContext(source, context);
+  const code = `
+    export const meta = {id:'demo',settings:[{key:'enabled',default:true},{key:'count',default:4}]};
+    export default function(hg) {
+      return {home:{getSections(){return [hg.settings.get('enabled'), hg.settings.get('count'), hg.endpoint.get().url];}}};
+    }`;
+  context.__hppRun('id', JSON.stringify({cmd:'invoke',pluginId:'demo',code,method:'home.getSections',
+    settings:{enabled:false},endpoint:{url:'https://two.example'}}));
+  assert.deepEqual(await result, {ok:true,result:[false,4,'https://two.example']});
+});

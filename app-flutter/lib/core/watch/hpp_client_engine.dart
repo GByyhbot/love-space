@@ -6,11 +6,14 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'hpp_settings.dart';
 import 'watch_models.dart';
 
 const String kDefaultHppSubId = 'hghub-official';
@@ -33,6 +36,7 @@ class HppEngineException implements Exception {
 }
 
 abstract class HppNativeBridge {
+  Future<void> clearCookies(String subscriptionId, String pluginId);
   Future<String> httpGetText(String url, {Map<String, String>? headers});
   Future<Uint8List> fetchBytes(
     String url, {
@@ -59,6 +63,14 @@ abstract class HppNativeBridge {
 class MethodChannelHppNativeBridge implements HppNativeBridge {
   const MethodChannelHppNativeBridge();
   static const MethodChannel _channel = MethodChannel('watch_hpp/native');
+
+  @override
+  Future<void> clearCookies(String subscriptionId, String pluginId) async {
+    await _channel.invokeMethod<void>('clearCookies', {
+      'subscriptionId': subscriptionId,
+      'pluginId': pluginId,
+    });
+  }
 
   @override
   Future<String> httpGetText(String url, {Map<String, String>? headers}) async {
@@ -186,6 +198,56 @@ class HppClientEngine {
   final Map<String, Uint8List> _coverCache = <String, Uint8List>{};
   final Map<String, WatchSourceHealth> _health = <String, WatchSourceHealth>{};
   Future<Map<String, dynamic>>? _inFlightSync;
+
+  static const _vault = FlutterSecureStorage();
+  final _codeCache = <String, String>{};
+
+  String _identity(Map info) => 'hpp_${sha256.convert(utf8.encode(jsonEncode([
+        info['sub_id'] ?? kDefaultHppSubId, info['id'],
+      ])))}';
+
+  Future<HppSettings> _settingsFor(Map info) async {
+    final meta = info['meta'] is Map ? info['meta'] as Map : const {};
+    final key = _identity(info);
+    final configured = meta['settings'] != null || (meta['endpoints'] is List && meta['endpoints'].length > 1);
+    final raw = configured ? await _vault.read(key: key) : null;
+    final data = raw == null ? const {} : jsonDecode(raw) as Map;
+    final values = data['values'] ?? info['user_settings'];
+    return HppSettings(key, meta, values is Map ? Map<String, dynamic>.from(values) : {}, data['endpoint'] as String?);
+  }
+
+  Future<HppSettings> pluginSettings(String id) async {
+    final cfg = await _loadRawConfig();
+    final info = cfg['plugins'][id];
+    if (info is! Map) throw const HppEngineException('插件已移除', code: 'NOT_FOUND');
+    return _settingsFor(info);
+  }
+
+  Future<void> clearPluginCookies(String id) async {
+    final cfg = await _loadRawConfig();
+    final info = cfg['plugins'][id];
+    if (info is! Map) throw const HppEngineException('插件已移除', code: 'NOT_FOUND');
+    await _bridge.clearCookies((info['sub_id'] ?? kDefaultHppSubId).toString(), id);
+    _coverCache.clear();
+  }
+
+  Future<void> savePluginSettings(String id, HppSettings original, Map<String, dynamic> input,
+      String? endpoint, {bool reset = false}) async {
+    final cfg = await _loadRawConfig();
+    final info = cfg['plugins'][id];
+    if (info is! Map || _identity(info) != original.identity || jsonEncode(info['meta']) != jsonEncode(original.meta)) {
+      throw const HppEngineException('插件已更新，请重新打开设置', code: 'CONFLICT');
+    }
+    final values = reset ? const <String, dynamic>{} : original.validated(input);
+    final selected = !reset && original.endpoints.containsKey(endpoint) ? endpoint : null;
+    await _vault.write(key: original.identity, value: jsonEncode({'values': values, 'endpoint': selected}));
+    if (info['user_settings'] is Map && (info['user_settings'] as Map).isNotEmpty) {
+      info['user_settings'] = <String, dynamic>{};
+      await _saveRawConfig(cfg);
+    }
+    _health.remove(id);
+    _coverCache.clear();
+  }
 
   Future<Directory> _pluginsDir() async {
     final dir = _dirResolver != null
@@ -410,6 +472,7 @@ class HppClientEngine {
     final defHeaders = meta['defaultHeaders'] is Map ? meta['defaultHeaders'] : const {};
     pluginsMap[pid] = {
       'id': pid,
+      'code_hash': sha256.convert(utf8.encode(code)).toString(),
       'name': (meta['name'] ?? entry['name'] ?? pid).toString(),
       'version': (meta['version'] ?? entry['version'] ?? '1.0.0').toString(),
       'description': (meta['description'] ?? entry['description'] ?? '').toString(),
@@ -472,7 +535,13 @@ class HppClientEngine {
       if (val is Map && val['sub_id'] == subId) toRemove.add(pid);
     });
     for (final pid in toRemove) {
-      plugins.remove(pid);
+      final removed = plugins.remove(pid);
+      if (removed is Map) {
+        final identity = _identity(removed);
+        await _bridge.clearCookies(subId, pid);
+        await _vault.delete(key: identity);
+        _codeCache.removeWhere((key, _) => key.startsWith('$identity:'));
+      }
       try {
         final f = await _pluginFile(pid);
         if (await f.exists()) await f.delete();
@@ -503,6 +572,13 @@ class HppClientEngine {
     if (info['enabled'] == false) {
       throw const HppEngineException('该插件已禁用', code: 'FORBIDDEN');
     }
+    final hash = info['code_hash'] as String?;
+    final key = '${_identity(info)}:$hash';
+    final hit = _codeCache.remove(key);
+    if (hit != null) {
+      _codeCache[key] = hit;
+      return (info: info, code: hit);
+    }
     final file = await _pluginFile(pluginId);
     String code;
     if (await file.exists()) {
@@ -513,8 +589,17 @@ class HppClientEngine {
         throw const HppEngineException('插件文件缺失，请重新同步', code: 'NOT_FOUND');
       }
       code = await _bridge.httpGetText(url);
-      await file.writeAsString(code);
     }
+    if (hash != null) {
+      if (sha256.convert(utf8.encode(code)).toString() != hash) {
+        throw const HppEngineException('插件内容已变化，请重新同步', code: 'CONFLICT');
+      }
+      if (code.length <= 512 * 1024) {
+        if (_codeCache.length >= 8) _codeCache.remove(_codeCache.keys.first);
+        _codeCache[key] = code;
+      }
+    }
+    if (!await file.exists()) await file.writeAsString(code);
     return (info: info, code: code);
   }
 
@@ -537,12 +622,10 @@ class HppClientEngine {
     final info = loaded.info;
     final metaMap = info['meta'] is Map ? (info['meta'] as Map).cast<String, dynamic>() : const <String, dynamic>{};
     final endpoints = metaMap['endpoints'] is List ? (metaMap['endpoints'] as List) : const [];
-    final endpointObj = endpoints.isNotEmpty && endpoints.first is Map
-        ? (endpoints.first as Map).cast<String, dynamic>()
-        : null;
-    final settings = info['user_settings'] is Map
-        ? (info['user_settings'] as Map).cast<String, dynamic>()
-        : const <String, dynamic>{};
+    final config = await _settingsFor(info);
+    final endpointObj = config.endpoints[config.endpoint] ??
+        (endpoints.isNotEmpty && endpoints.first is Map ? (endpoints.first as Map).cast<String, dynamic>() : null);
+    final settings = config.saved;
 
     final sw = Stopwatch()..start();
     try {
@@ -825,7 +908,7 @@ class HppClientEngine {
     Map<String, String>? headers,
     Map<String, dynamic>? transform,
   }) async {
-    final cacheKey = '$url|${jsonEncode(transform ?? const {})}';
+    final cacheKey = sha256.convert(utf8.encode(jsonEncode([url, headers, transform]))).toString();
     final hit = _coverCache[cacheKey];
     if (hit != null) return hit;
     final bytes = await _bridge.fetchBytes(

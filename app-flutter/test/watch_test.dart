@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart'
@@ -98,6 +99,13 @@ class _Adapter implements HttpClientAdapter {
 class _FakeHppBridge implements HppNativeBridge {
   String? lastSubscription;
   String? lastCode;
+  bool configurable = false;
+  Map<String, dynamic>? lastSettings;
+  Map<String, dynamic>? lastEndpoint;
+
+  @override
+  Future<void> clearCookies(String subscriptionId, String pluginId) async {}
+
 
   @override
   Future<String> httpGetText(String url, {Map<String, String>? headers}) async {
@@ -137,6 +145,13 @@ class _FakeHppBridge implements HppNativeBridge {
           'name': '暴风资源',
           'version': '1.0.4',
           'mature': false,
+          if (configurable) ...{
+            'settings': [
+              {'key': 'apiKey', 'type': 'password'},
+              {'key': 'limit', 'type': 'integer', 'min': 1},
+            ],
+            'endpoints': [{'url': 'https://first.example'}, {'url': 'https://second.example'}],
+          },
           'defaultHeaders': {'Referer': 'https://bfzy.example/'},
         },
         'caps': ['home', 'categories', 'search'],
@@ -161,6 +176,8 @@ class _FakeHppBridge implements HppNativeBridge {
   }) async {
     lastSubscription = subscriptionId;
     lastCode = code;
+    lastSettings = settings;
+    lastEndpoint = endpoint;
     if (method == 'home.getSections') return {'items': []};
     if (method == 'catalog.getCategories') return {'items': []};
     if (method == 'media.resolvePlayback') {
@@ -415,5 +432,29 @@ void main() {
     expect(item.cover, '/api/watch/image?t=signed');
     expect(item.coverFallback, 'https://img.example/1.jpg');
     expect(item.coverHeaders['Referer'], 'https://site.example/');
+  });
+
+  test('插件参数独立保存、跨同步保留，恢复默认后不再传递密钥', () async {
+    SharedPreferences.setMockInitialValues({});
+    FlutterSecureStorage.setMockInitialValues({});
+    final tmp = Directory.systemTemp.createTempSync('hpp_options_');
+    addTearDown(() => tmp.deleteSync(recursive: true));
+    final bridge = _FakeHppBridge()..configurable = true;
+    final engine = HppClientEngine(bridge, () async => tmp);
+    const id = 'bfzy.source';
+    await engine.syncSubscriptions();
+    final config = await engine.pluginSettings(id);
+    expect(config.fields.first.secret, isTrue);
+    await engine.savePluginSettings(id, config, {'apiKey': 'test-private', 'limit': '3'}, 'https://second.example');
+    await engine.syncSubscriptions();
+    final prefs = await SharedPreferences.getInstance();
+    expect(prefs.getString('watch_hpp_config_v1'), isNot(contains('test-private')));
+    await engine.playback(id, 'video');
+    expect(bridge.lastSettings, {'apiKey': 'test-private', 'limit': 3});
+    expect(bridge.lastEndpoint?['url'], 'https://second.example');
+    await engine.savePluginSettings(id, config, {}, null, reset: true);
+    await engine.playback(id, 'video');
+    expect(bridge.lastSettings, isEmpty);
+    expect(bridge.lastEndpoint?['url'], 'https://first.example');
   });
 }

@@ -13,6 +13,7 @@ import '../../core/watch/hpp_client_engine.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_models.dart';
 import '../chat/chat_toast.dart';
+import 'hpp_settings_dialog.dart';
 
 class WatchPluginManagerPage extends ConsumerStatefulWidget {
   const WatchPluginManagerPage({super.key});
@@ -81,6 +82,46 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
       _toast(e.toString(), tone: ChatToastTone.error);
     } finally {
       if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _clearCookies(HppPlugin plugin) async {
+    final confirmed = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text('清除 ${plugin.name} 的 Cookie？'),
+        content: const Text('该插件可能需要重新登录。已保存的参数和其他插件不受影响。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('清除')),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    try {
+      await ref.read(hppClientEngineProvider).clearPluginCookies(plugin.id);
+      if (mounted) _toast('已清除该插件的 Cookie');
+    } catch (_) {
+      if (mounted) _toast('暂时无法清除，请在插件停止运行后重试', tone: ChatToastTone.error);
+    }
+  }
+
+  Future<void> _configure(HppPlugin plugin) async {
+    final engine = ref.read(hppClientEngineProvider);
+    try {
+      final config = await engine.pluginSettings(plugin.id);
+      if (!mounted) return;
+      if (config.fields.isEmpty && config.endpoints.length < 2) {
+        _toast('此插件没有可编辑的参数');
+        return;
+      }
+      final saved = await showGlassDialog<bool>(
+        context: context,
+        builder: (_) => HppSettingsDialog(plugin: plugin, engine: engine, config: config),
+      );
+      if (mounted && saved == true) _toast('设置已保存，下次加载时生效');
+    } catch (_) {
+      if (mounted) _toast('无法读取插件设置，请检查安全存储', tone: ChatToastTone.error);
     }
   }
 
@@ -419,6 +460,22 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                       children: [
                         for (final p in filteredPlugins)
                           ListTile(
+                            leading: PopupMenuButton<String>(
+                              icon: const Icon(Icons.tune_rounded),
+                              tooltip: '插件选项',
+                              onSelected: (value) {
+                                if (value == 'settings') {
+                                  _configure(p);
+                                } else {
+                                  _clearCookies(p);
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                if (p.configurable)
+                                  const PopupMenuItem(value: 'settings', child: Text('插件设置')),
+                                const PopupMenuItem(value: 'cookies', child: Text('清除 Cookie')),
+                              ],
+                            ),
                             title: Row(
                               children: [
                                 Expanded(child: Text(p.name, maxLines: 1, overflow: TextOverflow.ellipsis)),

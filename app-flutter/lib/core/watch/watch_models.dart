@@ -186,6 +186,7 @@ class HppPlugin {
     this.subId = '',
     this.enabled = true,
     this.mature = false,
+    this.configurable = false,
     this.caps = const [],
     this.proxyMode = 'inherit',
     this.resolvedProxy = false,
@@ -201,6 +202,7 @@ class HppPlugin {
   final String subId;
   final bool enabled;
   final bool mature;
+  final bool configurable;
   final List<String> caps;
   final String proxyMode; // 'inherit' | 'proxy' | 'direct'
   final bool resolvedProxy;
@@ -220,6 +222,9 @@ class HppPlugin {
         subId: (j['sub_id'] ?? '').toString(),
         enabled: j['enabled'] != false,
         mature: j['mature'] == true,
+        configurable: j['meta'] is Map &&
+            (j['meta']['settings'] != null ||
+                (j['meta']['endpoints'] is List && j['meta']['endpoints'].length > 1)),
         caps: ((j['caps'] ?? const []) as List).map((e) => e.toString()).toList(),
         proxyMode: (j['proxy_mode'] ?? 'inherit').toString(),
         resolvedProxy: j['resolved_proxy'] == true,

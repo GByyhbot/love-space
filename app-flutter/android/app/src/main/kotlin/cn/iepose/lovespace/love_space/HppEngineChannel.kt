@@ -57,16 +57,10 @@ object HppEngineChannel {
     private const val MAX_ACTIVE_CALLS = 5
     private val waiting = java.util.ArrayDeque<Invocation>()
     private val running = mutableSetOf<Invocation>()
-    private val cookieJars = ConcurrentHashMap<String, ConcurrentHashMap<String, CookieEntry>>()
+    private val cookieJars = ConcurrentHashMap<String, HppCookieJar>()
     private val hostHtml by lazy {
         requireNotNull(appContext).assets.open("hpp_host.html").bufferedReader().use { it.readText() }
     }
-
-    private data class CookieEntry(
-        val value: String,
-        val path: String,
-        val expiresAtMs: Long?,
-    )
 
     fun register(messenger: BinaryMessenger, context: Context) {
         appContext = context.applicationContext
@@ -77,6 +71,20 @@ object HppEngineChannel {
 
     private fun handleCall(call: MethodCall, result: MethodChannel.Result) {
         when (call.method) {
+            "clearCookies" -> {
+                val subscription = call.argument<String>("subscriptionId").orEmpty()
+                val pluginId = call.argument<String>("pluginId").orEmpty()
+                val namespace = "v2:" + JSONObject.quote(subscription) + ":" + pluginId
+                if ((running + waiting).any { it.namespace == namespace }) {
+                    result.error("BUSY", "插件运行中，请稍后再试", null)
+                    return
+                }
+                ioExecutor.execute {
+                    runCatching { cookieJar(namespace)?.clear() }
+                        .onSuccess { mainHandler.post { result.success(null) } }
+                        .onFailure { mainHandler.post { result.error("STORAGE", "无法清除登录状态", null) } }
+                }
+            }
             "httpGetText" -> {
                 val url = call.argument<String>("url")?.trim().orEmpty()
                 val headers = toStringMap(call.argument<Any>("headers"))
@@ -590,6 +598,7 @@ object HppEngineChannel {
         requestedCharset: String?,
         invocation: Invocation? = null,
     ): HttpResult {
+        val initialUrl = URL(urlStr)
         var currentUrl = urlStr
         var redirects = 0
         val collectedSetCookies = ArrayList<String>()
@@ -611,10 +620,13 @@ object HppEngineChannel {
                 setRequestProperty("User-Agent", DEFAULT_UA)
                 setRequestProperty("Accept-Encoding", "gzip")
                 for ((k, v) in headers) {
-                    if (k.lowercase() != "host") setRequestProperty(k, v)
+                    val sensitive = k.lowercase() in setOf("authorization", "cookie", "proxy-authorization")
+                    val sameOrigin = initialUrl.host.equals(parsedUrl.host, true) &&
+                        initialUrl.protocol == parsedUrl.protocol && initialUrl.port == parsedUrl.port
+                    if (k.lowercase() != "host" && (!sensitive || sameOrigin)) setRequestProperty(k, v)
                 }
                 if (credentials != "omit" && headers.keys.none { it.equals("cookie", ignoreCase = true) }) {
-                    val ck = cookiesFor(pluginId, parsedUrl)
+                    val ck = cookieJar(pluginId)?.header(parsedUrl).orEmpty()
                     if (ck.isNotEmpty()) setRequestProperty("Cookie", ck)
                 }
             }
@@ -648,7 +660,7 @@ object HppEngineChannel {
                 }
                 if (credentials != "omit" && rawSetCookies.isNotEmpty()) {
                     check(invocation?.active != false)
-                    storeSetCookies(pluginId, parsedUrl, rawSetCookies)
+                    cookieJar(pluginId)?.store(parsedUrl, rawSetCookies)
                     collectedSetCookies.addAll(rawSetCookies)
                 }
 
@@ -706,55 +718,10 @@ object HppEngineChannel {
         return match?.groupValues?.getOrNull(1)?.trim()
     }
 
-    private fun cookiesFor(pluginId: String, url: URL): String {
-        val jar = cookieJars[pluginId] ?: return ""
-        val host = url.host.lowercase()
-        val path = url.path.ifEmpty { "/" }
-        val now = System.currentTimeMillis()
-        val pairs = ArrayList<String>()
-        val it = jar.entries.iterator()
-        while (it.hasNext()) {
-            val (composite, entry) = it.next()
-            if (entry.expiresAtMs != null && entry.expiresAtMs < now) {
-                it.remove()
-                continue
-            }
-            val sep = composite.indexOf('|')
-            if (sep <= 0) continue
-            val cDomain = composite.substring(0, sep)
-            val cName = composite.substring(sep + 1)
-            if ((host == cDomain || host.endsWith(".$cDomain")) && path.startsWith(entry.path)) {
-                pairs.add("$cName=${entry.value}")
-            }
-        }
-        return pairs.joinToString("; ")
-    }
-
-    private fun storeSetCookies(pluginId: String, url: URL, rawList: List<String>) {
-        val host = url.host.lowercase()
-        val jar = cookieJars.getOrPut(pluginId) { ConcurrentHashMap() }
-        for (line in rawList) {
-            val parts = line.split(";").map { it.trim() }.filter { it.isNotEmpty() }
-            if (parts.isEmpty() || !parts[0].contains("=")) continue
-            val eqIdx = parts[0].indexOf('=')
-            val name = parts[0].substring(0, eqIdx).trim()
-            val value = parts[0].substring(eqIdx + 1).trim()
-            var domain = host
-            var path = "/"
-            var exp: Long? = null
-            for (attr in parts.drop(1)) {
-                val idx = attr.indexOf('=')
-                if (idx <= 0) continue
-                val k = attr.substring(0, idx).trim().lowercase()
-                val v = attr.substring(idx + 1).trim()
-                when (k) {
-                    "domain" -> if (v.isNotEmpty()) domain = v.trimStart('.').lowercase()
-                    "path" -> if (v.isNotEmpty()) path = v
-                    "max-age" -> v.toLongOrNull()?.let { exp = System.currentTimeMillis() + it * 1000L }
-                }
-            }
-            jar["$domain|$name"] = CookieEntry(value = value, path = path, expiresAtMs = exp)
-        }
+    private fun cookieJar(namespace: String): HppCookieJar? {
+        if (!namespace.startsWith("v2:")) return null
+        val prefs = storagePrefs() ?: return null
+        return cookieJars.getOrPut(namespace) { HppCookieJar(namespace, prefs) }
     }
 
     private fun toStringMap(raw: Any?): Map<String, String> {

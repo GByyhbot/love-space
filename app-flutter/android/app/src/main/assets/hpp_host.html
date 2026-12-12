@@ -503,7 +503,7 @@
       }
     }
 
-    const mergedSettings = {};
+    const mergedSettings = Object.create(null);
     if (Array.isArray(meta?.settings)) {
       for (const s of meta.settings) {
         if (s && s.key !== undefined && s.default !== undefined) mergedSettings[s.key] = s.default;
