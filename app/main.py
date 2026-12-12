@@ -1599,7 +1599,7 @@ async def drama_list(sid: str, provider: str, category: str = '', page: int = 1,
 
 
 @app.get('/api/dramas/{sid}/{provider}/{item_id}')
-async def drama_detail(sid: str, provider: str, item_id: str, user=Depends(current_user)):
+async def drama_detail(sid: str, provider: str, item_id: str, fresh: bool = False, user=Depends(current_user)):
     with connect() as c:
         svc = _drama_svc(c, sid, provider)
         proxy_cfg = watch_shared.load_proxy_config(c)
@@ -1607,9 +1607,64 @@ async def drama_detail(sid: str, provider: str, item_id: str, user=Depends(curre
         _, use_p, _ = watch_shared.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
     try:
         return await dramas.detail(
-            svc['base'], provider, item_id,
+            svc['base'], provider, item_id, fresh=fresh,
             token=svc.get('token') or '', use_proxy=use_p, plugin_key=key,
         )
+    except dramas.DramaError as exc:
+        raise HTTPException(exc.status, str(exc))
+
+
+@app.get('/api/drama-cover')
+async def drama_cover(t: str, user=Depends(current_user)):
+    try:
+        info = watch_shared._verify_token(b'capy-cover-v1', t)
+        sid, provider = info['k'].split(':', 1)
+        with connect() as c:
+            svc = _drama_svc(c, sid, provider)
+        if not watch_shared._same_origin(info['u'], svc['base']):
+            raise HTTPException(403, '封面来源已变更')
+        resp, client = await dramas._open_media(info['u'], base=svc['base'], headers=info['h'])
+        try:
+            mime = resp.headers.get('content-type', '').split(';')[0].lower()
+            if not resp.is_success or mime not in ('image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'):
+                raise HTTPException(502, '封面不可用')
+            data = await dramas._read_limited(resp.aiter_bytes(), 8 * 1024 * 1024)
+            return Response(data, media_type=mime, headers={'Cache-Control': 'private, max-age=3600'})
+        finally:
+            await resp.aclose()
+            await client.aclose()
+    except watch_shared.HppError as exc:
+        raise HTTPException(exc.status, str(exc))
+    except (dramas.DramaError, httpx.HTTPError, ValueError):
+        raise HTTPException(502, '封面不可用')
+
+
+def _capy_route(sid, provider):
+    with connect() as c:
+        svc = _drama_svc(c, sid, provider)
+        cfg = watch_shared.load_proxy_config(c)
+        proxy, _, _ = watch_shared.effective_proxy_decision(cfg, f'{sid}:{provider}', provider_id=provider)
+        return svc['base'], svc.get('token') or '', proxy
+
+
+@app.get('/api/drama-check/{sid}/{provider}')
+async def drama_check(sid: str, provider: str, user=Depends(current_user)):
+    base, token, proxy = _capy_route(sid, provider)
+    report = {'线路': '代理' if proxy else '直连'}
+    try:
+        await asyncio.wait_for(dramas.check_source(base, provider, token, proxy, report), 25)
+    except asyncio.TimeoutError:
+        report['诊断'] = '超时'
+    return {'stages': report}
+
+
+@app.get('/api/dramas/{sid}/{provider}/{item_id}/playback/{episode}')
+async def drama_playback(sid: str, provider: str, item_id: str, episode: int,
+                         fresh: bool = False, user=Depends(current_user)):
+    base, token, proxy = _capy_route(sid, provider)
+    try:
+        _, hls = await dramas.select_stream(base, provider, item_id, episode, token, proxy, fresh)
+        return JSONResponse({'format': 'hls' if hls else 'progressive'}, headers={'Cache-Control': 'no-store'})
     except dramas.DramaError as exc:
         raise HTTPException(exc.status, str(exc))
 
@@ -1617,21 +1672,14 @@ async def drama_detail(sid: str, provider: str, item_id: str, user=Depends(curre
 @app.get('/api/dramas/{sid}/{provider}/{item_id}/stream/{episode}')
 async def drama_stream(sid: str, provider: str, item_id: str, episode: int,
                        request: Request, user=Depends(current_user)):
-    with connect() as c:
-        svc = _drama_svc(c, sid, provider)
-        proxy_cfg = watch_shared.load_proxy_config(c)
-        proxy_url, _, _ = watch_shared.effective_proxy_decision(proxy_cfg, f'{sid}:{provider}', provider_id=provider)
-    tok = svc.get('token') or ''
+    base, tok, proxy_url = _capy_route(sid, provider)
     try:
-        if await dramas.probe_stream(svc['base'], provider, item_id, episode, token=tok, proxy_url=proxy_url):
-            text = await dramas.hls_playlist(svc['base'], provider, item_id, episode, token=tok, proxy_url=proxy_url)
-            return Response(text, media_type='application/vnd.apple.mpegurl',
+        upstream, client = await dramas.open_playback(
+            base, provider, item_id, episode, request.headers.get('range', ''), tok, proxy_url)
+        if client is None:
+            return Response(upstream, media_type='application/vnd.apple.mpegurl',
                             headers={'Cache-Control': 'private, max-age=0, must-revalidate',
                                      'X-Love-Stream': 'hls'})
-        upstream, client = await dramas.proxy(
-            svc['base'], provider, item_id, episode,
-            request.headers.get('range', ''), token=tok, proxy_url=proxy_url,
-        )
     except dramas.DramaError as exc:
         raise HTTPException(exc.status, str(exc))
 
@@ -1658,8 +1706,9 @@ async def drama_stream(sid: str, provider: str, item_id: str, episode: int,
 async def drama_part(request: Request, t: str = '', user=Depends(current_user)):
     with connect() as c:
         proxy_url = watch_shared.load_proxy_config(c).get('effective_proxy_url') or None
+        services = dramas.load_config(c)['services']
     try:
-        upstream, client = await dramas.part_proxy(t, request.headers.get('range', ''), proxy_url=proxy_url)
+        upstream, client = await dramas.part_proxy(t, request.headers.get('range', ''), proxy_url=proxy_url, services=services)
     except dramas.DramaError as exc:
         raise HTTPException(exc.status, str(exc))
 
@@ -1672,7 +1721,7 @@ async def drama_part(request: Request, t: str = '', user=Depends(current_user)):
 
     async def relay():
         try:
-            async for chunk in upstream.aiter_bytes(64 * 1024):
+            async for chunk in upstream.extensions.get('capy_chunks', upstream.aiter_bytes(64 * 1024)):
                 yield chunk
         finally:
             await upstream.aclose()

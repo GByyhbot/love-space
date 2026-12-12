@@ -198,52 +198,67 @@ async def _get_json(base, path, provider=None, token=''):
     raise DramaError('片源服务暂时连不上')
 
 
-async def _get_abs_json(url, proxy_url=None, token=''):
-    """resolveUrl 给的是绝对地址（不在 base/path 这套里），单独走一次。"""
-    headers = {'Authorization': f'Bearer {token}'} if (token and watch_shared.is_private_or_lan_host(url)) else {}
-    effective_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
-    try:
-        async with _client(proxy_url=effective_proxy) as c:
-            r = await c.get(url, headers=headers)
-    except Exception as exc:
-        log.warning('drama resolve failed: %s %s', urlsplit(url).path, exc)
-        raise DramaError('片源地址解析不出来')
-    if r.status_code >= 400:
-        raise DramaError('片源地址解析不出来')
-    try:
-        return r.json()
-    except Exception:
-        raise DramaError('片源地址返回了非 JSON 内容')
+async def _open_media(url, proxy_url=None, *, base='', token='', headers=None, timeout=12):
+    """Re-evaluate routing on every hop. Never forward service credentials to a CDN."""
+    for _ in range(6):
+        parsed = urlsplit(url)
+        own = bool(base and watch_shared._same_origin(url, base))
+        local = watch_shared.is_private_or_lan_host(url)
+        if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None or (local and not own):
+            raise DramaError('片源地址无效')
+        request_headers = {'User-Agent': HLS_UA, 'Accept-Encoding': 'identity', **(headers or {})}
+        target = url
+        if own and token:
+            request_headers['Authorization'] = f'Bearer {token}'
+            if 'token' not in httpx.URL(url).params:
+                target = _with_token(url, token)
+        client = _client(proxy_url=None if local else proxy_url, follow_redirects=False,
+                         timeout=httpx.Timeout(timeout, connect=8.0))
+        try:
+            resp = await client.send(client.build_request('GET', target, headers=request_headers), stream=True)
+            if resp.status_code not in (301, 302, 303, 307, 308):
+                return resp, client
+            location = resp.headers.get('location')
+            await resp.aclose()
+            if not location:
+                raise DramaError('片源跳转缺少地址')
+            url = urljoin(url, location)
+        except BaseException:
+            await client.aclose()
+            raise
+        await client.aclose()
+    raise DramaError('片源跳转次数过多')
 
 
-async def _get_text(url, limit=MAX_PLAYLIST, proxy_url=None):
-    """播放列表是文本，整段取回（有上限，别让上游塞个 GB 进来）。
+async def _read_limited(chunks, limit=MAX_PLAYLIST):
+    body = bytearray()
+    async for chunk in chunks:
+        if len(body) + len(chunk) > limit:
+            raise DramaError('播放列表过大')
+        body.extend(chunk)
+    return bytes(body)
 
-    返回 (文本, 最终地址)：Capy 的 /api/v1/stream/<签名> 会重定向到源站真正的
-    m3u8。相对分片（enc.key / a0.ts / video0.jpeg）必须以**重定向后**的地址
-    为基准补全，按 Capy 的地址算会全部指到内网去，密钥和分片直接 401/404。
-    """
-    cur_url = url
-    r = None
+
+async def _read_media(url, proxy_url=None, **kw):
+    resp, client = await _open_media(url, proxy_url, **kw)
     try:
-        for _ in range(5):
-            use_p = proxy_url if (proxy_url and not watch_shared.is_private_or_lan_host(cur_url)) else None
-            async with _client(proxy_url=use_p, follow_redirects=False,
-                               timeout=httpx.Timeout(20.0, connect=8.0),
-                               headers={'User-Agent': HLS_UA}) as c1:
-                r = await c1.get(cur_url)
-            if r.status_code in (301, 302, 303, 307, 308) and r.headers.get('location'):
-                cur_url = urljoin(cur_url, r.headers['location'])
-                continue
-            break
-    except DramaError:
-        raise
-    except Exception as exc:
-        log.warning('drama playlist failed: %s %s', urlsplit(cur_url).path, exc)
-        raise DramaError('播放列表取不到')
-    if r is None or r.status_code >= 400:
-        raise DramaError('播放列表取不到')
-    return r.content[:limit].decode('utf-8', 'ignore'), str(r.url)
+        if resp.status_code >= 400:
+            raise DramaError(f'上游 HTTP {resp.status_code}')
+        return await _read_limited(resp.aiter_bytes()), str(resp.url)
+    finally:
+        await resp.aclose()
+        await client.aclose()
+
+
+async def _get_abs_json(url, proxy_url=None, token='', base=''):
+    try:
+        raw, final = await _read_media(url, proxy_url, base=base, token=token)
+        data = json.loads(raw)
+        if isinstance(data, dict):
+            return data, final
+    except (httpx.HTTPError, ValueError):
+        pass
+    raise DramaError('片源地址解析不出来')
 
 
 # ── HLS 分片代理 ────────────────────────────────────────────────────────
@@ -333,31 +348,47 @@ def rewrite_playlist(text, playlist_url, use_proxy=False):
     return '\n'.join(out) + '\n'
 
 
-async def part_proxy(token, range_header='', proxy_url=None):
-    """按签名取一片。返回 (upstream, client)，调用方负责关。"""
+async def part_proxy(token, range_header='', proxy_url=None, services=()):
     info = verify_part(token)
     if not info:
         raise DramaError('播放地址已失效，重新选一次集', 403)
     url, referer, use_proxy = info
-    headers = {'User-Agent': HLS_UA}
-    if referer:
-        headers['Referer'] = referer
+    headers = {'Referer': referer} if referer else {}
     if range_header:
         headers['Range'] = range_header
-    eff_proxy = proxy_url if (use_proxy and proxy_url and not watch_shared.is_private_or_lan_host(url)) else None
-    client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(60.0, connect=10.0), headers=headers)
+    svc = next((s for s in services if watch_shared._same_origin(url, s['base'])
+                and watch_shared._same_origin(referer, s['base'])), {})
     try:
-        request = client.build_request('GET', url)
-        upstream = await client.send(request, stream=True)
-    except Exception as exc:
+        resp, client = await _open_media(url, proxy_url if use_proxy else None, headers=headers,
+                                         base=svc.get('base', ''), token=svc.get('token', ''), timeout=60)
+    except (httpx.HTTPError, ValueError):
+        raise DramaError('分片连接失败') from None
+    try:
+        if resp.status_code == 416:
+            return resp, client
+        if resp.status_code >= 400:
+            raise DramaError(f'分片 HTTP {resp.status_code}')
+        # Sniff extensionless variant playlists too. Replay the prefix for binary segments.
+        chunks = resp.aiter_bytes(4096)
+        first = await anext(chunks, b'')
+        if first.lstrip(b'\xef\xbb\xbf \t\n\r').startswith(b'#EXTM3U'):
+            body = first + await _read_limited(chunks, MAX_PLAYLIST - len(first))
+            text = rewrite_playlist(body.decode('utf-8-sig'), str(resp.url), use_proxy)
+            await resp.aclose()
+            resp = httpx.Response(200, content=text.encode(), headers={'content-type': 'application/vnd.apple.mpegurl'})
+        else:
+            async def relay():
+                yield first
+                async for chunk in chunks:
+                    yield chunk
+            resp.extensions['capy_chunks'] = relay()
+        return resp, client
+    except BaseException as exc:
+        await resp.aclose()
         await client.aclose()
-        log.warning('drama part failed: %s %s', urlsplit(url).netloc, exc)
-        raise DramaError('这一片暂时取不到')
-    if upstream.status_code >= 400 and upstream.status_code != 416:
-        await upstream.aclose()
-        await client.aclose()
-        raise DramaError('这一片暂时取不到')
-    return upstream, client
+        if isinstance(exc, (ValueError, httpx.HTTPError)):
+            raise DramaError('读取子列表或分片失败') from None
+        raise
 
 
 # ── 配置：服务实例 + 启用哪些组件 ────────────────────────────────────────
@@ -793,6 +824,36 @@ async def _probe(base, refresh, token=''):
 
 
 # ── 内容 ────────────────────────────────────────────────────────────────
+def _credential_key(token):
+    return hashlib.sha256((token or '').encode()).digest()
+
+
+def _poster(row, ref, base, key, use_proxy):
+    value, headers = ref
+    if not value:
+        return
+    try:
+        url = urljoin(base.rstrip('/') + '/', value)
+        if not url.startswith(('http://', 'https://')) or urlsplit(url).username is not None:
+            row['poster'] = ''
+            return
+        headers = {'User-Agent': HLS_UA, **headers}
+        if watch_shared.is_private_or_lan_host(url):
+            if not watch_shared._same_origin(url, base):
+                row['poster'] = ''
+                return
+            # Only the configured service can serve relative LAN covers.
+            ticket = watch_shared._sign_token(b'capy-cover-v1', {'u': url, 'k': key, 'h': headers}, watch_shared.IMAGE_TTL)
+            row['poster'] = '/api/drama-cover?t=' + ticket
+            return
+        signed = watch_shared.sign_image_ref(url, key, use_proxy, headers)
+        row['poster'] = signed if use_proxy else url
+        row['cover_fallback'] = url if use_proxy else signed
+        row['cover_headers'] = headers
+    except ValueError:
+        row['poster'] = ''
+
+
 async def list_items(base, provider, category='', page=1, keyword='', rank='',
                      fresh=False, token='', use_proxy=False, plugin_key=''):
     """统一列表入口：有关键词就搜索，否则按分类浏览。
@@ -817,7 +878,7 @@ async def list_items(base, provider, category='', page=1, keyword='', rank='',
                 category = str(cats[0]['id'])
         except DramaError:
             pass
-    cache_key = (base, provider, category or '', page, keyword, rank or '', use_proxy, plugin_key)
+    cache_key = (base, provider, category or '', page, keyword, rank or '', use_proxy, plugin_key, _credential_key(token))
     now = time.time()
     with _lock:
         hit = _list_cache.get(cache_key)
@@ -836,11 +897,10 @@ async def list_items(base, provider, category='', page=1, keyword='', rank='',
         path = f'{root}/browse?' + query
     payload = await _get_json(base, path, provider, token=token)
     norm_items = widgets.items(payload.get('items') if isinstance(payload, dict) else None)
-    if use_proxy:
-        for it in norm_items:
-            cov = it.get('poster') or ''
-            if cov and not watch_shared.is_private_or_lan_host(cov):
-                it['poster'] = watch_shared.sign_image_ref(cov, plugin_key or f'capy:{provider}', True, {})
+    rows = payload.get('items') if isinstance(payload, dict) else []
+    by_id = {widgets.pick(row, 'id', 'mediaId', limit=160): row for row in (rows or []) if isinstance(row, dict)}
+    for it in norm_items:
+        _poster(it, widgets.poster_ref(by_id.get(it['id'])), base, plugin_key or f'capy:{provider}', use_proxy)
     result = {'items': norm_items}
     result.update(widgets.page_meta(payload, page))
     with _lock:
@@ -923,7 +983,7 @@ async def _detail(base, provider, item_id, token=''):
     item_id = str(item_id or '')
     if not ITEM_RE.match(item_id) or '..' in item_id:
         raise DramaError('内容编号不对', 400)
-    key = (base, provider, item_id)
+    key = (base, provider, item_id, _credential_key(token))
     now = time.time()
     with _lock:
         hit = _core.get(key)
@@ -933,6 +993,8 @@ async def _detail(base, provider, item_id, token=''):
     payload = await _get_json(
         base, f'/api/v1/providers/{provider}/items/{quote(item_id, safe="")}', provider, token=token)
     data = widgets.detail(item_id, payload)
+    if data:
+        data['poster_ref'] = widgets.poster_ref(payload)
     if not data:
         raise DramaError('这个内容还没有可播的剧集', 404)
     with _lock:
@@ -943,107 +1005,224 @@ async def _detail(base, provider, item_id, token=''):
     return data
 
 
-async def detail(base, provider, item_id, token='', use_proxy=False, plugin_key=''):
+async def detail(base, provider, item_id, token='', use_proxy=False, plugin_key='', fresh=False):
     """给前端的详情：**不含直链**，只有集号与集名。"""
-    pub = widgets.public_detail(await _detail(base, provider, item_id, token=token))
-    if use_proxy and pub.get('poster') and not watch_shared.is_private_or_lan_host(pub['poster']):
-        pub['poster'] = watch_shared.sign_image_ref(pub['poster'], plugin_key or f'capy:{provider}', True, {})
+    if fresh:
+        with _lock:
+            _core.pop((base, provider, str(item_id), _credential_key(token)), None)
+    data = await _detail(base, provider, item_id, token=token)
+    pub = widgets.public_detail(data)
+    _poster(pub, data['poster_ref'], base, plugin_key or f'capy:{provider}', use_proxy)
     return pub
 
 
-async def stream_url(base, provider, item_id, episode, token='', proxy_url=None):
-    """按剧集号换一条当次有效的直链；过期了就自然命中缓存刷新。"""
-    data = await _detail(base, provider, item_id, token=token)
+PLAY_TTL = 60
+
+
+def _play_key(base, provider, item_id, episode, token, proxy_url):
+    return (base, provider, str(item_id), int(episode), _credential_key(token), proxy_url)
+
+
+async def _raw_candidates(base, ep, token, proxy_url):
+    seen = set()
+    if ep.get('resolve'):
+        try:
+            data, final = await _get_abs_json(urljoin(base + '/', ep['resolve']), proxy_url, token, base)
+            for obj in (data, data.get('data')):
+                if isinstance(obj, dict):
+                    for value in widgets.media_candidates(obj):
+                        url = urljoin(final, value)
+                        if url not in seen:
+                            seen.add(url)
+                            yield url
+        except (DramaError, ValueError):
+            pass
+    for value in ep.get('candidates') or [ep.get('url')]:
+        if value:
+            try:
+                url = urljoin(base + '/', value)
+            except ValueError:
+                continue
+            if url not in seen:
+                seen.add(url)
+                yield url
+
+
+async def _candidates(base, ep, token, proxy_url, exclude):
+    deferred = False
+    async for url in _raw_candidates(base, ep, token, proxy_url):
+        if url == exclude:
+            deferred = True
+        else:
+            yield url
+    if deferred:
+        yield exclude
+
+
+async def _probe_url(url, base, token, proxy_url):
+    for ranged in (True, False):
+        headers = {'Range': 'bytes=0-4095'} if ranged else {}
+        resp, client = await _open_media(url, proxy_url, base=base, token=token, headers=headers)
+        try:
+            if resp.status_code >= 400:
+                if ranged and resp.status_code in (400, 403, 405, 406, 416, 501):
+                    continue
+                raise DramaError(f'探测 HTTP {resp.status_code}')
+            head = (await anext(resp.aiter_bytes(128), b'')).lstrip(b'\xef\xbb\xbf \n\r\t')
+            ct = resp.headers.get('content-type', '').lower()
+            if head.startswith(b'#EXTM3U'):
+                return True
+            if not head or head.startswith((b'<', b'{', b'[')) or any(x in ct for x in ('html', 'json', 'mpegurl')):
+                raise DramaError('片源返回的内容不是视频')
+            if ct.startswith('text/') and b'ftyp' not in head:
+                raise DramaError('片源返回了文本')
+            return False
+        finally:
+            await resp.aclose()
+            await client.aclose()
+
+
+async def select_stream(base, provider, item_id, episode, token='', proxy_url=None, fresh=False, exclude=''):
     try:
-        episode = int(episode or 1)
-    except (TypeError, ValueError):
-        raise DramaError('集数不对', 400)
-    ep = next((e for e in data['episodes'] if e['n'] == episode), None)
-    if ep is None and 1 <= episode <= len(data['episodes']):
-        log.warning('drama %s/%s episode %s not found, fallback #%s',
-                    provider, item_id, episode, episode)
-        ep = data['episodes'][episode - 1]
-    if ep is None:
-        raise DramaError('没有这一集', 404)
-    if ep['url']:
-        return _with_token(ep['url'], token) if watch_shared.is_private_or_lan_host(ep['url']) else ep['url']
-    if ep['resolve']:
-        payload = await _get_abs_json(ep['resolve'], proxy_url=proxy_url, token=token)
-        url = payload.get('videoUrl') or payload.get('url') or payload.get('streamUrl') or ''
-        if not url:
-            raise DramaError('这个片源解析不出播放地址')
-        ep['url'] = str(url)
-        return _with_token(ep['url'], token) if watch_shared.is_private_or_lan_host(ep['url']) else ep['url']
-    raise DramaError('这一集没有播放地址', 404)
+        return await asyncio.wait_for(
+            _select_stream(base, provider, item_id, episode, token, proxy_url, fresh, exclude), 30)
+    except asyncio.TimeoutError:
+        raise DramaError('播放探测超时', 504) from None
 
 
-async def probe_stream(base, provider, item_id, episode, token='', proxy_url=None):
-    """只读开头几十字节判断这一集是 mp4 还是 HLS，别把整个视频拉进内存。"""
-    url = await stream_url(base, provider, item_id, episode, token=token, proxy_url=proxy_url)
-    key = (base, provider, str(item_id), int(episode))
-    now = time.time()
+async def _select_stream(base, provider, item_id, episode, token, proxy_url, fresh, exclude):
+    key = _play_key(base, provider, item_id, episode, token, proxy_url)
     with _lock:
+        if fresh:
+            _core.pop((base, provider, str(item_id), _credential_key(token)), None)
+            _stream_probe.pop(key, None)
         hit = _stream_probe.get(key)
-        if hit and hit[0] > now and hit[1] == url:
-            return hit[2]
-    eff_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
-    client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(12.0, connect=8.0),
-                     headers={'User-Agent': HLS_UA, 'Range': 'bytes=0-64'})
+        if hit and hit[0] > time.time():
+            return hit[1:]
+    last = DramaError('没有可用的播放地址')
+    for attempt in range(1 if fresh else 2):
+        if attempt:
+            with _lock:
+                _core.pop((base, provider, str(item_id), _credential_key(token)), None)
+        data = await _detail(base, provider, item_id, token=token)
+        eps = data['episodes']
+        ep = next((e for e in eps if e['n'] == int(episode)), None)
+        if ep is None and 1 <= int(episode) <= len(eps):
+            ep = eps[int(episode) - 1]
+        if not ep:
+            raise DramaError('没有这一集', 404)
+        async for url in _candidates(base, ep, token, proxy_url, exclude):
+            try:
+                hls = await _probe_url(url, base, token, proxy_url)
+            except DramaError as exc:
+                last = exc
+                continue
+            except (httpx.HTTPError, ValueError):
+                last = DramaError('播放探测连接失败')
+                continue
+            with _lock:
+                now = time.time()
+                for stale in [k for k, v in _stream_probe.items() if v[0] <= now]:
+                    _stream_probe.pop(stale, None)
+                _stream_probe[key] = (now + PLAY_TTL, url, hls)
+            return url, hls
+    raise last
+
+
+async def open_playback(base, provider, item_id, episode, range_header='', token='', proxy_url=None):
+    args = base, provider, item_id, episode, token, proxy_url
+    url, hls = await select_stream(*args)
+    for attempt in range(2):
+        try:
+            if hls:
+                body, final = await _read_media(url, proxy_url, base=base, token=token)
+                text = body.decode('utf-8-sig').lstrip()
+                if not text.startswith('#EXTM3U'):
+                    raise DramaError('播放列表失效')
+                return rewrite_playlist(text, final, bool(proxy_url)), None
+            headers = {'Range': range_header} if range_header else {}
+            resp, client = await _open_media(url, proxy_url, base=base, token=token, headers=headers, timeout=60)
+            if (resp.status_code in (400, 403, 405, 406, 416, 501)
+                    and range_header == 'bytes=0-'):
+                # Only an open range starting at byte zero can be replaced by a full GET.
+                await resp.aclose()
+                await client.aclose()
+                resp, client = await _open_media(url, proxy_url, base=base, token=token, timeout=60)
+            ct = resp.headers.get('content-type', '').lower()
+            if resp.status_code == 416 or (resp.status_code < 400 and 'html' not in ct and 'json' not in ct):
+                return resp, client
+            await resp.aclose()
+            await client.aclose()
+            raise DramaError(f'视频请求失败（HTTP {resp.status_code}）')
+        except (DramaError, httpx.HTTPError, ValueError) as exc:
+            if attempt:
+                raise DramaError(str(exc) if isinstance(exc, DramaError) else '播放连接失败') from None
+            url, hls = await select_stream(*args, fresh=True, exclude=url)
+
+
+async def check_source(base, provider, token, proxy_url, report):
+    """Fixed stage names and status values only. No upstream URLs, headers or error bodies."""
+    stage = '服务连接'
     try:
-        request = client.build_request('GET', url)
-        upstream = await client.send(request, stream=True)
-        head = b''
-        async for chunk in upstream.aiter_bytes(128):
-            head = chunk[:128]
-            break
-        if upstream.status_code >= 400:
-            await upstream.aclose()
-            raise DramaError('这一集暂时播不了')
-        ct = (upstream.headers.get('content-type') or '').lower()
-        is_hls = ('mpegurl' in ct or 'm3u8' in ct
-                  or head.lstrip().startswith(b'#EXTM3U'))
-        await upstream.aclose()
-    except DramaError:
-        raise
-    except Exception as exc:
-        log.warning('drama probe failed: %s/%s %s', provider, item_id, exc)
-        raise DramaError('这一集暂时播不了')
-    finally:
-        await client.aclose()
-    with _lock:
-        _stream_probe[key] = (now + DETAIL_TTL, url, is_hls)
-        for stale in [k for k, v in _stream_probe.items() if v[0] <= now]:
-            _stream_probe.pop(stale, None)
-    return is_hls
-
-
-async def hls_playlist(base, provider, item_id, episode, token='', proxy_url=None):
-    """取回 m3u8 并把里面每条 URI 换成经本站的签名地址。"""
-    url = await stream_url(base, provider, item_id, episode, token=token, proxy_url=proxy_url)
-    text, final_url = await _get_text(url, proxy_url=proxy_url)
-    if not text.lstrip().startswith('#EXTM3U'):
-        raise DramaError('这个片源返回的不是播放列表')
-    return rewrite_playlist(text, final_url, use_proxy=bool(proxy_url))
-
-
-async def proxy(base, provider, item_id, episode, range_header='', token='', proxy_url=None):
-    """把上游的字节原样吐给浏览器，转发 Range 以保住拖动进度。"""
-    url = await stream_url(base, provider, item_id, episode, token=token, proxy_url=proxy_url)
-    eff_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
-    client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(60.0, connect=10.0),
-                     headers={'User-Agent': HLS_UA})
-    headers = {}
-    if range_header:
-        headers['Range'] = range_header
-    try:
-        request = client.build_request('GET', url, headers=headers)
-        upstream = await client.send(request, stream=True)
-    except Exception as exc:
-        await client.aclose()
-        log.warning('drama stream failed: %s/%s %s', provider, item_id, exc)
-        raise DramaError('这一集暂时播不了')
-    if upstream.status_code >= 400 and upstream.status_code != 416:
-        await upstream.aclose()
-        await client.aclose()
-        raise DramaError('这一集暂时播不了')
-    return upstream, client
+        await providers(base, refresh=True, token=token)
+        report[stage] = '通过'
+        stage = '片单'
+        listing = await list_items(base, provider, fresh=True, token=token)
+        items = listing['items']
+        report[stage] = f'{len(items)} 条'
+        if not items:
+            return
+        row = items[0]
+        url = row.get('poster', '')
+        report['封面（服务端）'] = '无封面'
+        if url:
+            try:
+                if url.startswith('/api/drama-cover?'):
+                    info = watch_shared._verify_token(b'capy-cover-v1', url.split('t=', 1)[1])
+                    url = info['u']
+                resp, client = await _open_media(url, proxy_url, base=base, headers=row.get('cover_headers'), timeout=5)
+                try:
+                    ct = resp.headers.get('content-type', '')
+                    report['封面（服务端）'] = '通过' if resp.is_success and ct.startswith('image/') else f'HTTP {resp.status_code}，非图片'
+                finally:
+                    await resp.aclose()
+                    await client.aclose()
+            except (DramaError, watch_shared.HppError, httpx.HTTPError, ValueError):
+                report['封面（服务端）'] = '请求失败'
+        stage = '详情'
+        data = await _detail(base, provider, row['id'], token)
+        report[stage] = f"{len(data['episodes'])} 集"
+        report['解析方式'] = '二次解析优先' if data['episodes'][0].get('resolve') else '直接地址'
+        stage = '播放探测'
+        url, hls = await select_stream(base, provider, row['id'], data['episodes'][0]['n'], token, proxy_url)
+        report[stage] = 'HLS' if hls else '直连媒体流'
+        if not hls:
+            return
+        referer = ''
+        for depth in range(5):
+            stage = '主列表' if depth == 0 else f'子列表或首片 {depth}'
+            resp, client = await _open_media(url, proxy_url, base=base, token=token,
+                                             headers={'Referer': referer} if referer else {})
+            try:
+                if not resp.is_success:
+                    report[stage] = f'HTTP {resp.status_code}'
+                    return
+                chunks = resp.aiter_bytes(1024)
+                head = await anext(chunks, b'')
+                if not head.lstrip(b'\xef\xbb\xbf \r\n\t').startswith(b'#EXTM3U'):
+                    report[stage] = '首片有数据' if depth and head and not head.lstrip().startswith((b'<', b'{')) else '内容异常'
+                    return
+                text = (head + await _read_limited(chunks)).decode('utf-8-sig')
+                path = next((s.strip() for s in text.splitlines() if s.strip() and not s.lstrip().startswith('#')), '')
+                if not path:
+                    report[stage] = '空列表'
+                    return
+                report[stage] = '列表通过'
+                referer = _origin(str(resp.url))
+                url = urljoin(str(resp.url), path)
+            finally:
+                await resp.aclose()
+                await client.aclose()
+        report['首片'] = '超出诊断层数'
+    except (DramaError, httpx.HTTPError, ValueError):
+        report[stage] = '请求失败'

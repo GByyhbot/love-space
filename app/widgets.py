@@ -356,6 +356,26 @@ def nets(payload):
 
 
 # ── 条目（MediaItem）────────────────────────────────────────────────────
+def poster_ref(raw):
+    raw = raw if isinstance(raw, dict) else {}
+    value = ''
+    ref = {}
+    for key in ('posterUrl', 'poster_url', 'poster', 'posterPath', 'coverUrl', 'cover'):
+        entry = raw.get(key)
+        ref = entry if isinstance(entry, dict) else {}
+        value = text(ref.get('url') if ref else entry, limit=4096)
+        if value:
+            break
+    headers = {}
+    for layer in (raw.get('coverHeaders'), raw.get('posterHeaders'), ref.get('headers')):
+        if isinstance(layer, dict):
+            for k, v in layer.items():
+                if (str(k).lower() in ('referer', 'origin', 'user-agent') and
+                        isinstance(v, str) and v.isascii() and v.isprintable()):
+                    headers[k.title()] = v[:512]
+    return value, headers
+
+
 def item(raw):
     """一条内容。规范：id 与 title/name 是唯一必填，其余全可缺。"""
     if not isinstance(raw, dict):
@@ -373,7 +393,7 @@ def item(raw):
         'id': iid,
         'title': title,
         # 规范的图字段优先级：posterUrl → poster_url → poster → posterPath → coverUrl → cover
-        'poster': pick(raw, 'posterUrl', 'poster_url', 'poster', 'posterPath', 'coverUrl', 'cover', limit=600),
+        'poster': poster_ref(raw)[0],
         'remark': pick(raw, 'remark', 'note', limit=16),
         'desc': pick(raw, 'description', 'overview', 'desc', limit=400),
         'mediaType': media_type,
@@ -411,30 +431,23 @@ _NUM_KEYS = ('episodeNumber', 'episode_number', 'episode', 'ep')
 _TITLE_KEYS = ('title', 'name')
 
 
-def _play_source_url(raw):
-    """`playSources` 是规范里多线路的写法；取默认线路，没标默认就取第一条。"""
-    sources = raw.get('playSources') or raw.get('play_sources')
-    if not isinstance(sources, list):
-        return ''
-    best = ''
-    for one in sources:
-        if not isinstance(one, dict):
-            continue
-        url = pick(one, 'videoUrl', 'video_url', 'url', 'path', 'link', limit=1200)
-        if not url:
-            continue
-        if one.get('isDefault') or one.get('is_default'):
-            return url
-        best = best or url
-    return best
+def media_candidates(raw):
+    sources = raw.get('playSources') or raw.get('play_sources') or []
+    urls = [pick(raw, k, limit=8192) for k in (*_URL_KEYS, 'playUrl', 'play_url')]
+    if isinstance(sources, list):
+        rows = [v for v in sources if isinstance(v, dict)]
+        rows.sort(key=lambda v: not (v.get('isDefault') or v.get('is_default')))
+        urls += [pick(v, *_URL_KEYS, limit=8192) for v in rows]
+    return list(dict.fromkeys(u for u in urls if u))[:5]
 
 
 def episode(raw, ordinal=1, season=1):
     """一集。没有可播地址的直接丢 —— 它在选集页上就是个死按钮。"""
     if not isinstance(raw, dict):
         return None
-    url = pick(raw, *_URL_KEYS, limit=1200) or _play_source_url(raw)
-    resolve = pick(raw, *_RESOLVE_KEYS, limit=1200)
+    urls = media_candidates(raw)
+    url = urls[0] if urls else ''
+    resolve = pick(raw, *_RESOLVE_KEYS, limit=8192)
     if not url and not resolve:
         return None
     number = integer(pick(raw, *_NUM_KEYS), ordinal)
@@ -443,7 +456,7 @@ def episode(raw, ordinal=1, season=1):
     return {
         'n': number,
         'title': pick(raw, *_TITLE_KEYS, limit=40, default=f'第{number}集'),
-        'url': url,
+        'url': url, 'candidates': urls,
         'resolve': resolve,
         'season': season,
     }
@@ -507,16 +520,16 @@ def episodes(payload):
 
     if not out:
         # movie：整部片子就一个地址。playSources 也算（规范的单集多线路写法）。
-        url = pick(payload, 'videoUrl', 'video_url', 'playUrl', 'play_url',
-                   'url', 'streamUrl', 'mediaUrl', limit=1200) or _play_source_url(payload)
-        resolve = pick(payload, *_RESOLVE_KEYS, limit=1200)
+        urls = media_candidates(payload)
+        url = urls[0] if urls else ''
+        resolve = pick(payload, *_RESOLVE_KEYS, limit=8192)
         if url or resolve:
             number = integer(pick(payload, *_NUM_KEYS), 1) or 1
             out.append({
                 'n': max(1, min(number, EPISODE_MAX)),
                 'title': pick(payload, 'currentEpisodeName', 'episodeTitle', limit=40,
                               default='正片'),
-                'url': url,
+                'url': url, 'candidates': urls,
                 'resolve': resolve,
                 'season': integer(pick(payload, 'currentSeason', 'current_season'), 1) or 1,
             })
@@ -538,8 +551,7 @@ def detail(item_id, payload):
     return {
         'id': text(item_id, limit=160),
         'title': pick(payload, 'title', 'name', limit=120, default='未命名'),
-        'poster': pick(payload, 'posterUrl', 'poster_url', 'poster', 'posterPath',
-                       'coverUrl', 'cover', limit=600),
+        'poster': poster_ref(payload)[0],
         'description': pick(payload, 'description', 'overview', limit=600),
         'mediaType': media_type,
         'episodes': eps,
