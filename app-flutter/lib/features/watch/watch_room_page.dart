@@ -312,7 +312,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                   GlassButton(
                     label: '重新加载',
                     onPressed: () =>
-                        ref.read(watchControllerProvider.notifier).alignWithPartner(),
+                        ref.read(watchControllerProvider.notifier).retryPlayback(),
                   ),
                   const SizedBox(width: 8),
                   GlassButton(

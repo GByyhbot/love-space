@@ -84,6 +84,45 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
     }
   }
 
+  Future<void> _checkSource(CapyProvider provider) async {
+    final result = ref.read(watchApiProvider).checkCapy(provider);
+    await showGlassDialog<void>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text('片源诊断 · ${provider.name}'),
+        content: FutureBuilder<Map<String, String>>(
+          future: result,
+          builder: (context, snapshot) {
+            if (snapshot.hasError) return const Text('诊断未完成，请检查网络和后端版本');
+            if (!snapshot.hasData) {
+              return const Column(mainAxisSize: MainAxisSize.min, children: [
+                LinearProgressIndicator(),
+                SizedBox(height: 12),
+                Text('正在检查首条内容的第一集…'),
+              ]);
+            }
+            return SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final entry in snapshot.data!.entries)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 5),
+                      child: Text('${entry.key} · ${entry.value}'),
+                    ),
+                  const Divider(),
+                  const Text('仅检查服务端获取结果，手机解码与实际播放需单独确认。'),
+                ],
+              ),
+            );
+          },
+        ),
+        actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭'))],
+      ),
+    );
+  }
+
   Future<void> _showAddSubscriptionDialog() async {
     final urlCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
@@ -438,6 +477,11 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                             ),
                           for (final prov in svc.providers)
                             ListTile(
+                              leading: IconButton(
+                                tooltip: '片源诊断',
+                                onPressed: prov.enabled && prov.usable ? () => _checkSource(prov) : null,
+                                icon: const Icon(Icons.monitor_heart_outlined),
+                              ),
                               title: Text(prov.name),
                               subtitle: Text(prov.builtin ? prov.reason : prov.id,
                                   style: theme.textTheme.bodySmall),

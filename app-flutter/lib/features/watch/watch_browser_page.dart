@@ -573,6 +573,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
             itemCount: _items.length,
             itemBuilder: (context, i) => _PosterCard(
               item: _items[i],
+              refreshCover: _coverRefresh(_items[i]),
               base: base,
               headers: headers,
               onTap: () => _openItem(_items[i]),
@@ -593,6 +594,17 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     );
   }
 
+  Future<String> Function()? _coverRefresh(WatchMediaItem item) {
+    if (!_selectedTab.startsWith('capy:')) return null;
+    final key = _selectedTab.substring(5);
+    final source = _catalog?.enabledCapyProviders.where((p) => p.key == key).firstOrNull;
+    if (source == null) return null;
+    return () async {
+      final detail = await ref.read(watchApiProvider).capyDetail(source.sid, source.id, item.id, fresh: true);
+      return detail.cover;
+    };
+  }
+
   void _openItem(WatchMediaItem item) {
     if (_selectedTab.startsWith('hpp:')) {
       _openHppDetail(_selectedTab.substring(4), item);
@@ -610,12 +622,14 @@ class _PosterCard extends StatelessWidget {
     required this.base,
     required this.headers,
     required this.onTap,
+    this.refreshCover,
   });
 
   final WatchMediaItem item;
   final String base;
   final Map<String, String> headers;
   final VoidCallback onTap;
+  final Future<String> Function()? refreshCover;
 
   @override
   Widget build(BuildContext context) {
@@ -635,6 +649,7 @@ class _PosterCard extends StatelessWidget {
                   item: item,
                   base: base,
                   cookieHeaders: headers,
+                  refreshCover: refreshCover,
                 ),
               ),
             ),

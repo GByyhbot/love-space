@@ -17,17 +17,19 @@ typedef WatchVideoFactory = Future<VideoPlayerController> Function({
   required Uri? networkUri,
   required String? localPath,
   required Map<String, String> headers,
+  VideoFormat? formatHint,
 });
 
 Future<VideoPlayerController> _defaultVideoFactory({
   required Uri? networkUri,
   required String? localPath,
   required Map<String, String> headers,
+  VideoFormat? formatHint,
 }) async {
   if (localPath != null && localPath.isNotEmpty) {
     return VideoPlayerController.file(File(localPath));
   }
-  return VideoPlayerController.networkUrl(networkUri!, httpHeaders: headers);
+  return VideoPlayerController.networkUrl(networkUri!, httpHeaders: headers, formatHint: formatHint);
 }
 
 final watchVideoFactoryProvider = Provider<WatchVideoFactory>((ref) => _defaultVideoFactory);
@@ -230,6 +232,7 @@ class WatchController extends Notifier<WatchRoomState> {
       final base = await ref.read(chatBaseProvider.future);
       final cookieHeaders = await ref.read(mediaCookieHeadersProvider.future);
       Uri? targetUri;
+      VideoFormat? formatHint;
       Map<String, String> playHeaders = cookieHeaders;
       var servers = state.servers;
       var activeServer = serverId;
@@ -275,6 +278,12 @@ class WatchController extends Notifier<WatchRoomState> {
         }
       } else if (st.dramaId.isNotEmpty) {
         final ep = st.dramaEp > 0 ? st.dramaEp : 1;
+        final hls = await ref.read(watchApiProvider).capyIsHls(
+              st.dramaSrc, st.dramaProvider, st.dramaId, ep,
+              fresh: reason == 'refresh',
+            );
+        if (seq != _srcSeq) return;
+        if (hls) formatHint = VideoFormat.hls;
         targetUri = Uri.parse(
           '$base/api/dramas/${st.dramaSrc}/${st.dramaProvider}/${Uri.encodeComponent(st.dramaId)}/stream/$ep',
         );
@@ -286,13 +295,23 @@ class WatchController extends Notifier<WatchRoomState> {
       }
 
       final factory = ref.read(watchVideoFactoryProvider);
-      final vc = await factory(networkUri: targetUri, localPath: null, headers: playHeaders);
+      final vc = await factory(networkUri: targetUri, localPath: null, headers: playHeaders, formatHint: formatHint);
       if (seq != _srcSeq) {
         await vc.dispose();
         return;
       }
       _boundController = vc;
-      await vc.initialize();
+      try {
+        await vc.initialize();
+      } catch (_) {
+        if (seq != _srcSeq) return;
+        if (st.dramaId.isNotEmpty && reason != 'refresh') {
+          await _mountFromState(st, autoplay: autoplay, reason: 'refresh');
+          return;
+        }
+        _disposeController();
+        rethrow;
+      }
       if (seq != _srcSeq) {
         await vc.dispose();
         return;
@@ -327,7 +346,8 @@ class WatchController extends Notifier<WatchRoomState> {
     final vc = state.controller;
     if (vc == null) return;
     final val = vc.value;
-    if (val.hasError && !state.refreshAttempted && state.remote.pluginId.isNotEmpty) {
+    if (val.hasError && !state.refreshAttempted &&
+        (state.remote.pluginId.isNotEmpty || state.remote.dramaId.isNotEmpty)) {
       // 播放中途签名过期：自动带 reason=refresh 重新解析一次
       unawaited(_mountFromState(
         state.remote.copyWithPos(val.position.inMilliseconds / 1000.0),
@@ -335,6 +355,11 @@ class WatchController extends Notifier<WatchRoomState> {
         serverId: state.currentServerId,
         reason: 'refresh',
       ));
+      return;
+    }
+    if (val.hasError && state.remote.dramaId.isNotEmpty) {
+      vc.removeListener(_onVideoTick);
+      state = state.copyWith(error: '播放中断，请在插件管理中检查片源');
       return;
     }
     if (val.isInitialized &&
@@ -458,6 +483,9 @@ class WatchController extends Notifier<WatchRoomState> {
   }) async {
     final eps = detail.playlists.isNotEmpty ? detail.playlists.first.episodes : const <WatchEpisode>[];
     final idx = eps.indexWhere((e) => e.index == episode);
+    // The shared watch API limits cover to 1024 characters. Never truncate a
+    // signed URL or let an optional poster prevent the room from syncing.
+    final roomCover = detail.cover.length <= 1024 ? detail.cover : '';
     final next = WatchState(
       sourceType: 'capy',
       dramaSrc: sid,
@@ -466,7 +494,7 @@ class WatchController extends Notifier<WatchRoomState> {
       dramaEp: episode,
       episodeLabel: '第$episode集',
       title: detail.title,
-      cover: detail.cover,
+      cover: roomCover,
       playing: true,
       position: 0,
     );
@@ -488,7 +516,7 @@ class WatchController extends Notifier<WatchRoomState> {
       'drama_ep': episode,
       'episode_label': '第$episode集',
       'title': detail.title,
-      'cover': detail.cover,
+      'cover': roomCover,
       'position': 0,
       'playing': true,
     }, immediate: true);
@@ -623,6 +651,17 @@ class WatchController extends Notifier<WatchRoomState> {
     if (vc != null && vc.value.isInitialized) {
       await vc.setPlaybackSpeed(rate);
     }
+  }
+
+  Future<void> retryPlayback() async {
+    final current = state.remote;
+    if (current.dramaId.isEmpty) return alignWithPartner();
+    final position = state.controller?.value.position;
+    await _mountFromState(
+      position == null ? current : current.copyWithPos(position.inMilliseconds / 1000.0),
+      autoplay: true,
+      reason: 'refresh',
+    );
   }
 
   Future<void> alignWithPartner() async {

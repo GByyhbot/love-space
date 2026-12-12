@@ -415,6 +415,7 @@ class WatchMediaItem {
     required this.title,
     this.type = 'other',
     this.cover = '',
+    this.coverFallback = '',
     this.coverHeaders = const {},
     this.coverTransform,
     this.backdrop = '',
@@ -429,6 +430,7 @@ class WatchMediaItem {
   final String title;
   final String type;
   final String cover;
+  final String coverFallback;
   final Map<String, String> coverHeaders;
   final Map<String, dynamic>? coverTransform;
   final String backdrop;
@@ -443,6 +445,7 @@ class WatchMediaItem {
         title: (j['title'] ?? '').toString(),
         type: (j['type'] ?? j['mediaType'] ?? 'other').toString(),
         cover: (j['cover'] ?? j['poster'] ?? '').toString(),
+        coverFallback: (j['cover_fallback'] ?? '').toString(),
         coverHeaders: _strMap(j['cover_headers']),
         coverTransform: (j['cover_transform'] is Map)
             ? (j['cover_transform'] as Map).cast<String, dynamic>()

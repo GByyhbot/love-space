@@ -17,12 +17,14 @@ class WatchCoverImage extends ConsumerStatefulWidget {
     required this.base,
     required this.cookieHeaders,
     this.fit = BoxFit.cover,
+    this.refreshCover,
   });
 
   final WatchMediaItem item;
   final String base;
   final Map<String, String> cookieHeaders;
   final BoxFit fit;
+  final Future<String> Function()? refreshCover;
 
   @override
   ConsumerState<WatchCoverImage> createState() => _WatchCoverImageState();
@@ -30,6 +32,7 @@ class WatchCoverImage extends ConsumerStatefulWidget {
 
 class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
   Future<Uint8List>? _bytesFuture;
+  String? _fresh;
 
   @override
   void initState() {
@@ -40,6 +43,7 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
   @override
   void didUpdateWidget(covariant WatchCoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.item, widget.item)) _fresh = null;
     if (oldWidget.item.cover != widget.item.cover ||
         oldWidget.item.coverTransform != widget.item.coverTransform) {
       _initIfNeeded();
@@ -60,21 +64,6 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
 
   @override
   Widget build(BuildContext context) {
-    final rawCover = widget.item.cover;
-    if (rawCover.isEmpty) {
-      return const Center(child: Icon(Icons.movie_outlined));
-    }
-    if (rawCover.startsWith('/')) {
-      if (widget.base.isEmpty) {
-        return const Center(child: Icon(Icons.movie_outlined));
-      }
-      return CachedNetworkImage(
-        imageUrl: '${widget.base}$rawCover',
-        httpHeaders: widget.cookieHeaders,
-        fit: widget.fit,
-        errorWidget: (_, _, _) => const Center(child: Icon(Icons.movie_outlined)),
-      );
-    }
     if (widget.item.coverTransform != null && _bytesFuture != null) {
       return FutureBuilder<Uint8List>(
         future: _bytesFuture,
@@ -95,11 +84,43 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
         },
       );
     }
+    return _fresh == null ? _image(widget.item.cover, 0) : _image(_fresh!, 2);
+  }
+
+  Widget _image(String url, int attempt) {
+    const missing = Center(child: Icon(Icons.movie_outlined));
+    Widget failed() {
+      final other = widget.item.coverFallback;
+      if (attempt == 0 && other.isNotEmpty && other != url) return _image(other, 1);
+      if (attempt >= 2 || widget.refreshCover == null) return missing;
+      // Explicit retry avoids requesting a detail page for every broken grid image.
+      return Center(
+        child: IconButton(
+          tooltip: '刷新封面',
+          icon: const Icon(Icons.refresh),
+          onPressed: () async {
+            final item = widget.item;
+            try {
+              final fresh = await widget.refreshCover!();
+              if (mounted && identical(widget.item, item)) setState(() => _fresh = fresh);
+            } catch (_) {
+              if (mounted && identical(widget.item, item)) setState(() => _fresh = '');
+            }
+          },
+        ),
+      );
+    }
+
+    if (url.isEmpty) return failed();
+    final local = url.startsWith('/') && !url.startsWith('//');
+    if (local && widget.base.isEmpty) return failed();
+    if (!local && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) return failed();
     return CachedNetworkImage(
-      imageUrl: rawCover,
-      httpHeaders: widget.item.coverHeaders.isEmpty ? null : widget.item.coverHeaders,
+      key: ValueKey((url, attempt)),
+      imageUrl: local ? '${widget.base}$url' : url,
+      httpHeaders: local ? widget.cookieHeaders : widget.item.coverHeaders,
       fit: widget.fit,
-      errorWidget: (_, _, _) => const Center(child: Icon(Icons.movie_outlined)),
+      errorWidget: (_, _, _) => failed(),
     );
   }
 }

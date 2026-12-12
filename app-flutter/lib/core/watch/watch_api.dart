@@ -217,9 +217,35 @@ class WatchApi {
     );
   }
 
-  Future<WatchMediaDetail> capyDetail(String sid, String provider, String itemId) async {
+  Future<bool> capyIsHls(String sid, String provider, String id, int episode, {bool fresh = false}) async {
     final dio = await _dio;
-    final r = await dio.get('/api/dramas/$sid/$provider/${Uri.encodeComponent(itemId)}');
+    try {
+      final response = await dio.get(
+        '/api/dramas/$sid/$provider/${Uri.encodeComponent(id)}/playback/$episode',
+        queryParameters: {if (fresh) 'fresh': true},
+        options: Options(receiveTimeout: const Duration(seconds: 35)),
+      );
+      if (response.statusCode == 404) return false; // Older server, keep the original stream endpoint.
+      return _asMap(response)['format'] == 'hls';
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) return false;
+      throw const WatchApiException('播放探测失败，请在插件管理中检查片源');
+    }
+  }
+
+  Future<Map<String, String>> checkCapy(CapyProvider provider) async {
+    final dio = await _dio;
+    final response = await dio.get(
+      '/api/drama-check/${provider.sid}/${provider.id}',
+      options: Options(receiveTimeout: const Duration(seconds: 30)),
+    );
+    final stages = _asMap(response)['stages'] as Map;
+    return stages.map((k, v) => MapEntry(k.toString(), v.toString()));
+  }
+
+  Future<WatchMediaDetail> capyDetail(String sid, String provider, String itemId, {bool fresh = false}) async {
+    final dio = await _dio;
+    final r = await dio.get('/api/dramas/$sid/$provider/${Uri.encodeComponent(itemId)}', queryParameters: {if (fresh) 'fresh': true});
     return WatchMediaDetail.fromCapyJson(_asMap(r));
   }
 

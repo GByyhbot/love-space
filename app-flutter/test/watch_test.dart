@@ -405,4 +405,15 @@ void main() {
     expect(detail.playlists.single.episodes.first.index, 3);
     expect(detail.playlists.single.episodes.last.index, 2);
   });
+
+  test('Capy 主封面和备用封面保留独立地址', () {
+    final item = WatchMediaItem.fromJson({
+      'poster': '/api/watch/image?t=signed',
+      'cover_fallback': 'https://img.example/1.jpg',
+      'cover_headers': {'Referer': 'https://site.example/'},
+    });
+    expect(item.cover, '/api/watch/image?t=signed');
+    expect(item.coverFallback, 'https://img.example/1.jpg');
+    expect(item.coverHeaders['Referer'], 'https://site.example/');
+  });
 }
