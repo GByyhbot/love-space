@@ -33,7 +33,10 @@ class SpaceStatus {
 }
 
 final statusProvider = FutureProvider<SpaceStatus>((ref) async {
+  final base = await ref.watch(baseProvider.future);
   final d = Dio(BaseOptions(
+    baseUrl: base,
+    followRedirects: false,
     connectTimeout: const Duration(seconds: 6),
     receiveTimeout: const Duration(seconds: 6),
     ))..httpClientAdapter = directAdapter();
@@ -297,17 +300,29 @@ Future<PersistCookieJar> createCookieJar() async {
 /// 真机用 <500」的形状漂移——那正是 7-C 旧夹具假通过的根因（段 D 漏扩
 /// 类同款教训）：测试里 4xx 抛异常恰好被 [errorDetail] 接住，掩盖了真机
 /// 「4xx 作为成功 Response 返回」的形状。
-bool validateAppStatus(int? status) => status != null && status < 500;
+// 不自动跟随重定向，避免降级到明文；304 仍是有效的缓存命中。
+bool validateAppStatus(int? status) => status != null && status < 500 &&
+    !const {301, 302, 303, 307, 308}.contains(status);
 
 Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
   final dio = Dio(BaseOptions(
     baseUrl: baseUrl,
+    followRedirects: false,
     connectTimeout: const Duration(seconds: 10),
     receiveTimeout: const Duration(seconds: 20),
     // 401 也走响应分支，由拦截器统一处理会话失效
     validateStatus: validateAppStatus,
   ));
   dio.httpClientAdapter = directAdapter();
+  dio.interceptors.add(InterceptorsWrapper(
+    onRequest: (options, handler) {
+      if (!AppConfig.allowsApiUri(options.uri)) {
+        handler.reject(DioException(requestOptions: options, message: '此线路需要 HTTPS'));
+        return;
+      }
+      handler.next(options);
+    },
+  ));
   dio.interceptors.add(CookieManager(jar));
   dio.interceptors.add(InterceptorsWrapper(
     onRequest: (options, handler) {
@@ -450,7 +465,8 @@ final cookieJarProvider = FutureProvider<PersistCookieJar>((_) => createCookieJa
 /// ② 全量并行探测（单条 3s 硬超时，总预算 ≈3s），按优先级取第一个可达；
 /// ③ 全部不可达：回退上次线路或首选，让业务请求自然失败触发「网络连接不上」。
 final baseProvider = FutureProvider<String>((ref) async {
-  final routes = AppConfig.effectiveRoutes;
+  final routes = AppConfig.effectiveRoutes.where((s) => AppConfig.allowsApiUri(Uri.parse(s))).toList();
+  if (routes.isEmpty) throw StateError('未配置可用的 HTTPS 或家庭内网线路');
   final last = await readLastRoute();
   if (last != null && routes.contains(last) && await _reachable(last)) {
     return last;
@@ -462,13 +478,14 @@ final baseProvider = FutureProvider<String>((ref) async {
       return routes[i];
     }
   }
-  return last ?? routes.first;
+  return last != null && routes.contains(last) ? last : routes.first;
 });
 
 Future<bool> _reachable(String base) async {
   try {
     final d = Dio(BaseOptions(
       baseUrl: base,
+      followRedirects: false,
       connectTimeout: AppConfig.probeTimeout,
       receiveTimeout: AppConfig.probeTimeout,
       ))..httpClientAdapter = directAdapter();

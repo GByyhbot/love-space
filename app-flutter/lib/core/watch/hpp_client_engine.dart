@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../config.dart';
 import 'hpp_settings.dart';
 import 'watch_models.dart';
 
@@ -363,6 +364,7 @@ class HppClientEngine {
     for (final sub in targets) {
       final subUrl = (sub['url'] ?? '').toString().trim();
       try {
+        _checkPluginDownload(subUrl);
         final text = await _bridge.httpGetText(subUrl, headers: const {
           'Accept': 'application/json, text/javascript, */*',
         });
@@ -450,6 +452,7 @@ class HppClientEngine {
     Map<String, dynamic> pluginsMap,
   ) async {
     final u = entry['url'] ?? '';
+    _checkPluginDownload(u);
     final code = await _bridge.httpGetText(u);
     final parsed = await _bridge.meta(code);
     final meta = (parsed['meta'] is Map) ? (parsed['meta'] as Map).cast<String, dynamic>() : const {};
@@ -493,12 +496,17 @@ class HppClientEngine {
     return pid;
   }
 
+  void _checkPluginDownload(String address) {
+    final uri = Uri.tryParse(address);
+    if (uri == null || !AppConfig.allowsApiUri(uri, matchPort: false)) {
+      throw const HppEngineException('外部插件和订阅需要 HTTPS 地址', code: 'INVALID_ARGUMENT');
+    }
+  }
+
   Future<void> addSubscription(String rawUrl, {String name = ''}) async {
     final url = rawUrl.trim();
-    final uri = Uri.tryParse(url);
-    if (uri == null || !(uri.scheme == 'http' || uri.scheme == 'https') || uri.host.isEmpty) {
-      throw const HppEngineException('订阅地址格式不对，仅支持 http/https', code: 'INVALID_ARGUMENT');
-    }
+    _checkPluginDownload(url);
+    final uri = Uri.parse(url);
     final cfg = await _loadRawConfig();
     final subs = (cfg['subscriptions'] as List)
         .whereType<Map<String, dynamic>>()
@@ -588,6 +596,7 @@ class HppClientEngine {
       if (url.isEmpty) {
         throw const HppEngineException('插件文件缺失，请重新同步', code: 'NOT_FOUND');
       }
+      _checkPluginDownload(url);
       code = await _bridge.httpGetText(url);
     }
     if (hash != null) {

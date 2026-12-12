@@ -29,6 +29,15 @@ class AppConfig {
   static List<String> get effectiveRoutes =>
       routePriority.contains(builtinMainRoute) ? routePriority : [builtinMainRoute];
 
+  static bool allowsApiUri(Uri uri, {bool matchPort = true}) {
+    if (uri.host.isEmpty || uri.userInfo.isNotEmpty) return false;
+    if (uri.scheme == 'https') return true;
+    return uri.scheme == 'http' && routePriority.any((base) {
+      final known = Uri.parse(base);
+      return known.scheme == 'http' && known.host == uri.host && (!matchPort || known.port == uri.port);
+    });
+  }
+
   /// 会话 Cookie 名（方案 §0：纯 Cookie 鉴权，无 Bearer 通道）
   static const sessionCookieName = 'love_session';
 

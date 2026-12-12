@@ -28,4 +28,14 @@ void main() {
     expect(AppConfig.probeTimeout, const Duration(seconds: 3));
     expect(AppConfig.bootstrapDeadline, const Duration(seconds: 10));
   });
+
+  test('业务接口仅对白名单内网主机和端口放行明文', () {
+    for (final route in AppConfig.routePriority) {
+      expect(AppConfig.allowsApiUri(Uri.parse('$route/api/status')), isTrue);
+    }
+    for (final url in ['http://192.168.31.95:80', 'http://192.168.31.95.example:1314',
+      'http://example.org', 'http://user@192.168.31.95:1314', 'file:///tmp/demo']) {
+      expect(AppConfig.allowsApiUri(Uri.parse(url)), isFalse);
+    }
+  });
 }
