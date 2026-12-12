@@ -40,7 +40,7 @@ from . import db
 from . import dramas
 from . import exif_meta
 from . import asr as asr_mod
-from . import hpp_host
+from . import hpp_host, watch_shared
 from . import notice_title
 from . import peer
 from . import peer_agg
@@ -1537,8 +1537,8 @@ def set_drama_enabled(body: DramaEnabledIn, user=Depends(current_user)):
 def set_drama_proxy(body: DramaProxyIn, user=Depends(current_user)):
     with connect() as c:
         try:
-            hpp_host.save_proxy_config(c, {'plugin_proxy': {body.key: body.proxy_mode}})
-        except hpp_host.HppError as exc:
+            watch_shared.save_proxy_config(c, {'plugin_proxy': {body.key: body.proxy_mode}})
+        except watch_shared.HppError as exc:
             raise HTTPException(exc.status, str(exc))
     return {'ok': True}
 
@@ -1586,9 +1586,9 @@ async def drama_list(sid: str, provider: str, category: str = '', page: int = 1,
                      q: str = '', rank: str = '', user=Depends(current_user)):
     with connect() as c:
         svc = _drama_svc(c, sid, provider)
-        proxy_cfg = hpp_host.load_proxy_config(c)
+        proxy_cfg = watch_shared.load_proxy_config(c)
         key = f'{sid}:{provider}'
-        _, use_p, _ = hpp_host.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
+        _, use_p, _ = watch_shared.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
     try:
         return await dramas.list_items(
             svc['base'], provider, category, page, q, rank,
@@ -1602,9 +1602,9 @@ async def drama_list(sid: str, provider: str, category: str = '', page: int = 1,
 async def drama_detail(sid: str, provider: str, item_id: str, user=Depends(current_user)):
     with connect() as c:
         svc = _drama_svc(c, sid, provider)
-        proxy_cfg = hpp_host.load_proxy_config(c)
+        proxy_cfg = watch_shared.load_proxy_config(c)
         key = f'{sid}:{provider}'
-        _, use_p, _ = hpp_host.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
+        _, use_p, _ = watch_shared.effective_proxy_decision(proxy_cfg, key, provider_id=provider)
     try:
         return await dramas.detail(
             svc['base'], provider, item_id,
@@ -1619,8 +1619,8 @@ async def drama_stream(sid: str, provider: str, item_id: str, episode: int,
                        request: Request, user=Depends(current_user)):
     with connect() as c:
         svc = _drama_svc(c, sid, provider)
-        proxy_cfg = hpp_host.load_proxy_config(c)
-        proxy_url, _, _ = hpp_host.effective_proxy_decision(proxy_cfg, f'{sid}:{provider}', provider_id=provider)
+        proxy_cfg = watch_shared.load_proxy_config(c)
+        proxy_url, _, _ = watch_shared.effective_proxy_decision(proxy_cfg, f'{sid}:{provider}', provider_id=provider)
     tok = svc.get('token') or ''
     try:
         if await dramas.probe_stream(svc['base'], provider, item_id, episode, token=tok, proxy_url=proxy_url):
@@ -1657,7 +1657,7 @@ async def drama_stream(sid: str, provider: str, item_id: str, episode: int,
 @app.get('/api/drama-part')
 async def drama_part(request: Request, t: str = '', user=Depends(current_user)):
     with connect() as c:
-        proxy_url = hpp_host.load_proxy_config(c).get('effective_proxy_url') or None
+        proxy_url = watch_shared.load_proxy_config(c).get('effective_proxy_url') or None
     try:
         upstream, client = await dramas.part_proxy(t, request.headers.get('range', ''), proxy_url=proxy_url)
     except dramas.DramaError as exc:

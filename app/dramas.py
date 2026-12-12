@@ -49,7 +49,7 @@ from urllib.parse import quote, urljoin, urlsplit
 
 import httpx
 
-from . import db, hpp_host, widgets
+from . import db, watch_shared, widgets
 from .security import secret_key
 
 log = logging.getLogger('love.space')
@@ -99,7 +99,7 @@ MAX_PLAYLIST = 2 * 1024 * 1024
 
 _core = {}          # (base, provider, item_id) -> (expire_ts, detail)
 _providers = {}     # base -> (expire_ts, [provider])
-_list_cache = {}    # (base, provider, category, page, q, rank) -> (expire_ts, payload)
+_list_cache = {}    # (base, provider, category, page, q, rank, use_proxy, plugin_key) -> (expire_ts, payload)
 _stream_probe = {}  # (base, provider, item_id, ep) -> (expire_ts, url, is_hls)
 # 组件健康度：(base, provider) -> {'ok','error','at','ms'}。只记最近一次结果，
 # 不落库 —— 上游本来就是「说挂就挂、过会儿又好了」，历史留着没有意义。
@@ -200,8 +200,8 @@ async def _get_json(base, path, provider=None, token=''):
 
 async def _get_abs_json(url, proxy_url=None, token=''):
     """resolveUrl 给的是绝对地址（不在 base/path 这套里），单独走一次。"""
-    headers = {'Authorization': f'Bearer {token}'} if (token and hpp_host.is_private_or_lan_host(url)) else {}
-    effective_proxy = None if hpp_host.is_private_or_lan_host(url) else proxy_url
+    headers = {'Authorization': f'Bearer {token}'} if (token and watch_shared.is_private_or_lan_host(url)) else {}
+    effective_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
     try:
         async with _client(proxy_url=effective_proxy) as c:
             r = await c.get(url, headers=headers)
@@ -227,7 +227,7 @@ async def _get_text(url, limit=MAX_PLAYLIST, proxy_url=None):
     r = None
     try:
         for _ in range(5):
-            use_p = proxy_url if (proxy_url and not hpp_host.is_private_or_lan_host(cur_url)) else None
+            use_p = proxy_url if (proxy_url and not watch_shared.is_private_or_lan_host(cur_url)) else None
             async with _client(proxy_url=use_p, follow_redirects=False,
                                timeout=httpx.Timeout(20.0, connect=8.0),
                                headers={'User-Agent': HLS_UA}) as c1:
@@ -344,7 +344,7 @@ async def part_proxy(token, range_header='', proxy_url=None):
         headers['Referer'] = referer
     if range_header:
         headers['Range'] = range_header
-    eff_proxy = proxy_url if (use_proxy and proxy_url and not hpp_host.is_private_or_lan_host(url)) else None
+    eff_proxy = proxy_url if (use_proxy and proxy_url and not watch_shared.is_private_or_lan_host(url)) else None
     client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(60.0, connect=10.0), headers=headers)
     try:
         request = client.build_request('GET', url)
@@ -642,7 +642,7 @@ async def catalog(c, refresh=False):
     enabled = set(cfg['enabled'])
     enabled_customized = cfg['enabled_customized']
     overlay = load_overlay(c)
-    proxy_cfg = hpp_host.load_proxy_config(c)
+    proxy_cfg = watch_shared.load_proxy_config(c)
     tasks = []
     for svc in cfg['services']:
         tok = svc.get('token') or ''
@@ -668,11 +668,11 @@ async def catalog(c, refresh=False):
                 one = _decorate(p, overlay.get(key))
                 one['key'] = key
                 one['enabled'] = (key in enabled) if enabled_customized else True
-                _, resolved_proxy, configured_mode = hpp_host.effective_proxy_decision(
+                _, resolved_proxy, configured_mode = watch_shared.effective_proxy_decision(
                     proxy_cfg, key, provider_id=p['id'])
                 one['proxy_mode'] = configured_mode
                 one['resolved_proxy'] = resolved_proxy
-                one['vpn_recommended'] = hpp_host.is_vpn_recommended(key, provider_id=p['id'])
+                one['vpn_recommended'] = watch_shared.is_vpn_recommended(key, provider_id=p['id'])
                 one['health'] = health_of(svc['base'], p['id'])
                 one['net'] = nets_of.get(p['id']) or {}
                 one['builtin'] = False
@@ -817,7 +817,7 @@ async def list_items(base, provider, category='', page=1, keyword='', rank='',
                 category = str(cats[0]['id'])
         except DramaError:
             pass
-    cache_key = (base, provider, category or '', page, keyword, rank or '')
+    cache_key = (base, provider, category or '', page, keyword, rank or '', use_proxy, plugin_key)
     now = time.time()
     with _lock:
         hit = _list_cache.get(cache_key)
@@ -838,9 +838,9 @@ async def list_items(base, provider, category='', page=1, keyword='', rank='',
     norm_items = widgets.items(payload.get('items') if isinstance(payload, dict) else None)
     if use_proxy:
         for it in norm_items:
-            cov = it.get('cover') or ''
-            if cov and not hpp_host.is_private_or_lan_host(cov):
-                it['cover'] = hpp_host.sign_image_ref(cov, plugin_key or f'capy:{provider}', True, {})
+            cov = it.get('poster') or ''
+            if cov and not watch_shared.is_private_or_lan_host(cov):
+                it['poster'] = watch_shared.sign_image_ref(cov, plugin_key or f'capy:{provider}', True, {})
     result = {'items': norm_items}
     result.update(widgets.page_meta(payload, page))
     with _lock:
@@ -946,8 +946,8 @@ async def _detail(base, provider, item_id, token=''):
 async def detail(base, provider, item_id, token='', use_proxy=False, plugin_key=''):
     """给前端的详情：**不含直链**，只有集号与集名。"""
     pub = widgets.public_detail(await _detail(base, provider, item_id, token=token))
-    if use_proxy and pub.get('cover') and not hpp_host.is_private_or_lan_host(pub['cover']):
-        pub['cover'] = hpp_host.sign_image_ref(pub['cover'], plugin_key or f'capy:{provider}', True, {})
+    if use_proxy and pub.get('poster') and not watch_shared.is_private_or_lan_host(pub['poster']):
+        pub['poster'] = watch_shared.sign_image_ref(pub['poster'], plugin_key or f'capy:{provider}', True, {})
     return pub
 
 
@@ -966,14 +966,14 @@ async def stream_url(base, provider, item_id, episode, token='', proxy_url=None)
     if ep is None:
         raise DramaError('没有这一集', 404)
     if ep['url']:
-        return _with_token(ep['url'], token) if hpp_host.is_private_or_lan_host(ep['url']) else ep['url']
+        return _with_token(ep['url'], token) if watch_shared.is_private_or_lan_host(ep['url']) else ep['url']
     if ep['resolve']:
         payload = await _get_abs_json(ep['resolve'], proxy_url=proxy_url, token=token)
         url = payload.get('videoUrl') or payload.get('url') or payload.get('streamUrl') or ''
         if not url:
             raise DramaError('这个片源解析不出播放地址')
         ep['url'] = str(url)
-        return _with_token(ep['url'], token) if hpp_host.is_private_or_lan_host(ep['url']) else ep['url']
+        return _with_token(ep['url'], token) if watch_shared.is_private_or_lan_host(ep['url']) else ep['url']
     raise DramaError('这一集没有播放地址', 404)
 
 
@@ -986,7 +986,7 @@ async def probe_stream(base, provider, item_id, episode, token='', proxy_url=Non
         hit = _stream_probe.get(key)
         if hit and hit[0] > now and hit[1] == url:
             return hit[2]
-    eff_proxy = None if hpp_host.is_private_or_lan_host(url) else proxy_url
+    eff_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
     client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(12.0, connect=8.0),
                      headers={'User-Agent': HLS_UA, 'Range': 'bytes=0-64'})
     try:
@@ -1029,7 +1029,7 @@ async def hls_playlist(base, provider, item_id, episode, token='', proxy_url=Non
 async def proxy(base, provider, item_id, episode, range_header='', token='', proxy_url=None):
     """把上游的字节原样吐给浏览器，转发 Range 以保住拖动进度。"""
     url = await stream_url(base, provider, item_id, episode, token=token, proxy_url=proxy_url)
-    eff_proxy = None if hpp_host.is_private_or_lan_host(url) else proxy_url
+    eff_proxy = None if watch_shared.is_private_or_lan_host(url) else proxy_url
     client = _client(proxy_url=eff_proxy, timeout=httpx.Timeout(60.0, connect=10.0),
                      headers={'User-Agent': HLS_UA})
     headers = {}

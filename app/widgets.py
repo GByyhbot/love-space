@@ -372,8 +372,8 @@ def item(raw):
     return {
         'id': iid,
         'title': title,
-        # 规范的图字段优先级：posterUrl → poster_url → poster → posterPath → coverUrl
-        'poster': pick(raw, 'posterUrl', 'poster_url', 'poster', 'posterPath', 'coverUrl', limit=600),
+        # 规范的图字段优先级：posterUrl → poster_url → poster → posterPath → coverUrl → cover
+        'poster': pick(raw, 'posterUrl', 'poster_url', 'poster', 'posterPath', 'coverUrl', 'cover', limit=600),
         'remark': pick(raw, 'remark', 'note', limit=16),
         'desc': pick(raw, 'description', 'overview', 'desc', limit=400),
         'mediaType': media_type,
@@ -539,7 +539,7 @@ def detail(item_id, payload):
         'id': text(item_id, limit=160),
         'title': pick(payload, 'title', 'name', limit=120, default='未命名'),
         'poster': pick(payload, 'posterUrl', 'poster_url', 'poster', 'posterPath',
-                       'coverUrl', limit=600),
+                       'coverUrl', 'cover', limit=600),
         'description': pick(payload, 'description', 'overview', limit=600),
         'mediaType': media_type,
         'episodes': eps,

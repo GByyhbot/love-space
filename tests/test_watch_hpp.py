@@ -299,7 +299,10 @@ def test_hpp_runner_end_to_end_with_aes_image_and_hls(client_a):
         hpp_host._transport = prev_transport
 
 
-def test_happy_capy_token_and_default_enabled(client_a):
+def test_happy_capy_token_and_default_enabled(client_a, monkeypatch):
+    from app import watch_shared
+
+    monkeypatch.setattr(watch_shared, 'effective_proxy_decision', lambda *a, **kw: (None, True, 'test'))
     captured_auth = []
 
     def _capy_handler(request: httpx.Request) -> httpx.Response:
@@ -328,7 +331,7 @@ def test_happy_capy_token_and_default_enabled(client_a):
             return httpx.Response(200, json={'components': []})
         if '/api/v1/providers/hongguo/browse' in u:
             return httpx.Response(200, json={
-                'items': [{'id': 'hg-1', 'title': '红果一号', 'cover': ''}],
+                'items': [{'id': 'hg-1', 'title': '红果一号', 'cover': 'https://cdn.example.com/capy.jpg'}],
                 'page': 1, 'pageCount': 1, 'total': 1,
             })
         return httpx.Response(404)
@@ -358,6 +361,16 @@ def test_happy_capy_token_and_default_enabled(client_a):
         r_list = client_a.get('/api/dramas/capy/hongguo')
         assert r_list.status_code == 200
         assert r_list.json()['items'][0]['title'] == '红果一号'
+
+        cover = r_list.json()['items'][0]['poster']
+        assert cover.startswith('/api/watch/image?t=')
+        signed = hpp_host._verify_token(hpp_host.PURPOSE_WATCH_IMG, cover.split('t=', 1)[1])
+        assert signed['u'] == 'https://cdn.example.com/capy.jpg'
+        assert signed['pid'] == 'capy:hongguo' and signed['p'] is True
+
+        monkeypatch.setattr(watch_shared, 'effective_proxy_decision', lambda *a, **kw: (None, False, 'direct'))
+        direct = client_a.get('/api/dramas/capy/hongguo').json()['items'][0]
+        assert direct['poster'] == signed['u']
 
         # 显式关闭 hanime1 后仍保留红果
         r_en = client_a.put('/api/drama-sources/enabled', json={'enabled': ['capy:hongguo']}, headers=HEADERS)
