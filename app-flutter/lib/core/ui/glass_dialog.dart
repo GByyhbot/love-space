@@ -9,6 +9,7 @@ import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/glass_transition.dart';
 import 'package:love_space/core/ui/liquid_glass.dart';
+import 'glass_form.dart';
 
 class GlassDialog extends StatelessWidget {
   const GlassDialog({
@@ -163,7 +164,7 @@ class GlassDialog extends StatelessWidget {
                         color: cs.onSurfaceVariant,
                         height: 1.45,
                       ),
-                      child: content!,
+                      child: GlassForm(child: content!),
                     ),
                 ],
               );
@@ -224,7 +225,7 @@ Future<T?> showGlassDialog<T>({
     barrierLabel:
         barrierLabel ??
         MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.42),
+    barrierColor: barrierColor ?? glassModalBarrier(Theme.of(context).brightness),
     transitionDuration: reduceMotion ? Duration.zero : Motion.medium,
     pageBuilder: (dialogContext, _, _) =>
         SafeArea(child: Builder(builder: builder)),

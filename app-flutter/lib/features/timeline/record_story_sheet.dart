@@ -47,7 +47,6 @@ Future<void> showRecordStorySheet(
     isDismissible: true,
     useSafeArea: true,
     showDragHandle: false,
-    barrierColor: Colors.black54, // 遮罩压暗
     backgroundColor: Colors.transparent,
     shape: const RoundedRectangleBorder(
         borderRadius:

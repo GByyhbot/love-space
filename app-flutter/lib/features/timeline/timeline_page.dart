@@ -382,11 +382,15 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
       key: key,
       borderRadius: BorderRadius.circular(AppRadius.pill),
       onTap: onTap,
-      child: Container(
+      child: AnimatedContainer(
+        duration: context.motionOn ? Motion.medium : Duration.zero,
+        curve: Motion.springCurve,
         height: AppTouch.minTarget,
         alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: reduced
+          color: active
+              ? Color.alphaBlend(cs.primary.withValues(alpha: dark ? .20 : .11), cs.surface)
+              : reduced
               ? (dark ? cs.surfaceContainerHigh : cs.surface)
               : (dark
                   ? Colors.white.withValues(alpha: 0.14)

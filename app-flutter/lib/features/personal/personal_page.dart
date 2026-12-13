@@ -12,6 +12,7 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -35,7 +36,8 @@ import '../timeline/composer_sheet.dart';
 import '../shell/shell_nav_state.dart' show ShellTabRequest, shellTabRequestProvider;
 import 'personal_controller.dart';
 import '../../core/theme/app_icons.dart';
-import '../../core/theme/glass_theme.dart' show GlassThemeExtension;
+import '../../core/theme/glass_theme.dart';
+import '../../core/ui/segment_highlight.dart';
 import '../../core/theme/glass_tokens.dart' show GlassStrokeTokens;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
@@ -99,6 +101,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
 
   // 2.4.2 第 3 项：胶囊行滚动控制（半露胶囊点击后滚到完全可见）。
   final ScrollController _tabsCtrl = ScrollController();
+  final _metrics = ValueNotifier<int>(0);
   final List<GlobalKey> _tabKeys =
       List.generate(personalTabs.length, (_) => GlobalKey());
 
@@ -108,6 +111,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
     final sub = ref.read(shellTabRequestProvider)?.personalSubTab;
     if (sub != null && sub >= 0 && sub < personalTabs.length) {
       _tab = sub;
+      _scheduleReveal(sub);
     }
     Future.microtask(
         () => ref.read(personalControllerProvider.notifier).bootstrap());
@@ -116,34 +120,188 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
   @override
   void dispose() {
     _tabsCtrl.dispose();
+    _metrics.dispose();
     super.dispose();
   }
 
-  /// 半露胶囊滚到完全可见（避开右端 28px 渐隐区 + 左缘 padding）。
-  /// 根因修复配套：末尾 padding 加到 40 后，末颗能完全滚出渐隐区；
-  /// 本方法负责点击半露胶囊时自动滚位（先选中后滚位，选中心不不变）。
-  Future<void> _revealTab(int i) async {
+  void _scheduleReveal(int i) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && i == _tab) _revealTab(i);
+    });
+  }
+
+  void _revealTab(int i) {
     final ctx = _tabKeys[i].currentContext;
     if (ctx == null || !_tabsCtrl.hasClients) return;
     final box = ctx.findRenderObject();
-    if (box is! RenderBox) return;
-    const fade = 30.0; // 渐隐层 28 + 余量
-    final itemLeft = box.localToGlobal(Offset.zero).dx;
-    final itemRight = itemLeft + box.size.width;
-    final vp = _tabsCtrl.position.viewportDimension;
-    final offset = _tabsCtrl.offset;
-    var target = offset;
-    if (itemLeft < 0) {
-      target = offset + itemLeft - 12;
-    } else if (itemRight > vp - fade) {
-      target = offset + (itemRight - (vp - fade));
+    if (box == null || !box.attached) return;
+    final viewport = RenderAbstractViewport.of(box);
+    final position = _tabsCtrl.position;
+    final start = viewport.getOffsetToReveal(box, 0).offset;
+    final end = viewport.getOffsetToReveal(box, 1).offset;
+    final current = position.pixels;
+    // 已完全可见时不发起滚动，否则滚动期间 Scrollable 会吃掉下一次点击。
+    if (current <= start && current >= end) return;
+    final target = (current > start ? start - 12 : end + 28)
+        .clamp(position.minScrollExtent, position.maxScrollExtent)
+        .toDouble();
+    if (context.motionOn) {
+      _tabsCtrl.animateTo(
+        target,
+        duration: Motion.base,
+        curve: Motion.springCurve,
+      );
+    } else {
+      _tabsCtrl.jumpTo(target);
     }
-    target = target.clamp(0.0, _tabsCtrl.position.maxScrollExtent);
-    if ((target - offset).abs() > 1) {
-      await _tabsCtrl.animateTo(target,
-          duration: Motion.base,
-          curve: Motion.springCurve);
+  }
+
+  Widget _edgeHint(ColorScheme cs, bool right) {
+    return ListenableBuilder(
+      listenable: Listenable.merge([_tabsCtrl, _metrics]),
+      builder: (context, _) {
+        if (!_tabsCtrl.hasClients || !_tabsCtrl.position.hasContentDimensions) {
+          return const SizedBox.shrink();
+        }
+        final position = _tabsCtrl.position;
+        final distance = right ? position.extentAfter : position.extentBefore;
+        if (distance < 2) return const SizedBox.shrink();
+        return Icon(
+          right ? Icons.chevron_right_rounded : Icons.chevron_left_rounded,
+          size: 16,
+          color: cs.onSurfaceVariant,
+        );
+      },
+    );
+  }
+
+  Widget _tabs(ThemeData theme) {
+    final cs = theme.colorScheme;
+    final style = theme.textTheme.labelLarge!.copyWith(
+      fontWeight: FontWeight.w600,
+    );
+    final scaler = MediaQuery.textScalerOf(context);
+    final widths = <double>[];
+    var height = 46.0;
+    for (final tab in personalTabs) {
+      final painter = TextPainter(
+        text: TextSpan(text: tab.label, style: style),
+        textDirection: Directionality.of(context),
+        textScaler: scaler,
+      )..layout();
+      widths.add(painter.width.ceilToDouble() + 40);
+      if (painter.height + 20 > height) height = painter.height + 20;
+      painter.dispose();
     }
+    final start = widths.take(_tab).fold<double>(0, (sum, w) => sum + w);
+    final reduced = GlassThemeExtension.of(context)
+        .effectiveReduceTransparency(context);
+    final track = reduced
+        ? cs.surfaceContainerHigh
+        : cs.surface.withValues(alpha: .58);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 4),
+      child: SizedBox(
+        height: height,
+        child: Stack(
+          children: [
+            Positioned.fill(
+              left: 4,
+              right: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: track,
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: .54),
+                    width: GlassStrokeTokens.cardRimWidth,
+                  ),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: NotificationListener<ScrollMetricsNotification>(
+                onNotification: (_) {
+                  _metrics.value++;
+                  return false;
+                },
+                child: ListView(
+                  controller: _tabsCtrl,
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 40, 0),
+                  children: [
+                    SegmentHighlight(
+                      target: Rect.fromLTWH(
+                        start + 4,
+                        4,
+                        widths[_tab] - 8,
+                        height - 8,
+                      ),
+                      radius: 19,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (var i = 0; i < personalTabs.length; i++)
+                            SizedBox(
+                              key: _tabKeys[i],
+                              width: widths[i],
+                              child: Semantics(
+                                key: Key('personal-tab-${personalTabs[i].id}'),
+                                button: true,
+                                selected: _tab == i,
+                                child: InkWell(
+                                  customBorder: const StadiumBorder(),
+                                  onTap: () {
+                                    if (_tab != i) setState(() => _tab = i);
+                                    _revealTab(i);
+                                  },
+                                  child: Center(
+                                    child: AnimatedDefaultTextStyle(
+                                      duration: context.motionOn
+                                          ? Motion.fast
+                                          : Duration.zero,
+                                      style: style.copyWith(
+                                        color: _tab == i
+                                            ? (reduced
+                                                  ? cs.onPrimaryContainer
+                                                  : cs.primary)
+                                            : cs.onSurfaceVariant,
+                                      ),
+                                      child: Text(
+                                        personalTabs[i].label,
+                                        maxLines: 1,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            Positioned(
+              right: 0,
+              top: 0,
+              bottom: 0,
+              width: 16,
+              child: IgnorePointer(child: _edgeHint(cs, true)),
+            ),
+            Positioned(
+              left: 0,
+              top: 0,
+              bottom: 0,
+              width: 16,
+              child: IgnorePointer(child: _edgeHint(cs, false)),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
@@ -154,21 +312,12 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
           next.seq != prev?.seq &&
           sub != null &&
           sub >= 0 &&
-          sub < personalTabs.length &&
-          sub != _tab) {
-        setState(() => _tab = sub);
+          sub < personalTabs.length) {
+        if (sub != _tab) setState(() => _tab = sub);
+        _scheduleReveal(sub);
       }
     });
     final theme = Theme.of(context);
-    final scheme = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final reduced =
-        GlassThemeExtension.of(context).effectiveReduceTransparency(context);
-    final segmentTrack = reduced
-        ? scheme.surfaceContainerHigh
-        : (dark
-            ? Colors.white.withValues(alpha: 0.14)
-            : Colors.white.withValues(alpha: 0.44));
     // 本页是第 5 个 tab（在壳层 ShellChromeScope 内），与另四个 tab 页同源；
     // 不可用 glassPageTopInset（那是二级页 GlassPageScaffold 的顶栏高度）。
     final topInset = ShellChromeScope.topInsetOf(context);
@@ -184,108 +333,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
             title: '我的小角落',
             subtitle: '有些心事留给自己，有些惊喜留给未来。',
           ),
-          // 2.4.1 第 11 项①：五标签改横滑胶囊行——每颗按文字自然宽度
-          // （禁止等分定宽，原等分在 393 宽裁切「私密日记/定时惊喜」），
-          // 整行可横滑 + 右端渐隐提示；选中态 = 实心主色 + 深字 + 勾。
-          SizedBox(
-            height: 40,
-            child: Stack(children: [
-              Positioned.fill(
-                left: 12,
-                right: 12,
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: segmentTrack,
-                    borderRadius: BorderRadius.circular(AppRadius.medium),
-                    border: Border.all(
-                      color: reduced
-                          ? scheme.outlineVariant
-                          : Colors.white.withValues(alpha: dark ? 0.28 : 0.76),
-                      width: GlassStrokeTokens.cardRimWidth,
-                    ),
-                    boxShadow: reduced
-                        ? null
-                        : <BoxShadow>[
-                            BoxShadow(
-                              color: Colors.black
-                                  .withValues(alpha: dark ? 0.20 : 0.05),
-                              blurRadius: 10,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
-                  ),
-                ),
-              ),
-              ListView(
-                controller: _tabsCtrl,
-                scrollDirection: Axis.horizontal,
-                // 2.4.2 第 3 项：末尾留白 40（≥24dp 要求 + 28px 渐隐层）——
-                // 原末尾只 12，第五颗滚到底仍停在渐隐区下看不全。
-                padding: const EdgeInsets.fromLTRB(12, 0, 40, 0),
-                children: [
-                  for (var i = 0; i < personalTabs.length; i++)
-                    Padding(
-                      key: _tabKeys[i],
-                      padding: const EdgeInsets.symmetric(horizontal: 3),
-                      child: ChoiceChip(
-                        key: Key('personal-tab-${personalTabs[i].id}'),
-                        label: Row(mainAxisSize: MainAxisSize.min, children: [
-                          if (_tab == i)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 3),
-                              child: Icon(Icons.check_rounded,
-                                  size: 14,
-                                  color: theme.colorScheme.onPrimary),
-                            ),
-                          Text(personalTabs[i].label),
-                        ]),
-                        selected: _tab == i,
-                        selectedColor: theme.colorScheme.primary,
-                        backgroundColor: Colors.transparent,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(AppRadius.small),
-                        ),
-                        side: BorderSide.none,
-                        labelStyle: theme.textTheme.bodySmall?.copyWith(
-                            fontWeight: _tab == i ? FontWeight.w600 : FontWeight.w500,
-                            color: _tab == i
-                                ? theme.colorScheme.onPrimary
-                                : theme.colorScheme.onSurface),
-                        showCheckmark: false,
-                        onSelected: (_) {
-                          setState(() => _tab = i);
-                          // 半露点击：立即选中 + 自动滚到完全可见
-                          // （行为口径：先选中后滚位；渐隐层已 IgnorePointer
-                          // 不吸点击，拖拽手势按轴向分配到标签行不滚页面）。
-                          _revealTab(i);
-                        },
-                      ),
-                    ),
-                ],
-              ),
-              // 右端渐隐提示还能滑。
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: 28,
-                child: IgnorePointer(
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.centerLeft,
-                        end: Alignment.centerRight,
-                        colors: [
-                          segmentTrack.withValues(alpha: 0),
-                          segmentTrack,
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ]),
-          ),
+          _tabs(theme),
           // IndexedStack 常驻：五 tab 各自状态（滚动位置/加载态）切换不丢
           Expanded(
             child: IndexedStack(

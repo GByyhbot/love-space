@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart';
 import 'auth_state.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/glass_form.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 
 class LoginPage extends ConsumerStatefulWidget {
@@ -110,7 +111,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
           padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
-            child: Form(
+            child: GlassForm(child: Form(
               key: _form,
               // 2.4.1 第 6 项④：表单进毛玻璃卡。
               child: Container(
@@ -300,7 +301,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                 ],
               ),
               ),
-            ),
+            )),
           ),
         ),
       ),

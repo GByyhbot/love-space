@@ -17,6 +17,7 @@ import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart' show AppRadius;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/segment_highlight.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/submit_morph.dart';
 
@@ -157,8 +158,8 @@ class SettingsSegmented<T> extends StatelessWidget {
         color: reduced
             ? (dark ? cs.surfaceContainerHigh : cs.surface)
             : (dark
-                ? Colors.white.withValues(alpha: 0.14)
-                : Colors.white.withValues(alpha: 0.44)),
+                  ? Colors.white.withValues(alpha: 0.14)
+                  : Colors.white.withValues(alpha: 0.44)),
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
           color: reduced
@@ -176,41 +177,55 @@ class SettingsSegmented<T> extends StatelessWidget {
                 ),
               ],
       ),
-      child: Row(
-        children: [
-          for (final (value, label) in segments)
-            Expanded(
-              child: GestureDetector(
-                onTap: () => onChanged(value),
-                behavior: HitTestBehavior.opaque,
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 180),
-                  curve: Curves.easeOut,
-                  height: 34,
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    // 选中段实心主色深字；未选段透明底清晰文字。
-                    color: selected == value
-                        ? cs.primary
-                        : Colors.transparent,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  child: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelMedium?.copyWith(
-                          color: selected == value
-                              ? cs.onPrimary
-                              : (dark ? cs.outline : cs.onSurfaceVariant),
-                          fontWeight:
-                              selected == value ? FontWeight.w600 : FontWeight.w500,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          if (segments.isEmpty) return const SizedBox.shrink();
+          final index = segments.indexWhere((s) => s.$1 == selected);
+          final width = constraints.maxWidth / segments.length;
+          final row = Row(
+            children: [
+              for (final (value, label) in segments)
+                Expanded(
+                  child: Semantics(
+                    selected: value == selected,
+                    button: true,
+                    child: GestureDetector(
+                      onTap: () => onChanged(value),
+                      behavior: HitTestBehavior.opaque,
+                      child: Container(
+                        height: 36,
+                        alignment: Alignment.center,
+                        child: AnimatedDefaultTextStyle(
+                          duration: context.motionOn
+                              ? const Duration(milliseconds: 180)
+                              : Duration.zero,
+                          style: theme.textTheme.labelMedium!.copyWith(
+                            color: selected == value
+                                ? (reduced ? cs.onPrimaryContainer : cs.primary)
+                                : cs.onSurfaceVariant,
+                            fontWeight: selected == value
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                          ),
+                          child: Text(
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
+                      ),
+                    ),
                   ),
                 ),
-              ),
-            ),
-        ],
+            ],
+          );
+          if (index < 0) return row;
+          return SegmentHighlight(
+            target: Rect.fromLTWH(index * width, 0, width, 36),
+            radius: 11,
+            child: row,
+          );
+        },
       ),
     );
   }

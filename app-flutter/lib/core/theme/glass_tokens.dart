@@ -1,7 +1,7 @@
 /// Apple Liquid Glass（极清透液态透明玻璃）材质令牌、用途角色与共享滤镜（v3.1 晶透版）。
 ///
 /// 核心参数（机主预览定稿）：
-/// · 壳层 Liquid（顶栏 / Dock）：浅色底不透明度 0.06、模糊 σ = 3.0、饱和度 1.38、折射亮边 0.32；
+/// · 底栏 Liquid（Dock）：浅色底不透明度 0.06、模糊 σ = 3.0、饱和度 1.38、折射亮边 0.32；
 /// · 内容 Card（静态零模糊）：浅色底不透明度 0.18、微染 2.5%、定向折射亮边 0.32；
 /// · 降透明 / 高对比度：统一实底兜底、零模糊、关闭装饰高光。
 library;
@@ -9,6 +9,11 @@ library;
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+
+/// 浅色弹层用冷灰遮罩抬高暗部，深色弹层压低亮部。
+Color glassModalBarrier(Brightness brightness) => brightness == Brightness.dark
+    ? const Color(0x99000000)
+    : const Color(0x7879889E);
 
 /// 表面呈现类别：真实液态透明玻璃 vs 静态分层清透材质。
 enum GlassSurfaceKind {
@@ -71,7 +76,7 @@ class GlassRoleSpec {
 
   static const GlassRoleSpec chromeTop = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 7.0,
+    sigma: 3.5,
     saturation: 1.16,
     lightAlpha: 0.56,
     darkAlpha: 0.66,
@@ -142,12 +147,12 @@ class GlassRoleSpec {
   /// Text and forms need a stable contrast floor even above photos.
   static const GlassRoleSpec sheet = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 10.0,
+    sigma: 5.0,
     saturation: 1.12,
-    lightAlpha: 0.76,
-    darkAlpha: 0.80,
-    scrolledLightAlpha: 0.76,
-    scrolledDarkAlpha: 0.80,
+    lightAlpha: 0.38,
+    darkAlpha: 0.40,
+    scrolledLightAlpha: 0.38,
+    scrolledDarkAlpha: 0.40,
     tintStrength: 0.03,
     rimLightAlpha: 0.46,
     rimDarkAlpha: 0.36,

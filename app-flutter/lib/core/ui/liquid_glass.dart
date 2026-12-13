@@ -352,42 +352,46 @@ class LiquidPillSegmented<T> extends StatelessWidget {
         key: seg.key,
         behavior: HitTestBehavior.opaque,
         onTap: isSelected ? null : () => onChanged(seg.value),
-        child: AnimatedContainer(
-          duration: Motion.fast,
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-          decoration: BoxDecoration(
-            color: isSelected
-                ? (dark ? cs.primaryContainer : cs.surface)
-                : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
-            border: isSelected && !dark
-                ? Border.all(
-                    color: cs.outline.withValues(alpha: 0.24),
-                    width: 0.7,
-                  )
-                : null,
-            boxShadow: isSelected
-                ? <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: dark ? 0.25 : 0.08),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
-                    ),
-                  ]
-                : null,
-          ),
-          alignment: Alignment.center,
-          child: FittedBox(
-            fit: BoxFit.scaleDown,
-            child: Text(
-              seg.label,
-              maxLines: 1,
-              style: theme.textTheme.labelMedium?.copyWith(
-                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
-                color: isSelected
-                    ? (dark ? cs.onPrimaryContainer : cs.onSurface)
-                    : (dark ? cs.outline : cs.onSurfaceVariant),
+        child: Semantics(
+          button: true,
+          selected: isSelected,
+          child: AnimatedContainer(
+            duration: context.motionOn ? Motion.fast : Duration.zero,
+            curve: Curves.easeOutCubic,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? (dark ? cs.primaryContainer : cs.surface)
+                  : Colors.transparent,
+              borderRadius: BorderRadius.circular(11),
+              border: isSelected && !dark
+                  ? Border.all(
+                      color: cs.outline.withValues(alpha: 0.24),
+                      width: 0.7,
+                    )
+                  : null,
+              boxShadow: isSelected
+                  ? <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.25 : 0.08),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
+            ),
+            alignment: Alignment.center,
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                seg.label,
+                maxLines: 1,
+                style: theme.textTheme.labelMedium?.copyWith(
+                  fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                  color: isSelected
+                      ? (dark ? cs.onPrimaryContainer : cs.onSurface)
+                      : (dark ? cs.outline : cs.onSurfaceVariant),
+                ),
               ),
             ),
           ),

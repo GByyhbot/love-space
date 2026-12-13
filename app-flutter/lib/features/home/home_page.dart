@@ -1522,18 +1522,7 @@ class _MoodRow extends ConsumerWidget {
                         TextField(
                           controller: contentCtrl,
                           maxLength: 60,
-                          decoration: InputDecoration(
-                            counterText: '',
-                            filled: true,
-                            fillColor: Theme.of(ctx)
-                                .colorScheme
-                                .surfaceContainerHighest
-                                .withValues(alpha: 0.5),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                              borderSide: BorderSide.none,
-                            ),
-                          ),
+                          decoration: const InputDecoration(counterText: ''),
                         ),
                       ]),
                     ],

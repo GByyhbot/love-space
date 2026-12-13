@@ -24,6 +24,7 @@ import 'package:love_space/features/auth/auth_state.dart'
 import 'package:love_space/features/chat/chat_toast.dart' show ChatToastHost;
 import 'package:love_space/features/home/home_page.dart';
 import 'package:love_space/features/personal/personal_page.dart';
+import 'package:love_space/features/shell/shell_nav_state.dart';
 import 'package:love_space/features/settings/chat_wallpaper_page.dart';
 import 'package:love_space/features/timeline/timeline_page.dart';
 import 'package:love_space/features/together/together_page.dart';
@@ -212,6 +213,36 @@ void main() {
         reason: '半露点击自动滚到完全可见（先选中后滚位口径）');
   });
 
+  testWidgets('🔴 第 3 项：320 宽快速切换和外部跳转均保持选中项可见',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 720);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+    final adapter = _FakeAdapter((o, i) {
+      if (o.uri.path == '/api/me') return _json(_meFixture());
+      return _json(<Object>[]);
+    });
+    final container = _setup(adapter);
+    addTearDown(container.dispose);
+    await pumpPage(tester, container, page: const PersonalPage());
+    final diary = find.byKey(const Key('personal-tab-diary'));
+    final draft = find.byKey(const Key('personal-tab-draft'));
+    final before = tester.getSize(draft);
+    await tester.tap(draft);
+    await tester.pump(const Duration(milliseconds: 65));
+    await tester.tap(diary);
+    await tester.pumpAndSettle();
+    expect(tester.getSize(draft), before);
+    expect(tester.widget<Semantics>(diary).properties.selected, isTrue);
+    container.read(shellTabRequestProvider.notifier).state =
+        nextShellTabRequest(tab: 4, personalSubTab: 4);
+    await tester.pumpAndSettle();
+    final wish = find.byKey(const Key('personal-tab-personal_wish'));
+    expect(tester.widget<Semantics>(wish).properties.selected, isTrue);
+    expect(tester.getRect(wish).right, lessThanOrEqualTo(320 - 30));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('🔴 第 3 项：393 宽滚到末尾「个人心愿」完整可见且点选成功',
       (tester) async {
     tester.view.physicalSize = const Size(393, 859);
@@ -245,9 +276,8 @@ void main() {
     // 点选成功（选中态切换）
     await tester.tap(wish);
     await tester.pumpAndSettle();
-    final chip =
-        tester.widget<ChoiceChip>(find.byKey(const Key('personal-tab-personal_wish')));
-    expect(chip.selected, isTrue, reason: '第五颗可点选成功');
+    final chip = tester.widget<Semantics>(wish);
+    expect(chip.properties.selected, isTrue, reason: '第五颗可点选成功');
     // 拖标签行不滚页面：主标题仍停在顶部（页面纵向滚动位置未变）
     final heading = tester.getRect(find.text('我的小角落'));
     expect(heading.top, lessThanOrEqualTo(60), reason: '拖标签行滚的是标签行');

@@ -17,6 +17,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_report_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/theme/glass_theme.dart';
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../../core/together/together_data.dart';
@@ -225,9 +226,12 @@ class _PeriodEntryCard extends StatelessWidget {
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
     final periodColor = periodStageColor(context);
-    final baseBg = dark
-        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
-        : cs.surface.withValues(alpha: 0.94);
+    final reduced = GlassThemeExtension.of(context).effectiveReduceTransparency(context);
+    final baseBg = reduced
+        ? cs.surfaceContainerHigh
+        : (dark
+            ? cs.surfaceContainerHigh.withValues(alpha: 0.74)
+            : cs.surface.withValues(alpha: 0.80));
     final rimColor = Color.alphaBlend(
       dark
           ? Colors.white.withValues(alpha: 0.12)
@@ -461,9 +465,12 @@ class _PeerReportCardState extends ConsumerState<_PeerReportCard> {
     final peerSnap = _data?.status.peer;
     final hasLive = peerSnap != null && _error == null;
     final battery = peerSnap?.battery;
-    final baseBg = dark
-        ? cs.surfaceContainerHigh.withValues(alpha: 0.82)
-        : cs.surface.withValues(alpha: 0.94);
+    final reduced = GlassThemeExtension.of(context).effectiveReduceTransparency(context);
+    final baseBg = reduced
+        ? cs.surfaceContainerHigh
+        : (dark
+            ? cs.surfaceContainerHigh.withValues(alpha: 0.74)
+            : cs.surface.withValues(alpha: 0.80));
     final rimColor = Color.alphaBlend(
       dark
           ? Colors.white.withValues(alpha: 0.12)

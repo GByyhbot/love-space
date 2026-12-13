@@ -526,6 +526,26 @@ ThemeData buildAppTheme(
         }),
       ),
     ),
+    segmentedButtonTheme: SegmentedButtonThemeData(
+      style: ButtonStyle(
+        shape: WidgetStatePropertyAll(
+          RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+        ),
+        side: WidgetStatePropertyAll(
+          BorderSide(color: cs.outlineVariant.withValues(alpha: .68)),
+        ),
+        backgroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return null;
+          if (states.contains(WidgetState.selected)) return cs.primaryContainer;
+          return cs.surface.withValues(alpha: dark ? .36 : .52);
+        }),
+        foregroundColor: WidgetStateProperty.resolveWith((states) {
+          if (states.contains(WidgetState.disabled)) return null;
+          return states.contains(WidgetState.selected)
+              ? cs.onPrimaryContainer : cs.onSurfaceVariant;
+        }),
+      ),
+    ),
     chipTheme: ChipThemeData(
       backgroundColor: dark
           ? Colors.white.withValues(alpha: 0.14)
@@ -564,7 +584,7 @@ ThemeData buildAppTheme(
       showDragHandle: false,
       backgroundColor: sheetSurface,
       surfaceTintColor: Colors.transparent,
-      modalBarrierColor: Colors.black.withValues(alpha: dark ? 0.62 : 0.42),
+      modalBarrierColor: glassModalBarrier(brightness),
       clipBehavior: Clip.antiAlias,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(

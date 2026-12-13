@@ -6,7 +6,54 @@ import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/core/ui/glass_dialog.dart';
 
 void main() {
+  test('顶栏及弹层采用半值，滚动不改变弹层底色', () {
+    expect(GlassRoleSpec.chromeTop.sigma, 3.5);
+    const sheet = GlassRoleSpec.sheet;
+    expect(sheet.sigma, 5);
+    expect(sheet.lightAlpha, .38);
+    expect(sheet.darkAlpha, .40);
+    expect(sheet.scrolledLightAlpha, sheet.lightAlpha);
+    expect(sheet.scrolledDarkAlpha, sheet.darkAlpha);
+  });
+
   for (final brightness in Brightness.values) {
+    testWidgets('对话框与抽屉共用输入底色，聚焦增强且不影响页面 $brightness', (tester) async {
+      for (final dialog in [true, false]) {
+        const field = TextField();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: ThemeData(brightness: brightness),
+            home: Scaffold(
+              body: dialog
+                  ? const GlassDialog(content: field)
+                  : const AppleSheetContainer(child: field),
+            ),
+          ),
+        );
+        final context = tester.element(find.byType(TextField));
+        final decoration = InputDecorationTheme.of(context);
+        final fill = decoration.fillColor!;
+        final focused = WidgetStateProperty.resolveAs<Color>(fill, {
+          WidgetState.focused,
+        });
+        expect(
+          fill.a,
+          closeTo(brightness == Brightness.dark ? .54 : .40, 0.5 / 255),
+        );
+        expect(focused.a, greaterThan(fill.a));
+        expect(
+          decoration.focusedBorder!.borderSide.color,
+          Theme.of(context).colorScheme.primary,
+        );
+        expect(
+          InputDecorationTheme.of(tester.element(find.byType(Scaffold)))
+              .fillColor,
+          isNull,
+        );
+        expect(find.byType(BackdropFilter), findsOneWidget);
+      }
+    });
+
     testWidgets('玻璃表面在照片上保留文字对比度 $brightness', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -26,9 +73,15 @@ void main() {
                     ? Colors.black
                     : Colors.white;
                 for (final color in gradient.colors) {
+                  // 弹层下先绘制路由遮罩，顶栏直接覆盖页面。
                   final bg = Color.alphaBlend(
                     color,
-                    backdrop,
+                    role == GlassRole.sheet
+                        ? Color.alphaBlend(
+                            glassModalBarrier(brightness),
+                            backdrop,
+                          )
+                        : backdrop,
                   ).computeLuminance();
                   final fg = colors.onSurface.computeLuminance();
                   final ratio = (bg + .05) / (fg + .05);

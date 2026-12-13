@@ -25,6 +25,7 @@ import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/liquid_glass.dart';
+import 'glass_form.dart';
 
 /// 双层柔和卡片阴影（近处清晰托底 + 远处环境浮起感）。
 List<BoxShadow> appleCardShadows(bool dark, {bool elevated = false}) {
@@ -944,7 +945,7 @@ class AppleSheetContainer extends StatelessWidget {
           ),
           const SizedBox(height: Spacing.md),
         ],
-        Flexible(child: child),
+        Flexible(child: GlassForm(child: child)),
       ],
     );
 
