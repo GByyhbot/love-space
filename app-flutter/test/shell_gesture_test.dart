@@ -8,6 +8,7 @@
    ③ 2.3.5 形态护栏（动态卡区保持摘除、today 双格与每日一句在位）。
    本段及以后每段（视觉/UI 改动）都必须带着本文件跑；任何改动若引入
    「覆盖主体的透明拦截层」或破坏 Dock 手势边界，此处断言立即失败。 */
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -41,7 +42,9 @@ class _Adapter implements HttpClientAdapter {
   @override
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
-    return handler(options, calls++);
+    final index = calls++;
+    if (options.uri.path == '/api/dashboard') return _json(<String, Object>{});
+    return handler(options, index);
   }
 }
 
@@ -161,6 +164,36 @@ Future<void> _drainTimers(WidgetTester tester) async {
 }
 
 void main() {
+  testWidgets('首页刷新等待记录、看板和双卡全部返回', (tester) async {
+    final container = await _container(_Adapter((o, i) {
+      if (o.uri.path == '/api/me') return _json(_me());
+      if (o.uri.path == '/api/yearbook') return _json(<String, Object>{});
+      return _json(<Object>[]);
+    }));
+    await _pumpShell(tester, container);
+    await tester.pump(const Duration(milliseconds: 500));
+    final paths = <String>{};
+    final release = Completer<void>();
+    final dio = container.read(api.dioProvider).requireValue;
+    dio.interceptors.add(InterceptorsWrapper(onRequest: (o, handler) async {
+      paths.add(o.uri.path);
+      if (o.uri.path == '/api/yearbook') await release.future;
+      handler.next(o);
+    }));
+    final indicator = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator).first);
+    var done = false;
+    final refresh = indicator.onRefresh().then((_) => done = true);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+    expect(paths, containsAll(['/api/records', '/api/dashboard', '/api/on-this-day', '/api/yearbook']));
+    expect(done, isFalse);
+    release.complete();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(done, isTrue);
+    await refresh;
+    await _drainTimers(tester);
+  });
+
   // ── ① Dock 自身手势（nav / 把手 / 上滑抽屉）─────────────────────────
   group('Dock 手势（nav 五 tab / 把手 / 上滑开抽屉）', () {
     testWidgets('五 tab 逐个 tap 切换（IndexedStack index 跟随）',

@@ -259,6 +259,7 @@ void main() {
         (tester) async {
       final adapter = _FixAdapter((o, i) {
         if (o.uri.path == '/api/me') return _json(_me('u1'));
+        if (o.uri.path == '/api/dashboard') return _json(<String, Object>{});
         return _json(<Object>[]);
       });
       final container = await _container(adapter, fakeSse: true);

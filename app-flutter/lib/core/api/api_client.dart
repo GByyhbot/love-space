@@ -15,6 +15,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'json_number.dart';
 import '../config.dart';
 
 /// 会话失效全局回调（由认证层注册：置登录态 → 路由跳登录页）
@@ -115,14 +116,14 @@ class Record {
         kind: (j['kind'] ?? '').toString(),
         author: (j['author'] ?? '').toString(),
         body: ((j['body'] ?? {}) as Map).cast<String, dynamic>(),
-        created: (j['created'] as num?)?.toDouble() ?? 0,
+        created: jsonNumber(j['created'])?.toDouble() ?? 0,
         clientId: (j['client_id'] ?? '').toString(),
-        likes: ((j['likes'] ?? []) as List).map((e) => e.toString()).toList(),
-        comments: ((j['comments'] ?? []) as List)
+        likes: (j['likes'] is List ? j['likes'] as List : const []).map((e) => e.toString()).toList(),
+        comments: (j['comments'] is List ? j['comments'] as List : const [])
             .whereType<Map>()
             .map((c) => c.cast<String, dynamic>())
             .toList(),
-        media: ((j['media'] ?? []) as List)
+        media: (j['media'] is List ? j['media'] as List : const [])
             .whereType<Map>()
             .map((m) => m.cast<String, dynamic>())
             .toList(),
@@ -147,11 +148,11 @@ class Dashboard {
   final int photos;
 
   factory Dashboard.fromJson(Map<String, dynamic> j) => Dashboard(
-        total: (j['total'] as num?)?.toInt() ?? 0,
-        daysTogether: (j['days_together'] as num?)?.toInt(),
-        likes: (j['likes'] as num?)?.toInt() ?? 0,
-        comments: (j['comments'] as num?)?.toInt() ?? 0,
-        photos: (j['photos'] as num?)?.toInt() ?? 0,
+        total: jsonNumber(j['total'])?.toInt() ?? 0,
+        daysTogether: jsonNumber(j['days_together'])?.toInt(),
+        likes: jsonNumber(j['likes'])?.toInt() ?? 0,
+        comments: jsonNumber(j['comments'])?.toInt() ?? 0,
+        photos: jsonNumber(j['photos'])?.toInt() ?? 0,
       );
 }
 
@@ -159,23 +160,44 @@ class Dashboard {
 const recordKindsExcludeChat =
     'post,diary,draft,surprise,anniversary,wish,personal_wish,mood,note,question,habit,quest,ledger,period,music,album';
 
+/// 业务接口保留 4xx 响应，读取列表和统计前先确认状态及顶层结构。
+T readPayload<T>(Response<dynamic> response) {
+  final status = response.statusCode ?? 0;
+  if (status < 200 || status >= 300) {
+    throw DioException.badResponse(
+      statusCode: status,
+      requestOptions: response.requestOptions,
+      response: response,
+    );
+  }
+  final data = response.data;
+  if (data is! T) throw const FormatException('响应格式异常');
+  return data;
+}
+
+/// 根容器跨登录存活。新会话开始时换掉依赖标识，避免复用上一账号的数据。
+final sessionScopeProvider = Provider<Object>((ref) => Object());
+
 /// 通用 records 拉取（SSE other 事件 → invalidate 重拉）
 final recordsProvider = FutureProvider<List<Record>>((ref) async {
+  ref.watch(sessionScopeProvider);
   final dio = await ref.watch(dioProvider.future);
   final r = await dio.get('/api/records', queryParameters: {
     'kind': recordKindsExcludeChat,
     'limit': 1000,
   });
-  return ((r.data ?? []) as List)
+  return readPayload<List>(r)
       .whereType<Map>()
+      .where((e) => e['body'] == null || e['body'] is Map)
       .map((e) => Record.fromJson(e.cast<String, dynamic>()))
       .toList();
 });
 
 final dashboardProvider = FutureProvider<Dashboard>((ref) async {
+  ref.watch(sessionScopeProvider);
   final dio = await ref.watch(dioProvider.future);
   final r = await dio.get('/api/dashboard');
-  return Dashboard.fromJson((r.data ?? {}) as Map<String, dynamic>);
+  return Dashboard.fromJson(readPayload<Map<String, dynamic>>(r));
 });
 
 /// 生成 client_id（防重；聊天专章统一实现前，首页先走同款格式）

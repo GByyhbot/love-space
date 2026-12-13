@@ -492,6 +492,8 @@ void main() {
       final s = _Store();
       final c = await _setup(s);
       await _pump(tester, c);
+      final refresh = tester.widget<RefreshIndicator>(find.byType(RefreshIndicator));
+      expect(refresh.edgeOffset, greaterThanOrEqualTo(kToolbarHeight));
       final startIso = dayStr(dayNum(_today()) - 2);
       final expectedNext = dayStr(dayNum(startIso) + 31);
       final nextM = int.parse(expectedNext.substring(5, 7));

@@ -300,8 +300,19 @@ class HomePage extends ConsumerWidget {
         // 2.4.3：下拉刷新把双卡数据一并刷新（与 hero/双格同一批生命周期）。
         onRefresh: () async {
           ref.invalidate(recordsProvider);
+          ref.invalidate(dashboardProvider);
           ref.invalidate(onThisDayProvider);
           ref.invalidate(yearbookProvider);
+          try {
+            await Future.wait<Object?>([
+              ref.read(recordsProvider.future),
+              ref.read(dashboardProvider.future),
+              ref.read(onThisDayProvider.future),
+              ref.read(yearbookProvider.future),
+            ]);
+          } catch (_) {
+            // records.when 展示错误及重试入口，双卡由各自的 provider 兜底。
+          }
         },
         child: _HomeStaggerHost(
           itemCount: 7,

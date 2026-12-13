@@ -6,6 +6,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/json_number.dart';
 import '../../core/api/api_client.dart';
 import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
@@ -89,46 +90,59 @@ enum AuthMode { login, setup, join }
 
 class AuthNotifier extends Notifier<AuthPhase> {
   MeData? me;
+  int _bootstrapSeq = 0;
+
+  void _endSession() {
+    ++_bootstrapSeq;
+    me = null;
+    if (state != AuthPhase.out) state = AuthPhase.out;
+  }
 
   @override
   AuthPhase build() {
     ref.onDispose(() => onUnauthorized = null);
-    onUnauthorized = () {
-      if (state != AuthPhase.out) state = AuthPhase.out;
-    };
-    Future.microtask(_bootstrap);
+    onUnauthorized = _endSession;
+    unawaited(_bootstrap());
     return AuthPhase.checking;
   }
 
   Future<void> _bootstrap() async {
+    final seq = ++_bootstrapSeq;
+    bool current() => ref.mounted && seq == _bootstrapSeq;
     final sw = Stopwatch()..start();
     // stage 记录卡住的环节（探测线路 / me 请求），超时或异常时打日志供定位
     String stage = '线路选择（快路径/并行探测）';
     try {
       final steps = Future(() async {
+        if (!current()) return false;
         final dio = await ref.read(dioProvider.future);
+        if (!current()) return false;
         stage = 'GET /api/me';
         final r = await dio.get('/api/me');
         // 3.x：Ref 销毁后再用会抛（2.x 静默放过）。容器已销毁就直接收工，
         // 下方 ref.read/invalidate 与 me 赋值全部跳过。
-        if (!ref.mounted) return false;
+        if (!current()) return false;
         stage = '解析 me 响应';
         if (r.statusCode != 200) return false;
         final j = r.data as Map<String, dynamic>;
-        final user = SpaceUser.fromJson((j['user'] ?? {}) as Map<String, dynamic>);
+        final user = SpaceUser.fromJson((j['user'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{});
         final users = ((j['users'] ?? []) as List)
             .whereType<Map>()
             .map((u) => SpaceUser.fromJson(u.cast<String, dynamic>()))
             .toList();
-        final space = (j['space'] ?? {}) as Map<String, dynamic>;
+        final space = (j['space'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
+        // 冷启动时工具页可能正在同一会话下预取，不要清掉首批响应。
+        if (state == AuthPhase.out || (me != null && me!.user.id != user.id)) {
+          ref.invalidate(sessionScopeProvider);
+        }
         me = MeData(
           user: user,
           users: users,
           spaceName: (space['name'] ?? '').toString(),
           spaceRaw: space,
           spaceSince: (space['since'] ?? '').toString(),
-          unread: (j['unread'] as num?)?.toInt() ?? 0,
-          chatUnread: (j['chat_unread'] as num?)?.toInt() ?? 0,
+          unread: jsonNumber(j['unread'])?.toInt() ?? 0,
+          chatUnread: jsonNumber(j['chat_unread'])?.toInt() ?? 0,
           paired: users.length >= 2,
         );
         // 聊天未读角标播种（/api/me 的 chat_unread 字段名已在 app/main.py 实读确认）：
@@ -151,21 +165,21 @@ class AuthNotifier extends Notifier<AuthPhase> {
         return true;
       });
       final ok = await steps.timeout(AppConfig.bootstrapDeadline);
-      if (!ref.mounted) return; // 3.x：await 回来后先确认容器还活着
+      if (!current()) return; // 3.x：await 回来后先确认容器还活着
       if (ok) {
         state = AuthPhase.authed;
       } else {
         debugPrint('[bootstrap] ${sw.elapsed} 未登录（me 非 200）');
-        state = AuthPhase.out;
+        _endSession();
       }
     } on TimeoutException {
       debugPrint('[bootstrap] ${sw.elapsed} 超时兜底：卡在 [$stage] → 降级登录页可重试');
-      if (!ref.mounted) return;
-      state = AuthPhase.out;
+      if (!current()) return;
+      _endSession();
     } catch (e) {
       debugPrint('[bootstrap] ${sw.elapsed} 失败：[$stage] $e → 登录页');
-      if (!ref.mounted) return;
-      state = AuthPhase.out;
+      if (!current()) return;
+      _endSession();
     }
   }
 
@@ -174,7 +188,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   Future<void> retryBootstrap() async {
     if (state == AuthPhase.checking) return;
     state = AuthPhase.checking;
-    await Future.microtask(_bootstrap);
+    await _bootstrap();
   }
 
   /// 已登录态下重新拉取 me（space/profile 变更后刷新全局状态）
@@ -254,7 +268,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
         forceOut();
         return 'RELOGIN';
       }
-      await Future.microtask(_bootstrap);
+      await _bootstrap();
       return null;
     } on DioException catch (e) {
       final respData = e.response?.data;
@@ -288,6 +302,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   }
 
   Future<void> logout() async {
+    ++_bootstrapSeq;
     try {
       final dio = await ref.read(dioProvider.future);
       final r = await dio.post('/api/logout');
@@ -297,8 +312,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
       writeResponseError(r);
     } catch (_) {}
     if (!ref.mounted) return; // 3.x：登出期间容器可能已销毁，别再碰 ref/state
-    me = null;
-    state = AuthPhase.out;
+    _endSession();
     unawaited(clearHomeScreenWidget());
     // 🔴 P0-1 ② 换号隐私：根 ProviderScope 跨登录存活、NotifierProvider 非
     // autoDispose，私密列表缓存会带到下一个账号。登出即作废 personal 控制器
@@ -321,8 +335,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   /// 401 全局回调入口（api_client.onUnauthorized 由 build 里注册）。
   /// 会话已失效：token 正本一并清掉，避免下次启动拿死 token 播种。
   void forceOut() {
-    me = null;
-    state = AuthPhase.out;
+    _endSession();
     unawaited(clearHomeScreenWidget());
     clearSessionToken();
   }

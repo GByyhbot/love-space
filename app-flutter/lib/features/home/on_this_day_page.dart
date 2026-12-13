@@ -17,6 +17,7 @@ import '../../core/timeline/timeline_data.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
+import '../../core/ui/error_view.dart';
 import '../../core/ui/progress.dart';
 import '../auth/auth_state.dart';
 import '../chat/media_bubble_widgets.dart' show MediaImageView;
@@ -47,6 +48,16 @@ class OnThisDayPage extends ConsumerWidget {
           ),
         );
 
+    Widget failed() => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: SingleChildScrollView(
+            child: AppErrorView(
+              detail: '回忆加载失败，请稍后重试。',
+              onRetry: () => ref.invalidate(onThisDayProvider),
+            ),
+          ),
+        );
+
     return ApplePageBackground(
       child: GlassPageScaffold(
         wrapBackground: false,
@@ -58,12 +69,10 @@ class OnThisDayPage extends ConsumerWidget {
           padding: EdgeInsets.only(top: topInset),
           child: const AppProgress(),
         ),
-        error: (_, _) => emptyState('回忆加载失败，回首页再试试。'),
+        error: (_, _) => failed(),
         data: (list) {
-          // 空/失败静默（null）与「往年无记录」同形：统一空状态兜底。
-          final past = list == null
-              ? const <(OnThisDayGroup, Record)>[]
-              : pastTodayItems(list);
+          if (list == null) return failed();
+          final past = pastTodayItems(list);
           if (past.isEmpty) {
             return emptyState('这一天的回忆，正在被我们一起写下。');
           }

@@ -40,7 +40,9 @@ class _Adapter implements HttpClientAdapter {
   Future<ResponseBody> fetch(RequestOptions options,
       Stream<Uint8List>? requestStream, Future<void>? cancelFuture) async {
     requests.add(options);
-    return handler(options, calls++);
+    final index = calls++;
+    if (options.uri.path == '/api/dashboard') return _json(<String, Object>{});
+    return handler(options, index);
   }
 }
 

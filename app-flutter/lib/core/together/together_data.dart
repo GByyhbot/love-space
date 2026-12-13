@@ -14,6 +14,8 @@
 ///   一次性/已过（days<0）跳过，取 days 最小者为「最近纪念日」。
 library;
 
+import 'package:love_space/core/api/json_number.dart';
+
 /// 「我们」页一条工具记录（mood/note/wish/anniversary/question/habit…）。
 /// body 保留原始 Map：编辑回填铁律需要原始 body 逐键复制。
 class TogetherRecord {
@@ -86,15 +88,15 @@ class TogetherRecord {
       kind: (j['kind'] ?? '').toString(),
       body: Map<String, dynamic>.from(rawBody.cast<String, dynamic>()),
       author: (j['author'] ?? '').toString(),
-      created: (j['created'] as num?)?.toDouble() ?? 0,
-      updated: (j['updated'] as num?)?.toDouble() ?? 0,
+      created: jsonNumber(j['created'])?.toDouble() ?? 0,
+      updated: jsonNumber(j['updated'])?.toDouble() ?? 0,
       answers: strMaps(j['answers']),
-      answerCount: (j['answer_count'] as num?)?.toInt() ?? 0,
+      answerCount: jsonNumber(j['answer_count'])?.toInt() ?? 0,
       checks: strMaps(j['checks']),
       media: strMaps(j['media']),
       likeCount: j['likes'] is List ? (j['likes'] as List).length : 0,
       commentCount: j['comments'] is List ? (j['comments'] as List).length : 0,
-      deleted: (j['deleted'] as num?)?.toDouble() ?? 0,
+      deleted: jsonNumber(j['deleted'])?.toDouble() ?? 0,
     );
   }
 
@@ -114,7 +116,7 @@ List<TogetherRecord> parseTogetherRecords(Object? data) {
   if (data is! List) return const [];
   final out = <TogetherRecord>[];
   for (final e in data) {
-    if (e is Map) {
+    if (e is Map && (e['body'] == null || e['body'] is Map)) {
       final r = TogetherRecord.fromJson(e.cast<String, dynamic>());
       if (r.id.isNotEmpty && r.kind.isNotEmpty) out.add(r);
     }
@@ -546,9 +548,9 @@ DashboardData parseDashboard(Object? data) {
         likes: 0, comments: 0, photos: 0, daysTogether: null,
         wishesTotal: 0, wishesDone: 0);
   }
-  int asInt(Object? v) => v is num ? v.toInt() : (int.tryParse('${v ?? ''}') ?? 0);
+  int asInt(Object? v) => jsonNumber(v)?.toInt() ?? 0;
   final months = <MonthCount>[];
-  for (final e in (data['months'] ?? const []) as List) {
+  for (final e in (data['months'] is List ? data['months'] as List : const [])) {
     if (e is Map) {
       months.add(MonthCount(
           month: (e['month'] ?? '').toString(),
@@ -556,7 +558,7 @@ DashboardData parseDashboard(Object? data) {
     }
   }
   Map<String, int> asIntMap(Object? raw) => {
-        for (final e in ((raw ?? const {}) as Map).entries)
+        for (final e in (raw is Map ? raw : const {}).entries)
           e.key.toString(): asInt(e.value),
       };
   return DashboardData(
@@ -568,7 +570,7 @@ DashboardData parseDashboard(Object? data) {
     comments: asInt(data['comments']),
     photos: asInt(data['photos']),
     daysTogether:
-        data['days_together'] is num ? (data['days_together'] as num).toInt() : null,
+        jsonNumber(data['days_together'])?.toInt(),
     wishesTotal: asInt(data['wishes_total']),
     wishesDone: asInt(data['wishes_done']),
   );
@@ -625,8 +627,9 @@ class WeeklyData {
         ..sort((a, b) => b.$2.compareTo(a.$2)));
 
   /// 周范围短标签（Web short=d.slice(5).replace('-','.')：'11.10'）
-  String get rangeLabel =>
-      '${start.substring(0, 4)} 年 · '
+  String get rangeLabel => start.length < 10 || end.length < 10
+      ? label
+      : '${start.substring(0, 4)} 年 · '
       '${_short(start)} – ${_short(end)}';
   static String _short(String d) =>
       d.length >= 10 ? d.substring(5).replaceFirst('-', '.') : d;
@@ -655,9 +658,9 @@ WeeklyData parseWeekly(Object? data) {
         topMood: null, likes: 0, comments: 0, streak: 0,
         lastRecordDaysAgo: null, highlights: const [], message: '');
   }
-  int asInt(Object? v) => v is num ? v.toInt() : (int.tryParse('${v ?? ''}') ?? 0);
+  int asInt(Object? v) => jsonNumber(v)?.toInt() ?? 0;
   Map<String, int> asIntMap(Object? raw) => {
-        for (final e in ((raw ?? const {}) as Map).entries)
+        for (final e in (raw is Map ? raw : const {}).entries)
           e.key.toString(): asInt(e.value),
       };
   return WeeklyData(
@@ -676,9 +679,7 @@ WeeklyData parseWeekly(Object? data) {
     likes: asInt(data['likes']),
     comments: asInt(data['comments']),
     streak: asInt(data['streak']),
-    lastRecordDaysAgo: data['last_record_days_ago'] is num
-        ? (data['last_record_days_ago'] as num).toInt()
-        : null,
+    lastRecordDaysAgo: jsonNumber(data['last_record_days_ago'])?.toInt(),
     highlights: parseTogetherRecords(data['highlights']),
     message: (data['message'] ?? '').toString(),
   );

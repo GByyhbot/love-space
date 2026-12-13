@@ -41,15 +41,17 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final requestedOffset = _offset;
     final seq = ++_reqSeq;
     setState(() => _loading = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio
-          .get('/api/weekly', queryParameters: {'offset': _offset});
+          .get('/api/weekly', queryParameters: {'offset': requestedOffset});
       if (!mounted || seq != _reqSeq) return;
       setState(() {
-        _data = parseWeekly(r.data);
+        _data = parseWeekly(api.readPayload<Map>(r));
         _error = null;
         _loading = false;
       });
@@ -65,7 +67,11 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
   void _shift(int delta) {
     final next = _offset + delta;
     if (next > 0 || next < -52) return; // 与服务端 422 同口径
-    setState(() => _offset = next);
+    setState(() {
+      _offset = next;
+      _data = null;
+      _error = null;
+    });
     _load();
   }
 
@@ -187,7 +193,10 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
                 ],
                 if (_error != null) ...[
                   const SizedBox(height: 10),
-                  AppErrorText(_error!),
+                  if (w == null)
+                    AppErrorView(detail: _error!, onRetry: _load)
+                  else
+                    AppErrorText(_error!),
                 ],
               ],
             ),

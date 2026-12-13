@@ -11,12 +11,13 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/api/json_number.dart';
 import '../shell/glass_page_scaffold.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/together/together_data.dart' show kindLabel;
 import '../../core/ui/apple_ui.dart';
-import '../../core/ui/empty_view.dart';
+import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
 import '../shell/web_chrome.dart' show webSerifStyle;
@@ -35,6 +36,16 @@ class YearbookPage extends ConsumerWidget {
     final dark = theme.brightness == Brightness.dark;
     final yb = ref.watch(yearbookProvider);
 
+    Widget failed() => Padding(
+          padding: EdgeInsets.only(top: glassPageTopInset(context)),
+          child: SingleChildScrollView(
+            child: AppErrorView(
+              detail: '年报暂时打不开',
+              onRetry: () => ref.invalidate(yearbookProvider),
+            ),
+          ),
+        );
+
     return ApplePageBackground(
       child: GlassPageScaffold(
         wrapBackground: false,
@@ -45,26 +56,9 @@ class YearbookPage extends ConsumerWidget {
             padding: EdgeInsets.only(top: glassPageTopInset(context)),
             child: const AppProgress(),
           ),
-          error: (_, _) => Padding(
-            padding: EdgeInsets.only(top: glassPageTopInset(context)),
-            child: const AppEmptyView(
-              icon: Icons.auto_stories_rounded,
-              title: '年报暂时打不开',
-              hint: '回首页再试试。',
-            ),
-          ),
+          error: (_, _) => failed(),
           data: (data) {
-            if (data == null) {
-              return Padding(
-                padding:
-                    EdgeInsets.only(top: glassPageTopInset(context)),
-                child: const AppEmptyView(
-                  icon: Icons.auto_stories_rounded,
-                  title: '年报暂时打不开',
-                  hint: '回首页再试试。',
-                ),
-              );
-            }
+            if (data == null) return failed();
             final k = data.byKind;
             // ⑤亮点统计（Web highlights：>0 才显示）
             final highlights = <(IconData, AppleIconTone, String, num)>[
@@ -111,12 +105,12 @@ class YearbookPage extends ConsumerWidget {
                   '最勤快的一个月',
                   '${data.bestMonth!['month']} 月 · ${data.bestMonth!['count']} 条',
                 ),
-              if (data.bestWeekday != null)
+              if (jsonNumber(data.bestWeekday?['weekday']) != null)
                 (
                   Icons.event_note_rounded,
                   AppleIconTone.teal,
                   '最活跃的一天',
-                  '${_weekdayLabel[(data.bestWeekday!['weekday'] as num).toInt() % 7]} · ${data.bestWeekday!['count']} 条',
+                  '${_weekdayLabel[jsonNumber(data.bestWeekday!['weekday'])!.toInt() % 7]} · ${data.bestWeekday!['count']} 条',
                 ),
               if (data.topKind != null &&
                   kindLabel[data.topKind!['kind']] != null)
@@ -136,10 +130,10 @@ class YearbookPage extends ConsumerWidget {
             ];
             final words = data.words.take(8).toList();
             final maxWord = words
-                .map((w) => (w['n'] as num?)?.toInt() ?? 0)
+                .map((w) => jsonNumber(w['n'])?.toInt() ?? 0)
                 .fold(1, (a, b) => a > b ? a : b);
             final moods = data.moodTop
-                .where((m) => ((m['n'] as num?)?.toInt() ?? 0) > 0)
+                .where((m) => (jsonNumber(m['n'])?.toInt() ?? 0) > 0)
                 .toList();
 
             return ListView(
@@ -264,7 +258,7 @@ class YearbookPage extends ConsumerWidget {
                                       style: const TextStyle(fontSize: 18)),
                                   const SizedBox(width: 6),
                                   Text(
-                                    '${(m['n'] as num?)?.toInt() ?? 0} 次',
+                                    '${jsonNumber(m['n'])?.toInt() ?? 0} 次',
                                     style: tabularStyle(
                                       theme.textTheme.labelMedium?.copyWith(
                                         color: cs.onSurfaceVariant,
@@ -495,7 +489,7 @@ class YearbookPage extends ConsumerWidget {
     int maxWord, {
     required bool highlight,
   }) {
-    final count = (w['n'] as num?)?.toInt() ?? 0;
+    final count = jsonNumber(w['n'])?.toInt() ?? 0;
     final ratio = maxWord > 0 ? count / maxWord : 0.0;
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),

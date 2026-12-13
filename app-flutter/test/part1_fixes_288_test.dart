@@ -262,7 +262,8 @@ void main() {
       spaceSince: '2024-02-14',
     );
     final dio = Dio(BaseOptions(baseUrl: 'https://t.local'))
-      ..httpClientAdapter = _Adapter((o) => _json(<Object>[]));
+      ..httpClientAdapter = _Adapter((o) => _json(
+          o.uri.path == '/api/dashboard' ? <String, Object>{} : <Object>[]));
     final router = GoRouter(
       initialLocation: '/home',
       routes: [

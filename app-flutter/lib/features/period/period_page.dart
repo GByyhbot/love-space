@@ -148,6 +148,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         backgroundColor: Colors.transparent,
         title: '生理期',
       body: RefreshIndicator(
+        edgeOffset: glassPageTopInset(context),
         color: periodStageColor(context),
         onRefresh: () => ref.read(periodControllerProvider.notifier).load(),
         child: ListView(

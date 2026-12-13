@@ -29,6 +29,7 @@ class DashboardPage extends ConsumerStatefulWidget {
 class _DashboardPageState extends ConsumerState<DashboardPage> {
   DashboardData? _data;
   bool _loading = false;
+  int _loadSeq = 0;
   String? _selectedMonth;
   String? _error;
 
@@ -39,18 +40,20 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final seq = ++_loadSeq;
     setState(() => _loading = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.get('/api/dashboard');
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
-        _data = parseDashboard(r.data);
+        _data = parseDashboard(api.readPayload<Map>(r));
         _error = null;
         _loading = false;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _loadSeq) return;
       setState(() {
         _error = api.errorDetail(e);
         _loading = false;

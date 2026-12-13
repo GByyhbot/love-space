@@ -54,6 +54,11 @@ class TogetherController extends Notifier<TogetherState> {
 
   @override
   TogetherState build() {
+    ref.watch(api.sessionScopeProvider);
+    ++_reqSeq;
+    _disposed = false;
+    _loaded = false;
+    _skeletonSeen = false;
     ref.onDispose(() => _disposed = true);
     return const TogetherState();
   }
@@ -74,17 +79,17 @@ class TogetherController extends Notifier<TogetherState> {
         'limit': 1000,
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
-      state = state.copyWith(records: parseTogetherRecords(r.data));
+      final records = parseTogetherRecords(api.readPayload<List>(r));
+      _loaded = true;
       _skeletonSeen = true;
-      state = state.copyWith(loading: false, skeleton: false);
+      state = state.copyWith(records: records, loading: false, skeleton: false);
     } catch (e) {
-      _skeletonSeen = true;
       if (!_disposed && seq == _reqSeq) {
+        _skeletonSeen = true;
         state = state.copyWith(loading: false, skeleton: false,
             error: api.errorDetail(e));
       }
     }
-    _loaded = true;
   }
 
   /// SSE other（tab 激活时由页面调用）：reset 重拉

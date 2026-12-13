@@ -13,7 +13,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
-import '../../core/api/api_client.dart' show dioProvider, Record;
+import '../../core/api/json_number.dart';
+import '../../core/api/api_client.dart' show dioProvider, Record, readPayload, sessionScopeProvider;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart';
@@ -40,10 +41,11 @@ class OnThisDayGroup {
   final List<Record> items;
 
   factory OnThisDayGroup.fromJson(Map<String, dynamic> j) => OnThisDayGroup(
-        year: (j['year'] as num?)?.toInt() ?? 0,
+        year: jsonNumber(j['year'])?.toInt() ?? 0,
         isToday: j['is_today'] == true,
-        items: ((j['items'] ?? []) as List)
+        items: (j['items'] is List ? j['items'] as List : const [])
             .whereType<Map>()
+            .where((e) => e['body'] == null || e['body'] is Map)
             .map((e) => Record.fromJson(e.cast<String, dynamic>()))
             .toList(),
       );
@@ -90,21 +92,21 @@ class Yearbook {
   final List<Map<String, dynamic>> words;
 
   factory Yearbook.fromJson(Map<String, dynamic> j) => Yearbook(
-        year: (j['year'] as num?)?.toInt() ?? 0,
+        year: jsonNumber(j['year'])?.toInt() ?? 0,
         isCurrent: j['is_current'] == true,
-        total: (j['total'] as num?)?.toInt() ?? 0,
-        photos: (j['photos'] as num?)?.toInt() ?? 0,
+        total: jsonNumber(j['total'])?.toInt() ?? 0,
+        photos: jsonNumber(j['photos'])?.toInt() ?? 0,
         // 2.4.3 新字段：今年有 mood 记录的去重天数（「天心情」口径单一事实源）
-        moodDays: (j['mood_days'] as num?)?.toInt() ?? 0,
-        wishesDone: (j['wishes_done'] as num?)?.toInt() ?? 0,
-        anniversaries: (j['anniversaries'] as num?)?.toInt() ?? 0,
-        moods: (j['moods'] as num?)?.toInt() ?? 0,
-        activeDays: (j['active_days'] as num?)?.toInt() ?? 0,
-        streak: (j['streak'] as num?)?.toInt() ?? 0,
-        interactions: (j['interactions'] as num?)?.toInt() ?? 0,
-        byKind: ((j['by_kind'] ?? {}) as Map)
+        moodDays: jsonNumber(j['mood_days'])?.toInt() ?? 0,
+        wishesDone: jsonNumber(j['wishes_done'])?.toInt() ?? 0,
+        anniversaries: jsonNumber(j['anniversaries'])?.toInt() ?? 0,
+        moods: jsonNumber(j['moods'])?.toInt() ?? 0,
+        activeDays: jsonNumber(j['active_days'])?.toInt() ?? 0,
+        streak: jsonNumber(j['streak'])?.toInt() ?? 0,
+        interactions: jsonNumber(j['interactions'])?.toInt() ?? 0,
+        byKind: (j['by_kind'] is Map ? j['by_kind'] as Map : const {})
             .cast<String, dynamic>()
-            .map((k, v) => MapEntry(k, (v as num?)?.toInt() ?? 0)),
+            .map((k, v) => MapEntry(k, jsonNumber(v)?.toInt() ?? 0)),
         bestMonth: j['best_month'] is Map
             ? (j['best_month'] as Map).cast<String, dynamic>()
             : null,
@@ -114,11 +116,11 @@ class Yearbook {
         topKind: j['top_kind'] is Map
             ? (j['top_kind'] as Map).cast<String, dynamic>()
             : null,
-        moodTop: ((j['mood_top'] ?? []) as List)
+        moodTop: (j['mood_top'] is List ? j['mood_top'] as List : const [])
             .whereType<Map>()
             .map((e) => e.cast<String, dynamic>())
             .toList(),
-        words: ((j['words'] ?? []) as List)
+        words: (j['words'] is List ? j['words'] as List : const [])
             .whereType<Map>()
             .map((e) => e.cast<String, dynamic>())
             .toList(),
@@ -128,10 +130,11 @@ class Yearbook {
 /// ── providers（失败静默：任何异常 → null，首页当作无数据处理） ────────
 
 final onThisDayProvider = FutureProvider<List<OnThisDayGroup>?>((ref) async {
+  ref.watch(sessionScopeProvider);
   try {
     final dio = await ref.watch(dioProvider.future);
     final r = await dio.get('/api/on-this-day');
-    return ((r.data ?? []) as List)
+    return readPayload<List>(r)
         .whereType<Map>()
         .map((e) => OnThisDayGroup.fromJson(e.cast<String, dynamic>()))
         .toList();
@@ -143,10 +146,11 @@ final onThisDayProvider = FutureProvider<List<OnThisDayGroup>?>((ref) async {
 });
 
 final yearbookProvider = FutureProvider<Yearbook?>((ref) async {
+  ref.watch(sessionScopeProvider);
   try {
     final dio = await ref.watch(dioProvider.future);
     final r = await dio.get('/api/yearbook');
-    return Yearbook.fromJson((r.data ?? {}) as Map<String, dynamic>);
+    return Yearbook.fromJson(readPayload<Map<String, dynamic>>(r));
   } on DioException {
     return null;
   } catch (_) {
