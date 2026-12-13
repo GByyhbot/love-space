@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/ui/error_view.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/ui/apple_ui.dart';
 
@@ -60,12 +61,18 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
   }
 
   Future<void> _load() async {
+    if (!_loading) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
       final dio = await ref.read(dioProvider.future);
       final list = await fetchMediaLibrary(dio);
       if (mounted) setState(() { _list = list; _loading = false; });
     } catch (e) {
-      if (mounted) setState(() { _loading = false; _error = '相册加载失败，可关闭后重试'; });
+      if (mounted) setState(() { _loading = false; _error = errorDetail(e); });
     }
   }
 
@@ -77,6 +84,8 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
   }
 
   String get _countText {
+    if (_loading) return '正在读取相册…';
+    if (_error != null) return '读取失败';
     if (_sel.isNotEmpty) return '已选 ${_sel.length} 张';
     if (_list.isNotEmpty) return '相册里 ${_list.length} 张';
     return '相册还是空的';
@@ -94,13 +103,16 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final height = MediaQuery.of(context).size.height * 0.68;
+    final visible = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom;
+    final compact = visible < 280;
     return AppleSheetContainer(
+      showHandle: !compact,
       padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
       child: SizedBox(
         height: height,
         child: Column(children: [
           // 头部：标题 + 计数 + 上传 + 关闭（对齐 Web ps-head）
-          Padding(
+          if (visible >= 210) Padding(
             padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
             child: Row(children: [
               Expanded(
@@ -126,9 +138,10 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
           Divider(height: 1, color: theme.colorScheme.outlineVariant),
           // 底部：已选 chips + 一句话 + 发送（对齐 Web ps-foot）
           Padding(
+            key: const ValueKey('album-caption-row'),
             padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
             child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-              if (_sel.isNotEmpty)
+              if (_sel.isNotEmpty && !compact)
                 SizedBox(
                   height: 44,
                   child: ListView.separated(
@@ -199,7 +212,10 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null) {
-      return Center(child: Text(_error!, style: theme.textTheme.bodyMedium));
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: RefreshErrorRow(detail: _error!, onRetry: _load),
+      );
     }
     if (_list.isEmpty) {
       // 空态逐字对齐 Web：'相册里还没有照片。先用上面的「上传」传一张，或者去相册页传。'
@@ -214,6 +230,7 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
       );
     }
     return GridView.builder(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       padding: const EdgeInsets.all(8),
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
           crossAxisCount: 3, mainAxisSpacing: 4, crossAxisSpacing: 4),
@@ -261,6 +278,7 @@ class _AlbumThumb extends ConsumerWidget {
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     return CachedNetworkImage(
       imageUrl: mediaUrl(base, mid),
+      memCacheWidth: (size * MediaQuery.devicePixelRatioOf(context)).ceil(),
       httpHeaders: headers,
       width: size, height: size,
       fit: BoxFit.cover,

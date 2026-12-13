@@ -269,24 +269,45 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: (state) {
+      if (state != AppLifecycleState.resumed && mounted && _playback != null) {
+        setState(_pauseReplay);
+      }
+    });
     Future.microtask(_load);
   }
 
+  late final AppLifecycleListener _lifecycle;
+  int _loadSeq = 0;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!TickerMode.valuesOf(context).enabled) _pauseReplay();
+  }
+
   Future<void> _load() async {
+    if (!mounted) return;
+    final seq = ++_loadSeq;
+    final date = _date;
+    bool active() => mounted && seq == _loadSeq;
     setState(() => _loading = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final data = await fetchPeerTrack(dio, date: _date);
+      if (!active()) return;
+      final data = await fetchPeerTrack(dio, date: date);
+      if (!active()) return;
       List<PeerEventItem> events = const [];
       try {
-        final day = await fetchPeerEvents(dio, date: _date);
+        final day = await fetchPeerEvents(dio, date: date);
         events = day.events;
       } catch (_) {}
+      if (!active()) return;
       PeerReport? report;
       try {
-        report = await fetchPeerReport(dio, date: _date);
+        report = await fetchPeerReport(dio, date: date);
       } catch (_) {}
-      if (!mounted) return;
+      if (!active()) return;
       setState(() {
         _data = data;
         _report = report;
@@ -301,7 +322,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         _focusedPoint = null;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!active()) return;
       setState(() {
         _error = api.errorDetail(e);
         _loading = false;
@@ -313,16 +334,21 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
   int _replayIndex = 0;
   double? _progress;
 
-  void _resetReplay() {
+  void _pauseReplay() {
     _playback?.cancel();
     _playback = null;
+  }
+
+  void _resetReplay() {
+    _pauseReplay();
     _replayIndex = 0;
     _progress = null;
   }
 
   @override
   void dispose() {
-    _playback?.cancel();
+    _lifecycle.dispose();
+    _pauseReplay();
     super.dispose();
   }
 
@@ -344,8 +370,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
             icon: Icon(_playback == null ? Icons.play_arrow : Icons.pause),
             onPressed: () => setState(() {
               if (_playback != null) {
-                _playback!.cancel();
-                _playback = null;
+                _pauseReplay();
                 return;
               }
               if (progress >= 1) _progress = 0;
@@ -570,9 +595,17 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final iso = _isoOf(picked);
     if (!trackDateSelectable(iso)) return;
     final mapped = iso == _isoOf(now) ? '' : iso;
+    _changeDate(mapped);
+  }
+
+  void _changeDate(String mapped) {
     if (mapped == _date) return;
     setState(() {
       _date = mapped;
+      _data = null;
+      _report = null;
+      _events = const [];
+      _error = null;
       _resetReplay();
       _cachedSide = null;
       _cachedNodes = null;
@@ -624,19 +657,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                   label: '昨天',
                 ),
               ],
-              onChanged: (v) {
-                if (_date == v) return;
-                setState(() {
-                  _date = v;
-                  _resetReplay();
-                  _cachedSide = null;
-                  _cachedNodes = null;
-                  _selectedOrderIndex = null;
-                  _selectedStayIndex = null;
-                  _focusedPoint = null;
-                });
-                _load();
-              },
+              onChanged: _changeDate,
             ),
           ),
         ),

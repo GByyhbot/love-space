@@ -13,6 +13,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -506,6 +507,7 @@ class StickerView extends ConsumerWidget {
       borderRadius: BorderRadius.circular(AppRadius.sm),
       child: CachedNetworkImage(
         imageUrl: url,
+        memCacheWidth: (140 * MediaQuery.devicePixelRatioOf(context)).ceil(),
         httpHeaders: headers,
         width: 140,
         height: 140,
@@ -532,11 +534,42 @@ class StickerVideoView extends ConsumerStatefulWidget {
 class _StickerVideoState extends ConsumerState<StickerVideoView> {
   VideoPlayerController? _controller;
   bool _ready = false;
+  bool _animate = false;
+  late final AppLifecycleListener _lifecycle;
 
   @override
   void initState() {
     super.initState();
+    _lifecycle = AppLifecycleListener(onStateChange: (_) => _syncPlayback());
     _setup();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _animate = TickerMode.valuesOf(context).enabled && context.motionOn;
+    _syncPlayback();
+  }
+
+  @override
+  void didUpdateWidget(covariant StickerVideoView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.url == oldWidget.url && mapEquals(widget.headers, oldWidget.headers)) return;
+    _ready = false;
+    unawaited(_controller?.dispose());
+    _setup();
+  }
+
+  Future<void> _syncPlayback() async {
+    final c = _controller;
+    if (!_ready || c == null) return;
+    final play = _animate && WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    if (play == c.value.isPlaying) return;
+    try {
+      await (play ? c.play() : c.pause());
+    } catch (_) {
+      if (mounted && c == _controller) setState(() => _ready = false);
+    }
   }
 
   Future<void> _setup() async {
@@ -544,24 +577,25 @@ class _StickerVideoState extends ConsumerState<StickerVideoView> {
         Uri.parse(widget.url),
         httpHeaders: widget.headers ?? const <String, String>{});
     _controller = c;
+    bool current() => mounted && c == _controller;
     try {
       await c.initialize();
-      if (!mounted) {
-        await c.dispose();
-        return;
-      }
+      if (!current()) return;
       await c.setLooping(true);
+      if (!current()) return;
       await c.setVolume(0);
-      await c.play();
-      if (mounted) setState(() => _ready = true);
+      if (!current()) return;
+      setState(() => _ready = true);
+      await _syncPlayback();
     } catch (_) {
-      if (mounted) setState(() => _ready = false);
+      if (current()) setState(() => _ready = false);
     }
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    _lifecycle.dispose();
+    unawaited(_controller?.dispose());
     super.dispose();
   }
 
@@ -655,6 +689,7 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
           child: (base != null && widget.song.art.isNotEmpty)
               ? CachedNetworkImage(
                   imageUrl: musicStreamUrl(base, widget.song.art),
+                  memCacheWidth: (46 * MediaQuery.devicePixelRatioOf(context)).ceil(),
                   httpHeaders: headers,
                   width: 46, height: 46, fit: BoxFit.cover,
                   placeholder: (_, _) => _noteIcon(theme),

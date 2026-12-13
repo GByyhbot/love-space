@@ -53,7 +53,7 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
         for (final (index, page) in widget.children.indexed)
           AnimatedBuilder(
             animation: _animation,
-            child: page,
+            child: TickerMode(enabled: index == widget.index, child: page),
             builder: (_, child) {
               final progress = motion && index == widget.index
                   ? Curves.easeOutCubic.transform(_animation.value)

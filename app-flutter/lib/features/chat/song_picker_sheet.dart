@@ -1,10 +1,3 @@
-/// 在线搜歌（段三 · Step 8，对齐 Web music.js songPicker 在线 tab）：
-/// 输入防抖搜索 GET /api/music/search?q=&limit=20 → {items:[{title,artist,album,
-/// art,preview,dur}], error?}；行=封面+歌名+歌手+30 秒试听按钮；点行发送
-/// song{title,artist,mid:'',src:preview,art,dur}（对齐 Web sendOnlineSong）。
-/// 「从歌单选」入口不出现（主人定版，歌单属条目 6）。文案对照 Web：
-/// 提示「接的是 Apple 公开曲库，听到的是 30 秒试听片段。搜中文歌名或英文都行。」
-/// 搜索框 placeholder「搜歌名或歌手，例如：晚安」；空结果「没搜到，换个关键词试试。」
 library;
 
 import 'dart:async';
@@ -25,7 +18,9 @@ import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_state.dart';
 import '../../core/ui/apple_ui.dart';
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
-import '../../core/theme/tokens.dart';
+import '../../core/api/json_number.dart';
+import '../../core/ui/error_view.dart';
+import '../../core/ui/liquid_glass.dart';
 
 class MusicSearchResult {
   const MusicSearchResult({
@@ -66,7 +61,7 @@ class MusicSearchResult {
         album: (j['album'] ?? '').toString(),
         art: (j['art'] ?? '').toString(),
         preview: (j['preview'] ?? '').toString(),
-        dur: (j['dur'] as num?)?.toDouble() ?? 0,
+        dur: jsonNumber(j['dur'])?.toDouble() ?? 0,
         vip: j['vip'] == true,
         downloadable: j['downloadable'] != false,
         inLibrary: j['in_library'] == true,
@@ -104,7 +99,7 @@ Future<(List<MusicSearchResult>, String?)> searchOnlineMusic(
     Dio dio, String q) async {
   final r = await dio
       .get('/api/music/search', queryParameters: {'q': q, 'limit': 20});
-  final data = (r.data ?? const {}) as Map;
+  final data = readPayload<Map>(r);
   final items = ((data['items'] ?? const []) as List)
       .whereType<Map>()
       .map((e) => MusicSearchResult.fromJson(e.cast<String, dynamic>()))
@@ -136,8 +131,12 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   String? _error;
   bool _searching = false;
   int _seq = 0;
+  Timer? _debounce;
+  int _previewSeq = 0;
+  String? _playlistError;
   AudioPlayer? _previewPlayer;
   int? _previewingIdx;
+  bool _previewPlaying = false;
   StreamSubscription<PlayerState>? _previewSub; // 播完归位订阅
   // 音乐 tab（定版反转补齐：只做选择+发送，歌单管理归条目 6）
   String _tab = 'online';
@@ -146,28 +145,35 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
 
   @override
   void dispose() {
+    _debounce?.cancel();
     _q.dispose();
-    _previewSub?.cancel();
-    _previewPlayer?.dispose();
+    _releasePreview();
     super.dispose();
   }
 
   /// 音乐：GET /api/records?kind=music（对齐 Web renderSongPane 歌单 tab）
   Future<void> _loadPlaylist() async {
     if (_playlistLoading) return;
-    _playlistLoading = true;
+    setState(() {
+      _playlistLoading = true;
+      _playlistError = null;
+    });
     try {
       final dio = await ref.read(dioProvider.future);
       final r = await dio
           .get('/api/records', queryParameters: {'kind': 'music', 'limit': 100});
-      final list = ((r.data ?? const []) as List)
+      final list = readPayload<List>(r)
           .whereType<Map>()
           .map((e) => ChatRecord.fromJson(e.cast<String, dynamic>()))
           .toList()
         ..sort((a, b) => b.created.compareTo(a.created));
       if (mounted) setState(() { _playlist = list; _playlistLoading = false; });
-    } catch (_) {
-      if (mounted) setState(() => _playlistLoading = false);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _playlistLoading = false;
+        _playlistError = errorDetail(e);
+      });
     }
   }
 
@@ -183,8 +189,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   /// 发送歌单里的歌（对齐 Web sendSong body：song{title,artist,mid}）
   Future<void> _sendPlaylistSong(ChatRecord r) async {
     final item = _libraryItem(r);
-    _previewPlayer?.dispose();
-    _previewPlayer = null;
+    _releasePreview();
     final chat = ref.read(chatControllerProvider.notifier);
     Navigator.of(context).pop();
     final title = item.title;
@@ -198,130 +203,135 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
         );
   }
 
-  /// 歌单歌曲试听：mid 走 /media/{mid} preview（带 Cookie）。
-  /// 🔴 下载优先（与语音/歌单同款）：downloadAudioToCache 全量 GET（无
-  /// Range）→ 本地 → setFilePath——中转线对原生播放器 Range 请求有缺陷。
-  /// 🔴 play() 不 await（just_audio 的 Future 在播完才完成——2.1.3 真机
-  /// 假失败根因），播完经 playerStateStream 自动归位。
+  void _releasePreview() {
+    _previewSeq++;
+    _previewingIdx = null;
+    _previewPlaying = false;
+    _previewSub?.cancel();
+    _previewSub = null;
+    unawaited(_previewPlayer?.dispose());
+    _previewPlayer = null;
+  }
+
   Future<void> _togglePlaylistPreview(int i, ChatRecord r) async {
     final item = _libraryItem(r);
     if (!item.playable) return;
-    if (_previewingIdx == i && _previewPlayer != null) {
-      final st = _previewPlayer!.playerState;
-      if (st.playing) {
-        await _previewPlayer!.pause();
-      } else {
-        unawaited(_previewPlayer!.play());
-      }
-      return;
-    }
-    try {
-      final dio = await ref.read(dioProvider.future);
-      final file = item.mid.isNotEmpty
-          ? await downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}', urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
-          : await downloadAudioToCache(dio, cacheKey: 'src_${item.identity.hashCode}', urlPath: '/api/music/stream',
-              query: {'u': item.src, 'id': item.songId, 'provider': item.provider});
-      if (!mounted) return;
-      await ref.read(songPlaybackProvider.notifier).stop();
-      if (!mounted) return;
-      final player = _previewPlayer ?? AudioPlayer();
-      await player.stop().timeout(const Duration(seconds: 3));
-      await player.setAudioSource(taggedFileSource(file, MediaItem(
-          id: item.identity, title: item.title, artist: item.artist)))
-          .timeout(const Duration(seconds: 15));
-      _listenPreviewEnd(player);
-      _previewPlayer = player;
-      setState(() => _previewingIdx = i);
-      unawaited(player.play());
-    } catch (e) {
-      if (mounted) {
-        ref.read(chatToastProvider.notifier).show('试听失败：$e',
-            tone: ChatToastTone.error);
-      }
-    }
+    await _preview(i, item.identity, item.title, item.artist,
+      (dio) => item.mid.isNotEmpty
+          ? downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}', urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
+          : downloadAudioToCache(dio, cacheKey: 'src_${item.identity.hashCode}', urlPath: '/api/music/stream',
+              query: {'u': item.src, 'id': item.songId, 'provider': item.provider}));
   }
 
-  /// 订阅播完归位（processingState==completed）
-  void _listenPreviewEnd(AudioPlayer player) {
-    _previewSub?.cancel();
-    _previewSub = player.playerStateStream.listen((st) {
-      if (st.processingState == ProcessingState.completed && mounted) {
-        _previewSub?.cancel();
-        setState(() => _previewingIdx = null);
-      }
-    });
-  }
-
-  /// 30 秒试听（单播放器：点另一行切歌；再点当前行暂停）
-  Future<void> _togglePreview(int i, MusicSearchResult it) async {
-    if (it.preview.isEmpty) return;
-    if (_previewingIdx == i && _previewPlayer != null) {
-      final st = _previewPlayer!.playerState;
-      if (st.playing) {
-        await _previewPlayer!.pause();
-      } else {
-        unawaited(_previewPlayer!.play());
-      }
-      return;
-    }
-    try {
-      final dio = await ref.read(dioProvider.future);
-      final file = await downloadAudioToCache(dio,
+  Future<void> _togglePreview(int i, MusicSearchResult it) =>
+      _preview(i, 'src:${it.preview.hashCode}', it.title, it.artist,
+        (dio) => downloadAudioToCache(dio,
           cacheKey: 'src_${it.preview.hashCode}',
           urlPath: '/api/music/stream',
-          query: {'u': it.preview});
-      if (!mounted) return;
-      await ref.read(songPlaybackProvider.notifier).stop();
-      if (!mounted) return;
-      final player = _previewPlayer ?? AudioPlayer();
-      await player.stop().timeout(const Duration(seconds: 3));
-      await player.setAudioSource(taggedFileSource(file, MediaItem(
-          id: 'src:${it.preview.hashCode}', title: it.title, artist: it.artist)))
-          .timeout(const Duration(seconds: 15));
-      _listenPreviewEnd(player);
-      _previewPlayer = player;
-      setState(() => _previewingIdx = i);
-      unawaited(player.play());
-    } catch (e) {
-      if (mounted) {
-        ref.read(chatToastProvider.notifier).show('试听失败：$e',
-            tone: ChatToastTone.error);
+          query: {'u': it.preview}));
+
+  // 下载、切换音频焦点和解码都可能晚于下一次点选。
+  Future<void> _preview(int i, String id, String title, String artist,
+      Future<String> Function(Dio) download) async {
+    final previous = _previewPlayer;
+    if (_previewingIdx == i && previous != null) {
+      if (previous.playing) {
+        await previous.pause();
+      } else {
+        unawaited(_play(previous, _previewSeq));
       }
+      return;
+    }
+    setState(_releasePreview);
+    final request = _previewSeq;
+    bool current() => mounted && request == _previewSeq;
+    try {
+      final dio = await ref.read(dioProvider.future);
+      if (!current()) return;
+      final file = await download(dio);
+      if (!current()) return;
+      await ref.read(songPlaybackProvider.notifier).stop();
+      if (!current()) return;
+      final player = AudioPlayer();
+      _previewPlayer = player;
+      await player.setAudioSource(taggedFileSource(file, MediaItem(
+          id: id, title: title, artist: artist)))
+          .timeout(const Duration(seconds: 15));
+      if (!current()) return;
+      _previewSub = player.playerStateStream.listen((st) {
+        if (!current()) return;
+        if (st.processingState == ProcessingState.completed) {
+          setState(_releasePreview);
+        } else if (_previewingIdx == i && st.playing != _previewPlaying) {
+          setState(() => _previewPlaying = st.playing);
+        }
+      });
+      setState(() {
+        _previewingIdx = i;
+        _previewPlaying = true;
+      });
+      unawaited(_play(player, request));
+    } catch (e) {
+      if (!current()) return;
+      setState(_releasePreview);
+      ref.read(chatToastProvider.notifier).show('试听失败：$e',
+          tone: ChatToastTone.error);
     }
   }
 
-  /// 480ms 防抖（对齐 Web runSongSearch 的 debounce）
+  // play() 的 Future 到播放结束才完成，单独处理异步失败。
+  Future<void> _play(AudioPlayer player, int request) async {
+    try {
+      await player.play();
+    } catch (e) {
+      if (!mounted || request != _previewSeq) return;
+      setState(_releasePreview);
+      ref.read(chatToastProvider.notifier).show('试听失败：$e',
+          tone: ChatToastTone.error);
+    }
+  }
+
   void _onQueryChanged(String v) {
-    final seq = ++_seq;
-    Future.delayed(const Duration(milliseconds: 480), () async {
-      if (seq != _seq || !mounted) return;
-      await _runSearch();
+    _debounce?.cancel();
+    ++_seq;
+    setState(() {
+      _releasePreview();
+      _items = const [];
+      _error = null;
+      _searching = v.trim().isNotEmpty;
     });
+    if (_searching) {
+      _debounce = Timer(const Duration(milliseconds: 480), _runSearch);
+    }
   }
 
   Future<void> _runSearch() async {
+    _debounce?.cancel();
     final q = _q.text.trim();
     if (q.isEmpty) {
-      setState(() { _items = const []; _error = null; });
+      _onQueryChanged('');
       return;
     }
     final seq = ++_seq;
-    setState(() => _searching = true);
+    setState(() {
+      if (_tab == 'online') _releasePreview();
+      _searching = true;
+    });
     try {
       final dio = await ref.read(dioProvider.future);
+      if (seq != _seq || !mounted) return;
       final (items, error) = await searchOnlineMusic(dio, q);
       if (seq != _seq || !mounted) return;
       setState(() { _items = items; _error = error; _searching = false; });
     } catch (e) {
       if (seq != _seq || !mounted) return;
-      setState(() { _error = errorDetail(e); _searching = false; });
+      setState(() { _items = const []; _error = errorDetail(e); _searching = false; });
     }
   }
 
   Future<void> _send(MusicSearchResult it) async {
     if (it.preview.isEmpty && it.id.isEmpty) return;
-    _previewPlayer?.dispose();
-    _previewPlayer = null;
+    _releasePreview();
     final title = it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120));
     final artist = it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200));
     final chatCtrl = ref.read(chatControllerProvider.notifier);
@@ -355,7 +365,9 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final height = MediaQuery.of(context).size.height * 0.66;
+    final compact = MediaQuery.sizeOf(context).height - MediaQuery.viewInsetsOf(context).bottom < 285;
     return AppleSheetContainer(
+      showHandle: !compact,
       padding: const EdgeInsets.fromLTRB(0, 0, 0, 8),
       child: SizedBox(
         height: height,
@@ -364,15 +376,19 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
             padding: const EdgeInsets.fromLTRB(16, 4, 12, 8),
             child: Row(children: [
               Expanded(
-                child: SegmentedButton<String>(
+                child: LiquidPillSegmented<String>(
+                  expand: true,
                   segments: const [
-                    ButtonSegment(value: 'online', label: Text('在线搜歌')),
-                    ButtonSegment(value: 'playlist', label: Text('音乐')),
+                    LiquidPillSegment(value: 'online', label: '在线搜歌'),
+                    LiquidPillSegment(value: 'playlist', label: '音乐'),
                   ],
-                  selected: {_tab},
-                  onSelectionChanged: (s) {
-                    setState(() => _tab = s.first);
-                    if (s.first == 'playlist') _loadPlaylist();
+                  selected: _tab,
+                  onChanged: (tab) {
+                    if (tab == _tab) return;
+                    FocusScope.of(context).unfocus();
+                    _releasePreview();
+                    setState(() => _tab = tab);
+                    if (tab == 'playlist') _loadPlaylist();
                   },
                 ),
               ),
@@ -394,18 +410,17 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
                 hintText: '搜歌名或歌手，例如：晚安',
                 prefixIcon: Icon(Icons.search_rounded),
                 isDense: true,
-                border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(AppRadius.card))),
               ),
             ),
           ),
           const SizedBox(height: 4),
-          Padding(
+          if (!compact) Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text('已对接网易云/开源曲库，点选使用后会自动下载保存到音乐库。',
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: theme.colorScheme.outline)),
           ),
-        ] else
+        ] else if (!compact)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text('点一首直接发出去，右边的小按钮只在本机试听。',
@@ -425,7 +440,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
       return const Center(child: CircularProgressIndicator());
     }
     if (_error != null && _items.isEmpty) {
-      return Center(child: Text(_error!, style: theme.textTheme.bodyMedium));
+      return SingleChildScrollView(child: RefreshErrorRow(detail: _error!, onRetry: _runSearch));
     }
     if (_q.text.trim().isEmpty) {
       return Center(child: Text('输入歌名或歌手，开始搜。',
@@ -454,7 +469,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
             tooltip: '试听',
             onPressed:
                 it.preview.isEmpty ? null : () => _togglePreview(i, it),
-            icon: Icon(_previewingIdx == i
+            icon: Icon(_previewPlaying && _previewingIdx == i
                 ? Icons.pause_rounded
                 : Icons.play_arrow_rounded),
           ),
@@ -466,6 +481,9 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   Widget _playlistList(ThemeData theme) {
     if (_playlistLoading) {
       return const Center(child: CircularProgressIndicator());
+    }
+    if (_playlistError != null) {
+      return SingleChildScrollView(child: RefreshErrorRow(detail: _playlistError!, onRetry: _loadPlaylist));
     }
     if (_playlist.isEmpty) {
       return Center(
@@ -496,7 +514,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           trailing: IconButton(
             tooltip: '试听',
             onPressed: !item.playable ? null : () => _togglePlaylistPreview(i, r),
-            icon: Icon(_previewingIdx == i
+            icon: Icon(_previewPlaying && _previewingIdx == i
                 ? Icons.pause_rounded
                 : Icons.play_arrow_rounded),
           ),
@@ -513,6 +531,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
       borderRadius: BorderRadius.circular(8),
       child: CachedNetworkImage(
         imageUrl: musicStreamUrl(base, it.art),
+        memCacheWidth: (46 * MediaQuery.devicePixelRatioOf(context)).ceil(),
         httpHeaders: headers,
         width: 46, height: 46, fit: BoxFit.cover,
         placeholder: (_, _) => _noteIcon(theme),

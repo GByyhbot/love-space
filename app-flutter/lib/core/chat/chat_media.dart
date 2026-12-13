@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../api/api_client.dart';
+import '../api/json_number.dart';
 
 /// 上传上限（服务端 MAX_UPLOAD_MB 默认 250；本地预检先行，超限不发请求）
 const int maxUploadMb = 250;
@@ -161,7 +162,7 @@ class MediaLibraryItem {
   factory MediaLibraryItem.fromJson(Map<String, dynamic> j) => MediaLibraryItem(
         id: (j['id'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
-        created: (j['created'] as num?)?.toDouble() ?? 0,
+        created: jsonNumber(j['created'])?.toDouble() ?? 0,
       );
 }
 
@@ -170,8 +171,7 @@ Future<List<MediaLibraryItem>> fetchMediaLibrary(Dio dio,
     {int limit = 300}) async {
   final r =
       await dio.get('/api/media/images', queryParameters: {'limit': limit});
-  if (r.data is! List) return const [];
-  return (r.data as List)
+  return readPayload<List>(r)
       .whereType<Map>()
       .map((e) => MediaLibraryItem.fromJson(e.cast<String, dynamic>()))
       .toList();

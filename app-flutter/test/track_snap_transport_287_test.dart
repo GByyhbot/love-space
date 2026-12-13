@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:love_space/core/ui/motion_indexed_stack.dart';
 import 'package:love_space/core/peer/peer_report_data.dart'
     show haversineMeters;
 import 'package:flutter/services.dart';
@@ -456,10 +457,22 @@ void main() {
       );
       addTearDown(c.dispose);
 
+      final tab = ValueNotifier(0);
+      addTearDown(tab.dispose);
       await tester.pumpWidget(
         UncontrolledProviderScope(
           container: c,
-          child: const MaterialApp(home: Scaffold(body: PeerTrackPage())),
+          child: MaterialApp(
+            home: Scaffold(
+              body: ValueListenableBuilder<int>(
+                valueListenable: tab,
+                builder: (_, index, _) => MotionIndexedStack(
+                  index: index,
+                  children: const [PeerTrackPage(), SizedBox.shrink()],
+                ),
+              ),
+            ),
+          ),
         ),
       );
       await tester.pump();
@@ -477,7 +490,29 @@ void main() {
       await tester.tap(find.byTooltip('播放轨迹'));
       await tester.pump(const Duration(milliseconds: 350));
       expect(tester.widget<Slider>(slider).value, greaterThan(0));
+      final position = tester.widget<Slider>(slider).value;
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump(const Duration(milliseconds: 600));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(tester.widget<Slider>(slider).value, position);
+      await tester.tap(find.byTooltip('播放轨迹'));
+      await tester.pump();
+      tab.value = 1;
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 600));
+      tab.value = 0;
+      await tester.pumpAndSettle();
+      expect(tester.widget<Slider>(slider).value, position);
+      await tester.tap(find.byTooltip('播放轨迹'));
+      await tester.pump();
       await tester.tap(find.byTooltip('暂停回放'));
+      await tester.pump();
+      expect(find.byTooltip('播放轨迹'), findsOneWidget);
       expect(find.byKey(const Key('track-legend-pill')), findsNothing);
       expect(find.byType(BackdropFilter), findsNothing);
       expect(find.textContaining('家'), findsNothing);

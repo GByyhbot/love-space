@@ -4,6 +4,7 @@ library;
 import 'dart:typed_data';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -45,6 +46,7 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.item, widget.item)) _fresh = null;
     if (oldWidget.item.cover != widget.item.cover ||
+        !mapEquals(oldWidget.item.coverHeaders, widget.item.coverHeaders) ||
         oldWidget.item.coverTransform != widget.item.coverTransform) {
       _initIfNeeded();
     }
@@ -64,12 +66,21 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
 
   @override
   Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, constraints) {
+      final width = constraints.hasBoundedWidth ? constraints.maxWidth : 160.0;
+      final pixels = (width * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(1, 1024);
+      return _cover(pixels);
+    });
+  }
+
+  Widget _cover(int pixels) {
     if (widget.item.coverTransform != null && _bytesFuture != null) {
       return FutureBuilder<Uint8List>(
+        key: ObjectKey(_bytesFuture),
         future: _bytesFuture,
         builder: (context, snap) {
           if (snap.hasData && snap.data!.isNotEmpty) {
-            return Image.memory(snap.data!, fit: widget.fit);
+            return Image.memory(snap.data!, fit: widget.fit, cacheWidth: pixels);
           }
           if (snap.hasError) {
             return const Center(child: Icon(Icons.movie_outlined));
@@ -84,14 +95,14 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
         },
       );
     }
-    return _fresh == null ? _image(widget.item.cover, 0) : _image(_fresh!, 2);
+    return _fresh == null ? _image(widget.item.cover, 0, pixels) : _image(_fresh!, 2, pixels);
   }
 
-  Widget _image(String url, int attempt) {
+  Widget _image(String url, int attempt, int pixels) {
     const missing = Center(child: Icon(Icons.movie_outlined));
     Widget failed() {
       final other = widget.item.coverFallback;
-      if (attempt == 0 && other.isNotEmpty && other != url) return _image(other, 1);
+      if (attempt == 0 && other.isNotEmpty && other != url) return _image(other, 1, pixels);
       if (attempt >= 2 || widget.refreshCover == null) return missing;
       // Explicit retry avoids requesting a detail page for every broken grid image.
       return Center(
@@ -117,6 +128,7 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
     if (!local && !RegExp(r'^https?://', caseSensitive: false).hasMatch(url)) return failed();
     return CachedNetworkImage(
       key: ValueKey((url, attempt)),
+      memCacheWidth: pixels,
       imageUrl: local ? '${widget.base}$url' : url,
       httpHeaders: local ? widget.cookieHeaders : widget.item.coverHeaders,
       fit: widget.fit,

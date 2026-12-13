@@ -1,6 +1,7 @@
 /// 2.8.8 轨迹页日历选日：入口、可选边界、选日后按该日期加载、切回今天。
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dio/dio.dart';
@@ -16,7 +17,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class _Adapter implements HttpClientAdapter {
   _Adapter(this.handler);
-  final ResponseBody Function(RequestOptions options) handler;
+  final FutureOr<ResponseBody> Function(RequestOptions options) handler;
   final List<String> dates = [];
 
   @override
@@ -81,14 +82,20 @@ void main() {
     });
   });
 
-  Future<_Adapter> pumpPage(WidgetTester tester) async {
+  Future<_Adapter> pumpPage(WidgetTester tester, {bool failPast = false, Future<void>? delayToday}) async {
     SharedPreferences.setMockInitialValues(<String, Object>{});
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('cn.iepose.lovespace/amap_config'),
             (call) async => call.method == 'hasApiKey' ? false : null);
-    final adapter = _Adapter((o) {
-      if (o.path.contains('/api/peer/track')) return _json(_track);
+    final adapter = _Adapter((o) async {
+      if (o.path.contains('/api/peer/track')) {
+        if (failPast && (o.queryParameters['date'] ?? '') != '') {
+          throw DioException(requestOptions: o);
+        }
+        if (delayToday != null) await delayToday;
+        return _json(_track);
+      }
       if (o.path.contains('/api/peer/events')) {
         return _json({'date': '2026-11-30', 'mine': [], 'peer': {'closed_off': false, 'events': []}});
       }
@@ -112,6 +119,28 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
     return adapter;
   }
+
+  testWidgets('今天的慢响应不能覆盖昨天的失败提示', (tester) async {
+    final gate = Completer<void>();
+    final adapter = await pumpPage(tester, failPast: true, delayToday: gate.future);
+    expect(adapter.dates, ['']);
+    await tester.tap(find.byKey(const Key('track-date-yesterday')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('足迹拉不到'), findsOneWidget);
+    gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('足迹拉不到'), findsOneWidget);
+  });
+
+  testWidgets('切换日期失败时不显示上一个日期的地图', (tester) async {
+    await pumpPage(tester, failPast: true);
+    await tester.tap(find.byKey(const Key('track-date-yesterday')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('足迹拉不到'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('track-date-today')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('足迹拉不到'), findsNothing);
+  });
 
   testWidgets('入口在顶栏：默认显示「今天」，点开日历范围 = 近 15 天', (tester) async {
     await pumpPage(tester);
