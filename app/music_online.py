@@ -69,7 +69,7 @@ _LYRICS_CACHE_LOCK = threading.Lock()
 
 MAX_MUSIC_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MB 上限
 
-_SEARCH_CACHE: dict[str, tuple[float, list[dict]]] = {}
+_SEARCH_CACHE: dict[str, tuple[float, list[dict], str]] = {}
 _SEARCH_CACHE_LOCK = threading.Lock()
 _INFLIGHT_DOWNLOADS: set[str] = set()
 _INFLIGHT_LOCK = threading.Lock()
@@ -677,8 +677,9 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     stamp = time.time()
     with _SEARCH_CACHE_LOCK:
         hit = _SEARCH_CACHE.get(key)
-        if hit and stamp - hit[0] < 600:
-            return {'items': _annotate_library_status(hit[1]), 'provider': provider}
+    if hit and stamp - hit[0] < 600:
+        _, cached_items, cached_provider = hit
+        return {'items': _annotate_library_status(cached_items), 'provider': cached_provider}
 
     items: list[dict] = []
     used_provider = provider
@@ -728,7 +729,7 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
                 'error': '在线音乐暂时连不上，请稍后重试或从歌单里挑一首'}
 
     with _SEARCH_CACHE_LOCK:
-        _SEARCH_CACHE[key] = (stamp, items)
+        _SEARCH_CACHE[key] = (stamp, items, used_provider)
         if len(_SEARCH_CACHE) > 200:
             for old in sorted(_SEARCH_CACHE, key=lambda k: _SEARCH_CACHE[k][0])[:100]:
                 _SEARCH_CACHE.pop(old, None)

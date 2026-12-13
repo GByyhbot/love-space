@@ -494,3 +494,24 @@ def test_import_song_attaches_mid_to_existing_record(client_a):
         assert mid in updated['media']
         assert updated['dur'] == res['dur'] and updated['dur'] > 30
         assert updated['song']['dur'] == res['dur']
+
+
+def test_music_search_cache_keeps_fallback_provider(client_a, monkeypatch):
+    import asyncio
+
+    monkeypatch.setattr(music_online, 'get_api_base', lambda: '')
+    direct = AsyncMock(return_value=[])
+    fallback = AsyncMock(return_value=[{'id': '11', 'title': '晚安', 'provider': 'itunes'}])
+    monkeypatch.setattr(music_online, '_search_netease_direct', direct)
+    monkeypatch.setattr(music_online, '_search_gdstudio', AsyncMock(return_value=[]))
+    monkeypatch.setattr(music_online, '_search_itunes', fallback)
+
+    async def search():
+        return await music_online.search_online_music('晚安', source='netease')
+
+    first = asyncio.run(search())
+    cached = asyncio.run(search())
+    assert first['provider'] == cached['provider'] == 'itunes'
+    assert cached['items'] == first['items']
+    direct.assert_awaited_once()
+    fallback.assert_awaited_once()
