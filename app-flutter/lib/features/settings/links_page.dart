@@ -8,6 +8,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
 import '../../core/theme/tokens.dart';
@@ -41,9 +42,10 @@ class _LinksPageState extends ConsumerState<LinksPage> {
     final cs = Theme.of(context).colorScheme;
     final best = fastestRoute(_probes);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('线路与连接')),
+        title: '线路与连接',
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),

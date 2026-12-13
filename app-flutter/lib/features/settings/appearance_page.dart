@@ -14,6 +14,7 @@
 library;
 
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
+import '../shell/glass_page_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -77,9 +78,10 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
     // 第 7 项：顶部当前主题色极淡渐变罩（自顶部向下渐隐）。
     final halo = themeSeedColor(_theme, _customColor);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('主题与外观')),
+        title: '主题与外观',
         body: Stack(
           children: [
             Positioned.fill(

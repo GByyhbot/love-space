@@ -11,6 +11,7 @@
 /// 页头文案「设置 / 管理空间、账号和数据。」（沿用原页副题逐字）。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:io' show Platform;
 
 import 'package:flutter/material.dart';
@@ -24,7 +25,6 @@ import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
-import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -121,30 +121,11 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final glass = GlassThemeExtension.of(context);
-    final reduceTransparency = glass.effectiveReduceTransparency(context);
-
     final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
-    return Scaffold(
-      extendBodyBehindAppBar: true,
+    return GlassPageScaffold(
+      wrapBackground: false,
       backgroundColor: appleCanvasColor(theme),
-      appBar: AppBar(
-        title: const Text('设置'),
-        backgroundColor: reduceTransparency
-            ? glass.fallbackColor(cs, GlassTier.regular)
-            : (theme.brightness == Brightness.dark
-                ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
-                : Colors.white.withValues(alpha: 0.42)),
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        elevation: 0,
-        shape: Border(
-          bottom: BorderSide(
-            color: glass.borderColor(cs),
-            width: GlassStrokeTokens.borderWidth,
-          ),
-        ),
-      ),
+      title: '设置',
       body: ApplePageBackground(
         child: RefreshIndicator(
           edgeOffset: topInset,

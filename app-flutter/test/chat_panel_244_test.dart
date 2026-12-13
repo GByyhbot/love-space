@@ -249,7 +249,23 @@ void main() {
     final search = tester.widget<Container>(
         find.byKey(const Key('search-bar-capsule')));
     expect(search.decoration, expected);
-    expect(find.byType(BackdropFilter), findsNothing);
+    // 顶栏统一化（2026-12-13）：聊天页顶栏已换成首页同款液态玻璃
+    // （AppleGlassAppBar 自带 BackdropFilter），故整页「零 BackdropFilter」
+    // 护栏收窄为「面板与搜索栏自身零实时模糊」——面板仍须是静态表面。
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('fn-panel-surface')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
+    expect(
+      find.descendant(
+        of: find.byKey(const Key('search-bar-capsule')),
+        matching: find.byType(BackdropFilter),
+      ),
+      findsNothing,
+    );
     await tester.tap(find.byTooltip('关闭搜索'));
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('search-bar-capsule')), findsNothing);

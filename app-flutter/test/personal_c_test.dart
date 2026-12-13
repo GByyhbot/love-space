@@ -92,6 +92,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/ui/hold_to_confirm.dart';
 import 'package:love_space/core/ui/submit_morph.dart';
@@ -1036,7 +1037,7 @@ void main() {
       // 创建页：系统手势
       await tester.tap(find.text('许下心愿'));
       await tester.pumpAndSettle();
-      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.byType(WebBackButton), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('我的小角落'), findsOneWidget);
@@ -1045,8 +1046,8 @@ void main() {
       // 创建页：AppBar 返回按钮
       await tester.tap(find.text('许下心愿'));
       await tester.pumpAndSettle();
-      expect(find.byType(BackButton), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
+      expect(find.byType(WebBackButton), findsOneWidget);
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('我的小角落'), findsOneWidget);
 
@@ -1059,8 +1060,8 @@ void main() {
 
       // 解锁页：AppBar 返回按钮
       await _tapUnlockEntry(tester);
-      expect(find.byType(BackButton), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
+      expect(find.byType(WebBackButton), findsOneWidget);
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('我的小角落'), findsOneWidget);
       await _flush(tester);

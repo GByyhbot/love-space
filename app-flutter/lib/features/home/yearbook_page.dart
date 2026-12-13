@@ -11,6 +11,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/together/together_data.dart' show kindLabel;
@@ -35,27 +36,33 @@ class YearbookPage extends ConsumerWidget {
     final yb = ref.watch(yearbookProvider);
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('今年的我们'),
-          backgroundColor: Colors.transparent,
-          surfaceTintColor: Colors.transparent,
-          scrolledUnderElevation: 0,
-        ),
+        title: '今年的我们',
         body: yb.when(
-          loading: () => const AppProgress(),
-          error: (_, _) => const AppEmptyView(
-            icon: Icons.auto_stories_rounded,
-            title: '年报暂时打不开',
-            hint: '回首页再试试。',
+          loading: () => Padding(
+            padding: EdgeInsets.only(top: glassPageTopInset(context)),
+            child: const AppProgress(),
+          ),
+          error: (_, _) => Padding(
+            padding: EdgeInsets.only(top: glassPageTopInset(context)),
+            child: const AppEmptyView(
+              icon: Icons.auto_stories_rounded,
+              title: '年报暂时打不开',
+              hint: '回首页再试试。',
+            ),
           ),
           data: (data) {
             if (data == null) {
-              return const AppEmptyView(
-                icon: Icons.auto_stories_rounded,
-                title: '年报暂时打不开',
-                hint: '回首页再试试。',
+              return Padding(
+                padding:
+                    EdgeInsets.only(top: glassPageTopInset(context)),
+                child: const AppEmptyView(
+                  icon: Icons.auto_stories_rounded,
+                  title: '年报暂时打不开',
+                  hint: '回首页再试试。',
+                ),
               );
             }
             final k = data.byKind;
@@ -136,7 +143,11 @@ class YearbookPage extends ConsumerWidget {
                 .toList();
 
             return ListView(
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+              padding: EdgeInsets.fromLTRB(
+                  16,
+                  glassPageTopInset(context) + 12,
+                  16,
+                  Spacing.pageBottom),
               children: [
                 // ① 顶部年度四格玻璃卡
                 _heroSummaryCard(context, theme, cs, dark, data),

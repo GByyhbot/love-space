@@ -12,6 +12,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -115,15 +116,18 @@ class ToolScaffold extends ConsumerWidget {
     // 2.4.10 附录 B ①：错峰入场受动效总开关门控。
     final motionOn = context.motionOn;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: Text(title)),
+        title: title,
       floatingActionButton:
           toolFab(context, tooltip: fabTooltip, onPressed: onFab),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 8, 16, Spacing.pageBottom),
           children: [
             Text(subtitle,
                 style: theme.textTheme.bodySmall

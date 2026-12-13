@@ -8,6 +8,8 @@ library;
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart' show Options;
+import '../../../features/shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -478,24 +480,11 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         glass.effectiveReduceMotion(context) ? Duration.zero : Motion.base;
     return Scaffold(
       backgroundColor: immersive ? Colors.black : appleCanvasColor(theme),
-      appBar: AppBar(
-        titleSpacing: 0,
-        backgroundColor: chatChromeColor(theme, immersive: immersive),
-        elevation: 0,
-        foregroundColor: immersive ? Colors.white : null,
-        surfaceTintColor: Colors.transparent,
-        scrolledUnderElevation: 0,
-        shape: Border(
-          bottom: BorderSide(
-            color: immersive
-                ? Colors.white.withValues(alpha: 0.14)
-                : glass.borderColor(theme.colorScheme),
-            width: GlassStrokeTokens.borderWidth,
-          ),
-        ),
-        systemOverlayStyle:
-            chatChromeOverlayStyle(theme, immersive: immersive),
-        // 二级页通则：automaticallyImplyLeading 不关，自动返回箭头 + 手势都回上一页
+      extendBodyBehindAppBar: true,
+      appBar: AppleGlassAppBar(
+        forceDark: immersive,
+        scrimColor: immersive ? Colors.black : null,
+        leading: WebBackButton(forceDark: immersive),
         title: Row(children: [
           const SizedBox(width: 4),
           partner == null
@@ -624,10 +613,14 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             child: Container(
                 color: Colors.black.withValues(alpha: wp.dim.clamp(0, 80) / 100)),
           ),
-        Column(children: [
-          if (_searchOpen) _buildSearchBar(immersive),
-          _buildPinnedBar(chat, immersive),
-          Expanded(
+        // 顶栏统一化：玻璃顶栏悬浮在正文之上，整列下移一个顶栏高度，
+        // 避免搜索栏 / 置顶栏被顶栏盖住（否则点不到关闭钮）。
+        Padding(
+          padding: EdgeInsets.only(top: glassPageTopInset(context)),
+          child: Column(children: [
+            if (_searchOpen) _buildSearchBar(immersive),
+            _buildPinnedBar(chat, immersive),
+            Expanded(
             child: _buildList(
               context,
               me,
@@ -666,8 +659,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
             ),
           ),
         ]),
+        ),
         // 顶部通知由 App 根部全局 ChatToastHost 承载（覆盖弹层/全屏遮罩），
-        // 本页不再单独挂宿主，避免同一条通知渲染两遍。
         // 微信式语音输入全屏遮罩（录音态显示，盖住输入栏与消息列表）：
         // topInset = 状态栏 + AppBar 高，供屏高 58.5% 锚点换算到 body 坐标。
         Positioned.fill(
@@ -850,7 +843,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     return ListView.builder(
       // reverse：底端=最新 → 新消息自动贴底跟随；上翻翻历史不打扰（位置不跳）
       reverse: true,
-      padding: const EdgeInsets.symmetric(vertical: 8),
+      // 顶栏统一化：reverse 列表的视觉顶部 = padding bottom，让出玻璃顶栏高度。
+      padding: EdgeInsets.fromLTRB(
+          0, 8, 0, glassPageTopInset(context) + 8),
       itemCount: count,
       itemBuilder: (context, i) {
         if (i >= items.length) {

@@ -17,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
@@ -27,7 +28,6 @@ import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/features/chat/chat_toast.dart'
     show ChatToastController, ChatToastMessage, ChatToastTone, chatToastProvider;
 import 'package:love_space/features/shell/shell_page.dart';
-import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/features/timeline/timeline_page.dart';
 
 // ── 夹具（与 web_visual_d_test 同族口径）─────────────────────────────
@@ -487,7 +487,7 @@ void main() {
           reason: '🔴 齿轮点击落设置主页');
 
       // 返回回到原 tab（IndexedStack 保留）：pop 后相册 tab 仍选中。
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(BackButton)); // 替身页是 Material AppBar
       await tester.pumpAndSettle();
       expect(find.text('SETTINGS_HOME'), findsNothing);
       expect(stackIndex(), 2, reason: '🔴 返回后仍在切走前的 tab（相册=2）');

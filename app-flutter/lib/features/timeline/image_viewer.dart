@@ -4,11 +4,12 @@
 /// （替换上一行之前：先修 doc 角括号——download 参数说明改双下划线内联）共享元素转场等增强归条目 5。不加新依赖。
 library;
 
+import '../shell/web_chrome.dart';
+import '../../core/ui/apple_ui.dart';
 import 'dart:io';
 
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -98,19 +99,19 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
-        title: Text('${_index + 1} / ${widget.images.length}'),
+      extendBodyBehindAppBar: true,
+      appBar: AppleGlassAppBar(
+        forceDark: true,
+        scrimColor: Colors.black,
+        collapsedTitle: '${_index + 1} / ${widget.images.length}',
+        collapseProgress: 1.0,
+        leading: const WebBackButton(forceDark: true),
         actions: [
-          IconButton(
+          WebTopIconButton(
             tooltip: '下载原文件',
             onPressed: _saving ? null : _download,
-            icon: _saving
-                ? const SizedBox(width: 18, height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
-                : const Icon(Icons.download_rounded),
+            icon: Icons.download_rounded,
+            forceDark: true,
           ),
         ],
       ),
@@ -174,11 +175,13 @@ class _LocalImageViewerPageState extends State<LocalImageViewerPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        systemOverlayStyle: SystemUiOverlayStyle.light,
-        title: Text('${_index + 1} / ${widget.paths.length}'),
+      extendBodyBehindAppBar: true,
+      appBar: AppleGlassAppBar(
+        forceDark: true,
+        scrimColor: Colors.black,
+        collapsedTitle: '${_index + 1} / ${widget.paths.length}',
+        collapseProgress: 1.0,
+        leading: const WebBackButton(forceDark: true),
       ),
       body: widget.paths.isEmpty
           ? const SizedBox()

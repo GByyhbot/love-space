@@ -217,7 +217,7 @@ void main() {
     expect(find.byType(BackdropFilter), findsNothing);
   });
 
-  testWidgets('SettingsHomePage: 二级路由整页静态 Material（零 BackdropFilter），Regular/Thick 分组面板分档清晰且可降级',
+  testWidgets('SettingsHomePage: 顶栏统一为首页液态玻璃（AppleGlassAppBar），分组面板仍零实时模糊且可降级',
       (tester) async {
     await tester.pumpWidget(
       ProviderScope(
@@ -229,8 +229,11 @@ void main() {
     );
     await tester.pump();
 
-    expect(find.byType(AppBar), findsOneWidget);
-    expect(find.byType(BackdropFilter), findsNothing);
+    // 顶栏统一化（2026-12-13）：设置主页顶栏已换成首页同款液态玻璃
+    // （AppleGlassAppBar，非 Material AppBar），自带 BackdropFilter；
+    // 护栏收窄为「内容区零实时模糊」——分组面板仍须是静态表面。
+    expect(find.byType(AppleGlassAppBar), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
 
     await tester.scrollUntilVisible(
       find.byKey(const Key('settings-copy-apk')),
@@ -262,6 +265,7 @@ void main() {
       ),
     );
     await tester.pump();
+    // 高对比降透明后，玻璃顶栏退回实色，整页零 BackdropFilter。
     expect(find.byType(BackdropFilter), findsNothing);
   });
 

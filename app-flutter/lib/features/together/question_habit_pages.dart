@@ -11,6 +11,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/together/together_data.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/checkin_confetti.dart';
@@ -49,9 +50,10 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
     final me = ref.watch(authProvider.notifier).me;
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('情侣问答')),
+        title: '情侣问答',
       // 主题色实心胶囊悬浮钮（2.4.7 甲组，与 ToolScaffold 同源）。
       floatingActionButton: toolFab(
         context,
@@ -60,8 +62,10 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
       ),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 8, 16, Spacing.pageBottom),
           children: [
             Text('可以写下自己的问题，也可以从内置题目里挑一个。双方回答后才揭晓彼此的答案。',
                 style: theme.textTheme.bodySmall
@@ -374,9 +378,10 @@ class _HabitPageState extends ConsumerState<HabitPage> {
     final theme = Theme.of(context);
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('共同打卡')),
+        title: '共同打卡',
       // 主题色实心胶囊悬浮钮（2.4.7 甲组，与 ToolScaffold 同源）。
       floatingActionButton: toolFab(
         context,

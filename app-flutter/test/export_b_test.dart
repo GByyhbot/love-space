@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart' show chatBaseProvider;
 import 'package:love_space/core/sse/sse_client.dart'
@@ -607,9 +608,9 @@ void main() {
       await tester.pumpAndSettle();
       router.push('/settings/export');
       await tester.pumpAndSettle();
-      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.byType(WebBackButton), findsOneWidget);
       expect(find.text('数据导出'), findsWidgets);
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('page-hub'), findsOneWidget);
       router.push('/settings/export');

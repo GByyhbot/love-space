@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_policy.dart';
 import '../../core/peer/peer_report_api.dart';
@@ -74,17 +75,21 @@ class _PeerPreviewPageState extends ConsumerState<PeerPreviewPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('对方视角预览')),
+        title: '对方视角预览',
       body: _loading
           ? const AppProgress()
           : _error != null
               ? AppErrorView(detail: _error!, onRetry: _load)
               : ListView(
                   key: const Key('preview-scroll'),
-                  padding:
-                      const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+                  padding: EdgeInsets.fromLTRB(
+                      16,
+                      glassPageTopInset(context) + 12,
+                      16,
+                      Spacing.pageBottom),
                   children: [
                     Container(
                       padding: const EdgeInsets.all(12),

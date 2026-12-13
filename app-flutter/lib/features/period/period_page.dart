@@ -12,6 +12,7 @@
 /// · 经期四动作全程**不出现 `end` 键**，只走日历交互（无 FAB、无整段手填表单）。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -142,15 +143,16 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
     final uid = ref.watch(personalCurrentUserProvider);
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('生理期')),
+        title: '生理期',
       body: RefreshIndicator(
         color: periodStageColor(context),
         onRefresh: () => ref.read(periodControllerProvider.notifier).load(),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(
-              Spacing.pagePad, Spacing.md, Spacing.pagePad, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(Spacing.pagePad,
+              glassPageTopInset(context) + Spacing.md, Spacing.pagePad, Spacing.pageBottom),
           children: [
             // headBar 副标题
             Text(periodHeadingSub,

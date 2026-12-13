@@ -30,6 +30,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/notify/local_notifications.dart';
 import '../../core/notify/notify_decision.dart' show NotifyItem, kChannelMessages;
@@ -194,15 +195,18 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
         // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页
-        appBar: AppBar(title: const Text('消息通知')),
+        title: '消息通知',
       body: RefreshIndicator(
         onRefresh: _load,
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
           children: <Widget>[
             _row(
               key: const Key('notify-test-row'),

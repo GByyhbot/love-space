@@ -19,6 +19,7 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/ui/apple_ui.dart';
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/page_heading.dart';
 import '../settings/settings_widgets.dart'
@@ -168,6 +169,8 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
         : (dark
             ? Colors.white.withValues(alpha: 0.14)
             : Colors.white.withValues(alpha: 0.44));
+    // 本页是第 5 个 tab（在壳层 ShellChromeScope 内），与另四个 tab 页同源；
+    // 不可用 glassPageTopInset（那是二级页 GlassPageScaffold 的顶栏高度）。
     final topInset = ShellChromeScope.topInsetOf(context);
     return Scaffold(
       backgroundColor: topInset > 0 ? Colors.transparent : appleCanvasColor(theme),
@@ -588,15 +591,16 @@ class _DiaryFormPageState extends ConsumerState<DiaryFormPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: Text(widget.record == null ? '写日记' : '编辑日记')),
+        title: widget.record == null ? '写日记' : '编辑日记',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+              padding: EdgeInsets.fromLTRB(
+                  16, glassPageTopInset(context) + 12, 16, SettingsGlassBar.barReserveHeight + 12),
               children: [
                 // 2.4.1 第 11 项②：说明降注脚样式。
                 const SettingsFootnote('只有你能看见，放心写吧'),
@@ -827,11 +831,12 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('发布这份草稿')),
+        title: '发布这份草稿',
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
         children: [
           Text('发布后这份草稿会从草稿箱移除。',
               style: theme.textTheme.bodySmall
@@ -1081,16 +1086,16 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-            title: Text(widget.record == null ? '准备惊喜' : '编辑惊喜')),
+        title: widget.record == null ? '准备惊喜' : '编辑惊喜',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+              padding: EdgeInsets.fromLTRB(
+                  16, glassPageTopInset(context) + 12, 16, SettingsGlassBar.barReserveHeight + 12),
               children: [
                 // 2.4.1 第 14 项③文案去重：页首副标题改为不重复短句
                 // （原与时间行下方说明同一句）。
@@ -1490,11 +1495,12 @@ class _PersonalWishFormPageState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('许下一份个人心愿')),
+        title: '许下一份个人心愿',
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
         children: [
           Text(personalTabs[4].hint,
               style: theme.textTheme.bodySmall
@@ -1635,11 +1641,12 @@ class _PersonalWishUnlockPageState
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('打开这份个人心愿')),
+        title: '打开这份个人心愿',
       body: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
         children: [
           Text('「${widget.title}」的内容已加密，请输入心愿本人交给你的密码。',
               style: theme.textTheme.bodySmall

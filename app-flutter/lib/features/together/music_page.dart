@@ -1,6 +1,8 @@
 /// 音乐库与播放入口。私聊、时光、音乐页和系统通知共用歌曲引擎。
 library;
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import 'dart:async';
 
 import 'package:dio/dio.dart' show Dio;
@@ -109,26 +111,26 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final indices = {for (final (i,item) in items.indexed) item.recordId: i};
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-        title: const Text('音乐'),
+        title: '音乐',
         actions: [
-          IconButton(
+          WebTopIconButton(
             key: const Key('music-settings-btn'),
             tooltip: '音乐设置',
             onPressed: () => showMusicSettingsSheet(context),
-            icon: const Icon(Icons.tune_rounded),
+            icon: Icons.tune_rounded,
           ),
+          const SizedBox(width: ChromeMetrics.topBtnGap),
           // 上传本地歌曲（Web musicForm 同构管线：POST /api/media → mid →
           // body.media；决策：与 Web 同构，本轮补齐——返修 2.1.4）
-          IconButton(
+          WebTopIconButton(
             tooltip: '上传本地歌曲',
             onPressed: () => _pickAndUpload(),
-            icon: const Icon(Icons.upload_rounded),
+            icon: Icons.upload_rounded,
           ),
         ],
-      ),
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源；搜索图标）。
       floatingActionButton: toolFab(
         context,
@@ -139,8 +141,13 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       bottomNavigationBar: playback.current == null ? null : const MiniPlayer(),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16,
+              glassPageTopInset(context) + 8,
+              16,
+              Spacing.pageBottom),
           children: [
             if (songs.isNotEmpty) ...[
               TextField(

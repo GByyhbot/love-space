@@ -5,6 +5,7 @@
 /// 保存反馈走顶部 toast，失败保留页面内容（面板状态不清空）。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -26,17 +27,21 @@ class _ChatWallpaperPageState extends ConsumerState<ChatWallpaperPage> {
   @override
   Widget build(BuildContext context) {
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('聊天背景')),
+        title: '聊天背景',
         body: Stack(
           children: [
             // 平铺分区：分段器 → 色卡网格 → 预览 → 遮罩滑杆 → 注脚
             // （无外层大卡、无卡内重复标题——AppBar 承担页名）。
             Positioned.fill(
               child: ListView(
-                padding: const EdgeInsets.fromLTRB(
-                    16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                padding: EdgeInsets.fromLTRB(
+                    16,
+                    glassPageTopInset(context) + 12,
+                    16,
+                    SettingsGlassBar.barReserveHeight + 12),
                 children: [
                   Card(
                     margin: EdgeInsets.zero,

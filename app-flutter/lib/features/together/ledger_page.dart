@@ -9,6 +9,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -102,34 +104,35 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
     String nameOf(String id) => me?.byId(id)?.name ?? '?';
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('共同账本'),
-          actions: [
-            IconButton(
-              key: const Key('ledger-auto-btn'),
-              tooltip: '自动记账',
-              onPressed: () => showAutoLedgerSheet(context),
-              icon: Badge(
-                isLabelVisible: autoSt.pending.isNotEmpty,
-                label: Text('${autoSt.pending.length}'),
-                child: Icon(
-                  autoSt.status.enabled
-                      ? Icons.auto_awesome_rounded
-                      : Icons.auto_awesome_outlined,
-                ),
-              ),
-            ),
-          ],
-        ),
+        title: '共同账本',
+        actions: [
+          WebTopIconButton(
+            key: const Key('ledger-auto-btn'),
+            tooltip: '自动记账',
+            onPressed: () => showAutoLedgerSheet(context),
+            icon: autoSt.status.enabled
+                ? Icons.auto_awesome_rounded
+                : Icons.auto_awesome_outlined,
+            badge: autoSt.pending.isNotEmpty
+                ? WebBadge('${autoSt.pending.length}')
+                : null,
+          ),
+        ],
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '记一笔', onPressed: () => _showForm(context, ref, null)),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16,
+              glassPageTopInset(context) + 8,
+              16,
+              Spacing.pageBottom),
           children: [
             Text(
                 isPersonal

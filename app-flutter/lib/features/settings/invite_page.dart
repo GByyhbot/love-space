@@ -7,6 +7,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../auth/auth_state.dart';
 import 'invite_card.dart';
@@ -19,9 +20,10 @@ class InvitePage extends ConsumerWidget {
     final me = ref.watch(authProvider.notifier).me;
     final paired = me?.paired ?? false;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('邀请另一半入住')),
+        title: '邀请另一半入住',
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),

@@ -11,6 +11,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -95,9 +96,10 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
     final me = ref.watch(authProvider.notifier).me;
     final picked = _picked;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('空间信息')),
+        title: '空间信息',
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),

@@ -8,6 +8,7 @@
 /// ⑤说明小字注脚样式（SettingsFootnote）。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -73,15 +74,19 @@ class _CoverPageState extends ConsumerState<CoverPage> {
         : 0;
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('主页背景')),
+        title: '主页背景',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+              padding: EdgeInsets.fromLTRB(
+                  16,
+                  glassPageTopInset(context) + 12,
+                  16,
+                  SettingsGlassBar.barReserveHeight + 12),
               children: [
                 // ① 封面预览 + 「当前封面」徽标 + 共用小字。
                 Stack(

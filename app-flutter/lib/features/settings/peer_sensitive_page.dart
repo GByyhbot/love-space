@@ -10,6 +10,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_state_collector.dart';
@@ -105,9 +106,10 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
         return (a['label'] ?? '').compareTo(b['label'] ?? '');
       });
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('敏感软件过滤')),
+        title: '敏感软件过滤',
       body: SafeArea(
         child: _loading
             ? const AppProgress()

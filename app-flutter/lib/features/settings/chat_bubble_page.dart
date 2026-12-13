@@ -5,6 +5,7 @@
 /// 失败保留页面内容。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 
@@ -16,9 +17,10 @@ class ChatBubblePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('聊天气泡')),
+        title: '聊天气泡',
         body: SafeArea(
           // BubbleSkinSheet(embedded) 内部是 Column+Expanded（网格撑满），
           // 由 Scaffold body 有界高度直接承载，不再包滚动容器。

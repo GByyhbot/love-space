@@ -549,6 +549,9 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.actions = const <Widget>[],
     this.toolbarHeight = kToolbarHeight,
     this.sigma,
+    this.title,
+    this.forceDark = false,
+    this.scrimColor,
   });
 
   final String? collapsedTitle;
@@ -558,6 +561,24 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   final List<Widget> actions;
   final double toolbarHeight;
   final double? sigma;
+
+  /// 顶栏统一化（2026-12-13）：自定义标题 Widget，**常显**、不受
+  /// [collapseProgress] 透明度驱动——供二级页放副标题/计数等复合标题
+  /// （如「照片地图 · 12 张」「一起看」+ 对方状态行）。与 [collapsedTitle]
+  /// 同时给出时以本项为准。
+  final Widget? title;
+
+  /// 黑底沉浸页（视频/图片/音乐播放器）强制走深色玻璃档：玻璃扩展与
+  /// ColorScheme 一并切到 dark，标题与图标取 onSurface（深色下即白），
+  /// 状态栏图标转浅色。默认 false（跟随主题，壳层与常规二级页零变化）。
+  ///
+  /// 玻璃 α 仍取 [GlassRoleSpec] 常量（不从 fromSeed 派生），仅表面色取
+  /// dark scheme——不违反 web_chrome.dart 的玻璃 α 显式取值纪律。
+  final bool forceDark;
+
+  /// 顶部状态栏柔光遮罩的底色。常规页默认取 [appleCanvasColor]；黑底沉浸页
+  /// 传 `Colors.black`，避免浅色画布渐变压在纯黑背景上发灰。
+  final Color? scrimColor;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
@@ -575,10 +596,22 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   }
 
   Widget _buildBar(BuildContext context, double progress) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final glass = GlassThemeExtension.of(context);
+    final baseTheme = Theme.of(context);
+    final baseCs = baseTheme.colorScheme;
+    // 顶栏统一化：forceDark 时玻璃与配色一并切深色档（沉浸页在浅色主题下
+    // 也要深色玻璃，否则纯黑背景上玻璃发灰、图标看不清）。
+    final cs = forceDark
+        ? ColorScheme.dark(primary: baseCs.primary)
+        : baseCs;
+    final dark = forceDark || baseTheme.brightness == Brightness.dark;
+    final inherited = GlassThemeExtension.of(context);
+    final glass = forceDark
+        ? GlassThemeExtension.fromBrightness(
+            Brightness.dark,
+            reduceTransparency: inherited.reduceTransparency,
+            reduceMotion: inherited.reduceMotion,
+          )
+        : inherited;
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
     final t = progress.clamp(0.0, 1.0);
@@ -674,28 +707,34 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       blurRadius: 8,
     );
 
-    final titleWidget = collapsedTitle == null
-        ? const SizedBox.shrink()
-        : AnimatedOpacity(
-            duration: animDuration,
-            opacity: t,
-            child: AnimatedSlide(
-              duration: animDuration,
-              curve: Motion.springCurve,
-              offset: Offset(0, (1 - t) * 0.25),
-              child: Text(
-                collapsedTitle!,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w700,
-                  letterSpacing: -0.2,
-                  color: cs.onSurface,
-                  shadows: <Shadow>[titleHalo],
+    final titleWidget = title != null
+        // 自定义标题：常显（不受 collapseProgress 透明度驱动）。
+        ? Align(
+            alignment: Alignment.centerLeft,
+            child: title!,
+          )
+        : collapsedTitle == null
+            ? const SizedBox.shrink()
+            : AnimatedOpacity(
+                duration: animDuration,
+                opacity: t,
+                child: AnimatedSlide(
+                  duration: animDuration,
+                  curve: Motion.springCurve,
+                  offset: Offset(0, (1 - t) * 0.25),
+                  child: Text(
+                    collapsedTitle!,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: baseTheme.textTheme.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w700,
+                      letterSpacing: -0.2,
+                      color: cs.onSurface,
+                      shadows: <Shadow>[titleHalo],
+                    ),
+                  ),
                 ),
-              ),
-            ),
-          );
+              );
 
     // 主壳五页（actions 非空且无 leading）：只用一块液态透明玻璃胶囊紧凑包裹右侧四个按钮，
     // 左侧标题按滚动自然浮现，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
@@ -742,7 +781,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       statusBarBrightness: dark ? Brightness.dark : Brightness.light,
     );
 
-    final canvasBg = appleCanvasColor(theme);
+    final canvasBg = scrimColor ?? appleCanvasColor(baseTheme);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlayStyle,
       child: SizedBox(

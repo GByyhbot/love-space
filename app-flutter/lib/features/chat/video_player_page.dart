@@ -2,6 +2,8 @@
 /// httpHeaders 带 Cookie）。极简控制：点画面播放/暂停 + 底部进度条，返回即释放。
 library;
 
+import '../shell/web_chrome.dart';
+import '../../core/ui/apple_ui.dart';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -89,16 +91,20 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
     final c = _controller;
     return Scaffold(
       backgroundColor: Colors.black,
-      appBar: AppBar(
-        backgroundColor: Colors.black,
-        foregroundColor: Colors.white,
-        title: const Text('视频播放'),
+      extendBodyBehindAppBar: true,
+      appBar: AppleGlassAppBar(
+        forceDark: true,
+        scrimColor: Colors.black,
+        collapsedTitle: '视频播放',
+        collapseProgress: 1.0,
+        leading: const WebBackButton(forceDark: true),
         actions: [
           if (_allowDelete && widget.onDelete != null)
-            IconButton(
+            WebTopIconButton(
               key: const Key('video-player-delete'),
               tooltip: '删除视频',
-              icon: const Icon(Icons.delete_outline_rounded),
+              icon: Icons.delete_outline_rounded,
+              forceDark: true,
               onPressed: () async {
                 final wasPlaying = _controller?.value.isPlaying ?? false;
                 if (wasPlaying) {

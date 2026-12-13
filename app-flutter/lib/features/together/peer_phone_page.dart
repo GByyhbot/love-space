@@ -8,6 +8,7 @@
 /// · 自己侧未授权 / 全缺 → 引导卡，不摆假 0。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -133,7 +134,11 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final side = _side;
-    final topInset = widget.embedded ? ShellChromeScope.topInsetOf(context) : 0.0;
+    // 顶栏统一化：独立页走 GlassPageScaffold（内含 ShellChromeScope），
+    // embedded 仍读父级作用域；两种模式统一取 topInset，不再对独立页写死 0。
+    final topInset = widget.embedded
+        ? ShellChromeScope.topInsetOf(context)
+        : glassPageTopInset(context);
     final body = RefreshIndicator(
         edgeOffset: topInset,
         color: cs.primary,
@@ -188,9 +193,10 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
       );
     if (widget.embedded) return body;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('手机使用')),
+        title: '手机使用',
         body: body,
       ),
     );

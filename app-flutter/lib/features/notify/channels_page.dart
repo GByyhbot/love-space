@@ -23,6 +23,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/glass_dialog.dart';
@@ -175,44 +177,49 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
   @override
   Widget build(BuildContext context) {
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        // automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回上一页。
-      appBar: AppBar(
-        title: Text(_showForm ? '添加一个通知渠道' : '通知渠道'),
+        title: _showForm ? '添加一个通知渠道' : '通知渠道',
         actions: <Widget>[
           if (!_showForm)
-            IconButton(
+            WebTopIconButton(
               key: const Key('channels-refresh'),
               tooltip: '刷新',
               onPressed: _busy ? null : _load,
-              icon: const Icon(Icons.refresh_rounded),
+              icon: Icons.refresh_rounded,
             ),
-          if (!_showForm)
-            TextButton(
+          if (!_showForm) ...<Widget>[
+            const SizedBox(width: ChromeMetrics.topBtnGap),
+            WebCapsuleTextButton(
               key: const Key('channels-new'),
+              label: '添加渠道',
               onPressed: _busy
                   ? null
                   : () => setState(() {
                         _showForm = true;
                         _actionError = null;
                       }),
-              child: const Text('添加渠道'),
             ),
+          ],
         ],
-      ),
-      body: _showForm
-          ? _ChannelForm(
-              onSubmit: _submitChannel,
-              onCancel: () => setState(() => _showForm = false),
-            )
-          : RefreshIndicator(
-              onRefresh: _load,
-              child: ListView(
-                physics: const AlwaysScrollableScrollPhysics(),
-                padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
-                children: <Widget>[
-                  const NotifyInfoCard(
+        body: _showForm
+            ? _ChannelForm(
+                onSubmit: _submitChannel,
+                onCancel: () => setState(() => _showForm = false),
+              )
+            : RefreshIndicator(
+                onRefresh: _load,
+                edgeOffset: glassPageTopInset(context),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: EdgeInsets.fromLTRB(
+                      16,
+                      glassPageTopInset(context) + 12,
+                      16,
+                      Spacing.pageBottom),
+                  children: <Widget>[
+                    const NotifyInfoCard(
                     title: '不错过，每一份在意',
                     subtitle: '让想念与提醒，抵达你喜欢的地方。',
                     lines: <String>[

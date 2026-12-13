@@ -9,6 +9,7 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' show Record;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/tokens.dart';
@@ -32,18 +33,25 @@ class OnThisDayPage extends ConsumerWidget {
     final groups = ref.watch(onThisDayProvider);
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
         // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
-        appBar: AppBar(title: const Text('历史上的今天')),
+        title: '历史上的今天',
       body: groups.when(
-        loading: () => const AppProgress(),
-        error: (_, _) => const Align(
-          alignment: Alignment.topCenter,
-          child: AppEmptyView(
-            icon: Icons.history_rounded,
-            title: '往年的今天还没有记录',
-            hint: '回忆加载失败，回首页再试试。',
+        loading: () => Padding(
+          padding: EdgeInsets.only(top: glassPageTopInset(context)),
+          child: const AppProgress(),
+        ),
+        error: (_, _) => Padding(
+          padding: EdgeInsets.only(top: glassPageTopInset(context)),
+          child: const Align(
+            alignment: Alignment.topCenter,
+            child: AppEmptyView(
+              icon: Icons.history_rounded,
+              title: '往年的今天还没有记录',
+              hint: '回忆加载失败，回首页再试试。',
+            ),
           ),
         ),
         data: (list) {
@@ -67,8 +75,8 @@ class OnThisDayPage extends ConsumerWidget {
             byYear.putIfAbsent(g.year, () => []).add(r);
           }
           return ListView(
-            padding: const EdgeInsets.fromLTRB(
-                16, 12, 16, Spacing.pageBottom),
+            padding: EdgeInsets.fromLTRB(
+                16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
             children: [
               for (final year in byYear.keys) ...[
                 Padding(

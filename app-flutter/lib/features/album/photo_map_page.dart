@@ -1,3 +1,5 @@
+import '../../../features/shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -14,7 +16,12 @@ import '../../core/chat/chat_media.dart'
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/ui/apple_ui.dart' show ApplePageBackground, AppleSheetContainer;
+import '../../core/ui/apple_ui.dart'
+    show
+        AppleGlassAppBar,
+        ApplePageBackground,
+        AppleSheetContainer,
+        ShellChromeScope;
 import 'album_controller.dart' show albumPhotoRevisionProvider;
 
 /// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
@@ -280,15 +287,25 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     return ApplePageBackground(
       child: Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: Text('照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}'),
-          leading: const BackButton(),
+        extendBodyBehindAppBar: true,
+        appBar: AppleGlassAppBar(
+          collapsedTitle: '照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}',
+          collapseProgress: 1.0,
+          leading: const WebBackButton(),
         ),
-        body: _loading
-            ? Center(child: CircularProgressIndicator(color: cs.primary))
+        body: ShellChromeScope(
+          topInset: MediaQuery.paddingOf(context).top + kToolbarHeight,
+          child: _loading
+              ? Padding(
+                  padding: EdgeInsets.only(
+                      top: glassPageTopInset(context)),
+                  child:
+                      Center(child: CircularProgressIndicator(color: cs.primary)),
+                )
             : (_error != null && _data == null)
                 ? _errorState(cs, theme)
                 : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
+        ),
       ),
     );
   }

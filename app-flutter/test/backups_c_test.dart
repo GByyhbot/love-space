@@ -23,6 +23,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart' show chatBaseProvider;
 import 'package:love_space/core/sse/sse_client.dart'
@@ -976,9 +977,9 @@ void main() {
       await _pump(tester, _app(c, router: router));
       router.push('/backups');
       await tester.pumpAndSettle();
-      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.byType(WebBackButton), findsOneWidget);
       expect(find.byType(BackupsPage), findsOneWidget);
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('page-hub'), findsOneWidget);
       expect(find.byType(BackupsPage), findsNothing);

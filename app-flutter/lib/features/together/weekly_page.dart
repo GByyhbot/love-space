@@ -12,6 +12,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/together/together_data.dart';
 import '../../core/ui/error_view.dart';
@@ -83,14 +84,15 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
     final w = _data;
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('回忆周报')),
+        title: '回忆周报',
       // 周切换固定头部（不进 ListView——滚走会被懒构建卸载，入口消失）；
       // 列表只承载周报正文
       body: Column(children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 12, 16, 0),
           child: Align(
             alignment: Alignment.centerLeft,
             child: Text('把这一周，收进一封小小的信。',

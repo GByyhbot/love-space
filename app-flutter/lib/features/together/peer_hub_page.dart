@@ -22,7 +22,8 @@ import '../../core/ui/motion_indexed_stack.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../settings/peer_share_settings_page.dart';
-import '../shell/web_chrome.dart' show ChromeMetrics, DockSelectionTrack;
+import '../shell/web_chrome.dart'
+    show ChromeMetrics, DockSelectionTrack, WebBackButton;
 import 'peer_phone_page.dart';
 import 'peer_poke_sheet.dart';
 import 'peer_report_page.dart';
@@ -123,9 +124,8 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
           : AppleGlassAppBar(
               collapsedTitle: meta.title,
               collapseProgress: 1.0,
-              leading: IconButton(
+              leading: WebBackButton(
                 key: const Key('peer-hub-back'),
-                tooltip: '返回',
                 onPressed: () {
                   if (context.canPop()) {
                     context.pop();
@@ -133,11 +133,6 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                     Navigator.of(context).maybePop();
                   }
                 },
-                icon: Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 18,
-                  color: cs.onSurface,
-                ),
               ),
               actions: [
                 Padding(

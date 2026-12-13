@@ -7,6 +7,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -66,16 +67,19 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     ];
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('恋爱清单')),
+        title: '恋爱清单',
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '添加小事', onPressed: () => _showForm(context, ref, null)),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 8, 16, Spacing.pageBottom),
           children: [
             Text('一件小事，也是一个故事。',
                 style: theme.textTheme.bodySmall

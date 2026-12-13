@@ -19,6 +19,7 @@
 /// 明确不做：商业地图 SDK（示意画布自绘）、语音贴、调用外部逆地理。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -316,7 +317,11 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
     });
 
     final d = _data;
-    final topInset = widget.embedded ? ShellChromeScope.topInsetOf(context) : 0.0;
+    // 顶栏统一化：独立页走 GlassPageScaffold（内含 ShellChromeScope），
+    // embedded 仍读父级作用域；两种模式统一取 topInset，不再对独立页写死 0。
+    final topInset = widget.embedded
+        ? ShellChromeScope.topInsetOf(context)
+        : glassPageTopInset(context);
     final body = RefreshIndicator(
         edgeOffset: topInset,
         color: cs.primary,
@@ -359,9 +364,10 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
       );
     if (widget.embedded) return body;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('报备信息')),
+        title: '报备信息',
       // 互动抽屉入口（独立页模式保留原 FAB，嵌入四页签壳时由 PeerHubPage 统一承载）
       floatingActionButton: PressableScale(
         onTap: () => showPeerPokeSheet(context, ref),

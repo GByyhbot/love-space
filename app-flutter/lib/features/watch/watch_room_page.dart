@@ -1,6 +1,8 @@
 /// 一起看放映室：竖屏上放映区、下聊天区，事件触发式同步 + 邀请卡发送 + 全屏切换。
 library;
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -145,54 +147,57 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
     final stageHeight = math.min(mediaSize.width / ratio, mediaSize.height * 0.40);
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          titleSpacing: 0,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('一起看', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
-              Text(
-                ws.remote.hasRemoteSource || ws.isLocal
-                    ? '${(vc?.value.isPlaying ?? ws.remote.playing) ? "一起看着" : "暂停中"} · ${ws.displayTitle}'
-                    : '边看边聊 · 选一部一起看',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-              ),
-            ],
-          ),
-          actions: [
-            IconButton(
-              tooltip: '邀请TA一起看',
-              icon: _sendingInvite
-                  ? const SizedBox(
-                      width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.send_to_mobile_rounded),
-              onPressed: _sendingInvite ? null : _sendInvite,
-            ),
-            IconButton(
-              tooltip: '选片源',
-              icon: const Icon(Icons.video_library_rounded),
-              onPressed: () => context.push('/watch/browse'),
-            ),
-            IconButton(
-              tooltip: '插件管理',
-              icon: const Icon(Icons.extension_rounded),
-              onPressed: () => context.push('/watch/plugins'),
+        titleWidget: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('一起看',
+                style: theme.textTheme.titleMedium
+                    ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+            Text(
+              ws.remote.hasRemoteSource || ws.isLocal
+                  ? '${(vc?.value.isPlaying ?? ws.remote.playing) ? "一起看着" : "暂停中"} · ${ws.displayTitle}'
+                  : '边看边聊 · 选一部一起看',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
             ),
           ],
         ),
+        actions: [
+          WebTopIconButton(
+            tooltip: '邀请TA一起看',
+            icon: Icons.send_to_mobile_rounded,
+            onPressed: _sendingInvite ? null : _sendInvite,
+          ),
+          const SizedBox(width: ChromeMetrics.topBtnGap),
+          WebTopIconButton(
+            tooltip: '选片源',
+            icon: Icons.video_library_rounded,
+            onPressed: () => context.push('/watch/browse'),
+          ),
+          const SizedBox(width: ChromeMetrics.topBtnGap),
+          WebTopIconButton(
+            tooltip: '插件管理',
+            icon: Icons.extension_rounded,
+            onPressed: () => context.push('/watch/plugins'),
+          ),
+        ],
         body: Column(
           children: [
             // ── 上半放映区 ────────────────────────────────────────────
-            Container(
-              width: double.infinity,
-              height: stageHeight,
-              color: Colors.black,
-              child: _buildStage(context, ws, vc),
+            Padding(
+              padding:
+                  EdgeInsets.only(top: glassPageTopInset(context)),
+              child: Container(
+                width: double.infinity,
+                height: stageHeight,
+                color: Colors.black,
+                child: _buildStage(context, ws, vc),
+              ),
             ),
             // ── 中间状态与控制带 ──────────────────────────────────────
             Padding(

@@ -684,16 +684,30 @@ class WebTopIconButton extends StatelessWidget {
     required this.icon,
     required this.onPressed,
     this.badge,
+    this.forceDark = false,
   });
 
   final String tooltip;
   final IconData icon;
-  final VoidCallback onPressed;
+
+  /// 顶栏统一化：允许 null 表示禁用态（图标降 40% 透明度、不响应点按），
+  /// 与原各页 `IconButton(onPressed: _busy ? null : ...)` 行为一致。
+  final VoidCallback? onPressed;
   final Widget? badge;
+
+  /// 顶栏统一化（2026-12-13）：黑底沉浸页强制深色档（玻璃底与图标一并转深色/
+  /// 浅色），与 [AppleGlassAppBar.forceDark] 同步使用。默认 false 跟随主题。
+  final bool forceDark;
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
+    final baseTheme = Theme.of(context);
+    final theme = forceDark
+        ? baseTheme.copyWith(
+            brightness: Brightness.dark,
+            colorScheme: ColorScheme.dark(primary: baseTheme.colorScheme.primary),
+          )
+        : baseTheme;
     final colors = ChromeColors.of(theme);
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
@@ -739,7 +753,10 @@ class WebTopIconButton extends StatelessWidget {
                     child: Icon(
                       icon,
                       size: ChromeMetrics.topBtnIconSize,
-                      color: theme.colorScheme.onSurfaceVariant,
+                      color: onPressed == null
+                          ? theme.colorScheme.onSurfaceVariant
+                              .withValues(alpha: 0.4)
+                          : theme.colorScheme.onSurfaceVariant,
                     ),
                   ),
                 ),
@@ -760,6 +777,110 @@ class WebTopIconButton extends StatelessWidget {
               ),
             ),
           ],
+        ),
+      ),
+    );
+  }
+}
+
+/// ── 顶栏统一化（2026-12-13）：圆形玻璃返回钮 ──────────────────────
+///
+/// 与 [WebTopIconButton] 同一形态（42×42 圆、玻璃底、1px 描边、图标 19），
+/// 供全部二级页顶栏 leading 使用，替代各页手写的 `IconButton` / `BackButton`。
+/// [onPressed] 缺省走 `Navigator.maybePop`（与系统返回手势同语义）。
+class WebBackButton extends StatelessWidget {
+  const WebBackButton({
+    super.key,
+    this.onPressed,
+    this.forceDark = false,
+    this.tooltip,
+  });
+
+  final VoidCallback? onPressed;
+  final bool forceDark;
+
+  /// 缺省走 [MaterialLocalizations.backButtonTooltip]（中文环境「返回」、
+  /// 英文环境 "Back"），与 Material `BackButton` 同源——既跟随系统语言，
+  /// 也让 `WidgetTester.pageBack()`（按 'Back' tooltip 找钮）继续可用。
+  final String? tooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    return WebTopIconButton(
+      tooltip: tooltip ?? MaterialLocalizations.of(context).backButtonTooltip,
+      icon: Icons.arrow_back_ios_new_rounded,
+      forceDark: forceDark,
+      onPressed: onPressed ?? () => Navigator.of(context).maybePop(),
+    );
+  }
+}
+
+/// ── 顶栏统一化（2026-12-13）：文字型玻璃胶囊钮 ──────────────────────
+///
+/// 供「全部已读」「添加渠道」这类**文字动作**使用：与 [WebTopIconButton]
+/// 同一玻璃底/描边/阴影语言，形态改为胶囊 + 文字（高 34，贴合顶栏行高）。
+/// 纯图标动作仍用 [WebTopIconButton]，不要用本组件包图标。
+class WebCapsuleTextButton extends StatelessWidget {
+  const WebCapsuleTextButton({
+    super.key,
+    required this.label,
+    required this.onPressed,
+    this.forceDark = false,
+  });
+
+  final String label;
+  final VoidCallback? onPressed;
+  final bool forceDark;
+
+  @override
+  Widget build(BuildContext context) {
+    final baseTheme = Theme.of(context);
+    final theme = forceDark
+        ? baseTheme.copyWith(
+            brightness: Brightness.dark,
+            colorScheme: ColorScheme.dark(primary: baseTheme.colorScheme.primary),
+          )
+        : baseTheme;
+    final colors = ChromeColors.of(theme);
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
+    final dark = theme.brightness == Brightness.dark;
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(AppRadius.pill),
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: Spacing.md),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(AppRadius.pill),
+            color: reduced
+                ? colors.topBtnBg
+                : (dark
+                    ? Colors.white.withValues(alpha: 0.16)
+                    : Colors.white.withValues(alpha: 0.38)),
+            border: Border.all(
+              color: reduced
+                  ? colors.topBtnBorder
+                  : Colors.white.withValues(alpha: dark ? 0.38 : 0.74),
+              width: GlassStrokeTokens.cardRimWidth,
+            ),
+          ),
+          alignment: Alignment.center,
+          child: Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w600,
+              color: onPressed == null
+                  ? theme.colorScheme.onSurfaceVariant
+                      .withValues(alpha: 0.4)
+                  : theme.colorScheme.onSurface,
+            ),
+          ),
         ),
       ),
     );

@@ -1,3 +1,4 @@
+import '../shell/web_chrome.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
@@ -14,7 +15,8 @@ import '../../core/audio/music_lyrics.dart';
 import '../../core/audio/song_playback.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/theme/glass_theme.dart';
-import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
+import '../../core/ui/apple_ui.dart'
+    show AppleGlassAppBar, AppleSheetContainer;
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart';
 
@@ -548,9 +550,11 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
     if (item == null) {
       return Scaffold(
         backgroundColor: const Color(0xFF0C101A),
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          foregroundColor: Colors.white,
+        extendBodyBehindAppBar: true,
+        appBar: const AppleGlassAppBar(
+          forceDark: true,
+          scrimColor: Colors.black,
+          leading: WebBackButton(forceDark: true),
         ),
         body: Center(
           child: TextButton.icon(

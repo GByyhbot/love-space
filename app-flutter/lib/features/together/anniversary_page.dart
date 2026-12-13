@@ -10,6 +10,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -63,16 +64,19 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
     final today = todayDateStr();
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('纪念日')),
+        title: '纪念日',
       // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源）。
       floatingActionButton:
           toolFab(context, tooltip: '添加纪念日', onPressed: () => _showForm(context, ref, null)),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 8, 16, Spacing.pageBottom),
           children: [
             Text('每个重要的日子，都认真对待。',
                 style: theme.textTheme.bodySmall

@@ -6,6 +6,7 @@
 /// 头像显示与 Web avatar() 一致：无头像时显示昵称首字。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'dart:typed_data';
 import 'dart:math' as math;
@@ -373,7 +374,8 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     final me = ref.watch(authProvider.notifier).me;
     if (me == null) {
       return const ApplePageBackground(
-        child: Scaffold(
+        child: GlassPageScaffold(
+          wrapBackground: false,
           backgroundColor: Colors.transparent,
           body: Center(child: CircularProgressIndicator()),
         ),
@@ -385,15 +387,19 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     // + 圆角填充输入 + 底部玻璃操作栏（整行保存）。
     final roleLabel = me.user.admin ? '管理员' : '成员';
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('账号资料')),
+        title: '账号资料',
         body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+              padding: EdgeInsets.fromLTRB(
+                  16,
+                  glassPageTopInset(context) + 12,
+                  16,
+                  SettingsGlassBar.barReserveHeight + 12),
               children: [
           // ── 身份卡（头像 + 编辑徽标 + 昵称 + 身份 chip） ──
           Card(

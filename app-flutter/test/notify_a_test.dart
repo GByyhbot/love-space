@@ -19,6 +19,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart' show chatBaseProvider;
 import 'package:love_space/core/chat/chat_state.dart' show chatUnreadProvider;
@@ -730,9 +731,9 @@ void main() {
       for (final String path in <String>['/channels', '/notices']) {
         router.push(path);
         await tester.pumpAndSettle();
-        expect(find.byType(BackButton), findsOneWidget,
+        expect(find.byType(WebBackButton), findsOneWidget,
             reason: '$path AppBar automaticallyImplyLeading 不关');
-        await tester.tap(find.byType(BackButton));
+        await tester.tap(find.byType(WebBackButton));
         await tester.pumpAndSettle();
         expect(find.text('page-hub'), findsOneWidget,
             reason: '$path 返回按钮回上一页');

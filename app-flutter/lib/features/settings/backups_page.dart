@@ -16,6 +16,7 @@
 /// error 通知，均不假成功、不刷列表。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -121,12 +122,14 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
   @override
   Widget build(BuildContext context) {
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
         // automaticallyImplyLeading 不关 → AppBar 自动返回 + 系统手势可回
-        appBar: AppBar(title: const Text(backupsPageTitle)),
+        title: backupsPageTitle,
         body: RefreshIndicator(
           onRefresh: _load,
+          edgeOffset: glassPageTopInset(context),
           child: _body(context),
         ),
       ),
@@ -134,8 +137,10 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
   }
 
   Widget _body(BuildContext context) {
+    final topInset = glassPageTopInset(context);
     if (_loading) {
       return ListView(
+        padding: EdgeInsets.only(top: topInset),
         children: const <Widget>[
           SizedBox(height: 160),
           Center(child: CircularProgressIndicator()),
@@ -144,6 +149,7 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
     }
     if (_error != null) {
       return ListView(
+        padding: EdgeInsets.only(top: topInset),
         children: <Widget>[
           Padding(
             padding: const EdgeInsets.all(Spacing.xxl),
@@ -160,7 +166,7 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
     final items = _backups ?? const <BackupItem>[];
     final theme = Theme.of(context);
     return ListView(
-      padding: const EdgeInsets.all(16),
+      padding: EdgeInsets.fromLTRB(16, topInset + 16, 16, 16),
       children: <Widget>[
         Text(backupsHeading, style: theme.textTheme.headlineSmall),
         const SizedBox(height: 4),

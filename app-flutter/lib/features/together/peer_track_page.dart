@@ -7,6 +7,7 @@
 /// · off / 停用 → 整页关闭态。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:async';
 import 'dart:math' as math;
 
@@ -440,9 +441,11 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final cs = theme.colorScheme;
     final side = _side;
     final nodes = _nodes;
+    // 顶栏统一化：独立页走 GlassPageScaffold（内含 ShellChromeScope），
+    // embedded 仍读父级作用域；两种模式统一取 topInset，不再对独立页写死 0。
     final topInset = widget.embedded
         ? ShellChromeScope.topInsetOf(context)
-        : 0.0;
+        : glassPageTopInset(context);
     if (_fullscreen) {
       final full = Scaffold(
         backgroundColor: cs.surface,
@@ -525,9 +528,10 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
     final shell = widget.embedded
         ? body
         : ApplePageBackground(
-            child: Scaffold(
+            child: GlassPageScaffold(
+              wrapBackground: false,
               backgroundColor: Colors.transparent,
-              appBar: AppBar(title: const Text('足迹点位')),
+              title: '足迹点位',
               body: body,
             ),
           );

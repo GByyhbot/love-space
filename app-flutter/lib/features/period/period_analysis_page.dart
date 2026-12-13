@@ -10,6 +10,7 @@
 /// · 入口：主页 `period.js:517` 的 `analysis-entry` 卡 `context.push` 进本页。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -64,14 +65,17 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
     final cs = theme.colorScheme;
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
         // 🔴 automaticallyImplyLeading 不关：返回按钮 + 系统手势都能回主页。
-        appBar: AppBar(title: const Text(analysisHeadingTitle)),
+        title: analysisHeadingTitle,
       body: RefreshIndicator(
         onRefresh: () => ref.read(periodControllerProvider.notifier).load(),
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
           children: [
             // `:676-677` page-heading
             Text(analysisHeadingDesc,

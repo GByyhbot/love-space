@@ -6,6 +6,7 @@
 /// 🔴 只读：数字与 Web 完全同源（服务端已按可见性过滤），无任何写路径。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 
@@ -64,13 +65,16 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
     final d = _data;
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('数据看板')),
+        title: '数据看板',
       body: RefreshIndicator(
         onRefresh: _load,
+        edgeOffset: glassPageTopInset(context),
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(
+              16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
           children: [
             Text('我们的点点滴滴，都在这里。',
                 style: theme.textTheme.bodySmall

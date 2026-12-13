@@ -22,6 +22,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/sse/sse_client.dart'
     show SseEvent, sseEventsProvider;
@@ -532,7 +533,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byTooltip('上个月'), findsOneWidget,
           reason: '8-B 整月日历已落地');
-      expect(find.byType(BackButton), findsOneWidget,
+      expect(find.byType(WebBackButton), findsOneWidget,
           reason: 'AppBar automaticallyImplyLeading 不关');
 
       // 系统返回手势
@@ -544,7 +545,7 @@ void main() {
       // AppBar 返回按钮
       await tester.tap(find.text('生理期'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('关于我们，还有好多好多'), findsOneWidget);
       await _flush(tester);

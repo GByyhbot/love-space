@@ -8,6 +8,7 @@
 /// 提交**（后端 PUT 覆盖全部键）；失败立即回滚并 toast，不做本地假成功。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -176,7 +177,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final s = _settings;
-    final topInset = widget.embedded ? ShellChromeScope.topInsetOf(context) : 0.0;
+    final topInset = widget.embedded ? glassPageTopInset(context) : 0.0;
     final body = SafeArea(
         top: !widget.embedded,
         child: s == null
@@ -220,9 +221,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
       );
     if (widget.embedded) return body;
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('报备设置')),
+        title: '报备设置',
         body: body,
       ),
     );

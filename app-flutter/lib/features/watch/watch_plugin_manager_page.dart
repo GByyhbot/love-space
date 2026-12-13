@@ -6,6 +6,8 @@ library;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
@@ -316,23 +318,26 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
     }).toList();
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          title: const Text('插件与片源'),
-          actions: [
-            IconButton(
-              tooltip: '刷新状态',
-              icon: const Icon(Icons.refresh_rounded),
-              onPressed: () => _load(refresh: true),
-            ),
-          ],
-        ),
+        title: '插件与片源',
+        actions: [
+          WebTopIconButton(
+            tooltip: '刷新状态',
+            icon: Icons.refresh_rounded,
+            onPressed: () => _load(refresh: true),
+          ),
+        ],
         body: _loading && cat == null
-            ? const Center(child: CircularProgressIndicator())
+            ? Padding(
+                padding:
+                    EdgeInsets.only(top: glassPageTopInset(context)),
+                child: const Center(child: CircularProgressIndicator()),
+              )
             : ListView(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
+                padding: EdgeInsets.fromLTRB(
+                    16, glassPageTopInset(context) + 8, 16, 32),
                 children: [
                   if (_loadError != null) ...[
                     LiquidGlassCard(

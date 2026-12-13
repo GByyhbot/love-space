@@ -21,6 +21,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/ui/hold_to_confirm.dart';
 import 'package:love_space/core/sse/sse_client.dart'
@@ -568,7 +569,7 @@ void main() {
       await tester.tap(find.text('生理期'));
       await tester.pumpAndSettle();
       expect(find.byTooltip('上个月'), findsOneWidget);
-      expect(find.byType(BackButton), findsOneWidget);
+      expect(find.byType(WebBackButton), findsOneWidget);
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.byTooltip('上个月'), findsNothing);

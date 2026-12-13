@@ -5,6 +5,7 @@
 /// Web 出处 settingsPage 数据管理卡 app.js:1481-1482。
 library;
 
+import '../shell/glass_page_scaffold.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -57,9 +58,10 @@ class _ExportPageState extends ConsumerState<ExportPage> {
           onTap: busy ? null : () => _startExport(kind),
         );
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(title: const Text('数据导出')),
+        title: '数据导出',
       body: SafeArea(
         child: ListView(
           padding: const EdgeInsets.all(16),

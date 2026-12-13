@@ -11,6 +11,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/sse/sse_client.dart'
     show SseEvent, sseEventsProvider;
@@ -129,7 +130,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('把这半年的记录，摊成看得懂的变化。'), findsOneWidget,
           reason: 'period.js:677 页头副标题逐字');
-      expect(find.byType(BackButton), findsOneWidget,
+      expect(find.byType(WebBackButton), findsOneWidget,
           reason: 'AppBar automaticallyImplyLeading 不关');
       expect(find.text('数据分析'), findsNothing,
           reason: '已进入二级页，主页入口卡不在栈上');
@@ -152,7 +153,7 @@ void main() {
       // AppBar 返回按钮
       await tester.tap(find.byKey(const Key('period-analysis-entry')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byType(BackButton));
+      await tester.tap(find.byType(WebBackButton));
       await tester.pumpAndSettle();
       expect(find.text('数据分析'), findsOneWidget,
           reason: '返回按钮回主页');

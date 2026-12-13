@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_search_bar.dart';
@@ -351,29 +353,34 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     final cat = _catalog;
 
     return ApplePageBackground(
-      child: Scaffold(
+      child: GlassPageScaffold(
+        wrapBackground: false,
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          backgroundColor: Colors.transparent,
-          title: const Text('选片源'),
-          actions: [
-            IconButton(tooltip: '片源排序', icon: const Icon(Icons.sort_rounded), onPressed: _sortSources),
-            IconButton(
-              tooltip: '本机视频',
-              icon: const Icon(Icons.folder_open_rounded),
-              onPressed: _pickLocalVideo,
-            ),
-            IconButton(
-              tooltip: '插件管理',
-              icon: const Icon(Icons.extension_rounded),
-              onPressed: _manage,
-            ),
-          ],
-        ),
+        title: '选片源',
+        actions: [
+          WebTopIconButton(
+            tooltip: '片源排序',
+            icon: Icons.sort_rounded,
+            onPressed: _sortSources,
+          ),
+          const SizedBox(width: ChromeMetrics.topBtnGap),
+          WebTopIconButton(
+            tooltip: '本机视频',
+            icon: Icons.folder_open_rounded,
+            onPressed: _pickLocalVideo,
+          ),
+          const SizedBox(width: ChromeMetrics.topBtnGap),
+          WebTopIconButton(
+            tooltip: '插件管理',
+            icon: Icons.extension_rounded,
+            onPressed: _manage,
+          ),
+        ],
         body: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+              padding: EdgeInsets.fromLTRB(
+                  14, glassPageTopInset(context) + 4, 14, 8),
               child: GlassSearchBar(
                 controller: _searchCtrl,
                 hintText: '全源聚合搜索片名 / 关键词…',
