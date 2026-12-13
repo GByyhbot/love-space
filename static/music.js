@@ -76,22 +76,28 @@ async function songToggle(btn){
  const card=btn.closest('.chat-song');if(!card)return;
  const src=card.dataset.src;
  if(!src)return toast('这首歌没有音频文件');
- const a=audioCtl();
- if(songCur&&songCur.node===card){if(a.paused)a.play().catch(()=>toast('放不出来，可能是网络问题'));else a.pause();return;}
- if(songCur){try{a.pause();}catch{}songReset();}
- songCur={node:card,kind:'bubble',src};
- a.src=src;
- try{await a.play();}catch{toast('放不出来，可能是网络问题');songReset();}
+ return playSongNode(card,'bubble',src,'放不出来，可能是网络问题');
 }
 /* 选择面板里的试听：不发送，只在弹窗里听一段 */
 async function songTry(btn){
  const src=btn.dataset.src;if(!src)return;
- const a=audioCtl();
- if(songCur&&songCur.node===btn){if(a.paused)a.play().catch(()=>toast('试听打不开'));else a.pause();return;}
- if(songCur){try{a.pause();}catch{}songReset();}
- songCur={node:btn,kind:'preview',src};
+ return playSongNode(btn,'preview',src,'试听打不开，换一首试试');
+}
+async function playSongNode(node,kind,src,message){
+ const a=audioCtl(),current=songCur;
+ if(current&&current.node===node){
+  if(!a.paused){a.pause();return;}
+  try{await a.play();}catch{if(songCur===current)toast(message);}
+  return;
+ }
+ if(current){a.pause();songReset();}
+ const next={node,kind,src};
+ songCur=next;
  a.src=src;
- try{await a.play();}catch{toast('试听打不开，换一首试试');songReset();}
+ try{await a.play();}catch{
+  // 切歌会中断上一次 play()，迟到的失败只属于原播放请求。
+  if(songCur===next){toast(message);songReset();}
+ }
 }
 function songCardMarkup(song){
  const src=songSrcOf(song);
@@ -137,6 +143,8 @@ function onlineSongRow(it,i){
  </div>`;
 }
 function renderSongPane(){
+ clearTimeout(renderSongPane.timer);
+ ++songSearchSeq;
  const pane=$('#song-pane');if(!pane)return;
  if(state.songTab==='online'){
   pane.innerHTML=`<div class="ss-search"><span class="ss-lens">${icon('search')}</span><input id="song-q" type="search" placeholder="搜歌名或歌手，例如：晚安" autocomplete="off" enterkeyhint="search" value="${esc(state.songQuery||'')}"></div>
@@ -144,7 +152,9 @@ function renderSongPane(){
   const inp=$('#song-q');if(!inp)return;
   inp.addEventListener('input',()=>{
    state.songQuery=inp.value;
+   ++songSearchSeq;
    clearTimeout(renderSongPane.timer);
+   if(!inp.value.trim()){runSongSearch();return;}
    renderSongPane.timer=setTimeout(()=>runSongSearch(),480);
   });
   inp.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();runSongSearch();}});
@@ -160,19 +170,21 @@ function renderSongPane(){
  pane.innerHTML=`<div class="song-picks">${songs.map(songListRow).join('')}</div><p class="small-note ss-note">点一首直接发出去，右边的小按钮只在本机试听。</p>`;
 }
 async function runSongSearch(){
+ clearTimeout(renderSongPane.timer);
+ const seq=++songSearchSeq;
+ state.songResults=[];
  const q=(state.songQuery||'').trim(),box=$('#song-results');if(!box)return;
  if(!q){box.innerHTML='<p class="meta ss-tip">输入歌名或歌手，开始搜。</p>';return;}
- const seq=++songSearchSeq;
  box.innerHTML='<p class="meta ss-tip">正在搜…</p>';
  try{
   const r=await api('/music/search?q='+encodeURIComponent(q)+'&limit=20');
-  if(seq!==songSearchSeq)return;
+  if(seq!==songSearchSeq||box!==$('#song-results'))return;
   state.songResults=r.items||[];
   box.innerHTML=state.songResults.length
    ?state.songResults.map(onlineSongRow).join('')
    :`<p class="meta ss-tip">${esc(r.error||'没搜到，换个关键词试试。')}</p>`;
  }catch(e){
-  if(seq===songSearchSeq)box.innerHTML=`<p class="meta ss-tip">${esc(e.message||'搜索失败，稍后再试')}</p>`;
+  if(seq===songSearchSeq&&box===$('#song-results'))box.innerHTML=`<p class="meta ss-tip">${esc(e.message||'搜索失败，稍后再试')}</p>`;
  }
 }
 async function sendSong(rid){
