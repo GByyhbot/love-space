@@ -50,6 +50,9 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   bool _searchMode = false;
   List<AggregateSearchGroup> _searchGroups = const [];
   bool _searching = false;
+  String? _searchError;
+  int _searchRequest = 0;
+  bool _catalogFailed = false;
 
   @override
   void initState() {
@@ -64,20 +67,26 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   }
 
   Future<void> _loadCatalog() async {
+    if (!mounted) return;
+    final request = ++_contentRequest;
     setState(() {
+      _catalogFailed = false;
+      _loadingContent = false;
       _loadingCatalog = true;
       _contentError = null;
     });
     try {
       var cat = await ref.read(watchApiProvider).getSources();
+      if (!mounted || request != _contentRequest) return;
       if (cat.plugins.isEmpty && cat.subscriptions.isNotEmpty) {
         // 首次进入自动同步默认 HGhub-Plugin 订阅，确保开箱可用
         try {
           await ref.read(watchApiProvider).syncHpp();
+          if (!mounted || request != _contentRequest) return;
           cat = await ref.read(watchApiProvider).getSources();
         } catch (_) {}
       }
-      if (!mounted) return;
+      if (!mounted || request != _contentRequest) return;
       final enabledHpp = cat.enabledPlugins;
       final enabledCapy = cat.enabledCapyProviders;
       var firstTab = 'album';
@@ -93,9 +102,10 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       });
       await _loadSelectedSource();
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _contentRequest) return;
       setState(() {
         _loadingCatalog = false;
+        _catalogFailed = true;
         _contentError = e.toString();
       });
     }
@@ -109,6 +119,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     setState(() {
       _loadingContent = true;
       _contentError = null;
+      _albumVideos = const [];
       _homeSections = const [];
       _categories = const [];
       _selectedCat = '';
@@ -261,27 +272,35 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   }
 
   Future<void> _runAggregateSearch(String raw) async {
+    final request = ++_searchRequest;
     final q = raw.trim();
-    if (q.isEmpty) {
-      setState(() {
-        _searchMode = false;
-        _searchGroups = const [];
-      });
-      return;
-    }
     setState(() {
-      _searchMode = true;
-      _searching = true;
-      _contentError = null;
+      _searchMode = q.isNotEmpty;
+      _searching = q.isNotEmpty;
+      _searchGroups = const [];
+      _searchError = null;
     });
+    if (q.isEmpty) return;
     try {
       final groups = await ref.read(watchApiProvider).aggregateSearch(q);
-      if (mounted) setState(() => _searchGroups = groups);
+      if (!mounted || request != _searchRequest) return;
+      setState(() {
+        _searchGroups = groups;
+        _searching = false;
+      });
     } catch (e) {
-      if (mounted) setState(() => _contentError = e.toString());
-    } finally {
-      if (mounted) setState(() => _searching = false);
+      if (!mounted || request != _searchRequest) return;
+      setState(() {
+        _searchError = e.toString();
+        _searching = false;
+      });
     }
+  }
+
+  Future<void> _retryBrowse() {
+    if (_catalogFailed) return _loadCatalog();
+    if (_selectedCat.isNotEmpty) return _selectCategory(_selectedCat);
+    return _loadSelectedSource();
   }
 
   Future<void> _pickLocalVideo() async {
@@ -363,16 +382,17 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
                 controller: _searchCtrl,
                 hintText: '全源聚合搜索片名 / 关键词…',
                 onSubmitted: _runAggregateSearch,
+                onChanged: (value) {
+                  if (_searchMode && value.trim().isEmpty) _runAggregateSearch('');
+                },
                 onClear: () {
                   _searchCtrl.clear();
-                  setState(() {
-                    _searchMode = false;
-                    _searchGroups = const [];
-                  });
+                  _runAggregateSearch('');
                 },
               ),
             ),
-            if (!_searchMode && cat != null) _buildSourceStrip(cat),
+            if (!_searchMode && !_loadingCatalog && !_catalogFailed && cat != null)
+              _buildSourceStrip(cat),
             Expanded(
               child: _loadingCatalog
                   ? const Center(child: CircularProgressIndicator())
@@ -417,7 +437,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
 
   Widget _buildSearchResults(String base, Map<String, String> headers) {
     if (_searching) return const Center(child: CircularProgressIndicator());
-    if (_contentError != null) return Center(child: Text(_contentError!));
+    if (_searchError != null) return Center(child: Text(_searchError!));
     if (_searchGroups.isEmpty) {
       return const Center(child: Text('没有搜到匹配的影片'));
     }
@@ -466,10 +486,11 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   }
 
   Widget _buildBrowseBody(String base, Map<String, String> headers) {
-    if (_loadingContent && _items.isEmpty && _homeSections.isEmpty && _albumVideos.isEmpty) {
+    final showingHome = _selectedCat.isEmpty && _homeSections.isNotEmpty;
+    if (_loadingContent && _items.isEmpty && !showingHome && _albumVideos.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_contentError != null && _items.isEmpty && _homeSections.isEmpty) {
+    if (_contentError != null && (_catalogFailed || (_items.isEmpty && !showingHome))) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -478,7 +499,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
             children: [
               Text(_contentError!, textAlign: TextAlign.center),
               const SizedBox(height: 10),
-              ElevatedButton(onPressed: _loadSelectedSource, child: const Text('重试')),
+              ElevatedButton(onPressed: _retryBrowse, child: const Text('重试')),
             ],
           ),
         ),
