@@ -198,7 +198,10 @@ void main() {
 
   test('GlassRoleSpec 与 ChromeMetrics 严格对齐液态透明玻璃参数（顶栏与底栏分档，内容卡 0.18 / rim0.32）',
       () {
-    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.56);
+    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.28);
+    expect(GlassRoleSpec.chromeTop.darkAlpha, 0.33);
+    expect(GlassRoleSpec.chromeTop.scrolledLightAlpha, 0.34);
+    expect(GlassRoleSpec.chromeTop.scrolledDarkAlpha, 0.38);
     expect(GlassRoleSpec.chromeTop.sigma, 3.5);
     expect(GlassRoleSpec.chromeTop.saturation, 1.16);
     expect(GlassRoleSpec.chromeTop.rimLightAlpha, 0.32);

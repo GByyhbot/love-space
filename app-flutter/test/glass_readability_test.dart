@@ -1,4 +1,7 @@
+import 'dart:ui' as ui;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
@@ -54,6 +57,84 @@ void main() {
       }
     });
 
+    testWidgets('顶栏静止和滚动时的实际像素对比度 $brightness', (tester) async {
+      final previous = debugDisableShadows;
+      debugDisableShadows = false;
+      try {
+        final key = GlobalKey();
+        final theme = ThemeData(brightness: brightness);
+        for (final t in [0.0, 0.5, 1.0]) {
+          for (final backdrop in [
+            Colors.white,
+            Colors.black,
+            const Color(0xff808080),
+          ]) {
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: theme,
+                home: Center(
+                  child: RepaintBoundary(
+                    key: key,
+                    child: SizedBox(
+                      width: 320,
+                      height: 56,
+                      child: ColoredBox(
+                        color: backdrop,
+                        child: AppleGlassAppBar(collapseProgress: t),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final boundary =
+                key.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final pixel = (await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              try {
+                final bytes = await image.toByteData(
+                  format: ui.ImageByteFormat.rawRgba,
+                );
+                final n = (image.width * 28 + 160) * 4;
+                return Color.fromARGB(
+                  255,
+                  bytes!.getUint8(n),
+                  bytes.getUint8(n + 1),
+                  bytes.getUint8(n + 2),
+                );
+              } finally {
+                image.dispose();
+              }
+            }))!;
+            final ratio =
+                (pixel.computeLuminance() + .05) /
+                (theme.colorScheme.onSurface.computeLuminance() + .05);
+            expect(
+              ratio > 1 ? ratio : 1 / ratio,
+              greaterThanOrEqualTo(4.5),
+              reason: '$backdrop, $t, $pixel',
+            );
+            if (backdrop == const Color(0xff808080)) {
+              final a = brightness == Brightness.light
+                  ? .28 + .06 * t
+                  : .33 + .05 * t;
+              final base = brightness == Brightness.light
+                  ? Colors.white
+                  : theme.colorScheme.surfaceContainerLow;
+              final expected = Color.alphaBlend(
+                base.withValues(alpha: a),
+                backdrop,
+              );
+              expect(pixel.g, closeTo(expected.g, .045));
+            }
+          }
+        }
+      } finally {
+        debugDisableShadows = previous;
+      }
+    });
     testWidgets('玻璃表面在照片上保留文字对比度 $brightness', (tester) async {
       await tester.pumpWidget(
         MaterialApp(
@@ -62,34 +143,28 @@ void main() {
             builder: (context) {
               final glass = GlassThemeExtension.of(context);
               final colors = Theme.of(context).colorScheme;
-              for (final role in [GlassRole.sheet, GlassRole.chromeTop]) {
-                final gradient = glass.roleSurfaceGradient(
-                  context,
-                  colors,
-                  role,
-                  scrollProgress: 1,
-                )!;
-                final backdrop = brightness == Brightness.light
-                    ? Colors.black
-                    : Colors.white;
-                for (final color in gradient.colors) {
-                  // 弹层下先绘制路由遮罩，顶栏直接覆盖页面。
-                  final bg = Color.alphaBlend(
-                    color,
-                    role == GlassRole.sheet
-                        ? Color.alphaBlend(
-                            glassModalBarrier(brightness),
-                            backdrop,
-                          )
-                        : backdrop,
-                  ).computeLuminance();
-                  final fg = colors.onSurface.computeLuminance();
-                  final ratio = (bg + .05) / (fg + .05);
-                  expect(
-                    ratio > 1 ? ratio : 1 / ratio,
-                    greaterThanOrEqualTo(4.5),
-                  );
-                }
+              const role = GlassRole.sheet;
+              final gradient = glass.roleSurfaceGradient(
+                context,
+                colors,
+                role,
+                scrollProgress: 1,
+              )!;
+              final backdrop = brightness == Brightness.light
+                  ? Colors.black
+                  : Colors.white;
+              for (final color in gradient.colors) {
+                // 弹层下先绘制路由遮罩。
+                final bg = Color.alphaBlend(
+                  color,
+                  Color.alphaBlend(glassModalBarrier(brightness), backdrop),
+                ).computeLuminance();
+                final fg = colors.onSurface.computeLuminance();
+                final ratio = (bg + .05) / (fg + .05);
+                expect(
+                  ratio > 1 ? ratio : 1 / ratio,
+                  greaterThanOrEqualTo(4.5),
+                );
               }
               return const SizedBox();
             },

@@ -677,11 +677,13 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               ? null
               : <BoxShadow>[
                   BoxShadow(
+                    blurStyle: BlurStyle.outer,
                     color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
                     blurRadius: 4,
                     offset: const Offset(0, 1.5),
                   ),
                   BoxShadow(
+                    blurStyle: BlurStyle.outer,
                     color: Colors.black.withValues(alpha: dark ? 0.36 : 0.10),
                     blurRadius: 18,
                     spreadRadius: -3,

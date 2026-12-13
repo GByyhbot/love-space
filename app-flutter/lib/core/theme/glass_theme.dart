@@ -221,10 +221,18 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     if (effectiveReduceTransparency(context)) return null;
     if (GlassBackdropScope.isSampledOf(context)) return null;
     final sigma = sigmaOverride ?? spec.sigma;
-    return buildGlassImageFilter(
+    final filter = buildGlassImageFilter(
       sigma: sigma,
       saturation: spec.saturation,
       reduceTransparency: false,
+    );
+    if (role != GlassRole.chromeTop || filter == null) return filter;
+    // 限制背后照片的极暗或极亮通道，中灰保持原样；不叠加第二层底色。
+    return ui.ImageFilter.compose(
+      outer: isDark
+          ? const ColorFilter.mode(Color(0xff808080), BlendMode.darken)
+          : const ColorFilter.mode(Color(0xff626262), BlendMode.lighten),
+      inner: filter,
     );
   }
 
