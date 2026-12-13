@@ -157,10 +157,11 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         GlassRole.sheet => LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
+            stops: const <double>[0.0, 0.5, 1.0],
             colors: <Color>[
-              base.withValues(alpha: 0.72),
-              base.withValues(alpha: 0.60),
-              base.withValues(alpha: 0.68),
+              Colors.white.withValues(alpha: 0.12 + 0.04 * t),
+              base.withValues(alpha: 0.22 + 0.08 * t),
+              Colors.white.withValues(alpha: 0.08 + 0.03 * t),
             ],
           ),
         GlassRole.protected => null,
@@ -195,11 +196,11 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       GlassRole.sheet => LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
-          stops: const <double>[0.0, 0.5, 1.0],
+          stops: const <double>[0.0, 0.48, 1.0],
           colors: <Color>[
-            Colors.white.withValues(alpha: 0.72),
-            Colors.white.withValues(alpha: 0.58),
-            Colors.white.withValues(alpha: 0.68),
+            Colors.white.withValues(alpha: (targetAlpha * 1.65).clamp(0.06, 0.40)),
+            Colors.white.withValues(alpha: (targetAlpha * 0.55).clamp(0.02, 0.24)),
+            Colors.white.withValues(alpha: (targetAlpha * 1.15).clamp(0.05, 0.32)),
           ],
         ),
       GlassRole.protected => null,

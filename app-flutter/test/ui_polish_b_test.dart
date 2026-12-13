@@ -536,12 +536,15 @@ void main() {
     // 与 `LiquidGlassCard` 仍零 BackdropFilter。
     expect(blurFiles.toSet(),
         everyElement(anyOf('web_chrome.dart', 'settings_widgets.dart',
-            'post_card.dart', 'liquid_glass.dart', 'apple_ui.dart')),
+            'post_card.dart', 'liquid_glass.dart', 'apple_ui.dart',
+            'glass_dialog.dart')),
         reason: 'BackdropFilter 白名单：web_chrome.dart（Dock 静态区）+ '
             'settings_widgets.dart（底部玻璃操作栏静态区，2.4.1）+ '
             'post_card.dart（动态卡磨砂自身背景层，2.4.9 主人明示例外）+ '
             'liquid_glass.dart（固定浮层 LiquidGlassSurface，2.8.7）+ '
-            'apple_ui.dart（固定毛玻璃顶栏 AppleGlassAppBar，真改版式令）');
+            'apple_ui.dart（固定毛玻璃顶栏 AppleGlassAppBar + 底弹层 '
+            'AppleSheetContainer，真改版式令 / 2026-12-13 弹层改真玻璃）+ '
+            'glass_dialog.dart（居中弹窗 GlassDialog，2026-12-13 同步改真玻璃）');
 
     // ⑩ token 收敛只改取值来源：三个必改语义色源码已无写死色（剥注释后）
     final timelineCode = codeOnly(

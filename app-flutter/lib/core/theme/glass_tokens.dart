@@ -139,18 +139,19 @@ class GlassRoleSpec {
     fallbackAlpha: 1.0,
   );
 
-  /// 弹层 / 弹窗（2026-12-13 主人拍板改静态清透液态玻璃）：
-  /// 底色由实心 0.88 降到 0.68，背后内容可见但文字仍可读；液态折射亮边
-  /// 同步加强（0.32→0.46 / 0.22→0.36）。仍 `usesBackdrop: false` ——
-  /// 不加实时背景滤镜，性能零代价，护栏口径不变。
+  /// 弹层 / 弹窗（2026-12-13 主人二次拍板改**真液态玻璃**）：
+  /// `usesBackdrop: true` + σ=3 + 增饱和 1.38，与顶栏 / Dock / 互动抽屉同款
+  /// 实时背景滤镜，背后内容真实模糊透出。底色 α 取 0.30/0.34（高于 Dock 的
+  /// 0.06）——弹层内文字与表单多，靠模糊 + 这层薄底保可读。液态折射亮边
+  /// 0.46/0.36。降透明时 `fallbackAlpha: 1.0` 退回实心。
   static const GlassRoleSpec sheet = GlassRoleSpec(
-    usesBackdrop: false,
-    sigma: 0.0,
-    saturation: 1.0,
-    lightAlpha: 0.68,
-    darkAlpha: 0.68,
-    scrolledLightAlpha: 0.68,
-    scrolledDarkAlpha: 0.68,
+    usesBackdrop: true,
+    sigma: 3.0,
+    saturation: 1.38,
+    lightAlpha: 0.30,
+    darkAlpha: 0.34,
+    scrolledLightAlpha: 0.30,
+    scrolledDarkAlpha: 0.34,
     tintStrength: 0.03,
     rimLightAlpha: 0.46,
     rimDarkAlpha: 0.36,

@@ -129,8 +129,9 @@ void main() {
     await tester.tap(find.text('open'));
     await tester.pumpAndSettle();
     expect(find.text('确认操作'), findsOneWidget);
-    // 3.0.0 A3 返工二：GlassDialog 采用静态 Thick Material，零动态 BackdropFilter
-    expect(find.byType(BackdropFilter), findsNothing);
+    // 弹窗已改真液态玻璃（2026-12-13 主人二次拍板）：正常态有实时背景滤镜；
+    // 降透明 / 减弱动效下仍须退回静态零模糊（下方第二段断言不变）。
+    expect(find.byType(BackdropFilter), findsOneWidget);
 
     await tester.tap(find.text('关闭'));
     await tester.pumpAndSettle();

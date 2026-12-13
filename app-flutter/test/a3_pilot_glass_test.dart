@@ -107,12 +107,15 @@ void main() {
       ),
       findsNothing,
     );
+    // 弹层 / 弹窗已改真液态玻璃（2026-12-13 主人二次拍板）：AppleSheetContainer
+    // 与 GlassDialog 走 GlassRole.sheet 的实时背景滤镜；内容面（分组面板 /
+    // homeCardShell）仍严格零模糊——护栏收窄到内容面，不放宽。
     expect(
       find.descendant(
         of: find.byKey(const Key('pilot-sheet')),
         matching: find.byType(BackdropFilter),
       ),
-      findsNothing,
+      findsOneWidget,
     );
 
     // Regular Material 与 Thick Material 背景色显式不同
@@ -171,8 +174,9 @@ void main() {
       ),
     );
     await tester.pump();
-    // 染色按钮 + Clear 搜索栏（显式 enableBlur: true）共 2 处；GlassDialog 静态 Thick Material 零模糊
-    expect(find.byType(BackdropFilter), findsNWidgets(2));
+    // 染色按钮 + Clear 搜索栏（显式 enableBlur: true）+ GlassDialog（真液态玻璃）
+    // 共 3 处。
+    expect(find.byType(BackdropFilter), findsNWidgets(3));
     // 根因修复回归检查：BackdropFilter 不得被 RepaintBoundary 直接包裹
     for (final el in find.byType(BackdropFilter).evaluate()) {
       var parentIsRepaint = false;

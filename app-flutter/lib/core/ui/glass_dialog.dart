@@ -50,6 +50,9 @@ class GlassDialog extends StatelessWidget {
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
     final surfaceGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
+    // 弹窗同步改真液态玻璃（2026-12-13 主人二次拍板）：实时背景滤镜，
+    // 降透明 / 父级已取样时自动退回静态实心。
+    final dialogFilter = glass.roleImageFilter(context, GlassRole.sheet);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -63,7 +66,39 @@ class GlassDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: Container(
+        child: ClipRRect(
+          borderRadius: br,
+          child: dialogFilter == null
+              ? _dialogBody(context, theme, cs, br, fill, surfaceGrad, rimColor,
+                  enableSpecular, reduceTransparency, padding)
+              : BackdropFilter(
+                  filter: dialogFilter,
+                  child: GlassBackdropScope(
+                    sampled: true,
+                    child: _dialogBody(context, theme, cs, br, fill, surfaceGrad,
+                        rimColor, enableSpecular, reduceTransparency, padding),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+
+  Widget _dialogBody(
+    BuildContext context,
+    ThemeData theme,
+    ColorScheme cs,
+    BorderRadius br,
+    Color fill,
+    LinearGradient? surfaceGrad,
+    Color rimColor,
+    bool enableSpecular,
+    bool reduceTransparency,
+    EdgeInsetsGeometry padding,
+  ) {
+    final glass = GlassThemeExtension.of(context);
+    final dark = theme.brightness == Brightness.dark;
+    return Container(
           decoration: BoxDecoration(
             color: surfaceGrad == null ? fill : null,
             gradient: surfaceGrad,
@@ -133,9 +168,7 @@ class GlassDialog extends StatelessWidget {
               ),
             ),
           ),
-        ),
-      ),
-    );
+      );
   }
 }
 

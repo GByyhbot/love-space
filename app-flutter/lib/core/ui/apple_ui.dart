@@ -943,6 +943,10 @@ class AppleSheetContainer extends StatelessWidget {
 
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
     final sheetGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
+    // 顶栏统一化续（2026-12-13 主人二次拍板）：弹层改真液态玻璃——实时背景
+    // 滤镜（σ=3 + 增饱和），背后内容真实模糊透出。降透明 / 父级已取样时
+    // roleImageFilter 返回 null，自动退回静态实心。
+    final sheetFilter = glass.roleImageFilter(context, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(
         color: sheetGrad == null ? surface : null,
@@ -989,7 +993,12 @@ class AppleSheetContainer extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: sheetBr,
-        child: sheetBody,
+        child: sheetFilter == null
+            ? sheetBody
+            : BackdropFilter(
+                filter: sheetFilter,
+                child: GlassBackdropScope(sampled: true, child: sheetBody),
+              ),
       ),
     );
   }
