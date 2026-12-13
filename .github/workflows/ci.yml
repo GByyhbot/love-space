@@ -51,6 +51,8 @@ jobs:
         run: python -m py_compile app/*.py
       - name: 运行测试
         run: python -m pytest -q
+      - name: Android HPP 插件桥接测试
+        run: node --test tests/hpp_android_bridge.test.mjs
 
   # 后端有 pytest 兜着，前端此前是零覆盖：app.js 里 40 万字符的任何一次改动，
   # 只有人点开页面才知道有没有炸。这个 job 只覆盖最贵的那几条路径
