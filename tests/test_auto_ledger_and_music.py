@@ -392,8 +392,9 @@ def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
 
     monkeypatch.setenv('MUSIC_API_BASE', 'http://netease-api:3000')
     # 模拟历史 iTunes 30 秒试听记录（无 provider / song_id），通过自建 API 反查并优先返回解灰完整链接
-    async def fake_ncm_call(client, api_base, path, params, cookie=''):
-        req = httpx.Request('GET', f'{api_base}{path}')
+    def handle(req: httpx.Request):
+        assert req.url.host == 'netease-api' and req.url.port == 3000
+        path = req.url.path
         if path == '/cloudsearch':
             return httpx.Response(200, request=req, json={
                 'result': {'songs': [{'id': 254589, 'name': '很爱很爱你'}]},
@@ -409,11 +410,11 @@ def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
             })
         return httpx.Response(404, request=req)
 
-    monkeypatch.setattr(music_online, '_ncm_api_call', fake_ncm_call)
     preview = 'https://audio-ssl.itunes.apple.com/itunes-assets/AudioPreview211/v4/test.m4a'
 
     async def _run():
-        async with httpx.AsyncClient() as client:
+        # 只模拟传输层，保留真实请求组装，同时隔离本机代理和网络。
+        async with httpx.AsyncClient(transport=httpx.MockTransport(handle), trust_env=False) as client:
             return await music_online.resolve_audio_candidates(
                 client,
                 provider='',
