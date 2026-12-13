@@ -11,6 +11,8 @@ import '../api/api_client.dart';
 import 'hpp_client_engine.dart';
 import 'watch_models.dart';
 
+class CapyCheckUnavailable implements Exception {}
+
 class WatchApiException implements Exception {
   const WatchApiException(this.message);
   final String message;
@@ -290,16 +292,23 @@ class WatchApi {
       return _asMap(response)['format'] == 'hls';
     } on DioException catch (e) {
       if (e.response?.statusCode == 404) return false;
-      throw const WatchApiException('播放探测失败，请在插件管理中检查片源');
+      rethrow;
     }
   }
 
   Future<Map<String, String>> checkCapy(CapyProvider provider) async {
     final dio = await _dio;
-    final response = await dio.get(
-      '/api/drama-check/${provider.sid}/${provider.id}',
-      options: Options(receiveTimeout: const Duration(seconds: 30)),
-    );
+    final Response<dynamic> response;
+    try {
+      response = await dio.get(
+        '/api/drama-check/${provider.sid}/${provider.id}',
+        options: Options(receiveTimeout: const Duration(seconds: 30)),
+      );
+    } on DioException catch (e) {
+      if (e.response?.statusCode == 404) throw CapyCheckUnavailable();
+      rethrow;
+    }
+    if (response.statusCode == 404) throw CapyCheckUnavailable();
     final stages = _asMap(response)['stages'] as Map;
     return stages.map((k, v) => MapEntry(k.toString(), v.toString()));
   }

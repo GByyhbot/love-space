@@ -79,17 +79,17 @@ class WatchState {
         playlistId: (j['playlist_id'] ?? '').toString(),
         episodeId: (j['episode_id'] ?? '').toString(),
         episodeLabel: (j['episode_label'] ?? '').toString(),
-        episodeIndex: (j['episode_index'] as num?)?.toInt() ?? 0,
+        episodeIndex: watchMediaNumber(j['episode_index'])?.toInt() ?? 0,
         dramaSrc: (j['drama_src'] ?? '').toString(),
         dramaProvider: (j['drama_provider'] ?? '').toString(),
         dramaId: (j['drama_id'] ?? '').toString(),
-        dramaEp: (j['drama_ep'] as num?)?.toInt() ?? 0,
-        position: (j['position'] as num?)?.toDouble() ?? 0,
-        duration: (j['duration'] as num?)?.toDouble() ?? 0,
+        dramaEp: watchMediaNumber(j['drama_ep'])?.toInt() ?? 0,
+        position: watchMediaNumber(j['position'])?.toDouble() ?? 0,
+        duration: watchMediaNumber(j['duration'])?.toDouble() ?? 0,
         playing: j['playing'] == true,
-        rate: (j['rate'] as num?)?.toDouble() ?? 1.0,
+        rate: watchMediaNumber(j['rate'])?.toDouble() ?? 1.0,
         by: (j['by'] ?? '').toString(),
-        updated: (j['updated'] as num?)?.toDouble() ?? 0,
+        updated: watchMediaNumber(j['updated'])?.toDouble() ?? 0,
       );
 }
 
@@ -148,7 +148,7 @@ class HppSubscription {
         id: (j['id'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
         url: (j['url'] ?? '').toString(),
-        updatedAt: (j['updated_at'] as num?)?.toInt() ?? 0,
+        updatedAt: watchMediaNumber(j['updated_at'])?.toInt() ?? 0,
         error: (j['error'] ?? '').toString(),
       );
 }
@@ -171,8 +171,8 @@ class WatchSourceHealth {
     return WatchSourceHealth(
       ok: j['ok'] != false,
       error: (j['error'] ?? '').toString(),
-      at: (j['at'] as num?)?.toInt() ?? 0,
-      ms: (j['ms'] as num?)?.toInt() ?? 0,
+      at: watchMediaNumber(j['at'])?.toInt() ?? 0,
+      ms: watchMediaNumber(j['ms'])?.toInt() ?? 0,
     );
   }
 }
@@ -232,7 +232,7 @@ class HppPlugin {
         health: WatchSourceHealth.fromJson(
           (j['health'] is Map) ? (j['health'] as Map).cast<String, dynamic>() : null,
         ),
-        updatedAt: (j['updated_at'] as num?)?.toInt() ?? 0,
+        updatedAt: watchMediaNumber(j['updated_at'])?.toInt() ?? 0,
       );
 }
 
@@ -353,7 +353,7 @@ class CapyServer {
             .whereType<Map>()
             .map((e) => CapyProvider.fromJson(e.cast<String, dynamic>()))
             .toList(),
-        total: (j['total'] as num?)?.toInt() ?? 0,
+        total: watchMediaNumber(j['total'])?.toInt() ?? 0,
       );
 }
 
@@ -731,7 +731,7 @@ class AlbumVideoItem {
   factory AlbumVideoItem.fromJson(Map<String, dynamic> j) => AlbumVideoItem(
         id: (j['id'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
-        created: (j['created'] as num?)?.toDouble() ?? 0,
-        duration: (j['duration'] as num?)?.toDouble() ?? 0,
+        created: watchMediaNumber(j['created'])?.toDouble() ?? 0,
+        duration: watchMediaNumber(j['duration'])?.toDouble() ?? 0,
       );
 }

@@ -10,6 +10,8 @@ import '../../core/chat/chat_media.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_search_bar.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/selection_sheet.dart';
+import '../../core/watch/watch_health.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_controller.dart';
 import '../../core/watch/watch_models.dart';
@@ -66,7 +68,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     super.dispose();
   }
 
-  Future<void> _loadCatalog() async {
+  Future<void> _loadCatalog({String? preferred}) async {
     if (!mounted) return;
     final request = ++_contentRequest;
     setState(() {
@@ -97,7 +99,10 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       }
       setState(() {
         _catalog = cat;
-        _selectedTab = firstTab;
+        final keep = preferred == 'album' ||
+            enabledHpp.any((p) => 'hpp:${p.id}' == preferred) ||
+            enabledCapy.any((p) => 'capy:${p.key}' == preferred);
+        _selectedTab = keep ? preferred! : firstTab;
         _loadingCatalog = false;
       });
       await _loadSelectedSource();
@@ -106,7 +111,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       setState(() {
         _loadingCatalog = false;
         _catalogFailed = true;
-        _contentError = e.toString();
+        _contentError = '加载失败：${sourceIssue(e)}';
       });
     }
   }
@@ -114,7 +119,15 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   // A previous tab or category may finish after the current one.
   int _contentRequest = 0;
 
+  void _finishList(Stopwatch elapsed) {
+    final hasData = _items.isNotEmpty || (_selectedCat.isEmpty && _homeSections.isNotEmpty);
+    ref.read(watchHealthProvider).record(_selectedTab, '片单',
+        hasData ? '已加载' : _contentError ?? '暂无内容', elapsed.elapsedMilliseconds);
+    setState(() => _loadingContent = false);
+  }
+
   Future<void> _loadSelectedSource() async {
+    final elapsed = Stopwatch()..start();
     final request = ++_contentRequest;
     setState(() {
       _loadingContent = true;
@@ -136,43 +149,27 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       } else if (_selectedTab.startsWith('hpp:')) {
         final pid = _selectedTab.substring(4);
         final plugin = _catalog?.enabledPlugins.where((p) => p.id == pid).firstOrNull;
-        List<WatchHomeSection> secs = const [];
-        List<WatchCategory> cats = const [];
-        if (plugin?.supportsHome != false) {
-          try {
-            secs = await api.hppHome(pid);
-          } catch (_) {}
-        }
-        if (plugin?.supportsCategories != false) {
-          try {
-            cats = await api.hppCategories(pid);
-          } catch (_) {}
-        }
-        List<WatchMediaItem> listItems = const [];
-        String? next;
-        if (secs.isEmpty && cats.isNotEmpty) {
-          final firstCat = cats.first.id;
-          final page = await api.hppList(pid, category: firstCat);
-          listItems = page.items;
-          next = page.next;
-          if (!mounted || request != _contentRequest) return;
-          _selectedCat = firstCat;
-        }
-        if (mounted && request == _contentRequest) {
-          setState(() {
-            _homeSections = secs;
-            _categories = cats;
-            _items = listItems;
-            _nextCursor = next;
-          });
-        }
+        if (plugin == null) throw const SourceIssue('插件已变化，请更新目录');
+        final feed = await loadHppFeed(api, plugin, () => mounted && request == _contentRequest);
+        if (!mounted || request != _contentRequest) return;
+        setState(() {
+          _homeSections = feed.sections;
+          _categories = feed.categories;
+          _selectedCat = feed.category;
+          _items = feed.items;
+          _nextCursor = feed.next;
+          if (feed.sections.isEmpty && feed.items.isEmpty) _contentError = feed.warning;
+        });
       } else if (_selectedTab.startsWith('capy:')) {
         final key = _selectedTab.substring(5);
         final prov = _catalog?.enabledCapyProviders.where((p) => p.key == key).firstOrNull;
         if (prov != null) {
           final cats = prov.categories;
           final catId = cats.isNotEmpty ? cats.first.id : '';
-          final page = await api.capyList(prov.sid, prov.id, category: catId, page: 1);
+          _categories = cats;
+          _selectedCat = catId;
+          final page = await retryRead(() => api.capyList(prov.sid, prov.id, category: catId, page: 1),
+              () => mounted && request == _contentRequest);
           if (mounted && request == _contentRequest) {
             setState(() {
               _categories = cats;
@@ -184,13 +181,14 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         }
       }
     } catch (e) {
-      if (mounted && request == _contentRequest) setState(() => _contentError = e.toString());
+      if (mounted && request == _contentRequest) setState(() => _contentError = '加载失败：${sourceIssue(e)}');
     } finally {
-      if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
+      if (mounted && request == _contentRequest) _finishList(elapsed);
     }
   }
 
   Future<void> _selectCategory(String catId) async {
+    final elapsed = Stopwatch()..start();
     final request = ++_contentRequest;
     setState(() {
       _capyHasMore = false;
@@ -205,7 +203,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       final api = ref.read(watchApiProvider);
       if (_selectedTab.startsWith('hpp:')) {
         final pid = _selectedTab.substring(4);
-        final res = await api.hppList(pid, category: catId);
+        final res = await retryRead(() => api.hppList(pid, category: catId), () => mounted && request == _contentRequest);
         if (mounted && request == _contentRequest) {
           setState(() {
             _items = res.items;
@@ -216,7 +214,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         final key = _selectedTab.substring(5);
         final prov = _catalog?.enabledCapyProviders.where((p) => p.key == key).firstOrNull;
         if (prov != null) {
-          final res = await api.capyList(prov.sid, prov.id, category: catId, page: 1);
+          final res = await retryRead(() => api.capyList(prov.sid, prov.id, category: catId, page: 1), () => mounted && request == _contentRequest);
           if (mounted && request == _contentRequest) {
             setState(() {
               _items = res.items;
@@ -226,9 +224,9 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         }
       }
     } catch (e) {
-      if (mounted && request == _contentRequest) setState(() => _contentError = e.toString());
+      if (mounted && request == _contentRequest) setState(() => _contentError = '加载失败：${sourceIssue(e)}');
     } finally {
-      if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
+      if (mounted && request == _contentRequest) _finishList(elapsed);
     }
   }
 
@@ -264,7 +262,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
       }
     } catch (e) {
       if (mounted && request == _contentRequest) {
-        ref.read(chatToastProvider.notifier).show(e.toString(), tone: ChatToastTone.error);
+        ref.read(chatToastProvider.notifier).show(sourceIssue(e).message, tone: ChatToastTone.error);
       }
     } finally {
       if (mounted && request == _contentRequest) setState(() => _loadingContent = false);
@@ -291,7 +289,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     } catch (e) {
       if (!mounted || request != _searchRequest) return;
       setState(() {
-        _searchError = e.toString();
+        _searchError = '搜索：${sourceIssue(e)}';
         _searching = false;
       });
     }
@@ -359,6 +357,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
           backgroundColor: Colors.transparent,
           title: const Text('选片源'),
           actions: [
+            IconButton(tooltip: '片源排序', icon: const Icon(Icons.sort_rounded), onPressed: _sortSources),
             IconButton(
               tooltip: '本机视频',
               icon: const Icon(Icons.folder_open_rounded),
@@ -367,10 +366,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
             IconButton(
               tooltip: '插件管理',
               icon: const Icon(Icons.extension_rounded),
-              onPressed: () async {
-                await context.push('/watch/plugins');
-                await _loadCatalog();
-              },
+              onPressed: _manage,
             ),
           ],
         ),
@@ -406,12 +402,43 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     );
   }
 
+  Future<void> _manage() async {
+    final previous = _selectedTab;
+    await context.push('/watch/plugins');
+    if (mounted) await _loadCatalog(preferred: previous);
+  }
+
+  Future<void> _sortSources() async {
+    final health = ref.read(watchHealthProvider);
+    final sort = await showSelectionSheet<SourceSort>(
+      context: context, title: '片源排序 · 本次使用', selected: health.sort,
+      options: const [
+        SelectionOption(value: SourceSort.original, label: '默认顺序'),
+        SelectionOption(value: SourceSort.frequent, label: '常用优先'),
+        SelectionOption(value: SourceSort.available, label: '播放检测通过优先'),
+        SelectionOption(value: SourceSort.recent, label: '最近播放成功优先'),
+      ],
+    );
+    if (mounted && sort != null) setState(() => health.sort = sort);
+  }
+
   Widget _buildSourceStrip(WatchSourceCatalog cat) {
     final chips = <({String key, String label})>[
       const (key: 'album', label: '相册视频'),
       for (final p in cat.enabledPlugins) (key: 'hpp:${p.id}', label: p.name),
       for (final p in cat.enabledCapyProviders) (key: 'capy:${p.key}', label: p.name),
     ];
+    final health = ref.read(watchHealthProvider);
+    if (health.sort != SourceSort.original) {
+      final original = {for (final (i, c) in chips.indexed) c.key: i};
+      chips.sort((a, b) {
+        if (a.key == b.key) return 0;
+        if (a.key == 'album') return -1;
+        if (b.key == 'album') return 1;
+        final rank = health.rank(b.key).compareTo(health.rank(a.key));
+        return rank != 0 ? rank : original[a.key]!.compareTo(original[b.key]!);
+      });
+    }
     return SizedBox(
       height: 44,
       child: ListView.separated(
@@ -490,7 +517,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
     if (_loadingContent && _items.isEmpty && !showingHome && _albumVideos.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
-    if (_contentError != null && (_catalogFailed || (_items.isEmpty && !showingHome))) {
+    if (_contentError != null && (_catalogFailed || _selectedTab == 'album')) {
       return Center(
         child: Padding(
           padding: const EdgeInsets.all(20),
@@ -581,6 +608,21 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
               ),
             ),
           ],
+        if (!_loadingContent && !showingHome && _items.isEmpty)
+          LiquidGlassCard(
+            child: Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(children: [
+                Icon(_contentError == null ? Icons.movie_filter_outlined : Icons.info_outline_rounded),
+                const SizedBox(height: 10),
+                Text(_contentError ?? '暂无内容，请切换分类或稍后重试', textAlign: TextAlign.center),
+                Wrap(alignment: WrapAlignment.center, children: [
+                  TextButton(onPressed: _retryBrowse, child: const Text('重试')),
+                  TextButton(onPressed: _manage, child: const Text('插件管理')),
+                ]),
+              ]),
+            ),
+          ),
         if (_items.isNotEmpty) ...[
           GridView.builder(
             shrinkWrap: true,
@@ -722,18 +764,26 @@ class _WatchDetailSheetState extends ConsumerState<_WatchDetailSheet> {
   }
 
   Future<void> _load() async {
+    if (!mounted) return;
+    final elapsed = Stopwatch()..start();
+    final key = widget.sourceType == 'hpp' ? 'hpp:${widget.pluginId}' : 'capy:${widget.dramaSrc}:${widget.dramaProvider}';
     setState(() {
       _loading = true;
       _error = null;
     });
     try {
       final api = ref.read(watchApiProvider);
-      final d = widget.sourceType == 'hpp'
-          ? await api.hppDetail(widget.pluginId, widget.item.id)
-          : await api.capyDetail(widget.dramaSrc, widget.dramaProvider, widget.item.id);
-      if (mounted) setState(() => _detail = d);
+      final d = await retryRead(() => widget.sourceType == 'hpp'
+          ? api.hppDetail(widget.pluginId, widget.item.id)
+          : api.capyDetail(widget.dramaSrc, widget.dramaProvider, widget.item.id), () => mounted);
+      if (!mounted) return;
+      ref.read(watchHealthProvider).record(key, '详情', d.playlists.any((p) => p.episodes.isNotEmpty) ? '已加载' : '无分集', elapsed.elapsedMilliseconds);
+      setState(() => _detail = d);
     } catch (e) {
-      if (mounted) setState(() => _error = e.toString());
+      if (!mounted) return;
+      final message = sourceIssue(e).message;
+      ref.read(watchHealthProvider).record(key, '详情', message, elapsed.elapsedMilliseconds);
+      setState(() => _error = '详情：$message');
     } finally {
       if (mounted) setState(() => _loading = false);
     }

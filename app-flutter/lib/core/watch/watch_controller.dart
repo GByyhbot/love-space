@@ -11,6 +11,7 @@ import 'package:video_player/video_player.dart';
 import '../audio/song_playback.dart';
 import '../chat/chat_media.dart';
 import 'watch_api.dart';
+import 'watch_health.dart';
 import 'watch_models.dart';
 
 typedef WatchVideoFactory = Future<VideoPlayerController> Function({
@@ -135,6 +136,7 @@ class WatchController extends Notifier<WatchRoomState> {
   }
 
   void _teardown() {
+    ++_srcSeq;
     _pushTimer?.cancel();
     final c = _boundController;
     _boundController = null;
@@ -228,14 +230,20 @@ class WatchController extends Notifier<WatchRoomState> {
       clearError: true,
       refreshAttempted: reason == 'refresh',
     );
+    final health = ref.read(watchHealthProvider);
+    final key = watchKey(st);
+    final timer = Stopwatch()..start();
+    var stage = '解析';
+    var activeServer = serverId;
+    var servers = serverId.isEmpty ? const <WatchServerOption>[] : state.servers;
     try {
       final base = await ref.read(chatBaseProvider.future);
+      if (seq != _srcSeq) return;
       final cookieHeaders = await ref.read(mediaCookieHeadersProvider.future);
       Uri? targetUri;
       VideoFormat? formatHint;
       Map<String, String> playHeaders = cookieHeaders;
-      var servers = state.servers;
-      var activeServer = serverId;
+      if (seq != _srcSeq) return;
 
       if (st.media.isNotEmpty) {
         targetUri = Uri.parse(mediaUrl(base, st.media));
@@ -250,10 +258,12 @@ class WatchController extends Notifier<WatchRoomState> {
             );
         if (seq != _srcSeq) return;
         servers = pb.servers;
+        if (servers.isNotEmpty) state = state.copyWith(servers: servers);
         final mediaStreams = pb.streams
             .where((s) => s.kind == 'media' && (s.url.isNotEmpty || s.proxyUrl.isNotEmpty))
             .toList();
         if (mediaStreams.isEmpty) {
+          health.record(key, stage, '没有可播放地址', timer.elapsedMilliseconds, ok: false);
           final ext = pb.streams.where((s) => s.externalUrl.isNotEmpty).toList();
           state = state.copyWith(
             loading: false,
@@ -268,7 +278,7 @@ class WatchController extends Notifier<WatchRoomState> {
                 orElse: () => mediaStreams.first,
               )
             : mediaStreams.first;
-        activeServer = chosen.serverId;
+        if (chosen.serverId.isNotEmpty) activeServer = chosen.serverId;
         if (chosen.format.toLowerCase() == 'hls') formatHint = VideoFormat.hls;
         if (chosen.url.isNotEmpty) {
           // 手机本地解析出的直链直接经系统网络栈（自动走手机 VPN/代理）播放，绝不携带服务端 Cookie
@@ -298,6 +308,9 @@ class WatchController extends Notifier<WatchRoomState> {
         return;
       }
 
+      health.record(key, stage, formatHint == VideoFormat.hls ? 'HLS' : '已取得地址', timer.elapsedMilliseconds);
+      timer.reset();
+      stage = '播放';
       final factory = ref.read(watchVideoFactoryProvider);
       final vc = await factory(networkUri: targetUri, localPath: null, headers: playHeaders, formatHint: formatHint);
       if (seq != _srcSeq) {
@@ -305,32 +318,27 @@ class WatchController extends Notifier<WatchRoomState> {
         return;
       }
       _boundController = vc;
-      try {
-        await vc.initialize();
-      } catch (_) {
-        if (seq != _srcSeq) return;
-        if (st.dramaId.isNotEmpty && reason != 'refresh') {
-          await _mountFromState(st, autoplay: autoplay, reason: 'refresh');
-          return;
-        }
-        _disposeController();
-        rethrow;
-      }
-      if (seq != _srcSeq) {
-        await vc.dispose();
-        return;
-      }
-      vc.addListener(_onVideoTick);
+      await vc.initialize().timeout(const Duration(seconds: 25));
+      if (seq != _srcSeq) return;
+      if (vc.value.hasError) throw sourceIssue(vc.value.errorDescription ?? '');
       await vc.setPlaybackSpeed(state.playbackRate);
+      if (seq != _srcSeq) return;
       if (st.position > 0.5) {
         _mute(1000);
         await vc.seekTo(Duration(milliseconds: (st.position * 1000).round()));
+        if (seq != _srcSeq) return;
       }
       if (autoplay) {
         _mute(800);
         await _stopMusic();
+        if (seq != _srcSeq) return;
         await vc.play();
+        if (seq != _srcSeq) return;
       }
+      if (vc.value.hasError) throw sourceIssue(vc.value.errorDescription ?? '');
+      vc.addListener(_onVideoTick);
+      health.record(key, stage, autoplay ? '已启动' : '已就绪', timer.elapsedMilliseconds,
+          ok: true, played: autoplay && reason != 'refresh');
       state = state.copyWith(
         controller: vc,
         loading: false,
@@ -339,31 +347,46 @@ class WatchController extends Notifier<WatchRoomState> {
       );
     } catch (e) {
       if (seq != _srcSeq) return;
+      final issue = sourceIssue(e);
+      health.record(key, stage, issue.message, timer.elapsedMilliseconds, ok: false);
+      if (reason != 'refresh' && key.isNotEmpty &&
+          (issue.retry || (stage == '播放' && issue.refresh))) {
+        if (issue.retry) await Future<void>.delayed(const Duration(milliseconds: 450));
+        if (seq != _srcSeq) return;
+        await _mountFromState(st, autoplay: autoplay, serverId: activeServer, reason: 'refresh');
+        return;
+      }
+      _disposeController();
       state = state.copyWith(
         loading: false,
-        error: e is WatchApiException ? e.message : '片源加载失败，可点刷新或换线',
+        clearController: true,
+        currentServerId: activeServer,
+        remote: state.remote.sourceKey == st.sourceKey ? state.remote.copyWithPos(st.position) : null,
+        servers: servers,
+        error: '$stage：${issue.message}',
       );
     }
   }
 
   void _onVideoTick() {
     final vc = state.controller;
-    if (vc == null) return;
+    if (vc == null || vc != _boundController) return;
     final val = vc.value;
-    if (val.hasError && !state.refreshAttempted &&
-        (state.remote.pluginId.isNotEmpty || state.remote.dramaId.isNotEmpty)) {
-      // 播放中途签名过期：自动带 reason=refresh 重新解析一次
-      unawaited(_mountFromState(
-        state.remote.copyWithPos(val.position.inMilliseconds / 1000.0),
-        autoplay: true,
-        serverId: state.currentServerId,
-        reason: 'refresh',
-      ));
-      return;
-    }
-    if (val.hasError && state.remote.dramaId.isNotEmpty) {
+    if (val.hasError) {
       vc.removeListener(_onVideoTick);
-      state = state.copyWith(error: '播放中断，请在插件管理中检查片源');
+      final key = state.isLocal ? '' : watchKey(state.remote);
+      final issue = sourceIssue(val.errorDescription ?? '');
+      ref.read(watchHealthProvider).record(key, '播放中断', issue.message, null, ok: false);
+      if (key.isNotEmpty && !state.refreshAttempted && (issue.retry || issue.refresh)) {
+        unawaited(_mountFromState(
+          state.remote.copyWithPos(val.position.inMilliseconds / 1000.0),
+          autoplay: true,
+          serverId: state.currentServerId,
+          reason: 'refresh',
+        ));
+      } else {
+        state = state.copyWith(error: '播放中断：${issue.message}');
+      }
       return;
     }
     if (val.isInitialized &&
@@ -421,14 +444,19 @@ class WatchController extends Notifier<WatchRoomState> {
         return;
       }
       _boundController = vc;
-      await vc.initialize();
-      vc.addListener(_onVideoTick);
+      await vc.initialize().timeout(const Duration(seconds: 25));
+      if (seq != _srcSeq) return;
       await vc.setPlaybackSpeed(state.playbackRate);
+      if (seq != _srcSeq) return;
       await _stopMusic();
+      if (seq != _srcSeq) return;
       await vc.play();
+      if (seq != _srcSeq) return;
+      vc.addListener(_onVideoTick);
       state = state.copyWith(controller: vc, loading: false);
     } catch (e) {
       if (seq != _srcSeq) return;
+      _disposeController();
       state = state.copyWith(loading: false, error: '本机视频打不开');
     }
   }
@@ -659,11 +687,13 @@ class WatchController extends Notifier<WatchRoomState> {
 
   Future<void> retryPlayback() async {
     final current = state.remote;
-    if (current.dramaId.isEmpty) return alignWithPartner();
+    if (state.isLocal) return playLocalVideo(state.localPath!, state.localTitle);
+    if (!current.hasRemoteSource) return alignWithPartner();
     final position = state.controller?.value.position;
     await _mountFromState(
       position == null ? current : current.copyWithPos(position.inMilliseconds / 1000.0),
       autoplay: true,
+      serverId: state.currentServerId,
       reason: 'refresh',
     );
   }
