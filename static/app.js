@@ -411,8 +411,12 @@ function navPillSync(animate,oldRect){
  const ic=btn.querySelector('.icon');
  if(ic){ic.style.animation='none';void ic.offsetWidth;ic.style.animation='nav-icon-pop .38s var(--ease-spring)';}
 }
+let shellTransitionId=0;
 function renderShellVT(){
+ const id=++shellTransitionId;
  const doc=document.documentElement;
+ const clear=()=>doc.classList.remove('vt-page','vt-from-left','vt-from-right');
+ clear();
  const ok=state.vtNext&&typeof document.startViewTransition==='function'
   &&!doc.classList.contains('reduced-motion')&&!matchMedia('(prefers-reduced-motion: reduce)').matches;
  state.vtNext=false;
@@ -421,9 +425,16 @@ function renderShellVT(){
  const oldPill=(()=>{const pl=$('.nav-pill');if(!pl||!pl.classList.contains('on'))return null;
   const r=pl.getBoundingClientRect();return{left:r.left,width:r.width};})();
  doc.classList.add('vt-page');if(state.vtDir)doc.classList.add(state.vtDir);
- const vt=document.startViewTransition(()=>{renderShell();window.scrollTo({top:0});});
- Promise.resolve(vt.finished).catch(()=>{}).finally(()=>doc.classList.remove('vt-page','vt-from-left','vt-from-right'));
- setTimeout(()=>navPillSync(true,oldPill),30);
+ const vt=document.startViewTransition(()=>{
+  if(id!==shellTransitionId)return;
+  renderShell();
+  window.scrollTo({top:0});
+  requestAnimationFrame(()=>{if(id===shellTransitionId)navPillSync(true,oldPill);});
+ });
+ // 快速切页会取消尚未就绪的动画；只允许最新转场清理方向。
+ vt.ready.catch(()=>{});
+ const finish=()=>{if(id===shellTransitionId)clear();};
+ vt.finished.then(finish,finish);
 }
 async function navigate(page,tab='') {if(!state.me)return;const prevPage=state.page;if(page!=='messages')state.chatReturn={page,tab};if(page==='messages'&&state.me){state.me.chat_unread=0;post('/notices/read?event=chat').catch(()=>{});/* 进聊天不主动弹输入法：先把上一页可能还活着的焦点交还，再渲染 */if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();}state.page=page;state.tab=tab;state.vtNext=prevPage!==page&&prevPage!=='messages'&&page!=='messages'&&prevPage!=='figure'&&page!=='figure';
 /* 页面内容沿点击方向轻推：都在底部导航序列里时，新页从点击的那一侧淡入（26px，250ms） */
@@ -2977,7 +2988,7 @@ function scheduleServerEvent(rev,flags){
   if(rev&&rev===lastRev)return;  // 数据没变，这一轮可以直接跳过
   // 无论 handleServerEvent 成功与否都要记下 rev：以前写在 try 里，一旦 refreshData 抛错
   // lastRev 就永远停在旧值，于是每次心跳都被当成"数据变了"，整页 5 秒重绘一次。
-  try{await handleServerEvent(flags);}catch{}finally{if(rev)lastRev=rev;}
+  try{await handleServerEvent(flags,rev);}catch{}finally{if(rev)lastRev=rev;}
  },500);
 }
 /* 只有聊天变了时的快速刷新：只拉聊天窗口 + 通知。
@@ -2990,7 +3001,13 @@ async function refreshChatOnly(){
  state.notices=notices;
  syncNativePush();
 }
-async function handleServerEvent(flags){
+// 已读回执也会改变 SSE 签名。只有两次签名都完整、记录版本均未变时才走轻量刷新。
+function onlyUnreadChanged(previous,revision){
+ const a=(previous||'').split(':'),b=(revision||'').split(':');
+ return a.length===8&&b.length===8&&a[2]!==b[2]
+  &&[0,1,3,4].every(i=>a[i]===b[i]);
+}
+async function handleServerEvent(flags,revision){
  if(!state.me)return;
  if(refreshing){state.pendingRefresh=true;return;}
  flags=flags||{refresh:true,chat:true,other:true};
@@ -3000,6 +3017,14 @@ async function handleServerEvent(flags){
   const focused=document.activeElement,canRender=!$('.modal')&&!$('.more-menu[open]')&&!['INPUT','TEXTAREA','SELECT'].includes(focused?.tagName);
   /* 变化只落在聊天上才走快速路径；只要"其它"也变了（哪怕同时还有聊天），
      一律退回整站刷新——宁可多拉一次，也不能漏掉纪念日/相册的改动。 */
+  if(!flags.chat&&flags.other===false&&onlyUnreadChanged(lastRev,revision)){
+   const [me,notices]=await Promise.all([api('/me'),api('/notices')]);
+   if(!state.me||state.me.user.id!==me.user.id)return;
+   state.me=me;
+   state.notices=notices;
+   if(state.page!=='messages'&&canRender)renderShell();
+   return;
+  }
   const chatOnly=flags.chat&&flags.other===false;
   if(chatOnly)await refreshChatOnly();else await refresh(false);
   if(state.page==='messages'&&$('#chat-log')){const log=$('#chat-log'),atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<100;paintChat(log);if(atBottom)scrollChat();state.me.chat_unread=0;post('/notices/read?event=chat').catch(()=>{});}

@@ -24,7 +24,6 @@ import os
 import io
 import sys
 import time
-import traceback
 from pathlib import Path
 
 import httpx
@@ -64,7 +63,7 @@ def session_cookie(client, resp):
 
 
 def run():
-    from playwright.sync_api import sync_playwright
+    from playwright.sync_api import Error as BrowserError, sync_playwright
 
     page_errors, console_errors = [], []
 
@@ -82,12 +81,16 @@ def run():
                 raise RuntimeError(f'join 失败 {r.status_code} {r.text}')
 
             with sync_playwright() as pw:
-                try:
-                    browser = pw.chromium.launch()
-                except Exception:
-                    # 本地开发机往往只有系统浏览器、没装 Playwright 自带的 chromium；
-                    # CI 里装了则走上面那条。两边都能跑，脚本不需要分叉。
-                    browser = pw.chromium.launch(channel='msedge')
+                # 优先使用 Playwright 配套浏览器，只在启动失败时尝试系统浏览器。
+                for channel in (None, 'msedge', 'chrome'):
+                    try:
+                        browser = pw.chromium.launch(channel=channel)
+                        break
+                    except BrowserError as exc:
+                        if channel == 'chrome':
+                            raise
+                        reason = str(exc).strip() or type(exc).__name__
+                        print(f'{channel or "chromium"} 启动失败，尝试下一项：{reason.splitlines()[0]}')
                 try:
                     ctx = browser.new_context(viewport={'width': 420, 'height': 900})
                     ctx.add_cookies([cookie_a])
@@ -128,6 +131,21 @@ def run():
                         rendered = page.evaluate(
                             "() => !!document.querySelector('#app') && document.querySelector('#app').children.length > 0")
                         ok(rendered and len(page_errors) == before, f'切换到 {name}')
+
+                    # 连续两次转场，前一帧未就绪就被替换，不应留下错误或方向类。
+                    if page.evaluate("() => typeof document.startViewTransition === 'function'"):
+                        before = len(page_errors)
+                        page.evaluate("""() => {
+                            for (const dir of ['vt-from-left', 'vt-from-right']) {
+                                state.vtNext = true;
+                                state.vtDir = dir;
+                                renderShellVT();
+                            }
+                        }""")
+                        page.wait_for_function(
+                            "() => !document.documentElement.matches('.vt-page,.vt-from-left,.vt-from-right')",
+                            timeout=5000)
+                        ok(len(page_errors) == before, '连续页面转场可中断')
 
                     # ---- 3. 真实输入框发消息 ----
                     page.evaluate("() => navigate('messages')")
@@ -184,9 +202,11 @@ def run():
                             break
                     ok(arrived, '对方发的消息经 SSE 到达并渲染')
 
+                    # 消息渲染后还会回写已读，覆盖下一轮 SSE 的 500ms 合并窗口。
+                    page.wait_for_timeout(1200)
                     pulled_other = any('exclude=chat' in u for u in api_calls)
                     pulled_photos = any('/api/photos' in u for u in api_calls)
-                    detail = ' | '.join(u.split('/api/')[1][:40] for u in api_calls[:4]) if api_calls else ''
+                    detail = ' | '.join(u.split('/api/')[1][:40] for u in api_calls[:10]) if api_calls else ''
                     ok(not pulled_other and not pulled_photos,
                        '只重拉了聊天，没拖整站', detail)
 
@@ -243,8 +263,9 @@ def run():
                     ok(not page_errors, '无 PAGEERROR', ' / '.join(page_errors[:3]))
                     ok(not console_errors, '无 console error', ' / '.join(console_errors[:3]))
 
-                except Exception:
-                    ok(False, '冒烟执行异常', traceback.format_exc().splitlines()[-1])
+                except Exception as exc:
+                    detail = str(exc).strip() or type(exc).__name__
+                    ok(False, '冒烟执行异常', detail.splitlines()[0])
                     try:
                         page = ctx.pages[0]
                         OUT.mkdir(exist_ok=True)
@@ -262,8 +283,9 @@ def main():
         return 1
     try:
         run()
-    except Exception:
-        ok(False, '冒烟未完成', traceback.format_exc().splitlines()[-1])
+    except Exception as exc:
+        detail = str(exc).strip() or type(exc).__name__
+        ok(False, '冒烟未完成', detail.splitlines()[0])
 
     failed = [label for passed, label in _results if not passed]
     print(f"\n{len(_results) - len(failed)}/{len(_results)} 项通过", flush=True)
