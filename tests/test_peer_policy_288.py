@@ -204,27 +204,38 @@ def test_network_off_drops_events_and_columns(client_a, client_b):
     _reset_policy(client_a)
 
 
-def test_top5_hides_sessions_keeps_ranking(client_a, client_b):
+@pytest.fixture
+def usage_day():
+    # 统计会裁掉当前时刻以后的会话。用上海时区已结束的一天，统一上报和查询日期。
+    day = (dt.datetime.now(TZ).date() - dt.timedelta(days=1)).isoformat()
+    return day, _day_start(day)
+
+
+def test_top5_hides_sessions_keeps_ranking(client_a, client_b, usage_day):
+    day, start = usage_day
     _telemetry(client_a, 'usage.session', {
         'pkg': 'com.tencent.mm', 'app': '微信',
-        'start': _day_start() + 100, 'end': _day_start() + 700, 'dur': 600})
+        'start': start + 100, 'end': start + 700, 'dur': 600}, ts=start + 700)
     _telemetry(client_a, 'usage.session', {
         'pkg': 'com.taobao', 'app': '淘宝',
-        'start': _day_start() + 800, 'end': _day_start() + 1100, 'dur': 300})
+        'start': start + 800, 'end': start + 1100, 'dur': 300}, ts=start + 1100)
     _set_policy(client_a, {'app_level': 'top5'})
-    j = client_b.get('/api/peer/usage-daily', headers=HEADERS).json()['peer']
+    j = client_b.get(f'/api/peer/usage-daily?date={day}',
+                     headers=HEADERS).json()['peer']
     assert 'sessions' not in j, '仅 Top5 档不许给时间流'
     assert [it['app'] for it in j['top_apps']] == ['微信', '淘宝']
     assert j['top_apps'][0]['sec'] == 600
     _reset_policy(client_a)
 
 
-def test_app_off_hides_all_app_fields(client_a, client_b):
+def test_app_off_hides_all_app_fields(client_a, client_b, usage_day):
+    day, start = usage_day
     _telemetry(client_a, 'usage.session', {
         'pkg': 'com.tencent.mm', 'app': '微信',
-        'start': _day_start() + 100, 'end': _day_start() + 700, 'dur': 600})
+        'start': start + 100, 'end': start + 700, 'dur': 600}, ts=start + 700)
     _set_policy(client_a, {'app_level': 'off'})
-    j = client_b.get('/api/peer/usage-daily', headers=HEADERS).json()['peer']
+    j = client_b.get(f'/api/peer/usage-daily?date={day}',
+                     headers=HEADERS).json()['peer']
     assert 'top_apps' not in j and 'sessions' not in j
     assert j['screen_sec'] >= 0, '统计照常（关闭的只是应用两节）'
     _reset_policy(client_a)
@@ -360,21 +371,23 @@ def test_top5_caps_and_merges_masked(client_a, client_b):
     assert apps[0]['app'] == '其他应用' and apps[0]['sec'] == 300
 
 
-def test_top5_keeps_only_five(client_a, client_b):
+def test_top5_keeps_only_five(client_a, client_b, usage_day):
     """2.8.7 一套账：写侧不再 [:5] 截断（否则第 6 名起时长被反复清零），
     改为存侧留 50、读侧严格取 5。两边都要断言。"""
-    start = _day_start()
+    day, start = usage_day
     for i in range(7):
         _telemetry(client_a, 'usage.session', {
             'pkg': f'com.p{i}', 'app': f'应用{i}',
-            'start': start + i, 'end': start + i + i + 1, 'dur': i + 1})
+            'start': start + i, 'end': start + i + i + 1, 'dur': i + 1},
+            ts=start + i + i + 1)
     with db.connect() as c:
         row = c.execute('SELECT top_apps FROM peer_usage_daily WHERE user=? AND day=?',
-                        (_uid(client_a), _today())).fetchone()
+                        (_uid(client_a), day)).fetchone()
     stored = json.loads(row['top_apps'])
     assert 5 < len(stored) <= 50, '存侧保留长尾（≤50），不得再截成 5'
     assert [a['app'] for a in stored[:2]] == ['应用6', '应用5'], '存侧仍按秒数倒序'
-    j = client_b.get('/api/peer/usage-daily', headers=HEADERS).json()['peer']
+    j = client_b.get(f'/api/peer/usage-daily?date={day}',
+                     headers=HEADERS).json()['peer']
     top = j['top_apps']
     assert len(top) == 5, '读侧仍严格只给 5 条'
     secs = [a['sec'] for a in top]
