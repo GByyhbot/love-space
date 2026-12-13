@@ -26,6 +26,7 @@ import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/page_heading.dart';
@@ -257,6 +258,16 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                               color: cs.primary,
                               backgroundColor:
                                   cs.primary.withValues(alpha: 0.12),
+                            ),
+                          ),
+                        if (st.error != null && st.items.isNotEmpty)
+                          SliverToBoxAdapter(
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(horizontal: 16),
+                              child: RefreshErrorRow(
+                                detail: st.error!,
+                                onRetry: () => ref.read(albumControllerProvider.notifier).load(),
+                              ),
                             ),
                           ),
                         if (picking)

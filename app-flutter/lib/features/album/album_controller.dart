@@ -6,6 +6,7 @@
 /// · SSE other 且相册 tab 激活 → reset 重拉（对齐 Web refresh）。
 library;
 
+import 'package:dio/dio.dart' show Response;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateProvider 移到 legacy 入口（官方保留兼容，行为不变）
 import 'package:flutter_riverpod/legacy.dart';
@@ -133,6 +134,12 @@ class AlbumController extends Notifier<AlbumState> {
 
   @override
   AlbumState build() {
+    ref.watch(api.sessionScopeProvider);
+    ++_reqSeq;
+    _disposed = false;
+    _loaded = false;
+    _skeletonSeen = false;
+    _metaInflight.clear();
     ref.onDispose(() => _disposed = true);
     return const AlbumState();
   }
@@ -178,6 +185,14 @@ class AlbumController extends Notifier<AlbumState> {
     if (!_loaded) await load();
   }
 
+  PhotoPage _photoPage(Response<dynamic> response) {
+    final data = api.readPayload<Object>(response);
+    if (data is! List && !(data is Map && data['items'] is List)) {
+      throw const FormatException('照片列表格式异常');
+    }
+    return parsePhotoPage(data);
+  }
+
   /// 拉取照片 + 视频 + 分类（reset=true 用于筛选变更/SSE 重拉）。
   /// D 段：视频走 GET /api/records?kind=post&media_type=video（服务端遍历
   /// 序列化 media 筛 video/*，B-① 口径），不按 album 筛——客户端按 body.album
@@ -189,6 +204,7 @@ class AlbumController extends Notifier<AlbumState> {
     final sort = state.sort;
     state = state.copyWith(
         loading: true,
+        loadingMore: false,
         error: null,
         loadMoreError: null,
         skeleton: !_skeletonSeen);
@@ -199,8 +215,12 @@ class AlbumController extends Notifier<AlbumState> {
         'sort': sort.wire,
         'limit': 60, // 2.9.2 分页首屏（paged 形态）
       });
+      if (_disposed || seq != _reqSeq) return;
+      final page = _photoPage(photosR);
       final albumsR = await dio.get('/api/records',
           queryParameters: {'kind': 'album', 'limit': 200});
+      if (_disposed || seq != _reqSeq) return;
+      final albums = parseAlbumRecords(api.readPayload<List>(albumsR));
       final videosR = await dio.get('/api/records', queryParameters: {
         'kind': 'post',
         'media_type': 'video',
@@ -208,14 +228,13 @@ class AlbumController extends Notifier<AlbumState> {
         'limit': 1000,
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
-      final page = parsePhotoPage(photosR.data);
       final photos = page.items;
-      final videos = parseVideos(videosR.data);
-      final albums = parseAlbumRecords(albumsR.data);
+      final videos = parseVideos(api.readPayload<List>(videosR));
       final lockedIds = {
         for (final a in albums)
           if (a.isLocked) a.id,
       };
+      _loaded = true;
       _skeletonSeen = true;
       state = state.copyWith(
         photos: photos,
@@ -234,18 +253,17 @@ class AlbumController extends Notifier<AlbumState> {
         loadingMore: false,
       );
     } catch (e) {
-      _skeletonSeen = true;
       if (!_disposed && seq == _reqSeq) {
+        _skeletonSeen = true;
         state = state.copyWith(loading: false, skeleton: false,
             error: api.errorDetail(e));
       }
     }
-    _loaded = true;
   }
 
   /// 2.9.7/2.9.8 触底加载下一页：按视图固定口径追加照片（失败只写 loadMoreError，不盖首屏）。
   Future<void> loadMore() async {
-    if (_disposed || state.loadingMore || !state.hasMore) return;
+    if (_disposed || state.loading || state.loadingMore || !state.hasMore) return;
     final cursor = state.nextCursor;
     if (cursor == null || cursor.isEmpty) return;
     final seq = _reqSeq;
@@ -267,7 +285,7 @@ class AlbumController extends Notifier<AlbumState> {
         'cursor': cursor,
       });
       if (_disposed || seq != _reqSeq || state.sort != sort) return;
-      final page = parsePhotoPage(r.data);
+      final page = _photoPage(r);
       final seen = {for (final p in existing) p.id};
       final appended = [
         ...existing,
@@ -303,12 +321,31 @@ class AlbumController extends Notifier<AlbumState> {
     }
   }
 
+  // 先撤下旧网格，尤其是从已解锁相册返回全部时，不能等待联网成功。
+  void _changeAlbum(String id, {bool picking = false}) {
+    final cover = picking ? id : '';
+    if (state.selectedAlbum == id) {
+      state = state.copyWith(coverPickAlbum: cover);
+      return;
+    }
+    _loaded = false;
+    state = state.copyWith(
+      selectedAlbum: id,
+      coverPickAlbum: cover,
+      photos: const [],
+      videos: const [],
+      items: const [],
+      nextCursor: null,
+      hasMore: false,
+      total: 0,
+      recordMeta: const {},
+    );
+  }
+
   /// 切换相册筛选（空=全部照片）→ reset 重拉；同时退出选图态（换相册即取消）。
   Future<void> selectAlbum(String id) async {
-    if (state.selectedAlbum == id) return;
-    if (!_disposed) {
-      state = state.copyWith(selectedAlbum: id, coverPickAlbum: '');
-    }
+    if (_disposed || state.selectedAlbum == id) return;
+    _changeAlbum(id);
     await load();
   }
 
@@ -488,7 +525,7 @@ class AlbumController extends Notifier<AlbumState> {
       }
       // 切回全部照片（selectedAlbum=''）后整页重拉：photos 全量回显、
       // albums 自动剔除已删相册（load 同时拉分类）。
-      if (!_disposed) state = state.copyWith(selectedAlbum: '');
+      if (!_disposed) _changeAlbum('');
       await load();
       return null;
     } catch (e) {
@@ -504,7 +541,7 @@ class AlbumController extends Notifier<AlbumState> {
   /// 进入选图态：切到 [albumId] 相册并标记选图。
   Future<void> startCoverPick(String albumId) async {
     if (albumId.isEmpty || _disposed) return;
-    state = state.copyWith(selectedAlbum: albumId, coverPickAlbum: albumId);
+    _changeAlbum(albumId, picking: true);
     await load();
   }
 
@@ -531,14 +568,15 @@ class AlbumController extends Notifier<AlbumState> {
 
   /// 仅重拉分类列表（新建/改名/设封面后刷新 chip 与封面，不重拉照片）。
   Future<void> _reloadAlbums() async {
+    final seq = _reqSeq;
     if (_disposed) return;
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.get('/api/records',
           queryParameters: {'kind': 'album', 'limit': 200});
-      if (!_disposed) {
+      if (!_disposed && seq == _reqSeq) {
         state = state.copyWith(
-          albums: parseAlbumRecords(r.data),
+          albums: parseAlbumRecords(api.readPayload<List>(r)),
           error: state.error,
           nextCursor: state.nextCursor,
           loadMoreError: state.loadMoreError,
@@ -556,6 +594,7 @@ class AlbumController extends Notifier<AlbumState> {
     if (_disposed || recordId.isEmpty) return Future.value(null);
     final cached = state.recordMeta[recordId];
     if (cached != null) return Future.value(cached);
+    final session = ref.read(api.sessionScopeProvider);
     final inflight = _metaInflight[recordId];
     if (inflight != null) return inflight;
     final fut = () async {
@@ -565,7 +604,8 @@ class AlbumController extends Notifier<AlbumState> {
         if (r.statusCode == 200 && r.data is Map) {
           final meta = AlbumRecordMeta.fromRecordJson(
               (r.data as Map).cast<String, dynamic>());
-          if (!_disposed && meta.recordId.isNotEmpty) {
+          if (!_disposed && session == ref.read(api.sessionScopeProvider) &&
+              meta.recordId.isNotEmpty) {
             state = state.copyWith(
               error: state.error,
               nextCursor: state.nextCursor,
@@ -578,7 +618,9 @@ class AlbumController extends Notifier<AlbumState> {
       } catch (_) {
         // 不可见 / 已删 / 网络异常：不暴露删除入口
       } finally {
-        _metaInflight.remove(recordId);
+        if (!_disposed && session == ref.read(api.sessionScopeProvider)) {
+          _metaInflight.remove(recordId);
+        }
       }
       return null;
     }();

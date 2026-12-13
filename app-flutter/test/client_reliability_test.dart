@@ -1,5 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:cookie_jar/cookie_jar.dart';
+import 'package:love_space/core/album/album_lock_service.dart';
+import 'package:love_space/core/album/album_data.dart';
+import 'package:love_space/features/album/album_controller.dart';
+import 'package:love_space/features/period/period_controller.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
@@ -45,7 +53,249 @@ ProviderContainer fixture(
   return c;
 }
 
+class _Unauthorized implements HttpClientAdapter {
+  final started = Completer<void>(), release = Completer<void>();
+  @override
+  void close({bool force = false}) {}
+  @override
+  Future<ResponseBody> fetch(
+    RequestOptions o,
+    Stream<Uint8List>? stream,
+    Future<void>? cancel,
+  ) async {
+    if (o.path == '/api/photos') {
+      started.complete();
+      await release.future;
+    }
+    return ResponseBody.fromString(
+      jsonEncode({'detail': o.path == '/api/login' ? '账号或密码不正确' : '请先登录'}),
+      401,
+      headers: {
+        'content-type': ['application/json'],
+      },
+    );
+  }
+}
+
 void main() {
+  test('旧账号相册与周期请求晚于新账号完成时，不能写回旧记录', () async {
+    var id = 'a';
+    final gate = Completer<void>();
+    final ready = Completer<void>();
+    var pending = 0;
+    final c = fixture((o) async {
+      final owner = id;
+      if (o.path == '/api/me') {
+        return (
+          200,
+          {
+            'user': {'id': owner},
+          },
+        );
+      }
+      if (owner == 'a') {
+        if (++pending == 2) ready.complete();
+        await gate.future;
+      }
+      if (o.path == '/api/photos') {
+        return (
+          200,
+          [
+            {'id': owner},
+          ],
+        );
+      }
+      if (o.queryParameters['kind'] == 'period') {
+        return (
+          200,
+          [
+            {'id': owner, 'kind': 'period'},
+          ],
+        );
+      }
+      return (200, []);
+    });
+    final auth = c.read(authProvider.notifier);
+    await auth.reload();
+    final old = Future.wait([
+      c.read(albumControllerProvider.notifier).bootstrap(),
+      c.read(periodControllerProvider.notifier).bootstrap(),
+    ]);
+    await ready.future;
+    id = 'b';
+    await auth.reload();
+    await c.read(albumControllerProvider.notifier).bootstrap();
+    await c.read(periodControllerProvider.notifier).bootstrap();
+    gate.complete();
+    await old;
+    expect(c.read(albumControllerProvider).photos.single.id, 'b');
+    expect(c.read(periodControllerProvider).records.single.id, 'b');
+  });
+
+  test('离开加密相册立即撤下旧照片，即使切换请求失败', () async {
+    final c = fixture((o) {
+      if (o.path != '/api/photos') return (200, []);
+      if (o.queryParameters['album'] == 'private') {
+        return (
+          200,
+          {
+            'items': [
+              {'id': 'p', 'created': '12'},
+            ],
+            'total': '1',
+          },
+        );
+      }
+      return (403, {'detail': '读取失败'});
+    });
+    final a = c.read(albumControllerProvider.notifier);
+    await a.selectAlbum('private');
+    expect(c.read(albumControllerProvider).photos.single.id, 'p');
+    final change = a.selectAlbum('');
+    expect(c.read(albumControllerProvider).items, isEmpty);
+    await change;
+    expect(c.read(albumControllerProvider).photos, isEmpty);
+    expect(c.read(albumControllerProvider).error, '读取失败');
+  });
+  test('生产 Dio 仅处理当前会话过期，登录失败和上个会话的 401 不触发退出', () async {
+    final tmp = await Directory.systemTemp.createTemp('session-test');
+    addTearDown(() => tmp.delete(recursive: true));
+    final adapter = _Unauthorized();
+    final d = api.buildDio(
+      'https://test.local',
+      PersistCookieJar(storage: FileStorage(tmp.path)),
+    )..httpClientAdapter = adapter;
+    addTearDown(() => d.close());
+    var id = 'a';
+    final c = fixture(
+      (o) => (
+        200,
+        {
+          'user': {'id': id},
+        },
+      ),
+    );
+    final auth = c.read(authProvider.notifier);
+    await auth.reload();
+    final old = d.get('/api/photos');
+    await adapter.started.future;
+    id = 'b';
+    await auth.reload();
+    adapter.release.complete();
+    await old;
+    await d.post('/api/login');
+    expect(auth.me?.user.id, 'b');
+    final r = await d.get('/api/records');
+    expect(r.statusCode, 401);
+    expect(c.read(authProvider), AuthPhase.out);
+    expect(auth.me, isNull);
+  });
+  test('换号清理相册、经期、解锁态，拒绝旧会话的迟到验证', () async {
+    var id = 'a';
+    final start = Completer<void>(), go = Completer<void>();
+    var verify = 0;
+    final c = fixture((o) async {
+      if (o.path == '/api/me') {
+        return (
+          200,
+          {
+            'user': {'id': id},
+          },
+        );
+      }
+      if (o.path == '/api/album-lock/verify') {
+        if (++verify == 2) {
+          start.complete();
+          await go.future;
+        }
+        return (200, {'ok': true});
+      }
+      if (o.path == '/api/photos') {
+        return (
+          200,
+          [
+            {'id': id},
+          ],
+        );
+      }
+      return (
+        200,
+        [
+          {'id': id, 'kind': 'period'},
+        ],
+      );
+    });
+    final auth = c.read(authProvider.notifier);
+    await auth.reload();
+    final lock = c.read(albumLockProvider.notifier);
+    await lock.verifyPassword(AlbumLockMode.personal, 'test');
+    expect(
+      c.read(albumLockProvider).isUnlocked(AlbumLockMode.personal),
+      isTrue,
+    );
+    await c.read(albumControllerProvider.notifier).selectAlbum('a');
+    await c.read(periodControllerProvider.notifier).bootstrap();
+    expect(c.read(albumControllerProvider).photos.single.id, 'a');
+    expect(c.read(periodControllerProvider).records.single.id, 'a');
+    final late = lock.verifyPassword(AlbumLockMode.shared, 'test');
+    await start.future;
+    api.onUnauthorized!();
+    id = 'b';
+    await auth.reload();
+    final scopes = c.read(albumLockProvider).unlockedScopes;
+    go.complete();
+    final error = await late;
+    expect(scopes, isEmpty);
+    expect(error, isNotNull);
+    expect(c.read(albumLockProvider).unlockedScopes, isEmpty);
+    expect(c.read(albumControllerProvider).selectedAlbum, isEmpty);
+    await c.read(albumControllerProvider.notifier).bootstrap();
+    await c.read(periodControllerProvider.notifier).bootstrap();
+    expect(c.read(albumControllerProvider).photos.single.id, 'b');
+    expect(c.read(periodControllerProvider).records.single.id, 'b');
+  });
+  test('相册与经期首屏失败可再次加载，刷新和翻页失败保留数据及游标', () async {
+    var denied = true;
+    final c = fixture((o) {
+      if (denied) return (403, {'detail': '无法访问'});
+      if (o.path == '/api/photos') {
+        return (
+          200,
+          {
+            'items': [
+              {'id': 'p'},
+            ],
+            'next_cursor': 'next',
+            'has_more': true,
+          },
+        );
+      }
+      return (
+        200,
+        [
+          {'id': 'r', 'kind': 'period'},
+        ],
+      );
+    });
+    final a = c.read(albumControllerProvider.notifier);
+    final p = c.read(periodControllerProvider.notifier);
+    await a.bootstrap();
+    await p.bootstrap();
+    expect(c.read(albumControllerProvider).error, '无法访问');
+    expect(c.read(periodControllerProvider).error, '无法访问');
+    denied = false;
+    await a.bootstrap();
+    await p.bootstrap();
+    denied = true;
+    await a.loadMore();
+    expect(c.read(albumControllerProvider).loadMoreError, '无法访问');
+    expect(c.read(albumControllerProvider).nextCursor, 'next');
+    await a.load();
+    await p.load();
+    expect(c.read(albumControllerProvider).photos.single.id, 'p');
+    expect(c.read(periodControllerProvider).records.single.id, 'r');
+  });
+
   test('换号后旧用户的迟到响应不能覆盖新用户', () async {
     final first = Completer<void>();
     final release = Completer<void>();

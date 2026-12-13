@@ -131,6 +131,8 @@ class PeriodController extends Notifier<PeriodState> {
   PeriodState build() {
     // Riverpod 依赖重建时旧 onDispose 先触发，必须在此复位，
     // 否则 _disposed 永久为 true、后续写方法静默 no-op（7-A 同款教训）。
+    ref.watch(api.sessionScopeProvider);
+    ++_reqSeq;
     _disposed = false;
     _loaded = false;
     ref.onDispose(() => _disposed = true);
@@ -155,16 +157,16 @@ class PeriodController extends Notifier<PeriodState> {
         // 🔴 无 media_type、无 exclude、无 author、无 trash（见文件头）。
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
-      final all = parseTogetherRecords(r.data)
+      final all = parseTogetherRecords(api.readPayload<List>(r))
           .where((x) => x.kind == periodKind)
           .toList();
+      _loaded = true;
       state = state.copyWith(records: all, loading: false);
     } catch (e) {
       if (!_disposed && seq == _reqSeq) {
         state = state.copyWith(loading: false, error: api.errorDetail(e));
       }
     }
-    _loaded = true;
   }
 
   /// 🔴 7-C 返修统一写入口：显式判定被 `api.validateAppStatus` 放行的 4xx。

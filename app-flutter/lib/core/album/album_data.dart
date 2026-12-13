@@ -8,6 +8,8 @@
 ///   key 倒序、组内 date 倒序；无 date 归「还没有填日期」）。
 library;
 
+import '../api/json_number.dart';
+
 /// 所属记录权限/直传元数据（2.9.6 相册直传长按删除用，GET /api/records/{rid} 懒加载）。
 class AlbumRecordMeta {
   const AlbumRecordMeta({
@@ -104,8 +106,8 @@ class PhotoItem {
         date: (j['date'] ?? '').toString(),
         caption: (j['caption'] ?? '').toString(),
         album: (j['album'] ?? '').toString(),
-        created: (j['created'] as num?)?.toDouble() ?? 0,
-        takenAt: (j['taken_at'] as num?)?.toDouble(),
+        created: jsonNumber(j['created'])?.toDouble() ?? 0,
+        takenAt: jsonNumber(j['taken_at'])?.toDouble(),
         hasGps: j['has_gps'] == true,
       );
 }
@@ -224,7 +226,7 @@ PhotoPage parsePhotoPage(Object? data) {
           ? null
           : data['next_cursor'] as String,
       hasMore: data['has_more'] == true,
-      total: (data['total'] as num?)?.toInt() ?? items.length,
+      total: jsonNumber(data['total'])?.toInt() ?? items.length,
     );
   }
   return const PhotoPage();
@@ -424,14 +426,14 @@ List<PhotoItem> parseVideos(Object? data) {
     final date = (body['date'] ?? '').toString();
     final caption = (body['content'] ?? '').toString();
     final album = (body['album'] ?? '').toString();
-    final recordCreated = (e['created'] as num?)?.toDouble() ?? 0;
+    final recordCreated = jsonNumber(e['created'])?.toDouble() ?? 0;
     for (final m in media) {
       if (m is! Map) continue;
       final mid = (m['id'] ?? '').toString();
       final mime = (m['mime'] ?? '').toString();
       if (mid.isEmpty || !mime.startsWith('video/')) continue;
       if (!seen.add(mid)) continue; // 同一 mid 只出现一次（最新记录优先）
-      final mediaCreated = (m['created'] as num?)?.toDouble();
+      final mediaCreated = jsonNumber(m['created'])?.toDouble();
       out.add(PhotoItem(
         id: mid,
         name: (m['name'] ?? '').toString(),

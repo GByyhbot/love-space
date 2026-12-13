@@ -94,14 +94,18 @@ class AuthNotifier extends Notifier<AuthPhase> {
 
   void _endSession() {
     ++_bootstrapSeq;
+    if (me != null) {
+      bindSessionExpiry(_endSession);
+      ref.invalidate(sessionScopeProvider);
+    }
     me = null;
     if (state != AuthPhase.out) state = AuthPhase.out;
   }
 
   @override
   AuthPhase build() {
-    ref.onDispose(() => onUnauthorized = null);
-    onUnauthorized = _endSession;
+    ref.onDispose(() => bindSessionExpiry(null));
+    bindSessionExpiry(_endSession);
     unawaited(_bootstrap());
     return AuthPhase.checking;
   }
@@ -118,7 +122,9 @@ class AuthNotifier extends Notifier<AuthPhase> {
         final dio = await ref.read(dioProvider.future);
         if (!current()) return false;
         stage = 'GET /api/me';
-        final r = await dio.get('/api/me');
+        // 由本方法按请求代次判断，避免旧 /me 的 401 终止较新的登录。
+        final r = await dio.get('/api/me',
+            options: Options(extra: {'authBootstrap': true}));
         // 3.x：Ref 销毁后再用会抛（2.x 静默放过）。容器已销毁就直接收工，
         // 下方 ref.read/invalidate 与 me 赋值全部跳过。
         if (!current()) return false;
@@ -133,6 +139,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
         final space = (j['space'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
         // 冷启动时工具页可能正在同一会话下预取，不要清掉首批响应。
         if (state == AuthPhase.out || (me != null && me!.user.id != user.id)) {
+          bindSessionExpiry(_endSession);
           ref.invalidate(sessionScopeProvider);
         }
         me = MeData(

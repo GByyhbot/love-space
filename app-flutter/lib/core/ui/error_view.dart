@@ -63,3 +63,19 @@ class AppErrorText extends StatelessWidget {
             ?.copyWith(color: Theme.of(context).colorScheme.error));
   }
 }
+
+/// 已有内容仍可查看时，提示刷新失败并允许用户原地重试。
+class RefreshErrorRow extends StatelessWidget {
+  const RefreshErrorRow({super.key, required this.detail, required this.onRetry});
+
+  final String detail;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) => Row(
+        children: [
+          Expanded(child: AppErrorText(detail)),
+          TextButton(onPressed: onRetry, child: const Text('重试')),
+        ],
+      );
+}

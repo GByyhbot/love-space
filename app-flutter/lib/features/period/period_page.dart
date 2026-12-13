@@ -30,6 +30,7 @@ import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../personal/personal_controller.dart';
 import 'period_actions.dart';
 import 'period_colors.dart';
+import '../../core/ui/error_view.dart';
 import 'period_controller.dart';
 import 'period_engine.dart';
 import 'period_grid.dart';
@@ -155,32 +156,39 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
           padding: EdgeInsets.fromLTRB(Spacing.pagePad,
               glassPageTopInset(context) + Spacing.md, Spacing.pagePad, Spacing.pageBottom),
           children: [
-            // headBar 副标题
-            Text(periodHeadingSub,
-                style:
-                    theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
-            const SizedBox(height: Spacing.md),
-            // hero 状态卡
-            _heroCard(context, d, rows, today, utcNow),
-            // warnBlock（踩线才提示，正常时整块不存在）
-            _warnBlock(context, d),
-            // entry：数据分析入口卡
-            const SizedBox(height: Spacing.md),
-            _analysisEntry(context),
-            const SizedBox(height: Spacing.md),
-            // top：整月日历
-            _calendarCard(context, grid, today, selected),
-            const SizedBox(height: Spacing.md),
-            // log：当天（选中日）记录卡
-            _logCard(context, d, rows, selected, today, nowTime),
-            // symBlock：症状统计
-            _symptomBlock(context, d, rows),
-            // hist：一次月经一张卡
-            ..._historyCards(context, d, rows, today, uid),
-            if (st.error != null) ...[
-              const SizedBox(height: 10),
-              Text(st.error!,
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.error)),
+            if (st.error != null && st.records.isEmpty)
+              AppErrorView(
+                detail: st.error!,
+                onRetry: () => ref.read(periodControllerProvider.notifier).load(),
+              )
+            else ...[
+              if (st.error != null)
+                RefreshErrorRow(
+                  detail: st.error!,
+                  onRetry: () => ref.read(periodControllerProvider.notifier).load(),
+                ),
+              // headBar 副标题
+              Text(periodHeadingSub,
+                  style:
+                      theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+              const SizedBox(height: Spacing.md),
+              // hero 状态卡
+              _heroCard(context, d, rows, today, utcNow),
+              // warnBlock（踩线才提示，正常时整块不存在）
+              _warnBlock(context, d),
+              // entry：数据分析入口卡
+              const SizedBox(height: Spacing.md),
+              _analysisEntry(context),
+              const SizedBox(height: Spacing.md),
+              // top：整月日历
+              _calendarCard(context, grid, today, selected),
+              const SizedBox(height: Spacing.md),
+              // log：当天（选中日）记录卡
+              _logCard(context, d, rows, selected, today, nowTime),
+              // symBlock：症状统计
+              _symptomBlock(context, d, rows),
+              // hist：一次月经一张卡
+              ..._historyCards(context, d, rows, today, uid),
             ],
           ],
         ),

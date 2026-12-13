@@ -21,6 +21,13 @@ import '../config.dart';
 /// 会话失效全局回调（由认证层注册：置登录态 → 路由跳登录页）
 void Function()? onUnauthorized;
 
+// 请求只属于发起时的登录会话。相同账号退出再登录也会换代。
+int _sessionEpoch = 0;
+void bindSessionExpiry(void Function()? handler) {
+  ++_sessionEpoch;
+  onUnauthorized = handler;
+}
+
 /// 公开端点状态（无需登录态）：initialized / setup_token_required 决定认证页三态
 class SpaceStatus {
   const SpaceStatus({required this.initialized, required this.setupTokenRequired});
@@ -336,8 +343,25 @@ Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
     validateStatus: validateAppStatus,
   ));
   dio.httpClientAdapter = directAdapter();
+  final epochs = Expando<int>();
+  void checkSession(Response<dynamic>? r) {
+    if (r == null || r.statusCode != 401 ||
+        epochs[r.requestOptions] != _sessionEpoch ||
+        r.requestOptions.extra['authBootstrap'] == true) {
+      return;
+    }
+    final data = r.data;
+    // 仅识别应用后端的会话失效，登录失败、插件和代理的 401 各自处理。
+    if (r.requestOptions.uri.path.startsWith('/api/') &&
+        r.requestOptions.uri.origin == Uri.parse(baseUrl).origin &&
+        data is Map && data['detail'] == '请先登录') {
+      onUnauthorized?.call();
+    }
+  }
+
   dio.interceptors.add(InterceptorsWrapper(
     onRequest: (options, handler) {
+      epochs[options] = _sessionEpoch;
       if (!AppConfig.allowsApiUri(options.uri)) {
         handler.reject(DioException(requestOptions: options, message: '此线路需要 HTTPS'));
         return;
@@ -354,8 +378,12 @@ Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
       }
       handler.next(options);
     },
+    onResponse: (r, handler) {
+      checkSession(r);
+      handler.next(r);
+    },
     onError: (e, handler) {
-      if (e.response?.statusCode == 401) onUnauthorized?.call();
+      checkSession(e.response);
       handler.next(e);
     },
   ));

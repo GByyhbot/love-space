@@ -197,14 +197,22 @@ class AlbumLockState {
 class AlbumLockController extends Notifier<AlbumLockState> {
   bool _disposed = false;
 
+  int _epoch = 0;
+  int _refreshSeq = 0;
+
   @override
   AlbumLockState build() {
+    ref.watch(api.sessionScopeProvider);
+    ++_epoch;
+    _disposed = false;
     ref.onDispose(() => _disposed = true);
     return const AlbumLockState();
   }
 
   /// 刷新服务端密码配置态 + 本机生物识别可用性与开关。
   Future<void> refreshStatus() async {
+    final epoch = _epoch;
+    final seq = ++_refreshSeq;
     var sharedConfigured = state.sharedConfigured;
     var personalConfigured = state.personalConfigured;
     var bioShared = state.biometricSharedEnabled;
@@ -224,14 +232,14 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     try {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.get('/api/album-lock/status');
-      if (r.data is Map) {
+      if (r.statusCode == 200 && r.data is Map) {
         final m = r.data as Map;
         sharedConfigured = m['shared_configured'] == true;
         personalConfigured = m['personal_configured'] == true;
       }
     } catch (_) {}
 
-    if (_disposed) return;
+    if (_disposed || epoch != _epoch || seq != _refreshSeq) return;
     state = state.copyWith(
       loaded: true,
       sharedConfigured: sharedConfigured,
@@ -249,14 +257,17 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     String? oldPassword,
   }) async {
     if (!scope.isLocked) return '无效的加密类型';
+    final epoch = _epoch;
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (_disposed || epoch != _epoch) return '验证已失效，请重试';
       final r = await dio.post('/api/album-lock/password', data: {
         'scope': scope.wire,
         'password': password,
         if (oldPassword != null && oldPassword.isNotEmpty)
           'old_password': oldPassword,
       });
+      if (_disposed || epoch != _epoch) return '验证已失效，请重试';
       if ((r.statusCode ?? 500) >= 400) {
         final d = r.data;
         if (d is Map && d['detail'] != null) return d['detail'].toString();
@@ -286,12 +297,15 @@ class AlbumLockController extends Notifier<AlbumLockState> {
   /// 校验密码，成功则标记该作用域在本次会话已解锁。返回 null=通过，否则错误文案。
   Future<String?> verifyPassword(AlbumLockMode scope, String password) async {
     if (!scope.isLocked) return null;
+    final epoch = _epoch;
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (_disposed || epoch != _epoch) return '验证已失效，请重试';
       final r = await dio.post('/api/album-lock/verify', data: {
         'scope': scope.wire,
         'password': password,
       });
+      if (_disposed || epoch != _epoch) return '验证已失效，请重试';
       if ((r.statusCode ?? 500) >= 400) {
         final d = r.data;
         if (d is Map && d['detail'] != null) return d['detail'].toString();
@@ -317,6 +331,7 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     AlbumLockMode scope, {
     String? albumTitle,
   }) async {
+    final epoch = _epoch;
     final res = await ref.read(albumBiometricChannelProvider).authenticate(
           title: albumTitle != null && albumTitle.isNotEmpty
               ? '解锁「$albumTitle」'
@@ -324,7 +339,10 @@ class AlbumLockController extends Notifier<AlbumLockState> {
           subtitle: '使用系统${state.availability.label}验证身份',
           negativeButtonText: '使用相册密码',
         );
-    if (res.ok && !_disposed && scope.isLocked) {
+    if (_disposed || epoch != _epoch) {
+      return const BiometricAuthResult(ok: false, code: 'canceled');
+    }
+    if (res.ok && scope.isLocked) {
       state = state.copyWith(
         unlockedScopes: {...state.unlockedScopes, scope},
       );
@@ -356,6 +374,7 @@ class AlbumLockController extends Notifier<AlbumLockState> {
 
   /// 手动立即上锁某个作用域（退出加密相册后再次进入需重新验证）。
   void lockScope(AlbumLockMode scope) {
+    ++_epoch;
     if (_disposed || !state.unlockedScopes.contains(scope)) return;
     final next = {...state.unlockedScopes}..remove(scope);
     state = state.copyWith(unlockedScopes: next);
@@ -363,6 +382,7 @@ class AlbumLockController extends Notifier<AlbumLockState> {
 
   /// 全部加密相册重新上锁。
   void lockAll() {
+    ++_epoch;
     if (_disposed || state.unlockedScopes.isEmpty) return;
     state = state.copyWith(unlockedScopes: const {});
   }

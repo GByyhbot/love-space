@@ -22,6 +22,7 @@ import '../../core/sse/sse_client.dart';
 import 'period_analysis.dart';
 import 'period_charts.dart';
 import 'period_colors.dart';
+import '../../core/ui/error_view.dart';
 import 'period_controller.dart';
 import 'period_engine.dart';
 import 'period_rows.dart';
@@ -77,26 +78,32 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
           padding: EdgeInsets.fromLTRB(
               16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
           children: [
-            // `:676-677` page-heading
-            Text(analysisHeadingDesc,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
-            const SizedBox(height: 12),
-            if (view.isEmpty)
-              _emptyCard(context, cs)
+            if (st.error != null && st.records.isEmpty)
+              AppErrorView(
+                detail: st.error!,
+                onRetry: () => ref.read(periodControllerProvider.notifier).load(),
+              )
             else ...[
-              _overview(context, view.overview!),
-              for (final s in view.sections) _section(context, s, view),
-              const SizedBox(height: Spacing.gap),
-              Text(analysisFoot,
+              if (st.error != null)
+                RefreshErrorRow(
+                  detail: st.error!,
+                  onRetry: () => ref.read(periodControllerProvider.notifier).load(),
+                ),
+              // `:676-677` page-heading
+              Text(analysisHeadingDesc,
                   style: theme.textTheme.bodySmall
                       ?.copyWith(color: cs.outline)),
-            ],
-            if (st.error != null) ...[
-              const SizedBox(height: 10),
-              Text(st.error!,
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.error)),
+              const SizedBox(height: 12),
+              if (view.isEmpty)
+                _emptyCard(context, cs)
+              else ...[
+                _overview(context, view.overview!),
+                for (final s in view.sections) _section(context, s, view),
+                const SizedBox(height: Spacing.gap),
+                Text(analysisFoot,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: cs.outline)),
+              ],
             ],
           ],
         ),
