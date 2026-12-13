@@ -257,6 +257,10 @@ void main() {
 
     testWidgets('无头像：字母 CircleAvatar 兜底 + 打卡页悬浮钮同 token',
         (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 840);
+      tester.view.padding = const FakeViewPadding(top: 48);
+      addTearDown(tester.view.reset);
       final adapter = _withMe((options, i) {
         return _json([
           _toolRecord('h1', 'habit',
@@ -267,6 +271,11 @@ void main() {
       addTearDown(container.dispose);
       await _warmAuth(tester, container);
       await _pumpPage(tester, container, const HabitPage());
+      final intro = find.text('和你一起，成为更好的我们。');
+      const top = 48 + kToolbarHeight;
+      expect(tester.getTopLeft(intro).dy, closeTo(top + 8, .01));
+      expect(tester.getTopLeft(find.text('早睡')).dy, greaterThan(top));
+      expect(tester.widget<RefreshIndicator>(find.byType(RefreshIndicator)).edgeOffset, top);
       expect(find.byType(CircleAvatar), findsWidgets,
           reason: '无头像走字母兜底');
       expect(find.textContaining('我 · '), findsOneWidget);

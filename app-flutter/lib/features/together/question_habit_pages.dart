@@ -376,6 +376,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
     final myId = me?.user.id ?? '';
     final today = todayDateStr();
     final theme = Theme.of(context);
+    final topInset = glassPageTopInset(context);
 
     return ApplePageBackground(
       child: GlassPageScaffold(
@@ -390,8 +391,9 @@ class _HabitPageState extends ConsumerState<HabitPage> {
       ),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
+        edgeOffset: topInset,
         child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+          padding: EdgeInsets.fromLTRB(16, topInset + 8, 16, Spacing.pageBottom),
           children: [
             Text('和你一起，成为更好的我们。',
                 style: theme.textTheme.bodySmall

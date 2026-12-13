@@ -31,6 +31,21 @@ class OnThisDayPage extends ConsumerWidget {
     final theme = Theme.of(context);
     final me = ref.watch(authProvider.notifier).me;
     final groups = ref.watch(onThisDayProvider);
+    final topInset = glassPageTopInset(context);
+
+    Widget emptyState(String hint) => Padding(
+          padding: EdgeInsets.only(top: topInset),
+          child: Align(
+            alignment: Alignment.topCenter,
+            child: SingleChildScrollView(
+              child: AppEmptyView(
+                icon: Icons.history_rounded,
+                title: '往年的今天还没有记录',
+                hint: hint,
+              ),
+            ),
+          ),
+        );
 
     return ApplePageBackground(
       child: GlassPageScaffold(
@@ -40,34 +55,17 @@ class OnThisDayPage extends ConsumerWidget {
         title: '历史上的今天',
       body: groups.when(
         loading: () => Padding(
-          padding: EdgeInsets.only(top: glassPageTopInset(context)),
+          padding: EdgeInsets.only(top: topInset),
           child: const AppProgress(),
         ),
-        error: (_, _) => Padding(
-          padding: EdgeInsets.only(top: glassPageTopInset(context)),
-          child: const Align(
-            alignment: Alignment.topCenter,
-            child: AppEmptyView(
-              icon: Icons.history_rounded,
-              title: '往年的今天还没有记录',
-              hint: '回忆加载失败，回首页再试试。',
-            ),
-          ),
-        ),
+        error: (_, _) => emptyState('回忆加载失败，回首页再试试。'),
         data: (list) {
           // 空/失败静默（null）与「往年无记录」同形：统一空状态兜底。
           final past = list == null
               ? const <(OnThisDayGroup, Record)>[]
               : pastTodayItems(list);
           if (past.isEmpty) {
-            return const Align(
-              alignment: Alignment.topCenter,
-              child: AppEmptyView(
-                icon: Icons.history_rounded,
-                title: '往年的今天还没有记录',
-                hint: '这一天的回忆，正在被我们一起写下。',
-              ),
-            );
+            return emptyState('这一天的回忆，正在被我们一起写下。');
           }
           // 响应已按年份倒序；同一年内保持服务端顺序（created 升序）。
           final byYear = <int, List<Record>>{};
@@ -76,7 +74,7 @@ class OnThisDayPage extends ConsumerWidget {
           }
           return ListView(
             padding: EdgeInsets.fromLTRB(
-                16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
+                16, topInset + 12, 16, Spacing.pageBottom),
             children: [
               for (final year in byYear.keys) ...[
                 Padding(

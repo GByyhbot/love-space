@@ -139,6 +139,10 @@ void main() {
 
   // ── 历史卡显隐 ─────────────────────────────────────────────────────
   testWidgets('那年今日空态的标题、说明和图标居中', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(390, 840);
+    tester.view.padding = const FakeViewPadding(top: 48);
+    addTearDown(tester.view.reset);
     final adapter = _FakeAdapter((_, _) => _json(<Object>[]));
     final container = _setup(adapter);
     addTearDown(container.dispose);
@@ -150,6 +154,7 @@ void main() {
     final title = find.text('往年的今天还没有记录');
     final hint = find.text('这一天的回忆，正在被我们一起写下。');
     final icon = find.byIcon(Icons.history_rounded);
+    expect(tester.getTopLeft(icon).dy, greaterThanOrEqualTo(48 + kToolbarHeight));
     final center = tester.getCenter(find.byType(Scaffold)).dx;
     for (final item in [title, hint, icon]) {
       expect(tester.getCenter(item).dx, closeTo(center, 0.01));
