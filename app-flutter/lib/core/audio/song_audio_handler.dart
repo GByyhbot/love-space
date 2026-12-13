@@ -128,9 +128,9 @@ class SongQueue {
 
 /// 歌曲专用 handler：App 内唯一持「歌曲 AudioPlayer」的地方。
 class SongAudioHandler extends BaseAudioHandler {
-  SongAudioHandler();
+  SongAudioHandler({AudioPlayer? player}) : _player = player ?? AudioPlayer();
 
-  final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _player;
   StreamSubscription<PlayerState>? _stateSub;
   SongQueue _queue = SongQueue(const [], queueMode: false, index: -1);
   bool _observed = false;
@@ -164,11 +164,12 @@ class SongAudioHandler extends BaseAudioHandler {
 
   @override
   Future<void> setSpeed(double speed) async {
+    final generation = _generation;
     _speed = speed.clamp(0.5, 2.0);
     try {
       await _player.setSpeed(_speed);
     } catch (_) {}
-    _broadcast(playing: playing);
+    if (generation == _generation) _broadcast(playing: playing);
   }
 
   void setSleep(Duration? delay) {
@@ -239,6 +240,8 @@ class SongAudioHandler extends BaseAudioHandler {
           await player.setSpeed(_speed);
         } catch (_) {}
       }
+      // 恢复倍速时可能已经停止或切歌，旧请求不能再发布媒体信息。
+      if (request != _generation) return;
       final resolvedMedia = duration != null
           ? baseMedia.copyWith(duration: duration)
           : baseMedia;
