@@ -1,4 +1,4 @@
-/// 共享弹窗容器（3.0.0 A2 / A3 返工二）：采用 Thick Material 静态实体质感（高可读底色 + 顶缘高光 + 折射描边），避免动画弹出阶段动态模糊重影。
+/// 共享玻璃弹窗。常规高度固定操作区，键盘挤压时允许整窗内容滚动。
 library;
 
 import 'package:flutter/material.dart';
@@ -49,10 +49,22 @@ class GlassDialog extends StatelessWidget {
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
-    final surfaceGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    // 弹窗同步改真液态玻璃（2026-12-13 主人二次拍板）：实时背景滤镜，
-    // 降透明 / 父级已取样时自动退回静态实心。
     final dialogFilter = glass.roleImageFilter(context, GlassRole.sheet);
+    final surfaceGrad = dialogFilter == null
+        ? null
+        : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
+    final body = _dialogBody(
+      context,
+      theme,
+      cs,
+      br,
+      fill,
+      surfaceGrad,
+      rimColor,
+      enableSpecular,
+      reduceTransparency,
+      padding,
+    );
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -66,19 +78,20 @@ class GlassDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: ClipRRect(
-          borderRadius: br,
-          child: dialogFilter == null
-              ? _dialogBody(context, theme, cs, br, fill, surfaceGrad, rimColor,
-                  enableSpecular, reduceTransparency, padding)
-              : BackdropFilter(
-                  filter: dialogFilter,
-                  child: GlassBackdropScope(
-                    sampled: true,
-                    child: _dialogBody(context, theme, cs, br, fill, surfaceGrad,
-                        rimColor, enableSpecular, reduceTransparency, padding),
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            borderRadius: br,
+            boxShadow: glass.glassShadows(tier, elevated: true),
+          ),
+          child: ClipRRect(
+            borderRadius: br,
+            child: dialogFilter == null
+                ? body
+                : BackdropFilter(
+                    filter: dialogFilter,
+                    child: GlassBackdropScope(sampled: true, child: body),
                   ),
-                ),
+          ),
         ),
       ),
     );
@@ -99,37 +112,38 @@ class GlassDialog extends StatelessWidget {
     final glass = GlassThemeExtension.of(context);
     final dark = theme.brightness == Brightness.dark;
     return Container(
-          decoration: BoxDecoration(
-            color: surfaceGrad == null ? fill : null,
-            gradient: surfaceGrad,
-            borderRadius: br,
-            boxShadow: glass.glassShadows(tier, elevated: true),
-          ),
-          foregroundDecoration: (enableSpecular && !reduceTransparency)
-              ? BoxDecoration(
-                  borderRadius: br,
-                  gradient: glass.topSpecularSheen(tier, isLiquid: false),
-                )
-              : null,
-          child: CustomPaint(
-            foregroundPainter: LiquidGlassRimPainter(
+      decoration: BoxDecoration(
+        color: surfaceGrad == null ? fill : null,
+        gradient: surfaceGrad,
+        borderRadius: br,
+      ),
+      foregroundDecoration: (enableSpecular && !reduceTransparency)
+          ? BoxDecoration(
               borderRadius: br,
-              gradient: reduceTransparency
-                  ? null
-                  : glass.roleRimGradient(cs, GlassRole.sheet),
-              solidColor: reduceTransparency ? rimColor : null,
-              contrastAlpha: dark
-                  ? GlassStrokeTokens.outerContrastDarkAlpha
-                  : GlassStrokeTokens.outerContrastLightAlpha,
-              strokeWidth: GlassStrokeTokens.liquidRimWidth,
-            ),
-            child: Padding(
-              padding: padding,
-              child: Column(
+              gradient: glass.topSpecularSheen(tier, isLiquid: false),
+            )
+          : null,
+      child: CustomPaint(
+        foregroundPainter: LiquidGlassRimPainter(
+          borderRadius: br,
+          gradient: reduceTransparency
+              ? null
+              : glass.roleRimGradient(cs, GlassRole.sheet),
+          solidColor: reduceTransparency ? rimColor : null,
+          contrastAlpha: dark
+              ? GlassStrokeTokens.outerContrastDarkAlpha
+              : GlassStrokeTokens.outerContrastLightAlpha,
+          strokeWidth: GlassStrokeTokens.liquidRimWidth,
+        ),
+        child: Padding(
+          padding: padding,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final details = Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: <Widget>[
-                  if (icon != null) ...<Widget>[
+                children: [
+                  if (icon != null) ...[
                     Center(child: icon!),
                     const SizedBox(height: Spacing.md),
                   ],
@@ -144,31 +158,53 @@ class GlassDialog extends StatelessWidget {
                   if (title != null && content != null)
                     const SizedBox(height: Spacing.sm),
                   if (content != null)
-                    Flexible(
-                      child: SingleChildScrollView(
-                        child: DefaultTextStyle.merge(
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            color: cs.onSurfaceVariant,
-                            height: 1.45,
-                          ),
-                          child: content!,
-                        ),
+                    DefaultTextStyle.merge(
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: cs.onSurfaceVariant,
+                        height: 1.45,
                       ),
+                      child: content!,
                     ),
-                  if (actions.isNotEmpty) ...<Widget>[
-                    const SizedBox(height: Spacing.lg),
-                    OverflowBar(
-                      alignment: MainAxisAlignment.end,
-                      spacing: Spacing.sm,
-                      overflowSpacing: Spacing.sm,
-                      children: actions,
-                    ),
-                  ],
                 ],
-              ),
-            ),
+              );
+              final buttons = [
+                if (actions.isNotEmpty) ...[
+                  const SizedBox(height: Spacing.lg),
+                  OverflowBar(
+                    alignment: MainAxisAlignment.end,
+                    spacing: Spacing.sm,
+                    overflowSpacing: Spacing.sm,
+                    children: actions,
+                  ),
+                ],
+              ];
+              final cramped =
+                  constraints.maxHeight <
+                  100 +
+                      actions.length *
+                          (40 + MediaQuery.textScalerOf(context).scale(16));
+              if (cramped) {
+                return SingleChildScrollView(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [details, ...buttons],
+                  ),
+                );
+              }
+              return Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Flexible(child: SingleChildScrollView(child: details)),
+                  ...buttons,
+                ],
+              );
+            },
           ),
-      );
+        ),
+      ),
+    );
   }
 }
 
@@ -180,16 +216,18 @@ Future<T?> showGlassDialog<T>({
   Color? barrierColor,
   String? barrierLabel,
 }) {
-  final reduceMotion =
-      GlassThemeExtension.of(context).effectiveReduceMotion(context);
+  final reduceMotion = GlassThemeExtension.of(context)
+      .effectiveReduceMotion(context);
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
-    barrierLabel: barrierLabel ??
+    barrierLabel:
+        barrierLabel ??
         MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: barrierColor ?? Colors.black.withValues(alpha: 0.42),
     transitionDuration: reduceMotion ? Duration.zero : Motion.medium,
-    pageBuilder: (dialogContext, _, _) => builder(dialogContext),
+    pageBuilder: (dialogContext, _, _) =>
+        SafeArea(child: Builder(builder: builder)),
     transitionBuilder: (dialogContext, animation, _, child) =>
         GlassTransition(animation: animation, child: child),
   );

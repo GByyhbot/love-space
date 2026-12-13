@@ -130,10 +130,32 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       return null;
     }
     final t = scrollProgress.clamp(0.0, 1.0);
+    // Keep text legible across the entire panel, including over bright photos.
+    LinearGradient readableSurface() {
+      final spec = GlassRoleSpec.of(role);
+      final opacity = lerpDouble(
+        isDark ? spec.darkAlpha : spec.lightAlpha,
+        isDark ? spec.scrolledDarkAlpha : spec.scrolledLightAlpha,
+        t,
+      )!;
+      final base = isDark ? cs.surfaceContainerLow : Colors.white;
+      final tint = Color.alphaBlend(cs.primary.withValues(alpha: spec.tintStrength), base);
+      return LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        stops: const [0.0, 0.52, 1.0],
+        colors: [
+          base.withValues(alpha: opacity + 0.10),
+          tint.withValues(alpha: opacity),
+          base.withValues(alpha: opacity + 0.04),
+        ],
+      );
+    }
     if (isDark) {
       final base = cs.surfaceContainerHigh;
       return switch (role) {
-        GlassRole.chromeTop || GlassRole.dock || GlassRole.floatingGroup =>
+        GlassRole.chromeTop || GlassRole.sheet => readableSurface(),
+        GlassRole.dock || GlassRole.floatingGroup =>
           LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
@@ -154,16 +176,6 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
               Colors.white.withValues(alpha: 0.08),
             ],
           ),
-        GlassRole.sheet => LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            stops: const <double>[0.0, 0.5, 1.0],
-            colors: <Color>[
-              Colors.white.withValues(alpha: 0.12 + 0.04 * t),
-              base.withValues(alpha: 0.22 + 0.08 * t),
-              Colors.white.withValues(alpha: 0.08 + 0.03 * t),
-            ],
-          ),
         GlassRole.protected => null,
       };
     }
@@ -172,7 +184,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final spec = GlassRoleSpec.of(role);
     final targetAlpha = lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
     return switch (role) {
-      GlassRole.chromeTop || GlassRole.dock || GlassRole.floatingGroup =>
+      GlassRole.chromeTop || GlassRole.sheet => readableSurface(),
+      GlassRole.dock || GlassRole.floatingGroup =>
         LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -191,16 +204,6 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
             Colors.white.withValues(alpha: (targetAlpha * 1.45).clamp(0.14, 0.42)),
             Colors.white.withValues(alpha: (targetAlpha * 0.65).clamp(0.08, 0.28)),
             Colors.white.withValues(alpha: (targetAlpha * 1.05).clamp(0.12, 0.34)),
-          ],
-        ),
-      GlassRole.sheet => LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          stops: const <double>[0.0, 0.48, 1.0],
-          colors: <Color>[
-            Colors.white.withValues(alpha: (targetAlpha * 1.65).clamp(0.06, 0.40)),
-            Colors.white.withValues(alpha: (targetAlpha * 0.55).clamp(0.02, 0.24)),
-            Colors.white.withValues(alpha: (targetAlpha * 1.15).clamp(0.05, 0.32)),
           ],
         ),
       GlassRole.protected => null,

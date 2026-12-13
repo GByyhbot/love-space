@@ -617,7 +617,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final t = progress.clamp(0.0, 1.0);
     final topPad = MediaQuery.paddingOf(context).top;
 
-    // 悬浮厚晶透液态玻璃顶栏（与底部 WebDock 同圆角 24、同 10px 悬浮内距、同三层倒角边 + σ=5 真模糊）。
+    // 悬浮厚晶透液态玻璃顶栏（使用独立的顶栏材质，给滚动文字留出对比度）。
     final bgColor = glass.roleFillColor(
       context,
       cs,
@@ -711,7 +711,14 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         // 自定义标题：常显（不受 collapseProgress 透明度驱动）。
         ? Align(
             alignment: Alignment.centerLeft,
-            child: title!,
+            child: MediaQuery.withClampedTextScaling(
+              maxScaleFactor: 1.15,
+              child: DefaultTextStyle.merge(
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                child: title!,
+              ),
+            ),
           )
         : collapsedTitle == null
             ? const SizedBox.shrink()
@@ -738,10 +745,12 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 
     // 主壳五页（actions 非空且无 leading）：只用一块液态透明玻璃胶囊紧凑包裹右侧四个按钮，
     // 左侧标题按滚动自然浮现，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
+    final safe = MediaQuery.paddingOf(context);
+    final compact = MediaQuery.sizeOf(context).width - safe.horizontal < 360;
     final bool actionsCapsuleOnly = actions.isNotEmpty && leading == null;
     final Widget barBody = actionsCapsuleOnly
         ? Padding(
-            padding: EdgeInsets.fromLTRB(Spacing.lg, topPad + 2, 10, 2),
+            padding: EdgeInsets.fromLTRB(safe.left + Spacing.lg, topPad + 2, safe.right + 10, 2),
             child: Row(
               children: <Widget>[
                 Expanded(child: titleWidget),
@@ -756,18 +765,19 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
             ),
           )
         : Padding(
-            padding: EdgeInsets.fromLTRB(10, topPad + 2, 10, 2),
+            padding: EdgeInsets.fromLTRB(safe.left + 10, topPad + 2, safe.right + 10, 2),
             child: wrapGlassCapsule(
               Row(
                 children: <Widget>[
                   if (leading != null)
                     Padding(
-                      padding: const EdgeInsets.only(left: Spacing.xs),
+                      padding: EdgeInsets.only(right: compact ? 4 : 10),
                       child: leading!,
                     )
                   else
                     const SizedBox(width: Spacing.md),
                   Expanded(child: titleWidget),
+                  if (actions.isNotEmpty) SizedBox(width: compact ? 4 : 8),
                   ...actions,
                 ],
               ),
@@ -794,7 +804,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: Align(
                 alignment: Alignment.topCenter,
                 child: SizedBox(
-                  height: topPad + 12,
+                  height: topPad + (actionsCapsuleOnly ? toolbarHeight + 8 : 12),
                   width: double.infinity,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
@@ -804,7 +814,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                         stops: const <double>[0.0, 0.65, 1.0],
                         colors: <Color>[
                           canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
-                          canvasBg.withValues(alpha: dark ? 0.55 : 0.60),
+                          canvasBg.withValues(alpha: actionsCapsuleOnly ? 0.78 : (dark ? 0.55 : 0.60)),
                           canvasBg.withValues(alpha: 0.0),
                         ],
                       ),
@@ -868,6 +878,8 @@ class AppleSheetContainer extends StatelessWidget {
         ? Colors.white.withValues(alpha: 0.40)
         : cs.onSurface.withValues(alpha: 0.26);
 
+    final media = MediaQuery.of(context);
+    final compactHeader = media.size.height - media.viewInsets.bottom < 300;
     Widget body = Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -903,15 +915,19 @@ class AppleSheetContainer extends StatelessWidget {
                   children: <Widget>[
                     Text(
                       title!,
+                      maxLines: compactHeader ? 1 : 2,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: cs.onSurface,
                       ),
                     ),
-                    if (subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
+                    if (!compactHeader && subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
                       const SizedBox(height: 2),
                       Text(
                         subtitle!,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodySmall?.copyWith(
                           color: cs.onSurfaceVariant,
                         ),
@@ -942,10 +958,9 @@ class AppleSheetContainer extends StatelessWidget {
     }
 
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
-    final sheetGrad = glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    // 顶栏统一化续（2026-12-13 主人二次拍板）：弹层改真液态玻璃——实时背景
-    // 滤镜（σ=3 + 增饱和），背后内容真实模糊透出。降透明 / 父级已取样时
-    // roleImageFilter 返回 null，自动退回静态实心。
+    final sheetGrad = GlassBackdropScope.isSampledOf(context)
+        ? null
+        : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
     final sheetFilter = glass.roleImageFilter(context, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(

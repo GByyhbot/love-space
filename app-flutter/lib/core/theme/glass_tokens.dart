@@ -71,12 +71,12 @@ class GlassRoleSpec {
 
   static const GlassRoleSpec chromeTop = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 3.0,
-    saturation: 1.38,
-    lightAlpha: 0.06,
-    darkAlpha: 0.16,
-    scrolledLightAlpha: 0.14,
-    scrolledDarkAlpha: 0.24,
+    sigma: 7.0,
+    saturation: 1.16,
+    lightAlpha: 0.56,
+    darkAlpha: 0.66,
+    scrolledLightAlpha: 0.68,
+    scrolledDarkAlpha: 0.76,
     tintStrength: 0.02,
     rimLightAlpha: 0.32,
     rimDarkAlpha: 0.26,
@@ -139,19 +139,15 @@ class GlassRoleSpec {
     fallbackAlpha: 1.0,
   );
 
-  /// 弹层 / 弹窗（2026-12-13 主人二次拍板改**真液态玻璃**）：
-  /// `usesBackdrop: true` + σ=3 + 增饱和 1.38，与顶栏 / Dock / 互动抽屉同款
-  /// 实时背景滤镜，背后内容真实模糊透出。底色 α 取 0.30/0.34（高于 Dock 的
-  /// 0.06）——弹层内文字与表单多，靠模糊 + 这层薄底保可读。液态折射亮边
-  /// 0.46/0.36。降透明时 `fallbackAlpha: 1.0` 退回实心。
+  /// Text and forms need a stable contrast floor even above photos.
   static const GlassRoleSpec sheet = GlassRoleSpec(
     usesBackdrop: true,
-    sigma: 3.0,
-    saturation: 1.38,
-    lightAlpha: 0.30,
-    darkAlpha: 0.34,
-    scrolledLightAlpha: 0.30,
-    scrolledDarkAlpha: 0.34,
+    sigma: 10.0,
+    saturation: 1.12,
+    lightAlpha: 0.76,
+    darkAlpha: 0.80,
+    scrolledLightAlpha: 0.76,
+    scrolledDarkAlpha: 0.80,
     tintStrength: 0.03,
     rimLightAlpha: 0.46,
     rimDarkAlpha: 0.36,

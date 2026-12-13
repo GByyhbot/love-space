@@ -196,11 +196,11 @@ void main() {
     }
   });
 
-  test('GlassRoleSpec 与 ChromeMetrics 严格对齐液态透明玻璃参数（壳层 0.06 / σ3 / sat1.38，内容卡 0.18 / rim0.32）',
+  test('GlassRoleSpec 与 ChromeMetrics 严格对齐液态透明玻璃参数（顶栏与底栏分档，内容卡 0.18 / rim0.32）',
       () {
-    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.06);
-    expect(GlassRoleSpec.chromeTop.sigma, 3.0);
-    expect(GlassRoleSpec.chromeTop.saturation, 1.38);
+    expect(GlassRoleSpec.chromeTop.lightAlpha, 0.56);
+    expect(GlassRoleSpec.chromeTop.sigma, 7.0);
+    expect(GlassRoleSpec.chromeTop.saturation, 1.16);
     expect(GlassRoleSpec.chromeTop.rimLightAlpha, 0.32);
 
     expect(GlassRoleSpec.dock.lightAlpha, 0.06);

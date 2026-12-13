@@ -12,7 +12,6 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_report_queue.dart';
 import '../../core/ui/apple_ui.dart';
-import '../../core/ui/liquid_glass.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 
 /// 四条快捷提醒（原型文案）。
@@ -97,53 +96,16 @@ class _PokeSheetState extends State<_PokeSheet> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
-    return LiquidGlassSurface(
-      sigma: 0,
-      borderRadius: const BorderRadius.vertical(
-        top: Radius.circular(kGlassSheetRadius),
-      ),
-      padding: EdgeInsets.only(
-        left: 18,
-        right: 18,
-        top: 10,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: SafeArea(
-        top: false,
+    return AppleSheetContainer(
+      title: '想 TA 一下',
+      icon: Icons.favorite_rounded,
+      iconTone: AppleIconTone.rose,
+      onClose: () => Navigator.of(context).pop(),
+      child: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Center(
-              child: Container(
-                width: 38,
-                height: 4.5,
-                margin: const EdgeInsets.only(bottom: 10),
-                decoration: BoxDecoration(
-                  color: dark
-                      ? Colors.white.withValues(alpha: 0.28)
-                      : cs.onSurface.withValues(alpha: 0.22),
-                  borderRadius: BorderRadius.circular(99),
-                ),
-              ),
-            ),
-            Row(children: [
-              const AppleIconBadge(
-                icon: Icons.favorite_rounded,
-                tone: AppleIconTone.rose,
-                size: 32,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text('想 TA 一下',
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.w700)),
-              ),
-              AppleSheetCloseButton(
-                onPressed: () => Navigator.of(context).pop(),
-              ),
-            ]),
-            const SizedBox(height: 12),
             Row(children: [
               Expanded(
                 child: FilledButton.tonal(
