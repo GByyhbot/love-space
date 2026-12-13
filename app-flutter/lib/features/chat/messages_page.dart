@@ -112,12 +112,16 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     // 微任务包裹：initState 里同步改 provider 会触发 riverpod 的
     // 「Tried to modify a provider while the widget tree was building」断言
     _pageActive = ref.read(chatPageActiveProvider.notifier);
-    Future.microtask(() => _pageActive?.state = true);
+    Future.microtask(() {
+      if (mounted) _pageActive?.state = true;
+    });
     Future.microtask(() async {
+      if (!mounted) return;
       final me = ref.read(authProvider.notifier).me;
       final controller = ref.read(chatControllerProvider.notifier);
       // 进页初始化：缓存秒出 → 首屏对账 → 清未读（Web navigate('messages') 行为）
       await controller.bootstrap(me?.user.id ?? '');
+      if (!mounted || ref.read(authProvider.notifier).me?.user.id != me?.user.id) return;
       await controller.markRead();
     });
     // 回前台补拉：后台期间 SSE 已断开（SseClient 负责重连），先对账一次

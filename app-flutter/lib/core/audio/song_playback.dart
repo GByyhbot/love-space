@@ -72,6 +72,7 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
   @override
   SongPlaybackState build() {
     ref.onDispose(() {
+      ++_request;
       // handler 的 player 由 AudioService 生命周期管理；这里只断引用
       _handler?.onChange = null;
       _handler = null;
@@ -81,6 +82,7 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
 
   /// main 启动时注入（AudioService.init 的产物）。
   void attachHandler(SongAudioHandler handler) {
+    ++_request;
     _handler?.onChange = null;
     _handler = handler;
     handler.onChange = _syncFromHandler;

@@ -53,8 +53,9 @@ void main() {
       // play 键 → resume（继续播）
       expect(handler.contains('Future<void> play() => resume();'), isTrue);
       // pause 键 → _player.pause
-      expect(handler.contains('Future<void> pause() => _player.pause();'),
-          isTrue);
+      final pause = handler.split('Future<void> pause() {').last.split('}').first;
+      expect(pause, contains('_playWhenReady = false;'));
+      expect(pause, contains('return _player.pause();'));
       // stop 键 → 停播并撤下（stopPlayback）
       expect(handler.contains('Future<void> stop() => stopPlayback();'), isTrue);
       // skip 键 → 队列前进/后退（重新装载）

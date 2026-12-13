@@ -10,7 +10,7 @@ library;
 import 'package:dio/dio.dart';
 import 'package:uuid/uuid.dart';
 
-import '../api/api_client.dart' show writeResponseError;
+import '../api/api_client.dart' show readPayload, writeResponseError;
 import 'chat_models.dart';
 
 const _uuid = Uuid();
@@ -25,7 +25,7 @@ String newChatClientId() => _uuid.v4();
 Future<List<ChatRecord>> fetchLatestChats(Dio dio, {int limit = chatPageSize}) async {
   final r = await dio
       .get('/api/records', queryParameters: {'kind': 'chat', 'limit': limit});
-  return parseChatRecords(r.data);
+  return parseChatRecords(readPayload<List>(r));
 }
 
 /// 上翻历史：`before`（最旧 created）+ `before_id`（最旧 id）游标分页
@@ -37,7 +37,7 @@ Future<List<ChatRecord>> fetchOlderChats(Dio dio, ChatRecord oldest,
     'before': oldest.created,
     'before_id': oldest.id,
   });
-  return parseChatRecords(r.data);
+  return parseChatRecords(readPayload<List>(r));
 }
 
 /// 解析服务端 records 列表（缺失/畸形条目容错跳过，绝不抛异常中断列表）

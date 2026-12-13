@@ -108,6 +108,8 @@ class _Player implements VideoPlayerController {
   @override
   Future<void> setPlaybackSpeed(double speed) async {}
   @override
+  Future<void> seekTo(Duration position) async {}
+  @override
   Future<void> play() async {
     played++;
   }
@@ -120,7 +122,78 @@ class _Player implements VideoPlayerController {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _DelayedRoom extends _Api {
+  final positions = <num>[];
+  final started = Completer<void>(), release = Completer<void>();
+  @override
+  Future<WatchState> putWatch(Map<String, dynamic> patch) async {
+    if (!patch.containsKey('plugin_id')) {
+      positions.add(patch['position'] as num);
+      return const WatchState(sourceType: 'hpp', pluginId: 'b', itemId: 'item');
+    }
+    if (patch['plugin_id'] == 'a') {
+      started.complete();
+      await release.future;
+    }
+    return WatchState.fromJson(patch);
+  }
+}
+
 void main() {
+  test('旧选片回执晚到不抢回新片源', () async {
+    final api = _DelayedRoom();
+    final players = <_Player>[];
+    final c = ProviderContainer(
+      overrides: [
+        watchApiProvider.overrideWithValue(api),
+        chatBaseProvider.overrideWith((ref) async => 'https://test.local'),
+        mediaCookieHeadersProvider.overrideWith(
+          (ref) async => const <String, String>{},
+        ),
+        watchVideoFactoryProvider.overrideWithValue(({
+          required networkUri,
+          required localPath,
+          required headers,
+          formatHint,
+        }) async {
+          final p = _Player(false);
+          players.add(p);
+          return p;
+        }),
+      ],
+    );
+    addTearDown(c.dispose);
+    final sub = c.listen(watchControllerProvider, (_, _) {});
+    final h = c.read(watchControllerProvider.notifier);
+    Future<void> pick(String id) => h.playHppEpisode(
+      pluginId: id,
+      detail: detail,
+      playlist: playlist,
+      episode: episode,
+    );
+    final old = pick('a');
+    await api.started.future;
+    await pick('b');
+    api.release.complete();
+    await old;
+    expect(c.read(watchControllerProvider).remote.pluginId, 'b');
+    expect(players, hasLength(1));
+    expect(players.single.disposed, isFalse);
+    await h.seekTo(10);
+    await h.seekTo(32);
+    await Future<void>.delayed(const Duration(milliseconds: 410));
+    expect(api.positions, [32]);
+    await h.seekTo(48);
+    await h.playLocalVideo('local.mp4', '本机');
+    expect(c.read(watchControllerProvider).remote.hasRemoteSource, isFalse);
+    expect(players.first.disposed, isTrue);
+    await Future<void>.delayed(const Duration(milliseconds: 410));
+    expect(api.positions, [32]);
+    sub.close();
+    await c.pump();
+    expect(players.last.disposed, isTrue);
+  });
+
   test('旧后端 404 回退原流，诊断提示升级，超时与故障不当作 404', () async {
     final dio = Dio();
     var status = 404;
@@ -199,10 +272,13 @@ void main() {
     expect(sourceIssue('HTTP 403 password').retry, isFalse);
     expect(sourceIssue('MediaCodec failed').refresh, isFalse);
     expect(sourceIssue('SSLHandshakeException').message, contains('安全连接'));
-    expect(sourceIssue(const WatchApiException('服务端播放地址无效')).message,
-        '服务端播放地址无效');
     expect(
-      sourceIssue(const WatchApiException('bad https://x.org/?token=1')).message,
+      sourceIssue(const WatchApiException('服务端播放地址无效')).message,
+      '服务端播放地址无效',
+    );
+    expect(
+      sourceIssue(const WatchApiException('bad https://x.org/?token=1'))
+          .message,
       isNot(contains('token')),
     );
     expect(sourceIssue('HTTP 502 token=abc').message, isNot(contains('abc')));

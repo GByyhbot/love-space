@@ -41,7 +41,9 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
   void initState() {
     super.initState();
     Future.microtask(() async {
+      if (!mounted) return;
       await ref.read(watchControllerProvider.notifier).syncFromServer(initial: true);
+      if (!mounted) return;
       final meId = ref.read(authProvider.notifier).me?.user.id ?? '';
       if (meId.isNotEmpty) {
         await ref.read(chatControllerProvider.notifier).bootstrap(meId);

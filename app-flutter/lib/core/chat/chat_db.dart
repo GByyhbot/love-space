@@ -14,6 +14,8 @@ library;
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
+import 'package:flutter_riverpod/legacy.dart' show StateProvider;
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -28,10 +30,17 @@ const int chatCacheWindow = 500;
 const int myStickerLimit = 100;
 
 class ChatDatabase extends GeneratedDatabase {
-  ChatDatabase(super.executor);
+  // 老库的待发记录没有账号信息。保留旧表，登录后只读写该账号的表。
+  // 表名后缀只含 SHA-256 十六进制字符，不拼接原始账号。
+  ChatDatabase(super.executor, {String ownerId = ''})
+      : _suffix = ownerId.isEmpty ? '' : '_${sha256.convert(utf8.encode(ownerId))}';
+
+  final String _suffix;
+  String get _messages => 'chat_messages$_suffix';
+  String get _pending => 'chat_pending$_suffix';
 
   /// 正常打开：应用文档目录下的独立缓存库
-  ChatDatabase.open() : this(_openExecutor());
+  ChatDatabase.open({required String ownerId}) : this(_openExecutor(), ownerId: ownerId);
 
   static QueryExecutor _openExecutor() {
     return LazyDatabase(() async {
@@ -60,29 +69,29 @@ class ChatDatabase extends GeneratedDatabase {
           await customStatement(_createChatPending);
           await customStatement(_createMyStickers);
           // 段一 v1 → 段二 v2：chat_pending 加媒体两列（幂等检查后 ALTER）
-          final cols = await customSelect('PRAGMA table_info(chat_pending)')
+          final cols = await customSelect('PRAGMA table_info($_pending)')
               .get();
           final names =
               cols.map((row) => row.data['name']?.toString() ?? '').toSet();
           if (!names.contains('media_json')) {
             await customStatement(
-                "ALTER TABLE chat_pending ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'");
+                "ALTER TABLE $_pending ADD COLUMN media_json TEXT NOT NULL DEFAULT '[]'");
           }
           if (!names.contains('phase')) {
             await customStatement(
-                "ALTER TABLE chat_pending ADD COLUMN phase TEXT NOT NULL DEFAULT 'send'");
+                "ALTER TABLE $_pending ADD COLUMN phase TEXT NOT NULL DEFAULT 'send'");
           }
           // 段二 v2 → 段三 v3：chat_pending 加 media_ids 列（已传完的媒体 id，
           // phase=send 时重试零重传——低危备忘 E1）
           if (!names.contains('media_ids')) {
             await customStatement(
-                "ALTER TABLE chat_pending ADD COLUMN media_ids TEXT NOT NULL DEFAULT '[]'");
+                "ALTER TABLE $_pending ADD COLUMN media_ids TEXT NOT NULL DEFAULT '[]'");
           }
         },
       );
 
-  static const String _createChatMessages = '''
-    CREATE TABLE IF NOT EXISTS chat_messages (
+  String get _createChatMessages => '''
+    CREATE TABLE IF NOT EXISTS $_messages (
       id TEXT PRIMARY KEY NOT NULL,
       author TEXT NOT NULL,
       created REAL NOT NULL,
@@ -92,8 +101,8 @@ class ChatDatabase extends GeneratedDatabase {
       media TEXT NOT NULL
     )''';
 
-  static const String _createChatPending = '''
-    CREATE TABLE IF NOT EXISTS chat_pending (
+  String get _createChatPending => '''
+    CREATE TABLE IF NOT EXISTS $_pending (
       client_id TEXT PRIMARY KEY NOT NULL,
       content TEXT NOT NULL,
       created REAL NOT NULL,
@@ -122,7 +131,7 @@ class ChatDatabase extends GeneratedDatabase {
     await transaction(() async {
       for (final r in records) {
         await customInsert(
-          'INSERT INTO chat_messages (id, author, created, updated, client_id, body, media) '
+          'INSERT INTO $_messages (id, author, created, updated, client_id, body, media) '
           'VALUES (?, ?, ?, ?, ?, ?, ?) '
           'ON CONFLICT(id) DO UPDATE SET author = excluded.author, created = excluded.created, '
           'updated = excluded.updated, client_id = excluded.client_id, '
@@ -145,8 +154,8 @@ class ChatDatabase extends GeneratedDatabase {
   /// 只留最近窗口：按 created 降序取前 [chatCacheWindow] 条的 id，其余删除
   Future<void> _trim() async {
     await customStatement(
-      'DELETE FROM chat_messages WHERE id NOT IN '
-      '(SELECT id FROM chat_messages ORDER BY created DESC, id DESC LIMIT ?)',
+      'DELETE FROM $_messages WHERE id NOT IN '
+      '(SELECT id FROM $_messages ORDER BY created DESC, id DESC LIMIT ?)',
       [chatCacheWindow],
     );
   }
@@ -155,7 +164,7 @@ class ChatDatabase extends GeneratedDatabase {
   Future<List<ChatRecord>> loadRecords({int limit = chatCacheWindow}) async {
     final rows = await customSelect(
       'SELECT id, author, created, updated, client_id, body, media '
-      'FROM chat_messages ORDER BY created DESC, id DESC LIMIT ?',
+      'FROM $_messages ORDER BY created DESC, id DESC LIMIT ?',
       variables: [Variable.withInt(limit)],
     ).get();
     return rows.map(_recordFromRow).toList();
@@ -179,7 +188,7 @@ class ChatDatabase extends GeneratedDatabase {
 
   Future<void> savePending(ChatPending p) async {
     await customInsert(
-      'INSERT INTO chat_pending (client_id, content, created, failed, media_json, phase, media_ids) '
+      'INSERT INTO $_pending (client_id, content, created, failed, media_json, phase, media_ids) '
       'VALUES (?, ?, ?, ?, ?, ?, ?) '
       'ON CONFLICT(client_id) DO UPDATE SET content = excluded.content, '
       'created = excluded.created, failed = excluded.failed, '
@@ -200,7 +209,7 @@ class ChatDatabase extends GeneratedDatabase {
 
   Future<void> deletePending(String clientId) async {
     await customStatement(
-      'DELETE FROM chat_pending WHERE client_id = ?',
+      'DELETE FROM $_pending WHERE client_id = ?',
       [clientId],
     );
   }
@@ -208,7 +217,7 @@ class ChatDatabase extends GeneratedDatabase {
   Future<List<ChatPending>> loadPending() async {
     final rows = await customSelect(
       'SELECT client_id, content, created, failed, media_json, phase, media_ids '
-      'FROM chat_pending ORDER BY created ASC',
+      'FROM $_pending ORDER BY created ASC',
     ).get();
     return rows.map(_pendingFromRow).toList();
   }
@@ -275,9 +284,13 @@ class ChatDatabase extends GeneratedDatabase {
   }
 }
 
-/// drift 数据库（App 全局唯一实例；聊天缓存专用库，不与其它功能共用）
+/// 成功登录后由认证层绑定，退出时清空。
+final chatCacheOwnerProvider = StateProvider<String>((ref) => '');
+
 final chatDbProvider = FutureProvider<ChatDatabase>((ref) async {
-  final db = ChatDatabase.open();
+  final owner = ref.watch(chatCacheOwnerProvider);
+  if (owner.isEmpty) throw StateError('尚未绑定聊天账号');
+  final db = ChatDatabase.open(ownerId: owner);
   ref.onDispose(() => db.close());
   return db;
 });

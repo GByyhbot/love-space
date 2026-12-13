@@ -136,6 +136,7 @@ class SongAudioHandler extends BaseAudioHandler {
   bool _observed = false;
   Future<String> Function(SongItem)? _resolve;
   bool _loading = false;
+  bool _playWhenReady = true;
 
   /// UI 只读访问（进度条 StreamBuilder 用）。播控必须走 handler 方法。
   AudioPlayer get player => _player;
@@ -221,6 +222,7 @@ class SongAudioHandler extends BaseAudioHandler {
     final item = current;
     if (item == null || _resolve == null) return;
     final request = ++_generation;
+    _playWhenReady = true;
     _loading = true;
     error = null;
     _broadcast(playing: false);
@@ -250,8 +252,8 @@ class SongAudioHandler extends BaseAudioHandler {
       queueTitle.add(_queue.queueMode ? '音乐' : '单曲');
       _loading = false;
       // 立即广播 playing:true + ready，触发 Android AudioService 前台通知、锁屏与灵动岛/流体云接管
-      _broadcast(playing: true);
-      unawaited(resume());
+      _broadcast(playing: _playWhenReady);
+      if (_playWhenReady) unawaited(resume());
     } catch (e) {
       if (request == _generation) _fail(e);
     }
@@ -273,10 +275,15 @@ class SongAudioHandler extends BaseAudioHandler {
   Future<void> play() => resume();
 
   @override
-  Future<void> pause() => _player.pause();
+  Future<void> pause() {
+    _playWhenReady = false;
+    return _player.pause();
+  }
 
   Future<void> resume() async {
-    if (_loading || current == null) return;
+    if (current == null) return;
+    _playWhenReady = true;
+    if (_loading) return;
     if (error != null) return _loadCurrent();
     final generation = _generation;
     try {
@@ -291,6 +298,7 @@ class SongAudioHandler extends BaseAudioHandler {
 
   Future<void> stopPlayback() async {
     ++_generation;
+    _playWhenReady = false;
     _timer?.cancel();
     sleepAt = null;
     _loading = false;
@@ -339,8 +347,8 @@ class SongAudioHandler extends BaseAudioHandler {
       await _player.seek(Duration.zero);
       if (_generation != generation) return;
       _loading = false;
-      unawaited(resume());
-      _broadcast(playing: true);
+      if (_playWhenReady) unawaited(resume());
+      _broadcast(playing: _playWhenReady);
     } catch (e) {
       if (_generation == generation) _fail(e);
     }

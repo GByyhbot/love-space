@@ -10,6 +10,7 @@ import '../../core/api/json_number.dart';
 import '../../core/api/api_client.dart';
 import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
+import '../../core/chat/chat_db.dart' show chatCacheOwnerProvider;
 import '../../core/chat/chat_state.dart' show chatUnreadProvider;
 import '../../core/config.dart';
 import '../notify/system_unread_provider.dart';
@@ -98,6 +99,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
       bindSessionExpiry(_endSession);
       ref.invalidate(sessionScopeProvider);
     }
+    ref.read(chatCacheOwnerProvider.notifier).state = '';
     me = null;
     if (state != AuthPhase.out) state = AuthPhase.out;
   }
@@ -142,6 +144,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
           bindSessionExpiry(_endSession);
           ref.invalidate(sessionScopeProvider);
         }
+        ref.read(chatCacheOwnerProvider.notifier).state = user.id;
         me = MeData(
           user: user,
           users: users,

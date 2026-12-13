@@ -6,6 +6,8 @@
 /// 段一渲染边界：媒体/贴纸/歌曲/位置/引用只渲染中性占位，绝不能崩（完整渲染在段二/三）。
 library;
 
+import '../api/json_number.dart';
+
 /// 附件（record.media[] 元素；与 /api/media 返回形态一致）
 class ChatMedia {
   const ChatMedia({
@@ -31,7 +33,7 @@ class ChatMedia {
         // mime 归一小写：服务端理论下发小写，但历史数据/上游兼容层不可信
         // （低危备忘 E3：全部判定处统一 lowercase 后比较）
         mime: (j['mime'] ?? '').toString().toLowerCase(),
-        size: (j['size'] as num?)?.toInt() ?? 0,
+        size: jsonNumber(j['size'])?.toInt() ?? 0,
         status: (j['status'] ?? '').toString(),
         preview: (j['preview'] ?? '').toString(),
       );
@@ -141,7 +143,7 @@ class ChatWatchInvite {
   final String sourceLabel;
 
   factory ChatWatchInvite.fromJson(Map<String, dynamic> j) => ChatWatchInvite(
-        v: (j['v'] as num?)?.toInt() ?? 1,
+        v: jsonNumber(j['v'])?.toInt() ?? 1,
         title: (j['title'] ?? '').toString(),
         sourceLabel: (j['source_label'] ?? '').toString(),
       );
@@ -204,7 +206,7 @@ class ChatBody {
     return ChatBody(
       content: (j['content'] ?? '').toString(),
       title: (j['title'] ?? '').toString(),
-      mediaIds: ((j['media'] ?? const []) as List).map((e) => e.toString()).toList(),
+      mediaIds: (j['media'] is List ? j['media'] as List : const []).map((e) => e.toString()).toList(),
       sticker: j['sticker']?.toString(),
       replyToId: reply is Map ? (reply['id'] ?? '').toString() : null,
       replyToText: reply is Map ? (reply['text'] ?? '').toString() : null,
@@ -263,15 +265,15 @@ class ChatRecord {
   factory ChatRecord.fromJson(Map<String, dynamic> j) => ChatRecord(
         id: (j['id'] ?? '').toString(),
         author: (j['author'] ?? '').toString(),
-        created: (j['created'] as num?)?.toDouble() ?? 0,
-        updated: (j['updated'] as num?)?.toDouble() ?? 0,
-        body: ChatBody.fromJson(((j['body'] ?? const {}) as Map).cast<String, dynamic>()),
+        created: jsonNumber(j['created'])?.toDouble() ?? 0,
+        updated: jsonNumber(j['updated'])?.toDouble() ?? 0,
+        body: ChatBody.fromJson((j['body'] is Map ? j['body'] as Map : const {}).cast<String, dynamic>()),
         clientId: (j['client_id'] ?? '').toString(),
-        media: ((j['media'] ?? const []) as List)
+        media: (j['media'] is List ? j['media'] as List : const [])
             .whereType<Map>()
             .map((m) => ChatMedia.fromJson(m.cast<String, dynamic>()))
             .toList(),
-        likes: ((j['likes'] ?? const []) as List).map((e) => e.toString()).toList(),
+        likes: (j['likes'] is List ? j['likes'] as List : const []).map((e) => e.toString()).toList(),
       );
 
   Map<String, dynamic> toJson() => {
@@ -377,8 +379,8 @@ class ChatLocalFile {
   factory ChatLocalFile.fromJson(Map<String, dynamic> j) => ChatLocalFile(
         path: (j['path'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
-        gpsLat: (j['gps_lat'] as num?)?.toDouble(),
-        gpsLng: (j['gps_lng'] as num?)?.toDouble(),
+        gpsLat: jsonNumber(j['gps_lat'])?.toDouble(),
+        gpsLng: jsonNumber(j['gps_lng'])?.toDouble(),
       );
 }
 

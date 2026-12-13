@@ -8,6 +8,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 
+import '../api/api_client.dart' show sessionScopeProvider;
 import '../audio/song_playback.dart';
 import '../chat/chat_media.dart';
 import 'watch_api.dart';
@@ -124,20 +125,44 @@ class WatchController extends Notifier<WatchRoomState> {
   String _expectKey = '';
   bool _firstSync = true;
   int _srcSeq = 0;
+  int _syncSeq = 0;
+  int _writeSeq = 0;
+  bool _selecting = false;
   Timer? _pushTimer;
-  bool _pushPending = false;
   bool _advancingEpisode = false;
   VideoPlayerController? _boundController;
 
   @override
   WatchRoomState build() {
+    ref.watch(sessionScopeProvider);
+    _firstSync = true;
+    _advancingEpisode = false;
+    _expectKey = '';
+    _muteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     ref.onDispose(_teardown);
     return const WatchRoomState();
   }
 
-  void _teardown() {
-    ++_srcSeq;
+  int _changeSource() {
+    ++_syncSeq;
+    ++_writeSeq;
+    _selecting = false;
     _pushTimer?.cancel();
+    return ++_srcSeq;
+  }
+
+  int _beginSelection(WatchState next) {
+    final seq = _changeSource();
+    _selecting = true;
+    _expectKey = next.sourceKey;
+    _disposeController();
+    state = state.copyWith(clearController: true, clearLocal: true,
+        loading: true, clearError: true);
+    return seq;
+  }
+
+  void _teardown() {
+    _changeSource();
     final c = _boundController;
     _boundController = null;
     if (c != null) {
@@ -163,8 +188,11 @@ class WatchController extends Notifier<WatchRoomState> {
   }
 
   Future<void> syncFromServer({bool initial = false}) async {
+    if (_selecting || state.isLocal) return;
+    final request = ++_syncSeq;
     try {
       final st = await ref.read(watchApiProvider).getWatch();
+      if (request != _syncSeq) return;
       final wasFirst = initial || _firstSync;
       _firstSync = false;
 
@@ -194,10 +222,12 @@ class WatchController extends Notifier<WatchRoomState> {
         _mute(900);
         await vc.seekTo(Duration(milliseconds: (st.position * 1000).round()));
       }
+      if (request != _syncSeq) return;
       if (!state.waitingJoin) {
         if (st.playing && !vc.value.isPlaying) {
           _mute(700);
           await _stopMusic();
+          if (request != _syncSeq) return;
           await vc.play();
         } else if (!st.playing && vc.value.isPlaying) {
           _mute(700);
@@ -221,7 +251,7 @@ class WatchController extends Notifier<WatchRoomState> {
     String serverId = '',
     String reason = '',
   }) async {
-    final seq = ++_srcSeq;
+    final seq = _changeSource();
     _disposeController();
     state = state.copyWith(
       clearController: true,
@@ -409,7 +439,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    _expectKey = next.sourceKey;
+    final selection = _beginSelection(next);
     _mute(1200);
     state = state.copyWith(remote: next, waitingJoin: false, episodes: const [], currentEpisodeIdx: -1);
     await _pushState({
@@ -420,17 +450,21 @@ class WatchController extends Notifier<WatchRoomState> {
       'duration': video.duration,
       'playing': true,
     }, immediate: true);
+    if (selection != _srcSeq) return;
     await _mountFromState(next, autoplay: true);
   }
 
   Future<void> playLocalVideo(String path, String title) async {
-    final seq = ++_srcSeq;
+    final seq = _changeSource();
     _disposeController();
     state = state.copyWith(
       clearController: true,
       loading: true,
       clearError: true,
       waitingJoin: false,
+      remote: const WatchState(),
+      servers: const [],
+      currentServerId: '',
       localPath: path,
       localTitle: title,
       episodes: const [],
@@ -481,7 +515,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    _expectKey = next.sourceKey;
+    final selection = _beginSelection(next);
     _mute(1200);
     state = state.copyWith(
       remote: next,
@@ -504,6 +538,7 @@ class WatchController extends Notifier<WatchRoomState> {
       'position': 0,
       'playing': true,
     }, immediate: true);
+    if (selection != _srcSeq) return;
     await _mountFromState(next, autoplay: true);
   }
 
@@ -530,7 +565,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    _expectKey = next.sourceKey;
+    final selection = _beginSelection(next);
     _mute(1200);
     state = state.copyWith(
       remote: next,
@@ -552,6 +587,7 @@ class WatchController extends Notifier<WatchRoomState> {
       'position': 0,
       'playing': true,
     }, immediate: true);
+    if (selection != _srcSeq) return;
     await _mountFromState(next, autoplay: true);
   }
 
@@ -574,7 +610,7 @@ class WatchController extends Notifier<WatchRoomState> {
         playing: true,
         position: 0,
       );
-      _expectKey = next.sourceKey;
+      final selection = _beginSelection(next);
       _mute(1200);
       state = state.copyWith(remote: next, currentEpisodeIdx: nextIdx, waitingJoin: false);
       await _pushState({
@@ -589,6 +625,7 @@ class WatchController extends Notifier<WatchRoomState> {
         'position': 0,
         'playing': true,
       }, immediate: true);
+      if (selection != _srcSeq) return;
       await _mountFromState(next, autoplay: true);
     } else if (st.sourceType == 'capy' && st.dramaId.isNotEmpty) {
       final nextEp = st.dramaEp + delta;
@@ -605,7 +642,7 @@ class WatchController extends Notifier<WatchRoomState> {
         playing: true,
         position: 0,
       );
-      _expectKey = next.sourceKey;
+      final selection = _beginSelection(next);
       _mute(1200);
       state = state.copyWith(remote: next, waitingJoin: false);
       await _pushState({
@@ -619,6 +656,7 @@ class WatchController extends Notifier<WatchRoomState> {
         'position': 0,
         'playing': true,
       }, immediate: true);
+      if (selection != _srcSeq) return;
       await _mountFromState(next, autoplay: true);
     }
   }
@@ -635,9 +673,11 @@ class WatchController extends Notifier<WatchRoomState> {
   Future<void> joinPlayback() async {
     state = state.copyWith(waitingJoin: false);
     await syncFromServer();
+    if (!ref.mounted) return;
     final vc = state.controller;
     if (vc != null && vc.value.isInitialized) {
       await _stopMusic();
+      if (_boundController != vc) return;
       await vc.play();
     }
   }
@@ -651,10 +691,12 @@ class WatchController extends Notifier<WatchRoomState> {
     _mute(700);
     if (nowPlaying) {
       await _stopMusic();
+      if (_boundController != vc) return;
       await vc.play();
     } else {
       await vc.pause();
     }
+    if (_boundController != vc) return;
     state = state.copyWith(waitingJoin: false);
     if (!state.isLocal && state.remote.hasRemoteSource) {
       await _pushState({'playing': nowPlaying, 'position': pos, 'duration': dur}, immediate: true);
@@ -665,9 +707,11 @@ class WatchController extends Notifier<WatchRoomState> {
     final vc = state.controller;
     if (vc == null || !vc.value.isInitialized) return;
     final dur = vc.value.duration.inMilliseconds / 1000.0;
-    final clamped = seconds.clamp(0.0, dur > 0 ? dur : seconds);
+    if (!seconds.isFinite) return;
+    final clamped = seconds.clamp(0.0, dur > 0 ? dur : double.infinity);
     _mute(800);
     await vc.seekTo(Duration(milliseconds: (clamped * 1000).round()));
+    if (_boundController != vc) return;
     if (!state.isLocal && state.remote.hasRemoteSource) {
       await _pushState({
         'position': clamped,
@@ -706,24 +750,26 @@ class WatchController extends Notifier<WatchRoomState> {
   }
 
   Future<void> _pushState(Map<String, dynamic> patch, {bool immediate = false}) async {
+    final source = _srcSeq;
+    ++_syncSeq;
     if (immediate) {
+      final write = ++_writeSeq;
       _pushTimer?.cancel();
-      _pushPending = false;
       try {
         final st = await ref.read(watchApiProvider).putWatch(patch);
+        if (source != _srcSeq || write != _writeSeq) return;
         state = state.copyWith(remote: st);
       } catch (e) {
         if (kDebugMode) debugPrint('[watch] put error: $e');
       }
       return;
     }
-    if (_pushPending) return;
-    _pushPending = true;
+    final write = ++_writeSeq;
     _pushTimer?.cancel();
     _pushTimer = Timer(const Duration(milliseconds: 350), () async {
-      _pushPending = false;
       try {
         final st = await ref.read(watchApiProvider).putWatch(patch);
+        if (source != _srcSeq || write != _writeSeq) return;
         state = state.copyWith(remote: st);
       } catch (e) {
         if (kDebugMode) debugPrint('[watch] debounced put error: $e');
@@ -758,4 +804,4 @@ extension on WatchState {
 }
 
 final watchControllerProvider =
-    NotifierProvider<WatchController, WatchRoomState>(WatchController.new);
+    NotifierProvider<WatchController, WatchRoomState>(WatchController.new, isAutoDispose: true);

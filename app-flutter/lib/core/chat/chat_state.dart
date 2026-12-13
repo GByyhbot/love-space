@@ -115,35 +115,51 @@ class MyStickerListNotifier extends Notifier<List<StickerItem>> {
   String? _userId;
   bool _loaded = false;
 
+  int _epoch = 0;
+
   @override
-  List<StickerItem> build() => const [];
+  List<StickerItem> build() {
+    ref.watch(sessionScopeProvider);
+    ++_epoch;
+    _userId = null;
+    _loaded = false;
+    return const [];
+  }
 
   /// 进入聊天页 / 换号时加载（幂等）
   Future<void> ensureLoaded(String userId) async {
     if (_loaded && _userId == userId) return;
+    final epoch = ++_epoch;
+    if (_userId != userId) state = const [];
     _userId = userId;
     _loaded = true;
     try {
       final store = await ref.read(chatPersistenceProvider.future);
       final list = await store.loadMyStickers(userId);
-      if (list.isEmpty) return;
+      if (!ref.mounted || epoch != _epoch) return;
       state = list.map((e) => StickerItem(mid: e.$1, name: e.$2)).toList();
-    } catch (_) {}
+    } catch (_) {
+      if (epoch == _epoch) _loaded = false;
+    }
   }
 
   /// 添加自定义表情（上传由页面完成后调这里；上限 100 由落盘层裁剪）
   Future<void> add(String userId, String mid, String name) async {
+    final epoch = _epoch;
     try {
       final store = await ref.read(chatPersistenceProvider.future);
       await store.saveMySticker(userId, mid, name);
+      if (!ref.mounted || epoch != _epoch || (_userId != null && _userId != userId)) return;
       state = [StickerItem(mid: mid, name: name), ...state];
     } catch (_) {}
   }
 
   Future<void> remove(String userId, String mid) async {
+    final epoch = _epoch;
     try {
       final store = await ref.read(chatPersistenceProvider.future);
       await store.deleteMySticker(userId, mid);
+      if (!ref.mounted || epoch != _epoch || (_userId != null && _userId != userId)) return;
       state = state.where((s) => s.mid != mid).toList();
     } catch (_) {}
   }
@@ -272,8 +288,23 @@ class ChatController extends Notifier<ChatState> {
   String? _boundUserId; // 绑定当前用户：换账号登录后本地状态全部作废重置
   final _sendingClientIds = <String>{};
 
+  int _epoch = 0;
+  bool _active(int epoch) => !_disposed && epoch == _epoch;
+
+  void _reset(String? user) {
+    ++_epoch;
+    _boundUserId = user;
+    _cacheLoaded = false;
+    _reconciling = false;
+    _loadingOlder = false;
+    _sendingClientIds.clear();
+  }
+
   @override
   ChatState build() {
+    ref.watch(sessionScopeProvider);
+    _disposed = false;
+    _reset(null);
     ref.onDispose(() => _disposed = true);
     return const ChatState();
   }
@@ -281,20 +312,23 @@ class ChatController extends Notifier<ChatState> {
   /// 进入聊天页初始化：换号重置 → pending 落盘恢复 + 缓存秒出 → 首屏网络对账。
   /// 可重复调用（每次进页都走 reconcile，缓存只在首次加载）。
   Future<void> bootstrap(String myId) async {
+    if (_disposed) return;
+    final owner = ref.read(chatCacheOwnerProvider);
+    if (owner.isNotEmpty && owner != myId) return;
     if (_boundUserId != myId) {
-      _boundUserId = myId;
-      _cacheLoaded = false;
-      _sendingClientIds.clear();
+      _reset(myId);
       if (!_disposed) state = const ChatState();
     }
+    final epoch = _epoch;
     ref.read(myStickersProvider.notifier).ensureLoaded(myId);
     if (!_cacheLoaded) {
       _cacheLoaded = true;
       try {
         final store = await ref.read(chatPersistenceProvider.future);
+        if (!_active(epoch)) return;
         final pending = await store.loadPending();
         final cached = (await store.loadRecords()).reversed.toList();
-        if (_disposed) return;
+        if (!_active(epoch)) return;
         // 恢复的 pending 一律置为 failed=true（可重试态）：Web 的失败标记只在内存，
         // 杀进程重开后不自动重发，保留「未发出 · 点击重试」由用户决定
         final restored = pending
@@ -307,15 +341,23 @@ class ChatController extends Notifier<ChatState> {
                   mediaIds: p.mediaIds,
                 ))
             .toList();
+        // 读库期间实时消息和新发送可能已经到达，内存中的同一行优先。
+        final live = state.rows.whereType<ChatRecordRow>().map((r) => r.record);
+        final merged = mergeChats(cached, live.toList()).merged;
+        final confirmed = merged.map((r) => r.clientId).toSet();
+        final unsent = {
+          for (final row in [...restored, ...state.rows.whereType<ChatPendingRow>()])
+            if (!confirmed.contains(row.clientId)) row.clientId: row,
+        };
         state = state.copyWith(
-          rows: [...cached.map(ChatRecordRow.new), ...restored],
+          rows: [...merged.map(ChatRecordRow.new), ...unsent.values],
           cacheLoaded: true,
         );
       } catch (_) {
         // 缓存读失败不阻塞聊天页：直接走网络对账
       }
     }
-    await reconcile();
+    if (_active(epoch)) await reconcile();
   }
 
   /// 对账重拉（进页 / SSE chat 事件 / 回前台）：GET 首屏 200 与本地按 id 合并。
@@ -323,11 +365,13 @@ class ChatController extends Notifier<ChatState> {
   /// pending 中 client_id 与服务端记录相同的删 pending（幂等收尾）。
   Future<void> reconcile() async {
     if (_reconciling || _disposed) return;
+    final epoch = _epoch;
     _reconciling = true;
     try {
       final dio = await ref.read(dioProvider.future);
+      if (!_active(epoch)) return;
       final fresh = await fetchLatestChats(dio);
-      if (_disposed) return;
+      if (!_active(epoch)) return;
       final pendingBefore = state.rows
           .whereType<ChatPendingRow>()
           .map((p) => p.clientId)
@@ -337,7 +381,7 @@ class ChatController extends Notifier<ChatState> {
     } catch (_) {
       // 网络失败：保留缓存与本地态静默展示，下次事件/进页再对账
     } finally {
-      _reconciling = false;
+      if (_active(epoch)) _reconciling = false;
     }
   }
 
@@ -348,12 +392,14 @@ class ChatController extends Notifier<ChatState> {
         state.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
     if (records.isEmpty) return;
     final oldest = records.first;
+    final epoch = _epoch;
     _loadingOlder = true;
     if (!_disposed) state = state.copyWith(loadingOlder: true);
     try {
       final dio = await ref.read(dioProvider.future);
+      if (!_active(epoch)) return;
       final older = await fetchOlderChats(dio, oldest);
-      if (_disposed) return;
+      if (!_active(epoch)) return;
       if (older.length < chatPageSize) {
         state = state.copyWith(hasMoreHistory: false);
       }
@@ -362,8 +408,10 @@ class ChatController extends Notifier<ChatState> {
     } catch (_) {
       // 上翻失败不打断浏览；下次接近顶部会再触发
     } finally {
-      _loadingOlder = false;
-      if (!_disposed) state = state.copyWith(loadingOlder: false);
+      if (_active(epoch)) {
+        _loadingOlder = false;
+        state = state.copyWith(loadingOlder: false);
+      }
     }
   }
 
@@ -375,6 +423,7 @@ class ChatController extends Notifier<ChatState> {
     final text = content.trim();
     if (text.isEmpty) return;
     final clientId = newChatClientId();
+    final epoch = _epoch;
     final pending = ChatPending(
       clientId: clientId,
       content: text,
@@ -382,9 +431,10 @@ class ChatController extends Notifier<ChatState> {
     );
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch)) return;
       await store.upsertPending(pending);
     } catch (_) {}
-    if (_disposed) return;
+    if (!_active(epoch)) return;
     state = state.copyWith(
         rows: [...state.rows, ChatPendingRow(clientId: clientId, content: text)]);
     await _postPending(clientId, text);
@@ -403,6 +453,7 @@ class ChatController extends Notifier<ChatState> {
       throw const MediaValidationError('一条消息最多 $maxMediaPerRecord 个附件，先删几张再发');
     }
     final clientId = newChatClientId();
+    final epoch = _epoch;
     final pending = ChatPending(
       clientId: clientId,
       content: text,
@@ -412,9 +463,10 @@ class ChatController extends Notifier<ChatState> {
     );
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch)) return;
       await store.upsertPending(pending);
     } catch (_) {}
-    if (_disposed) return;
+    if (!_active(epoch)) return;
     state = state.copyWith(rows: [
       ...state.rows,
       ChatPendingRow(
@@ -457,6 +509,7 @@ class ChatController extends Notifier<ChatState> {
     final text = content.trim();
     if (text.isEmpty) return;
     final clientId = newChatClientId();
+    final epoch = _epoch;
     final pending = ChatPending(
       clientId: clientId,
       content: text,
@@ -464,9 +517,10 @@ class ChatController extends Notifier<ChatState> {
     );
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch)) return;
       await store.upsertPending(pending);
     } catch (_) {}
-    if (_disposed) return;
+    if (!_active(epoch)) return;
     state = state.copyWith(
         rows: [...state.rows, ChatPendingRow(clientId: clientId, content: text)]);
     await _postPendingBody(clientId, {
@@ -529,8 +583,11 @@ class ChatController extends Notifier<ChatState> {
   /// 🔴 段 A：失败返回 detail 原文且**不更新本地 pinned 态**（validateAppStatus
   /// 放行 4xx，不判会误把置顶失败当成功）。
   Future<String?> pinMessage(String id) async {
+    final epoch = _epoch;
     final dio = await ref.read(dioProvider.future);
+    if (!_active(epoch)) return '账号已切换';
     final r = await dio.post('/api/records/$id/pin');
+    if (!_active(epoch)) return '账号已切换';
     final err = writeResponseError(r);
     if (err != null) return err;
     final pinned = ((r.data ?? const {}) as Map)['pinned'] == true;
@@ -543,8 +600,11 @@ class ChatController extends Notifier<ChatState> {
   /// 🔴 段 A：失败返回 detail 原文且**不做 _patchRecordLocally 假撤回**
   /// （撤回有 2 分钟窗口 / 仅本人约束，403/404 原文对用户有意义）。
   Future<String?> recallMessage(String id) async {
+    final epoch = _epoch;
     final dio = await ref.read(dioProvider.future);
+    if (!_active(epoch)) return '账号已切换';
     final r = await dio.post('/api/records/$id/recall');
+    if (!_active(epoch)) return '账号已切换';
     final err = writeResponseError(r);
     if (err != null) return err;
     await _patchRecordLocally(id, _recalledCopy);
@@ -567,8 +627,10 @@ class ChatController extends Notifier<ChatState> {
   /// 可用）。乐观翻转即时呈现（爱心回应 chip），失败回滚返回 detail 原文
   ///（页面走既有错误通道）；无通知依赖、无假状态。
   Future<String?> toggleChatLike(String id, String userId) async {
+    final epoch = _epoch;
     ChatRecord? before;
     Future<void> patch(List<String> likes) async {
+      if (!_active(epoch)) return;
       await _patchRecordLocally(id, (rec) {
         before ??= rec;
         return rec.copyLikes(likes);
@@ -588,7 +650,9 @@ class ChatController extends Notifier<ChatState> {
     await patch(likes);
     try {
       final dio = await ref.read(dioProvider.future);
+      if (!_active(epoch)) return '账号已切换';
       final r = await dio.post('/api/records/$id/like');
+      if (!_active(epoch)) return '账号已切换';
       final err = writeResponseError(r);
       if (err != null) {
         if (before != null) await patch(before!.likes); // 回滚
@@ -676,16 +740,20 @@ class ChatController extends Notifier<ChatState> {
   /// 相位（E1：POST 段失败不重置回 upload）。
   Future<void> _postPendingBody(String clientId, Map<String, dynamic> body,
       {required String content, ChatPendingPhase phase = ChatPendingPhase.send}) async {
+    final epoch = _epoch;
     _sendingClientIds.add(clientId);
     try {
       final dio = await ref.read(dioProvider.future);
+      if (!_active(epoch)) return;
       final record = await sendChatBody(dio, body, clientId);
+      if (!_active(epoch)) return;
       await _finalizeSuccess(clientId, record);
     } catch (e) {
+      if (!_active(epoch)) return;
       await _failPending(clientId, phase);
       rethrow;
     } finally {
-      _sendingClientIds.remove(clientId);
+      if (_active(epoch)) _sendingClientIds.remove(clientId);
     }
   }
 
@@ -697,6 +765,7 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _sendPending(String clientId, Map<String, dynamic> body,
       {String content = ''}) async {
+    final epoch = _epoch;
     final pending = ChatPending(
       clientId: clientId,
       content: content,
@@ -704,9 +773,10 @@ class ChatController extends Notifier<ChatState> {
     );
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch)) return;
       await store.upsertPending(pending);
     } catch (_) {}
-    if (_disposed) return;
+    if (!_active(epoch)) return;
     state = state.copyWith(
         rows: [
           ...state.rows,
@@ -719,6 +789,7 @@ class ChatController extends Notifier<ChatState> {
 
   Future<void> _sendPendingMedia(
       String clientId, List<ChatLocalFile> files, String caption) async {
+    final epoch = _epoch;
     // ① 上传段：失败落盘保持 upload 相位（重试重传全部文件）
     List<String> ids;
     try {
@@ -735,12 +806,16 @@ class ChatController extends Notifier<ChatState> {
         final bytes = await file.readAsBytes();
         final err = validateUploadFile(f.name, bytes.length);
         if (err != null) throw MediaValidationError(err);
+        if (!_active(epoch)) return;
         final id = await uploadChatMedia(dio, f.name, bytes, onProgress: (p) {
+          if (!_active(epoch)) return;
           _updateRow(clientId, (row) => row.withProgress((i + p) / files.length));
         });
+        if (!_active(epoch)) return;
         ids.add(id);
       }
     } catch (e) {
+      if (!_active(epoch)) return;
       await _failPending(clientId, ChatPendingPhase.upload);
       rethrow;
     }
@@ -758,6 +833,7 @@ class ChatController extends Notifier<ChatState> {
         mediaIds: ids,
       ));
     } catch (_) {}
+    if (!_active(epoch)) return;
     // ③ 发送段：失败保持 send 相位（E1：不重置回 upload）
     await _postPendingBody(clientId, {'content': caption, 'media': ids},
         content: caption);
@@ -765,11 +841,13 @@ class ChatController extends Notifier<ChatState> {
 
   /// 成功收尾：清 pending（落盘 + 内存）→ 记录并入列表（按 id 去重、升序）
   Future<void> _finalizeSuccess(String clientId, ChatRecord record) async {
+    final epoch = _epoch;
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch)) return;
       await store.deletePending(clientId);
     } catch (_) {}
-    if (_disposed) return;
+    if (!_active(epoch)) return;
     state = state.copyWith(rows: _removePendingRow(clientId));
     _applyMerge([record]);
     await _persist([record], {clientId});

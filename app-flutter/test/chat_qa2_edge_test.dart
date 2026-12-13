@@ -5,6 +5,7 @@
       且 client_id 与首次生成一致；
    ③ InputSlotMachine 全组合矩阵：{none,fn,sticker}×意图两态 × 5 事件全枚举；
    ④ rendersSameAs 段二新增字段（media.status/location/song）变化能触发行更新。 */
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -64,7 +65,187 @@ class _V1LegacyDb extends GeneratedDatabase {
       );
 }
 
+class _Stickers extends _MemStore {
+  @override
+  Future<List<(String, String)>> loadMyStickers(String userId) async =>
+      userId == 'a' ? [('one', '私人')] : [];
+}
+
+class _DelayedHistory extends _MemStore {
+  final reading = Completer<void>();
+  final release = Completer<void>();
+  @override
+  Future<List<ChatRecord>> loadRecords() async {
+    reading.complete();
+    await release.future;
+    return [];
+  }
+}
+
 void main() {
+  test('缓存读取晚于在线消息时不覆盖已收到的消息', () async {
+    final store = _DelayedHistory();
+    final dio = Dio(
+      BaseOptions(
+        baseUrl: 'https://test.local',
+        validateStatus: validateAppStatus,
+      ),
+    );
+    var calls = 0;
+    dio.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, h) {
+          final first = ++calls == 1;
+          h.resolve(
+            Response(
+              requestOptions: options,
+              statusCode: first ? 200 : 403,
+              data: first
+                  ? [
+                      {'id': 'live', 'created': '2'},
+                    ]
+                  : {'detail': '失败'},
+            ),
+          );
+        },
+      ),
+    );
+    final c = ProviderContainer(
+      overrides: [
+        chatPersistenceProvider.overrideWith((ref) async => store),
+        dioProvider.overrideWith((ref) async => dio),
+      ],
+    );
+    addTearDown(c.dispose);
+    final ctrl = c.read(chatControllerProvider.notifier);
+    final init = ctrl.bootstrap('a');
+    await store.reading.future;
+    await ctrl.reconcile();
+    store.release.complete();
+    await init;
+    expect(
+      c
+          .read(chatControllerProvider)
+          .rows
+          .whereType<ChatRecordRow>()
+          .single
+          .record
+          .id,
+      'live',
+    );
+  });
+
+  test('同一 SQLite 文件隔离不同账号的消息、待发与旧版无归属数据', () async {
+    final dir = await Directory.systemTemp.createTemp('owner-cache');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = File('${dir.path}/chat.sqlite');
+    final seen = <String>{};
+    for (final owner in ['', 'a', 'b', 'a', '']) {
+      final db = ChatDatabase(NativeDatabase(file), ownerId: owner);
+      try {
+        final pending = await db.loadPending();
+        final messages = await db.loadRecords();
+        if (!seen.add(owner)) {
+          expect(pending.single.content, 'pending-$owner');
+          expect(messages.single.author, 'user-$owner');
+        } else {
+          expect(pending, isEmpty);
+          expect(messages, isEmpty);
+          await db.savePending(
+            ChatPending(
+              clientId: 'same',
+              content: 'pending-$owner',
+              createdAt: 1,
+            ),
+          );
+          await db.saveRecords([
+            ChatRecord.fromJson({
+              'id': 'same',
+              'author': 'user-$owner',
+              'created': '1',
+              'media': false,
+            }),
+          ]);
+        }
+      } finally {
+        await db.close();
+      }
+    }
+  });
+  test('切换到空贴纸账号清除旧列表', () async {
+    final c = ProviderContainer(
+      overrides: [
+        chatPersistenceProvider.overrideWith((ref) async => _Stickers()),
+      ],
+    );
+    addTearDown(c.dispose);
+    final s = c.read(myStickersProvider.notifier);
+    await s.ensureLoaded('a');
+    expect(c.read(myStickersProvider), hasLength(1));
+    await s.ensureLoaded('b');
+    expect(c.read(myStickersProvider), isEmpty);
+  });
+  test('换号不等待旧对账，迟到结果不覆盖新消息，历史 403 仍可重试', () async {
+    final started = Completer<void>(), release = Completer<void>();
+    var calls = 0;
+    final d = Dio(
+      BaseOptions(
+        baseUrl: 'https://test.local',
+        validateStatus: validateAppStatus,
+      ),
+    );
+    d.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (o, h) async {
+          final n = ++calls;
+          if (n == 1) {
+            started.complete();
+            await release.future;
+          }
+          final history = o.queryParameters.containsKey('before');
+          h.resolve(
+            Response(
+              requestOptions: o,
+              statusCode: history ? 403 : 200,
+              data: history
+                  ? {'detail': '失败'}
+                  : [
+                      {'id': 'm$n', 'created': 1},
+                    ],
+            ),
+          );
+        },
+      ),
+    );
+    final store = _MemStore();
+    final c = ProviderContainer(
+      overrides: [
+        chatPersistenceProvider.overrideWith((ref) async => store),
+        dioProvider.overrideWith((ref) async => d),
+      ],
+    );
+    addTearDown(c.dispose);
+    final ctrl = c.read(chatControllerProvider.notifier);
+    final old = ctrl.bootstrap('a');
+    await started.future;
+    await ctrl.bootstrap('b');
+    release.complete();
+    await old;
+    expect(
+      c
+          .read(chatControllerProvider)
+          .rows
+          .whereType<ChatRecordRow>()
+          .single
+          .record
+          .id,
+      'm2',
+    );
+    await ctrl.loadOlder();
+    expect(c.read(chatControllerProvider).hasMoreHistory, isTrue);
+    expect(store.records.single.id, 'm2');
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('QA2 ① drift v1→v2 迁移（PRAGMA 守卫 ALTER）', () {
