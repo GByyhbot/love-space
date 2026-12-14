@@ -5,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/sse/sse_client.dart';
 import 'package:love_space/core/together/trip.dart';
+import 'package:love_space/core/together/trip_tools.dart';
+import 'package:love_space/features/together/trip_map.dart';
 import 'package:love_space/features/together/trip_page.dart';
 
 TripData entry(
@@ -65,6 +67,7 @@ void main() {
   Future<List<RequestOptions>> open(
     WidgetTester tester, {
     bool home = false,
+    bool visited = false,
   }) async {
     tester.view.physicalSize = const Size(320, 720);
     tester.view.devicePixelRatio = 1;
@@ -72,10 +75,29 @@ void main() {
     final requests = <RequestOptions>[];
     final dio = Dio(BaseOptions(baseUrl: 'https://test.local'));
     var record = fixture();
+    if (visited) {
+      record['body']['entries'][0].addAll(<String, dynamic>{
+        'done': true,
+        'lat': 35.0,
+        'lng': 100.0,
+      });
+    }
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (o, h) {
           requests.add(o);
+          if (o.path == '/api/trips/plan') {
+            h.resolve(
+              Response(
+                requestOptions: o,
+                statusCode: 200,
+                data: <String, dynamic>{
+                  'stops': [entry('stop', '湖畔步道', time: '10:00')],
+                },
+              ),
+            );
+            return;
+          }
           if (o.method != 'GET') {
             record = {'id': 't1', 'kind': 'trip', 'body': o.data['body']};
           }
@@ -134,5 +156,136 @@ void main() {
     expect(body['kind'], 'trip');
     expect(body['body']['title'], '海边周末');
     expect(body['body']['entries'], isNotEmpty);
+  });
+
+  test('订单识别按真实日期归档，不保留短信和身份信息，不重复导入', () {
+    final trip = Trip.fromRecord(fixture());
+    final rail = bookingStop(
+      trip,
+      '2028-02-29 8:05 G101 北京南→上海虹桥 订单号123456789',
+    )!;
+    expect(rail['day'], 2);
+    expect(rail['time'], '08:05');
+    expect(rail['name'], '列车 G101  北京南 → 上海虹桥');
+    expect(rail.toString(), isNot(contains('123456789')));
+    expect(bookingStop(trip, '03月01日 MU5102')?['name'], '航班 MU5102');
+    expect(bookingStop(trip, '02/28 入住湖畔酒店')?['name'], '入住 湖畔酒店');
+    expect(bookingStop(trip, '02/30 入住湖畔酒店'), isNull);
+    expect(bookingStop(trip, '02/28 购物订单 3980'), isNull);
+    expect(freshStops(trip, [rail, rail, ...trip.ofType('stop')]), [rail]);
+  });
+  test('路线优化仅缩短距离，保留定时、已到访和原始输入', () {
+    final stops = [
+      for (final i in [1, 4, 3, 2, 5, 6])
+        {...entry('stop', '站点'), 'lat': 35.0, 'lng': 100.0 + i},
+    ];
+    stops[4]['done'] = true;
+    stops[5]['time'] = '17:00';
+    final result = shorterRoute(stops);
+    expect(result, [
+      stops[0],
+      stops[3],
+      stops[2],
+      stops[1],
+      stops[4],
+      stops[5],
+    ]);
+    expect(routeMeters(result), lessThan(routeMeters(stops)));
+    stops[2].remove('lat');
+    expect(shorterRoute(stops), same(stops));
+  });
+  test('旅行相册按日期时间收录和去重，回忆报告仅列出到访地点', () {
+    final trip = Trip.fromRecord(fixture());
+    trip.entries[0]['photo'] = 'x';
+    trip.entries[1]['photo'] = 'y';
+    trip.entries[2]['photo'] = 'x';
+    trip.entries[1]['done'] = true;
+    expect(travelPhotos(trip).map((p) => p['photo']), ['y', 'x']);
+    final report = tripReport(trip);
+    expect(report, contains('青海湖日出'));
+    expect(report, isNot(contains('晚餐')));
+    expect(report, contains('17.75'));
+    expect(report, contains('10.75'));
+  });
+  testWidgets('旅记工具窄屏预览订单，确认前不写入', (tester) async {
+    final requests = await open(tester);
+    await tester.tap(find.textContaining('旅行工具'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('导入车票'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '02月29日 09:00 G101');
+    await tester.tap(find.text('识别预览'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('列车 G101'), findsOneWidget);
+    expect(requests.every((r) => r.method == 'GET'), isTrue);
+    await tester.tap(find.text('追加到旅记'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(
+      requests
+          .singleWhere((r) => r.method == 'PUT')
+          .data['body']['entries']
+          .last['day'],
+      2,
+    );
+  });
+  testWidgets('坐标示意图兼容重叠点', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TripMap(
+            route: true,
+            points: List.filled(2, {'lat': 33.0, 'lng': 101.0, 'name': '车站'}),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.textContaining('坐标示意图'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('AI 预览只发送目的地、天数与偏好，取消不写入', (tester) async {
+    final requests = await open(tester);
+    await tester.tap(find.textContaining('旅行工具'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('AI 生成攻略'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('生成预览'));
+    await tester.pumpAndSettle();
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(find.text('湖畔步道'), findsOneWidget);
+    expect(requests.singleWhere((r) => r.method == 'POST').data, {
+      'destination': '青海湖',
+      'days': 3,
+      'preference': '',
+    });
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('湖畔步道'), findsNothing);
+    expect(requests.where((r) => r.method == 'PUT'), isEmpty);
+  });
+  testWidgets('共同足迹只标记已到访地点，不画计划连线', (tester) async {
+    await open(tester, home: true, visited: true);
+    await tester.tap(find.text('共同旅行足迹'));
+    await tester.pumpAndSettle();
+    final map = tester.widget<TripMap>(find.byType(TripMap));
+    expect(map.route, isFalse);
+    expect(map.points.single['name'], '晚餐');
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('双人回忆报告在窄屏可打开，无照片时保留报告', (tester) async {
+    await open(tester);
+    await tester.tap(find.textContaining('旅行工具'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('双人回忆报告'));
+    await tester.pumpAndSettle();
+    expect(find.byType(SelectableText), findsOneWidget);
+    expect(find.textContaining('自动收录'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 }

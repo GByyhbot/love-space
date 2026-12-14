@@ -44,6 +44,10 @@ services:
       # 卷路径已随 2026-11-01 迁移入 LARJ，勿改回 /vol1/1000/pose-gallery
       - /vol1/1000/LARJ/pose-gallery:/srv/pose-gallery:ro
     environment:
+      AMAP_WEB_KEY: "${AMAP_WEB_KEY:-}"
+      TRIP_AI_KEY: "${TRIP_AI_KEY:-}"
+      TRIP_AI_MODEL: "${TRIP_AI_MODEL:-}"
+      TRIP_AI_URL: "${TRIP_AI_URL:-}"
       TZ: Asia/Shanghai
       DATA_DIR: /data
       # 根文件系统只读、HOME 不能落在不存在且不可写的地方，否则缓存类库会炸

@@ -1,4 +1,5 @@
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:dio/dio.dart' show Options;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -10,6 +11,7 @@ import 'package:uuid/uuid.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart';
 import '../../core/together/trip.dart';
+import '../../core/together/trip_tools.dart';
 import '../../core/ui/direct_date_picker.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
@@ -19,6 +21,9 @@ import '../chat/chat_toast.dart';
 import '../settings/settings_widgets.dart';
 import '../shell/glass_page_scaffold.dart';
 import '../shell/web_chrome.dart';
+import 'trip_map.dart';
+
+part 'trip_actions.dart';
 
 const _sections = [('stop', '行程'), ('pack', '行李'), ('cost', '花费')];
 
@@ -330,6 +335,10 @@ class _TripPageState extends ConsumerState<TripPage> {
           'day': selectedDay,
           if (stop) 'time': time,
           if (stop) 'photo': photo,
+          if (stop && old != null && name.trim() != old['name']) ...{
+            'lat': null,
+            'lng': null,
+          },
           if (cost) 'cents': cents,
         };
         final entries = trip.entries.toList();
@@ -465,6 +474,12 @@ class _TripPageState extends ConsumerState<TripPage> {
                 )
               else if (widget.id == null) ...[
                 _cover(context, null),
+                if (list.isNotEmpty)
+                  OutlinedButton.icon(
+                    onPressed: () => _footprints(list),
+                    icon: const Icon(Icons.public),
+                    label: const Text('共同旅行足迹'),
+                  ),
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _editTrip(),
@@ -483,6 +498,12 @@ class _TripPageState extends ConsumerState<TripPage> {
                   ),
               ] else if (trip != null) ...[
                 _cover(context, trip),
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _tools(trip, day),
+                  icon: const Icon(Icons.explore_outlined),
+                  label: const Text('旅行工具 · 攻略、路线与回忆'),
+                ),
                 Row(
                   children: [
                     Expanded(
@@ -757,13 +778,19 @@ class _TripPageState extends ConsumerState<TripPage> {
             ),
           ),
           if (stop)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: TextButton.icon(
-                onPressed: () => _map(entry['name']),
-                icon: const Icon(Icons.map_outlined, size: 18),
-                label: Text(done ? '已到访 · 高德地图' : '在高德地图查看'),
-              ),
+            Wrap(
+              children: [
+                TextButton.icon(
+                  onPressed: _busy ? null : () => _pin(trip, index),
+                  icon: const Icon(Icons.add_location_alt_outlined, size: 18),
+                  label: Text(pinned(entry) ? '已标记位置' : '标记位置'),
+                ),
+                TextButton.icon(
+                  onPressed: () => _map(entry['name']),
+                  icon: const Icon(Icons.map_outlined, size: 18),
+                  label: Text(done ? '已到访 · 高德地图' : '在高德地图查看'),
+                ),
+              ],
             ),
         ],
       ),

@@ -1452,10 +1452,24 @@ class PersonalWishUnlockInput(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
+from . import trips
+
+
+@app.post('/api/trips/plan')
+async def trip_plan(query: trips.TravelPrompt, request: Request, user=Depends(current_user)):
+    rate_limit(request, 'trip-plan', 6, 300)
+    return await trips.suggest_trip(query)
+
+
+@app.post('/api/trips/places')
+async def trip_places(query: trips.PlaceQuery, request: Request, user=Depends(current_user)):
+    rate_limit(request, 'trip-places', 60, 300)
+    return await trips.places(query)
+
+
 def clean_body(c, kind, data, user_id, previous=None):
     if kind == 'trip':
-        from .trips import clean_trip
-        data = clean_trip(data, previous)
+        data = trips.clean_trip(data, previous)
     if kind not in db.KINDS:
         raise HTTPException(422, '未知记录类型')
     if kind == 'personal_wish':
