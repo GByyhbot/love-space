@@ -519,6 +519,9 @@ def test_music_search_cache_keeps_fallback_provider(client_a, monkeypatch):
     import asyncio
 
     monkeypatch.setattr(music_online, 'get_api_base', lambda: '')
+    monkeypatch.delenv('MUSIC_PROVIDER', raising=False)
+    monkeypatch.setattr(music_online, 'load_saved_config', lambda: {})
+    monkeypatch.setattr(music_online, 'get_provider', lambda: 'netease')
     direct = AsyncMock(return_value=[])
     fallback = AsyncMock(return_value=[{'id': '11', 'title': '晚安', 'provider': 'itunes'}])
     monkeypatch.setattr(music_online, '_search_netease_direct', direct)
@@ -526,7 +529,7 @@ def test_music_search_cache_keeps_fallback_provider(client_a, monkeypatch):
     monkeypatch.setattr(music_online, '_search_itunes', fallback)
 
     async def search():
-        return await music_online.search_online_music('晚安', source='netease')
+        return await music_online.search_online_music('晚安')
 
     first = asyncio.run(search())
     cached = asyncio.run(search())

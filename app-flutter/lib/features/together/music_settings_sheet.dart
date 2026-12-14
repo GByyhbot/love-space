@@ -9,6 +9,16 @@ import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show filledFieldDecoration;
 
+const musicSources = {
+  'kugou': '酷狗',
+  'kuwo': '酷我',
+  'lx': '洛雪·轻量',
+  'netease': '网易云',
+  'gdstudio': 'GDStudio',
+  'meting': 'Meting',
+  'itunes': 'Apple',
+};
+
 Future<void> showMusicSettingsSheet(BuildContext context) {
   return showModalBottomSheet<void>(
     context: context,
@@ -34,6 +44,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
   bool _hasCookie = false;
   bool _clearCookie = false;
   bool _serverManaged = false;
+  bool _goMusic = false;
   bool _loading = true;
   bool _saving = false;
   bool _testing = false;
@@ -69,6 +80,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
           _autoDownload = d['auto_download'] != false;
           _hasCookie = d['has_cookie'] == true;
           _serverManaged = d['server_managed'] == true;
+          _goMusic = d['go_music_configured'] == true;
           _apiBaseCtrl.text = (d['api_base'] ?? '').toString();
           _loading = false;
         });
@@ -164,7 +176,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
 
     return AppleSheetContainer(
       title: '在线音乐设置',
-      subtitle: '默认直连网易云与开源曲库，无需额外配置即可使用；也可接入自建 NeteaseCloudMusicApi / Meting-API 并填写 Cookie 解锁完整高音质。',
+      subtitle: '保存后应用于音乐、聊天和动态配乐。搜歌时可临时切换曲库。',
       onClose: () => Navigator.of(context).pop(),
       maxHeightFactor: 0.9,
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
@@ -181,17 +193,30 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
             else ...[
               Text('曲库来源', style: theme.textTheme.labelSmall),
               const SizedBox(height: 6),
-              SegmentedButton<String>(
+              Wrap(
                 key: const Key('music-provider-switch'),
-                segments: const [
-                  ButtonSegment(value: 'netease', label: Text('网易云')),
-                  ButtonSegment(value: 'gdstudio', label: Text('开源聚合')),
-                  ButtonSegment(value: 'meting', label: Text('Meting')),
-                  ButtonSegment(value: 'itunes', label: Text('Apple')),
+                spacing: 6,
+                children: [
+                  for (final entry in musicSources.entries)
+                    ChoiceChip(
+                      label: Text(entry.value),
+                      selected: _provider == entry.key,
+                      onSelected: (_) => setState(() {
+                        _provider = entry.key;
+                        _testResult = null;
+                      }),
+                    ),
                 ],
-                selected: {_provider},
-                onSelectionChanged: (s) => setState(() => _provider = s.first),
               ),
+              if (const {'lx', 'kugou', 'kuwo'}.contains(_provider))
+                Text(
+                  (_provider == 'lx' ? '洛雪·轻量合并酷狗和酷我结果。' : '') +
+                      (_goMusic ? '已配置自建 go-music-api，账号在该服务中管理。' : '当前直连平台，部分版本可能需要账号授权。'),
+                  style: theme.textTheme.bodySmall,
+                ),
+              if (_provider == 'gdstudio' || _provider == 'meting')
+                Text('该接口使用网易云曲库，搜索结果可能与网易云相同。',
+                    style: theme.textTheme.bodySmall),
               const SizedBox(height: 12),
               Card(
                 margin: EdgeInsets.zero,

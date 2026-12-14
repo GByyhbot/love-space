@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import db
+from . import db, music_lx
 from .db import connect, dumps, now
 
 log = logging.getLogger('love.music-online')
@@ -46,6 +46,7 @@ MUSIC_MEDIA_SUFFIX = (
     '.gdstudio.xyz',
     '.kuwo.cn',
     '.kugou.com',
+    '.kugou.net',
     '.migu.cn',
     '.joox.com',
     '.qqmusic.qq.com',
@@ -85,7 +86,7 @@ _NETEASE_HEADERS = {
 }
 
 
-VALID_PROVIDERS = ('netease', 'gdstudio', 'meting', 'itunes')
+VALID_PROVIDERS = ('netease', 'gdstudio', 'meting', 'itunes', *music_lx.SOURCES)
 VALID_QUALITIES = ('standard', 'higher', 'exhigh', 'lossless')
 _CONFIG_KEY = 'music_config'
 
@@ -195,6 +196,7 @@ def get_public_config() -> dict:
         'auto_download': auto_download_enabled(),
         'has_cookie': bool(get_netease_cookie()),
         'self_hosted': bool(saved_base or env_base),
+        'go_music_configured': bool(music_lx.gateway()),
         'server_managed': bool(env_base) and not saved_base,
     }
 
@@ -315,9 +317,6 @@ async def _search_self_hosted(client: httpx.AsyncClient, term: str, limit: int, 
     """对接自建 NeteaseCloudMusicApi / Meting-API。"""
     headers = dict(_NETEASE_HEADERS)
     cookie = get_netease_cookie()
-    if cookie:
-        headers['Cookie'] = cookie
-
     if provider == 'meting' or 'meting' in base.lower():
         resp = await client.get(base, params={'server': 'netease', 'type': 'search', 'id': term}, headers=headers)
         resp.raise_for_status()
@@ -421,7 +420,7 @@ async def _search_gdstudio(client: httpx.AsyncClient, term: str, limit: int) -> 
         preview = f'https://music.163.com/song/media/outer/url?id={song_id}.mp3'
         items.append({
             'id': song_id,
-            'provider': 'netease',
+            'provider': 'gdstudio',
             'title': title,
             'artist': artist,
             'album': album,
@@ -484,7 +483,7 @@ def _annotate_library_status(items: list[dict]) -> list[dict]:
                 vip = bool(it.get('vip', False))
                 it['in_library'] = in_lib
                 it['vip'] = vip
-                it['downloadable'] = in_lib or (not vip) or unlocked
+                it['downloadable'] = in_lib or (not vip) or (unlocked and it.get('provider') == 'netease')
                 out.append(it)
     except Exception:
         return [dict(raw) for raw in items]
@@ -606,7 +605,8 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
         (provider or '').lower() in ('netease', 'gdstudio', 'meting', '')
         and sid.isascii() and sid.isdecimal() and 1 <= len(sid) <= 20
     )
-    if not valid_sid and not clean_title:
+    via_go = provider in music_lx.PLATFORMS and sid.startswith('go:')
+    if not valid_sid and not via_go and not clean_title:
         return {'lrc': '', 'translation': ''}
 
     cache_key = f'{provider}|{sid}|{clean_title.lower()}|{clean_artist.lower()}'
@@ -618,6 +618,13 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
 
     result = None
     async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=True) as client:
+        if via_go:
+            try:
+                lyric = await music_lx.lyrics(client, provider, sid)
+                if lyric:
+                    result = {'lrc': lyric, 'translation': ''}
+            except Exception:
+                log.debug('平台歌词暂不可用')
         # 1. 有网易云数字 ID：直查网易云/自建/GDStudio 歌词
         if valid_sid:
             result = await _fetch_netease_lyric_by_id(client, sid)
@@ -709,8 +716,12 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
         return {'items': [], 'provider': get_provider()}
     limit = max(1, min(30, limit))
     provider = (source or get_provider()).strip().lower()
+    if provider not in VALID_PROVIDERS:
+        return {'provider': provider, 'items': [], 'error': '不支持的曲库来源'}
     api_base = get_api_base()
-    key = f'{provider}|{api_base}|{term}|{limit}'
+    automatic = (not source and provider == 'netease' and not load_saved_config().get('provider')
+                 and not os.getenv('MUSIC_PROVIDER'))
+    key = f'{provider}|{automatic}|{api_base}|{music_lx.gateway()}|{term}|{limit}'
     stamp = time.time()
     with _SEARCH_CACHE_LOCK:
         hit = _SEARCH_CACHE.get(key)
@@ -723,40 +734,39 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     last_err = None
     try:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False, follow_redirects=True) as client:
-            if api_base and provider != 'itunes':
-                try:
-                    items = await _search_self_hosted(client, term, limit, api_base, provider)
-                    used_provider = 'meting' if (provider == 'meting' or 'meting' in api_base.lower()) else 'netease'
-                except Exception as exc:
-                    last_err = exc
-                    log.warning('self-hosted music search failed (%s): %s', api_base, exc)
-
-            if not items and provider in ('netease', 'meting', 'gdstudio'):
-                try:
-                    items = await _search_netease_direct(client, term, limit)
-                    if items:
-                        used_provider = 'netease'
-                except Exception as exc:
-                    last_err = exc
-                    log.warning('netease direct search failed: %s', exc)
-
-            if not items and provider in ('netease', 'meting', 'gdstudio'):
-                try:
-                    items = await _search_gdstudio(client, term, limit)
-                    if items:
-                        used_provider = 'netease'
-                except Exception as exc:
-                    last_err = exc
-                    log.warning('gdstudio search failed: %s', exc)
-
-            if not items:
-                try:
+            if provider in music_lx.SOURCES:
+                items = await music_lx.search(client, provider, term, limit, music_url)
+            elif provider == 'meting':
+                if not api_base:
+                    return {'provider': provider, 'items': [], 'error': '请先配置 Meting 接口地址'}
+                items = await _search_self_hosted(client, term, limit, api_base, provider)
+            elif provider == 'gdstudio':
+                items = await _search_gdstudio(client, term, limit)
+            elif provider == 'itunes':
+                items = await _search_itunes(client, term, limit)
+            else:
+                # Explicit searches stay on the selected platform, even on empty results.
+                if api_base and 'meting' not in api_base.lower():
+                    try:
+                        items = await _search_self_hosted(client, term, limit, api_base, provider)
+                    except Exception as exc:
+                        last_err = exc
+                if not items:
+                    try:
+                        items = await _search_netease_direct(client, term, limit)
+                    except Exception as exc:
+                        last_err = exc
+                if automatic and not items:
+                    try:
+                        items = await _search_gdstudio(client, term, limit)
+                        if items:
+                            used_provider = 'gdstudio'
+                    except Exception as exc:
+                        last_err = exc
+                if automatic and not items:
                     items = await _search_itunes(client, term, limit)
                     if items:
                         used_provider = 'itunes'
-                except Exception as exc:
-                    last_err = exc
-                    log.warning('itunes fallback search failed: %s', exc)
     except Exception as exc:
         last_err = exc
         log.warning('music search client error: %s', exc)
@@ -870,6 +880,15 @@ async def resolve_audio_candidates(
     def _add(target: list[str], u: str):
         if u and u not in full_candidates and u not in fallback_candidates:
             target.append(u)
+
+    if prov in music_lx.PLATFORMS:
+        try:
+            resolved = await music_lx.resolve(client, prov, sid, get_quality())
+            url = music_url(resolved, max_len=4096, allow_http_cdn=True)
+            return [url] if url else []
+        except Exception:
+            log.debug('平台音源暂不可用: %s', prov)
+            return []
 
     # 0. 旧歌缺少网易云 ID（例如早期 iTunes 30 秒试听记录）时，先通过自建 API 反查网易云 ID
     if not sid and title.strip() and api_base and prov in ('netease', 'itunes', ''):
@@ -1002,6 +1021,9 @@ def _check_music_identity(title: str, artist: str, dur: int, actual: tuple[int, 
 def song_source_key(provider: str, song_id: str, title: str, artist: str) -> str:
     prov = (provider or '').strip().lower()
     sid = (song_id or '').strip()
+    if prov == 'gdstudio':
+        # GDStudio search is pinned to NetEase IDs. Reuse existing library entries.
+        prov = 'netease'
     if prov and sid:
         return f'{prov}:{sid}'
     return f'meta:{(title or "").strip().lower()}|{(artist or "").strip().lower()}'
@@ -1180,11 +1202,13 @@ async def import_song_to_library(
         )
         await _try_download_list(client, candidates)
         # 若主源失败或仅返回 30 秒 VIP 试听，自动走多源解灰（酷我/JOOX/酷狗/咪咕）拿完整版
-        if not audio_bytes and clean_title:
+        if not audio_bytes and clean_title and prov not in music_lx.PLATFORMS:
             unblock_urls = await _resolve_unblock_candidates(client, clean_title, clean_artist)
             if unblock_urls:
                 await _try_download_list(client, unblock_urls)
 
+    if not audio_bytes and prov in music_lx.PLATFORMS:
+        raise RuntimeError('该版本暂时无法获取完整音频，请检查平台权限或手动更换音源')
     if not audition and not audio_bytes and trial_backup is not None:
         audio_bytes, detected = trial_backup
 

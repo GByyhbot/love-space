@@ -223,12 +223,16 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
               query: {'u': item.src, 'id': item.songId, 'provider': item.provider}));
   }
 
-  Future<void> _togglePreview(int i, MusicSearchResult it) =>
-      _preview(i, 'src:${it.preview.hashCode}', it.title, it.artist,
+  Future<void> _togglePreview(int i, MusicSearchResult it) {
+    final key = '${it.provider}|${it.id}|${it.preview}'.hashCode;
+    return _preview(i, 'src:$key', it.title, it.artist,
         (dio) => downloadAudioToCache(dio,
-          cacheKey: 'src_${it.preview.hashCode}',
+          cacheKey: 'src_$key',
           urlPath: '/api/music/stream',
-          query: {'u': it.preview}));
+          query: {'u': it.preview, if (it.id.isNotEmpty) ...{
+            'id': it.id, 'provider': it.provider,
+          }}));
+  }
 
   // 下载、切换音频焦点和解码都可能晚于下一次点选。
   Future<void> _preview(int i, String id, String title, String artist,
@@ -468,7 +472,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
           trailing: IconButton(
             tooltip: '试听',
             onPressed:
-                it.preview.isEmpty ? null : () => _togglePreview(i, it),
+                it.preview.isEmpty && it.id.isEmpty ? null : () => _togglePreview(i, it),
             icon: Icon(_previewPlaying && _previewingIdx == i
                 ? Icons.pause_rounded
                 : Icons.play_arrow_rounded),

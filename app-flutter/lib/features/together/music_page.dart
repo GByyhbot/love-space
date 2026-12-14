@@ -365,6 +365,49 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final results = <Map<String, String>>[];
     var searching = false;
     String? tip;
+
+    var source = '';
+    var sequence = 0;
+    Future<void> search(BuildContext sheet, StateSetter update) async {
+      final request = ++sequence;
+      final q = queryCtrl.text.trim();
+      final selected = source;
+      update(() {
+        searching = q.isNotEmpty;
+        results.clear();
+        tip = null;
+      });
+      if (!searching) return;
+      try {
+        final dio = await ref.read(api.dioProvider.future);
+        final r = await dio.get('/api/music/search', queryParameters: {
+          'q': q, 'limit': 20, if (selected.isNotEmpty) 'source': selected,
+        });
+        if (!sheet.mounted || request != sequence) return;
+        final data = api.readPayload<Map>(r);
+        final actual = data['provider']?.toString() ?? '';
+        if (selected.isNotEmpty && actual != selected) {
+          tip = '服务器未按所选曲库返回结果，请更新后端。';
+        } else {
+          for (final row in (data['items'] ?? []) as List) {
+            if (row is! Map) continue;
+            results.add({
+              for (final k in ['id', 'provider', 'title', 'artist', 'album',
+                  'preview', 'art', 'dur', 'vip', 'downloadable', 'in_library'])
+                if (row[k] != null) k: row[k].toString(),
+            });
+          }
+          if (results.isEmpty) {
+            tip = data['error']?.toString() ?? '没搜到，换个关键词试试。';
+          }
+        }
+      } catch (e) {
+        if (request == sequence) tip = '搜索失败：${api.errorDetail(e)}';
+      } finally {
+        if (sheet.mounted && request == sequence) update(() => searching = false);
+      }
+    }
+
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -383,34 +426,26 @@ class _MusicPageState extends ConsumerState<MusicPage> {
               controller: queryCtrl,
               autofocus: true,
               decoration: filledFieldDecoration(hint: '歌名或歌手'),
-              onSubmitted: (_) async {
-                final q = queryCtrl.text.trim();
-                if (q.isEmpty || searching) return;
-                setSheetState(() {
-                  searching = true;
-                  tip = null;
-                });
-                try {
-                  final dio = await ref.read(api.dioProvider.future);
-                  final r = await dio.get('/api/music/search',
-                      queryParameters: {'q': q, 'limit': 20});
-                  results
-                    ..clear()
-                    ..addAll([
-                      for (final e in ((r.data as Map)['items'] ?? []) as List)
-                        if (e is Map)
-                          {
-                            for (final k in ['id', 'provider', 'title', 'artist', 'album',
-                                  'preview', 'art', 'dur', 'vip', 'downloadable', 'in_library'])
-                              if (e[k] != null) k: e[k].toString(),
-                          },
-                    ]);
-                  tip = results.isEmpty ? '没搜到，换个关键词试试。' : null;
-                } catch (e) {
-                  tip = '搜索失败：$e';
-                }
-                if (sheetCtx.mounted) setSheetState(() => searching = false);
-              },
+              textInputAction: TextInputAction.search,
+              onSubmitted: (_) => search(sheetCtx, setSheetState),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final entry in const {'': '默认', ...musicSources}.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(entry.value),
+                      showCheckmark: false,
+                      selected: source == entry.key,
+                      onSelected: (_) {
+                        source = entry.key;
+                        search(sheetCtx, setSheetState);
+                      },
+                    ),
+                  ),
+              ]),
             ),
             const SizedBox(height: Spacing.gap),
             Flexible(
@@ -435,9 +470,10 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                         subtitle: Text(
                             () {
                               final artist = (it['artist'] ?? '').toString();
+                              final platform = musicSources[it['provider']] ?? it['provider'] ?? '';
                               if (replace != null) {
                                 final seconds = int.tryParse(it['dur'] ?? '') ?? 0;
-                                return [artist, it['album'] ?? '', it['provider'] ?? '',
+                                return [artist, it['album'] ?? '', platform,
                                   if (seconds > 0) musicTime(Duration(seconds: seconds))]
                                   .where((v) => v.isNotEmpty).join(' · ');
                               }
@@ -447,7 +483,8 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                               final tag = inLib
                                   ? '已在库'
                                   : (dl ? '可下载' : (vip ? 'VIP(需配置)' : '仅试听'));
-                              return artist.isEmpty ? tag : '$artist · $tag';
+                              return [artist, platform, if (inLib || !{'kuwo', 'kugou'}.contains(it['provider'])) tag]
+                                  .where((v) => v.isNotEmpty).join(' · ');
                             }(),
                             maxLines: replace == null ? 1 : 2,
                             overflow: TextOverflow.ellipsis),

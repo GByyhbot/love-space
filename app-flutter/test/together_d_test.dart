@@ -467,6 +467,42 @@ void main() {
       }
     });
 
+    testWidgets('同一关键词切换酷狗与酷我，入库使用新平台编号', (tester) async {
+      final adapter = _withMe((options, i) {
+        if (options.uri.path == '/api/music/search') {
+          final source = options.queryParameters['source'];
+          return _json({
+            'provider': source,
+            'items': [
+              {'id': source == 'kuwo' ? '77' : 'abc', 'provider': source,
+               'title': '你懂得-$source', 'artist': '小沈阳'},
+            ],
+          });
+        }
+        if (options.uri.path == '/api/music/import') return _json({'mid': 'song'});
+        return _json([]);
+      });
+      final container = widgetSetup(adapter);
+      addTearDown(container.dispose);
+      await pumpPage(tester, container);
+      await tester.tap(find.byTooltip('搜歌入单'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '你懂得');
+      await tester.tap(find.text('酷狗'));
+      await tester.pumpAndSettle();
+      expect(find.text('你懂得-kugou'), findsOneWidget);
+      await tester.tap(find.text('酷我'));
+      await tester.pumpAndSettle();
+      expect(find.text('你懂得-kugou'), findsNothing);
+      expect(find.text('你懂得-kuwo'), findsOneWidget);
+      await tester.tap(find.byTooltip('加入歌单'));
+      await tester.pumpAndSettle();
+      final request = adapter.requests.singleWhere((r) => r.uri.path == '/api/music/import');
+      expect(request.data['provider'], 'kuwo');
+      expect(request.data['song_id'], '77');
+      await tester.pump(const Duration(seconds: 3));
+    });
+
     testWidgets('曲目校验失败不能绕过下载接口创建同名记录', (tester) async {
       final adapter = _withMe((options, i) {
         if (options.uri.path == '/api/music/search') {
