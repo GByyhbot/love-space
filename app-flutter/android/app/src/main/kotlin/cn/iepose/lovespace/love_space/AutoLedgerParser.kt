@@ -25,6 +25,7 @@ data class ParsedAutoLedger(
     val content: String,
     val capturedAtMs: Long = System.currentTimeMillis(),
     val captureSource: String = "screen", // screen | notification | text
+    val paymentConfirmed: Boolean = false,
 ) {
     fun toJson(): JSONObject = JSONObject().apply {
         put("id", id)
@@ -40,6 +41,7 @@ data class ParsedAutoLedger(
         put("content", content)
         put("captured_at", capturedAtMs / 1000.0)
         put("capture_source", captureSource)
+        put("payment_confirmed", paymentConfirmed)
     }
 
     fun toMap(): Map<String, Any> = mapOf(
@@ -56,6 +58,7 @@ data class ParsedAutoLedger(
         "content" to content,
         "captured_at" to (capturedAtMs / 1000.0),
         "capture_source" to captureSource,
+        "payment_confirmed" to paymentConfirmed,
     )
 
     companion object {
@@ -72,6 +75,7 @@ data class ParsedAutoLedger(
             daifuRole = o.optString("daifu_role", ""),
             content = o.optString("content", ""),
             capturedAtMs = (o.optDouble("captured_at", 0.0) * 1000.0).toLong(),
+            paymentConfirmed = o.optBoolean("payment_confirmed", false),
             captureSource = o.optString("capture_source", "screen"),
         )
     }
@@ -98,23 +102,19 @@ object AutoLedgerParser {
         "com.xunmeng.pinduoduo",
     )
 
-    // 明确的支付完成 / 代付完成标志
-    private val PAY_SUCCESS_HINTS = listOf(
-        "支付成功", "付款成功", "交易成功", "支付完成", "交易完成", "付款完成",
-        "代付成功", "帮付成功", "已帮TA付款", "已为好友付款", "好友已代付", "已完成付款",
-        "扣款成功", "消费成功", "转账成功", "微信支付凭证",
-        "请好友帮付", "找人付", "帮我付", "帮TA付", "朋友代付", "美团代付", "淘宝帮付", "抖音帮付",
+    // 整行状态或带金额的成功凭证。商品描述中的“支付成功后…”不构成凭证。
+    private val paidStatus = Regex(
+        """^(?:(?:当前状态|交易状态|支付状态|订单状态|微信支付|支付宝)\s*[:：]?\s*)?(?:支付成功|付款成功|交易成功|支付完成|付款完成|代付成功|帮付成功|已帮TA付款|已为好友付款|已完成付款|扣款成功|消费成功|转账成功|已支付|已付款)(?:[，,:：\s]*[¥￥]?\s*\d+(?:[,.]\d+)*元?)?$"""
+    )
+    private val paidNotice = Regex(
+        """(?:^|[\s，,。:：])(?:您已(?:成功)?(?:支付|付款|消费)|已扣款|支付成功|付款成功|消费成功|扣款成功|代付成功)[，,:：\s]*[¥￥]?\s*\d+(?:[,.]\d+)*元?(?:$|[\s，,。；;])"""
     )
 
-    // 强结构化账单/订单详情页特征（移除易在商品浏览页误命中的宽泛词如“商品信息”“实付”）
-    private val STRICT_BILL_DETAIL_MARKERS = listOf(
-        "账单详情", "交易详情", "订单详情", "订单编号", "交易单号", "商户单号",
-        "商家订单号", "支付单号", "支付时间", "付款时间", "下单时间", "当前状态",
-        "付款方式", "支付方式", "商品说明", "收款方", "商户全称", "交易快照", "收单机构",
-    )
-
-    // 商品浏览页 / 购物车 / 直播间 / 下单确认页特征：命中任意 1 条且无明确“支付成功/账单详情”时一律拦截，杜绝抖音/淘宝商品页误记！
     private val BROWSING_OR_CART_BLOCKERS = listOf(
+        "领券中心", "商品推荐", "猜你喜欢",
+        "确认收货后", "预估到手", "优惠后", "待收货", "待发货", "待评价",
+        "商品详情", "宝贝详情", "加入购物袋", "购物袋", "结算明细", "去付款", "去下单",
+        "帮我付", "找人付", "请好友帮付", "申请代付", "等待好友付款", "帮TA付", "待支付",
         "加入购物车", "领券购买", "立即购买", "立即抢购", "去结算", "提交订单", "确认订单",
         "券后价", "已售", "月销", "人付款", "进店逛逛", "关注店铺", "说点什么", "发弹幕",
         "小黄车", "选择规格", "商品评价", "买家秀", "直播中", "购物车", "立即下单",
@@ -123,6 +123,8 @@ object AutoLedgerParser {
 
     // 明确未支付 / 取消 / 退款页面特征
     private val UNPAID_OR_REFUND_HINTS = listOf(
+        "收款成功", "已收钱", "已存入零钱", "转入成功", "到账", "收入", "退款", "验证码",
+        "付款失败", "取消支付", "付款已取消", "交易失败", "支付中", "待确认",
         "余额不足", "支付失败", "交易关闭", "订单已取消", "已取消订单",
         "退款成功", "已全额退款", "等待买家付款", "待付款",
     )
@@ -133,12 +135,12 @@ object AutoLedgerParser {
     )
 
     private val LABELED_AMOUNT_REGEX = Regex(
-        """(?:实付款|实付金额|实付|合计实付|支付金额|付款金额|交易金额|代付金额|帮付金额|消费金额)\s*[:：]?\s*[-]?\s*[¥￥\uE000-\uF8FF]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)"""
+        """(?:实付款|实付金额|实付|合计实付|支付金额|付款金额|交易金额|代付金额|帮付金额|消费金额)\s*[:：]?\s*[-]?\s*[¥￥\uE000-\uF8FF]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)"""
     )
-    private val CURRENCY_AMOUNT_REGEX = Regex("""[-]?\s*[¥￥]\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)""")
-    private val YUAN_AMOUNT_REGEX = Regex("""[-]?\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)\s*元""")
-    private val NEGATIVE_EXPENSE_REGEX = Regex("""^-\s*(\d{1,3}(?:,\d{3})*(?:\.\d{1,2})?|\d{1,7}(?:\.\d{1,2})?)$""")
-    private val BARE_AMOUNT_REGEX = Regex("""^[\uE000-\uF8FF]?\s*(\d{1,3}(?:,\d{3})*\.\d{2}|\d{1,7}\.\d{2})$""")
+    private val CURRENCY_AMOUNT_REGEX = Regex("""[-]?\s*[¥￥]\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)""")
+    private val YUAN_AMOUNT_REGEX = Regex("""[-]?\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,8}(?:\.\d{1,2})?)\s*元""")
+    private val NEGATIVE_EXPENSE_REGEX = Regex("""^-\s*(\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,7}(?:\.\d{1,2})?)$""")
+    private val BARE_AMOUNT_REGEX = Regex("""^[\uE000-\uF8FF]?\s*(\d{1,3}(?:,\d{3})+\.\d{2}|\d{1,7}\.\d{2})$""")
 
     private val ITEM_LABEL_REGEX = Regex(
         """(?:商品说明|商品名称|商品信息|商品|购买内容|购买商品|订单内容|菜品|宝贝)\s*[:：]\s*([^\n\r]{2,120})"""
@@ -244,57 +246,26 @@ object AutoLedgerParser {
     fun parseScreenNodes(packageName: String, rawNodes: List<String>): ParsedAutoLedger? =
         parseScreenNodesWithReason(packageName, rawNodes).item
 
-    /**
-     * 解析屏幕节点并返回诊断原因，彻底杜绝：
-     * 1. 抖音/淘宝/美团商品浏览页、直播间、购物车、待确认支付弹窗误记；
-     * 2. 微信/支付宝支付成功页与账单详情页漏记。
-     */
+    /** 只接受明确完成状态和可核对的金额，订单号及账单标题本身不代表已付款。 */
     fun parseScreenNodesWithReason(packageName: String, rawNodes: List<String>): ScreenParseOutcome {
         val nodes = rawNodes.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (packageName !in WATCHED_PACKAGES) return ScreenParseOutcome(null, "跳过(非支付应用)")
+        if (packageName == "com.tencent.mm" && nodes.any { it in setOf("按住 说话", "按住说话", "切换到按住说话", "切换到键盘", "发送") }) {
+            return ScreenParseOutcome(null, "跳过(聊天界面)")
+        }
         if (nodes.size < 2) return ScreenParseOutcome(null, "跳过(文本不足)")
         val fullText = nodes.joinToString("\n")
         val sourceApp = sourceAppOfPackage(packageName)
         val (payMode, daifuRole) = detectPayMode(fullText, sourceApp)
 
-        val hasPaySuccess = PAY_SUCCESS_HINTS.any { fullText.contains(it) }
-        val isBillDetailHeader = listOf("账单详情", "交易详情", "微信支付凭证").any { fullText.contains(it) }
-
-        // 1. 强拦截商品浏览/购物车/直播/未提交下单页（除非明确处于支付成功页或账单详情页或代付成功页）
-        val hitBrowsing = BROWSING_OR_CART_BLOCKERS.firstOrNull { fullText.contains(it) }
-        if (hitBrowsing != null && !hasPaySuccess && !isBillDetailHeader) {
-            return ScreenParseOutcome(null, "跳过(浏览/下单页:$hitBrowsing)")
+        val blocked = blockedReason(fullText)
+        if (blocked != null) return ScreenParseOutcome(null, "跳过($blocked)")
+        if (fullText.lineSequence().none { paidStatus.matches(it.trim()) }) {
+            return ScreenParseOutcome(null, "跳过(无明确付款完成状态)")
         }
-
-        // 2. 拦截未支付/已取消/已退款页（代付请求页除外）
-        val hitUnpaid = UNPAID_OR_REFUND_HINTS.firstOrNull { fullText.contains(it) }
-        if (payMode == "normal" && hitUnpaid != null) {
-            return ScreenParseOutcome(null, "跳过(未支付/退款:$hitUnpaid)")
-        }
-
-        // 3. 拦截纯收款/收入页
-        if (payMode == "normal" &&
-            listOf("已收钱", "收款成功", "已存入零钱", "转入成功").any { fullText.contains(it) } &&
-            !listOf("支付成功", "付款成功", "实付款", "付款方式").any { fullText.contains(it) }
-        ) {
-            return ScreenParseOutcome(null, "跳过(收款页)")
-        }
-
         val orderNo = extractOrderNo(nodes, fullText)
-        val strictDetailCount = STRICT_BILL_DETAIL_MARKERS.count { fullText.contains(it) }
-
-        // 4. 触发门槛（严格防误报）：
-        //    - 命中明确支付/代付成功文案；或
-        //    - 命中“账单详情/交易详情”且至少有 1 项账单字段；或
-        //    - 提取到了真实订单号（>=8位）且命中 >=2 项账单/订单详情字段。
-        val qualified = hasPaySuccess ||
-            (isBillDetailHeader && strictDetailCount >= 2) ||
-            (orderNo.isNotEmpty() && strictDetailCount >= 2)
-        if (!qualified) {
-            return ScreenParseOutcome(null, "跳过(非支付/账单页)")
-        }
-
-        val amount = extractAmount(nodes, fullText)
-            ?: return ScreenParseOutcome(null, "跳过(未提取到金额)")
+        val amount = confirmedAmount(fullText)
+            ?: return ScreenParseOutcome(null, "跳过(支付金额缺失或不唯一)")
 
         val merchant = extractLabeledValue(
             nodes, fullText, MERCHANT_LABEL_REGEX,
@@ -322,23 +293,20 @@ object AutoLedgerParser {
             daifuRole = daifuRole,
             content = content,
             captureSource = "screen",
+            paymentConfirmed = true,
         )
         return ScreenParseOutcome(item, "已识别 ¥${"%.2f".format(amount)}")
     }
 
     fun parseNotification(packageName: String, title: String, text: String): ParsedAutoLedger? {
+        if (packageName == "com.tencent.mm" && !title.contains("微信支付") && !title.contains("支付成功") &&
+            !title.contains("付款成功") && !title.contains("扣款成功")) return null
         val combined = "$title\n$text".trim()
         if (combined.length < 4) return null
-        val isExpense = listOf(
-            "支付", "付款", "消费", "支出", "扣款", "代付", "帮付", "实付", "已付", "微信支付", "支付宝"
-        ).any { combined.contains(it) }
-        val isIncomeOrRefund = listOf("收款", "到账", "退款", "收入", "转入", "提现", "验证码").any {
-            combined.contains(it)
-        } && !listOf("代付", "帮付", "付款成功", "支付成功").any { combined.contains(it) }
-        if (!isExpense || isIncomeOrRefund) return null
-
+        if (blockedReason(combined) != null) return null
         val nodes = combined.lines().map { it.trim() }.filter { it.isNotEmpty() }
-        val amount = extractAmount(nodes, combined) ?: return null
+        if (nodes.none { paidStatus.matches(it) } && !paidNotice.containsMatchIn(combined)) return null
+        val amount = confirmedAmount(combined) ?: return null
         val sourceApp = sourceAppOfPackage(packageName)
         val orderNo = extractOrderNo(nodes, combined)
         val merchant = extractLabeledValue(nodes, combined, MERCHANT_LABEL_REGEX, listOf("收款方", "商户", "店铺"))
@@ -364,6 +332,8 @@ object AutoLedgerParser {
             daifuRole = daifuRole,
             content = content,
             captureSource = "notification",
+            // 未列入已知应用的银行/短信通知只留作候选，不自动落账。
+            paymentConfirmed = packageName in WATCHED_PACKAGES,
         )
     }
 
@@ -399,6 +369,27 @@ object AutoLedgerParser {
             content = content,
             captureSource = "text",
         )
+    }
+
+    private fun blockedReason(text: String): String? {
+        BROWSING_OR_CART_BLOCKERS.firstOrNull { text.contains(it) }?.let { return "浏览或待付款:$it" }
+        UNPAID_OR_REFUND_HINTS.firstOrNull { text.contains(it) }?.let { return "未支付、退款或收入:$it" }
+        return null
+    }
+
+    // 自动入口禁止拿裸数字（数量、年份、单号）作金额。手动粘贴仍可自行核对。
+    private fun confirmedAmount(text: String): Double? {
+        val labeled = LABELED_AMOUNT_REGEX.findAll(text)
+            .mapNotNull { parseNodeNumber(it.groupValues[1]) }.toSet()
+        if (labeled.isNotEmpty()) return labeled.singleOrNull()
+        val amounts = mutableSetOf<Double>()
+        for (regex in listOf(CURRENCY_AMOUNT_REGEX, YUAN_AMOUNT_REGEX)) {
+            for (m in regex.findAll(text)) parseNodeNumber(m.groupValues[1])?.let { amounts.add(it) }
+        }
+        for (line in text.lines()) {
+            if (NEGATIVE_EXPENSE_REGEX.matches(line.trim())) parseNodeNumber(line)?.let { amounts.add(it) }
+        }
+        return amounts.singleOrNull()
     }
 
     private fun extractAmount(nodes: List<String>, fullText: String): Double? {

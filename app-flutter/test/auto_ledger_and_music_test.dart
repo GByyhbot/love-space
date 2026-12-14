@@ -32,6 +32,10 @@ class _FakeAutoLedgerController extends AutoLedgerController {
 }
 
 void main() {
+  test('旧版候选保留手动确认，新版付款凭证允许自动入账', () {
+    expect(AutoLedgerItem.fromMap({'amount': 55}).paymentConfirmed, isFalse);
+    expect(AutoLedgerItem.fromMap({'amount': 55, 'payment_confirmed': true}).paymentConfirmed, isTrue);
+  });
   test('AutoLedgerItem 与代付标签解析正确', () {
     final item = AutoLedgerItem.fromMap({
       'id': 'cap-1',

@@ -5,10 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.view.accessibility.AccessibilityWindowInfo
 
 /**
- * 自动记账无障碍服务（防饥饿节流 + 尾沿补扫 + 多窗口遍历）：
+ * 自动记账无障碍服务（防饥饿节流 + 尾沿补扫 + 仅当前窗口）：
  * - 修复纯尾沿防抖在支付成功页动画/倒计时持续刷新时“永不触发”的饥饿问题：
  *   距离上次扫描 >= 450ms 时立即扫描；否则最多只排一次延迟补扫（不无限重置）；
  * - 窗口切换时额外在 +900ms 补扫一次覆盖 WebView 异步加载；
@@ -82,40 +81,13 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
         lastScanExecMs = System.currentTimeMillis()
 
         val texts = ArrayList<String>(128)
-        val seenRoots = HashSet<Int>()
-
-        rootInActiveWindow?.let { root ->
-            seenRoots.add(System.identityHashCode(root))
-            try {
-                collectTexts(root, texts, 0)
-            } finally {
-                safeRecycle(root)
-            }
-        }
-
+        // 延迟扫描时用户可能已切换页面，禁止拼接前后窗口的成功状态和价格。
+        val root = rootInActiveWindow ?: return
         try {
-            val winList = windows
-            if (winList != null) {
-                for (w in winList) {
-                    if (w.type != AccessibilityWindowInfo.TYPE_APPLICATION) continue
-                    val root = w.root ?: continue
-                    val rootPkg = root.packageName?.toString() ?: ""
-                    if (rootPkg.isNotEmpty() && rootPkg != pkg && rootPkg !in AutoLedgerParser.WATCHED_PACKAGES) {
-                        safeRecycle(root)
-                        continue
-                    }
-                    if (!seenRoots.add(System.identityHashCode(root))) {
-                        safeRecycle(root)
-                        continue
-                    }
-                    try {
-                        collectTexts(root, texts, 0)
-                    } finally {
-                        safeRecycle(root)
-                    }
-                }
-            }
-        } catch (_: Exception) {
+            if (root.packageName?.toString() != pkg) return
+            collectTexts(root, texts, 0)
+        } finally {
+            safeRecycle(root)
         }
 
         if (texts.size < 2) return
@@ -127,7 +99,7 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
     }
 
     private fun collectTexts(node: AccessibilityNodeInfo?, out: MutableList<String>, depth: Int) {
-        if (node == null || depth > 30 || out.size >= 400) return
+        if (node == null || depth > 30 || out.size >= 400 || !node.isVisibleToUser) return
         val txt = node.text?.toString()?.trim()
         if (!txt.isNullOrEmpty()) out.add(txt)
         val desc = node.contentDescription?.toString()?.trim()

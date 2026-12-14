@@ -56,6 +56,7 @@ class AutoLedgerItem {
     this.content = '',
     this.capturedAt = 0,
     this.captureSource = 'screen',
+    this.paymentConfirmed = false,
   });
 
   final String id;
@@ -71,6 +72,8 @@ class AutoLedgerItem {
   final String content;
   final double capturedAt;
   final String captureSource;
+  // 历史待处理项没有付款凭证标志，只能由用户确认入账。
+  final bool paymentConfirmed;
 
   bool get isDaifu => payMode.isNotEmpty && payMode != 'normal';
 
@@ -93,6 +96,7 @@ class AutoLedgerItem {
       daifuRole: (m['daifu_role'] ?? '').toString(),
       content: (m['content'] ?? '').toString(),
       capturedAt: (m['captured_at'] as num?)?.toDouble() ?? 0,
+      paymentConfirmed: m['payment_confirmed'] == true,
       captureSource: (m['capture_source'] ?? 'screen').toString(),
     );
   }
@@ -207,7 +211,7 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
           if (_disposed || event is! Map) return;
           final item = AutoLedgerItem.fromMap(event);
           if (item.amount <= 0) return;
-          if (state.status.autoCommit) {
+          if (state.status.enabled && state.status.autoCommit && item.paymentConfirmed) {
             unawaited(commitItem(item));
           } else {
             unawaited(refresh());
@@ -248,7 +252,7 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
       state = state.copyWith(status: status, pending: pending, loading: false);
       if (status.enabled && status.autoCommit && pending.isNotEmpty) {
         for (final it in pending) {
-          await commitItem(it);
+          if (it.paymentConfirmed) await commitItem(it);
         }
       }
     } on MissingPluginException {
