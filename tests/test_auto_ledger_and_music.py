@@ -1,4 +1,5 @@
 """自动记账（订单号/商品内容/美团淘宝抖音代付/三层防重）与在线音乐（网易云/开源接口/自动下载入库）测试。"""
+import shutil
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -333,10 +334,26 @@ def test_lyrics_fallback_by_title_and_lrclib(client_a, monkeypatch):
     assert '故事的小黄花' in res.json()['lrc']
 
 
+def _silent_mp3(seconds):
+    # MPEG-1 Layer III: 128 kb/s, 48 kHz, 1152 samples per 384-byte frame.
+    # Round up to a whole frame so ffprobe's integer duration matches the selection.
+    frame = b'\xff\xfb\x94\x00' + bytes(380)
+    return frame * ((seconds * 48000 + 1151) // 1152)
+
+
+@pytest.mark.skipif(not shutil.which('ffprobe'), reason='requires ffprobe (installed in CI)')
+def test_import_samples_have_declared_duration(tmp_path):
+    sample = tmp_path / 'track.mp3'
+    for seconds in (30, 226, 240):
+        sample.write_bytes(_silent_mp3(seconds))
+        assert music_online._probe_music(sample)[0] == seconds
+    with pytest.raises(RuntimeError, match='音频时长'):
+        music_online._check_music_identity('夜曲', '周杰伦', 226, music_online._probe_music(sample))
+
+
 def test_music_import_unblocks_30s_trial_clip(client_a):
-    # 模拟主源返回 400KB 的 30 秒 VIP 试听，解灰源返回 1.2MB 完整 MP3
-    trial_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (400 * 1024))
-    full_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (1100 * 1024))
+    trial_mp3 = _silent_mp3(30)
+    full_mp3 = _silent_mp3(226)
 
     class _FakeResp:
         def __init__(self, body):
@@ -441,7 +458,7 @@ def test_import_song_attaches_mid_to_existing_record(client_a):
     import asyncio
     import json
 
-    fake_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * (1100 * 1024))
+    fake_mp3 = _silent_mp3(240)
     with db.connect() as c:
         uid = c.execute('SELECT id FROM users LIMIT 1').fetchone()['id']
         rid = db.uid()
