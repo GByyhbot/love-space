@@ -71,7 +71,8 @@ def test_kind_mime_zone_map_three_voice_pitfalls():
     assert db.media_dir('timeline', 'audio/mpeg', created).parts[-2:] == ('voice', db.media_month(created))
     assert db.media_dir('private', 'audio/mpeg', created).parts[-2:] == ('voice', db.media_month(created))
     # music/space/inbox 不设类型子目录
-    for z in ('music', 'space', 'inbox'):
+    assert db.media_dir('music', 'audio/mpeg', created) == db.DATA / 'media' / 'music'
+    for z in ('space', 'inbox'):
         assert db.media_dir(z, 'audio/mpeg', created).parts[-2] == z
         assert db.media_dir(z, 'image/jpeg', created) == db.media_dir(z, 'audio/mpeg', created)
     assert db.media_dir('', 'image/jpeg', created) == db.media_dir('inbox', 'image/jpeg', created)

@@ -1225,16 +1225,16 @@ async def import_song_to_library(
     mid = db.uid()
     folder = db.media_dir('music', mime, ts)
     folder.mkdir(parents=True, exist_ok=True)
-    target = folder / (mid + ext)
+    target = folder / ("." + mid + ".part")
     target.write_bytes(audio_bytes)
     try:
         actual = await asyncio.to_thread(_probe_music, target)
         _check_music_identity(clean_title, clean_artist, dur, actual)
-    except (RuntimeError, asyncio.CancelledError):
+    except BaseException:
         target.unlink(missing_ok=True)
         raise
     final_dur = actual[0] or max(0, min(86400, int(dur or 0)))
-    safe_filename = f'{clean_title[:80]}{ext}'.replace('/', '_').replace('\\', '_')
+    safe_filename = ((clean_artist + ' - ' if clean_artist else '') + clean_title).replace('/', '_').replace('\\', '_') + ext
 
     song_meta = {
         'title': clean_title,
@@ -1249,35 +1249,44 @@ async def import_song_to_library(
         'sha256': digest,
     }
 
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
-        c.execute(
-            'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone)'
-            ' VALUES (?,?,?,?,?,?,?,?,?)',
-            (mid, owner_id, safe_filename[:200], mime, len(audio_bytes), ext, ts, 1, 'music'),
-        )
-        playlist_rid = ''
-        if target_record_id:
-            _attach_mid_to_record(c, target_record_id, mid, final_dur, skey, digest)
-            trow = c.execute('SELECT kind FROM records WHERE id=?', (target_record_id,)).fetchone()
-            if trow and trow['kind'] == 'music':
-                playlist_rid = target_record_id
-
-        if add_to_playlist and not playlist_rid:
-            playlist_rid = db.uid()
-            body = {
-                'title': clean_title,
-                'content': clean_artist,
-                'media': [mid],
-                'dur': final_dur,
-                'song': song_meta,
-            }
+    published = None
+    try:
+        with connect() as c:
+            c.execute('BEGIN IMMEDIATE')
+            published = db.publish_music(c, target, safe_filename, ext)
             c.execute(
-                'INSERT INTO records(id,kind,author,body,created,updated,deleted,published)'
-                ' VALUES (?,?,?,?,?,?,NULL,?)',
-                (playlist_rid, 'music', owner_id, dumps(body), ts, ts, ts),
+                'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,music_file)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?)',
+                (mid, owner_id, published.name, mime, len(audio_bytes), ext, ts, 1, 'music', published.name),
             )
-        db.bump_shared(c)
+            playlist_rid = ''
+            if target_record_id:
+                _attach_mid_to_record(c, target_record_id, mid, final_dur, skey, digest)
+                trow = c.execute('SELECT kind FROM records WHERE id=?', (target_record_id,)).fetchone()
+                if trow and trow['kind'] == 'music':
+                    playlist_rid = target_record_id
+
+            if add_to_playlist and not playlist_rid:
+                playlist_rid = db.uid()
+                body = {
+                    'title': clean_title,
+                    'content': clean_artist,
+                    'media': [mid],
+                    'dur': final_dur,
+                    'song': song_meta,
+                }
+                c.execute(
+                    'INSERT INTO records(id,kind,author,body,created,updated,deleted,published)'
+                    ' VALUES (?,?,?,?,?,?,NULL,?)',
+                    (playlist_rid, 'music', owner_id, dumps(body), ts, ts, ts),
+                )
+            db.bump_shared(c)
+    except BaseException:
+        if published is not None and published.exists() and db.same_music(published, target):
+            published.unlink()
+        raise
+    finally:
+        target.unlink(missing_ok=True)
 
     log.info('在线音乐已自动下载入库：%s - %s (mid=%s, record=%s)', clean_title, clean_artist, mid, playlist_rid)
     return {

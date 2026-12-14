@@ -102,6 +102,8 @@ async def lifespan(app):
                 '平' if alb_rep['balanced'] else '不平！停报')
     except Exception:
         logging.getLogger('love').exception('直传相册媒体迁移失败，既有文件仍保留在 timeline')
+    from .music_drop import flatten_library
+    flatten_library()
     stop = threading.Event()
     from .worker import run
     worker = None
@@ -3030,7 +3032,7 @@ async def api_asr(request: Request, user=Depends(current_user)):
             raise HTTPException(422, '该媒体不是音频，无法转文字')
         if row['transcript']:
             return {'text': row['transcript'], 'cached': True}
-        src = db.media_dir(row['zone'], row['mime'], row['created']) / (row['id'] + row['ext'])
+        src = db.original_path(row)
         if not src.is_file():
             raise HTTPException(404, '语音文件已缺失')
         cleanup_dir = None
@@ -3140,7 +3142,9 @@ def media(mid: str, request: Request, preview: bool = False, poster: bool = Fals
     else:
         filename = row['preview'] if preview and row['preview'] else mid + row['ext']
     path = db.media_dir(row['zone'], row['mime'], row['created']) / filename
-    if not path.is_file():
+    if filename == mid + row['ext']:
+        path = db.original_path(row)
+    if path.is_symlink() or not path.is_file():
         raise HTTPException(404, '附件文件不存在，请检查存储')
     if filename.endswith('.preview.jpg'):
         mime_type = 'image/jpeg'

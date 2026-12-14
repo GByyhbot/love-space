@@ -177,10 +177,13 @@ def process_media(stop=None):
     if not row:
         return
     folder = db.media_dir(row['zone'], row['mime'], row['created'])
-    path = folder / (row['id'] + row['ext'])
+    path = db.original_path(row)
     preview = None
     duration = None
     try:
+        if row['zone'] == 'music' and row['mime'].startswith('audio/'):
+            finish_media(row, 'original', duration=probe_duration(path))
+            return
         if row['mime'].startswith('image/'):
             preview = row['id'] + '.preview.jpg'
             try:
@@ -504,11 +507,7 @@ def deliver_webpushes():
 
 
 def remove_media(c, media):
-    folder = db.media_dir(media['zone'], media['mime'], media['created'])
-    for name in (media['id'] + media['ext'], media['preview']):
-        if name:
-            (folder / name).unlink(missing_ok=True)
-    c.execute('DELETE FROM media WHERE id=?', (media['id'],))
+    db.purge_media_files(c, media['id'])
 
 
 def cleanup():

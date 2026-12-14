@@ -199,7 +199,7 @@ def test_music_url_whitelist_and_ssrf_block(monkeypatch):
 
 
 def test_music_search_netease_and_auto_import_dedup(client_a):
-    fake_mp3 = b'ID3\x03\x00\x00\x00\x00\x00\x00' + b'\xff\xfb\x90\x00' + (b'\x00' * 4096)
+    fake_mp3 = _silent_mp3(269)
     fake_search_items = [{
         'id': '186016',
         'provider': 'netease',
@@ -269,6 +269,8 @@ def test_music_search_netease_and_auto_import_dedup(client_a):
             assert mrow is not None
             assert mrow['zone'] == 'music'
             assert mrow['mime'] == 'audio/mpeg'
+            assert db.original_path(mrow) == db.DATA / 'media' / 'music' / '周杰伦 - 晴天.mp3'
+            assert db.original_path(mrow).read_bytes() == fake_mp3
         music_recs = client_a.get('/api/records', params={'kind': 'music'}).json()
         assert len(music_recs) == 1
         assert music_recs[0]['body']['title'] == '晴天'

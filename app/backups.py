@@ -270,11 +270,16 @@ def create_backup(anchor='manual'):
                     reader = sqlite3.connect(snapshot)
                     reader.row_factory = sqlite3.Row   # 下面按列名取 zone/mime
                     try:
-                        media_rows = reader.execute('SELECT id,ext,preview,mime,created,zone FROM media').fetchall()
+                        media_rows = reader.execute('SELECT id,ext,preview,mime,created,zone,music_file FROM media').fetchall()
                     finally:
                         reader.close()
                     for m in media_rows:
                         folder = db.media_dir(m['zone'], m['mime'], m['created'])
+                        if m['zone'] == 'music' and m['music_file']:
+                            src = db.original_path(m)
+                            if src.is_file() and not src.is_symlink():
+                                archive.write(src, 'media/music/' + src.name, compress_type=zipfile.ZIP_STORED)
+                            continue
                         for filename in (m['id'] + m['ext'], m['preview']):
                             if filename and (folder / filename).is_file():
                                 archive.write(folder / filename, 'media/' + filename,
@@ -336,7 +341,7 @@ def user_export(user_id):
                 media = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
                 if not media:
                     continue
-                source = db.media_dir(media['zone'], media['mime'], media['created']) / (mid + media['ext'])
+                source = db.original_path(media)
                 if source.is_file():
                     archive.write(source, 'media/' + mid + media['ext'])
     return path

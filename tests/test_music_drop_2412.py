@@ -23,6 +23,7 @@ from app.db import connect, now
 @pytest.fixture
 def drop_env(tmp_path, monkeypatch):
     """把投放夹/清单隔离到 tmp_path，owner 用现有第一个用户。"""
+    monkeypatch.setattr(db, 'media_dir', lambda *args: tmp_path / 'music')
     drop = tmp_path / 'music-drop'
     drop.mkdir()
     imported = tmp_path / 'music-drop-imported.json'
@@ -83,7 +84,7 @@ def test_import_tagged_and_visible_to_partner(drop_env, client_a, client_b):
         assert media['zone'] == 'music' and media['attached'] == 1
         assert media['owner'] == owner
     folder = db.media_dir('music', 'audio/mpeg', media['created'])
-    assert (folder / (mid + '.mp3')).is_file(), '文件落 music/<月>/<id><ext>'
+    assert (folder / 'song.mp3').is_file() and media['music_file'] == 'song.mp3'
     # 对方可见可播（music 非私密 + body.media 引用）
     resp = client_b.get('/media/' + mid)
     assert resp.status_code == 200, resp.text
@@ -172,3 +173,76 @@ def test_top_level_dur_whitelist(client_a):
         with connect() as c:
             row = c.execute('SELECT body FROM records WHERE id=?', (r.json()['id'],)).fetchone()
             assert 'dur' not in json.loads(row['body']), bad
+
+
+def test_library_in_place_and_restore(drop_env, client_b, tmp_path, monkeypatch):
+    from app.backups import create_backup, restore_backup
+    folder = db.media_dir('music', '', now())
+    folder.mkdir()
+    original = _mp3(folder, '小沈阳 & 沈春阳 - 你懂得.MP3')
+    data = original.read_bytes()
+    _mp3(folder, '拷贝中.mp3', age=0)
+    _mp3(folder, db.uid() + '.preview.m4a')
+    assert music_drop.scan_once()['imported'] == 1
+    assert music_drop.scan_once()['imported'] == 0
+    with connect() as c:
+        row = c.execute('SELECT * FROM media WHERE music_file=?', (original.name,)).fetchone()
+        assert row['status'] == 'original' and not row['preview']
+        assert db.original_path(row) == original
+    assert client_b.get('/media/' + row['id'] + '?preview=true').content == data
+    monkeypatch.setenv('BACKUP_PASSWORD', 'test-secret-123')
+    restored = tmp_path / 'restored'
+    restore_backup(create_backup(), restored, password='test-secret-123')
+    assert (restored / 'media' / 'music' / original.name).read_bytes() == data
+    with connect() as c:
+        db.purge_media_files(c, row['id'])
+    assert not original.exists()
+
+
+def test_music_flatten_preserves_original_m4a_and_collisions(drop_env, client_b):
+    _, _, owner = drop_env
+    folder = db.media_dir('music', '', now())
+    ts = now()
+    old = folder / db.media_month(ts)
+    old.mkdir(parents=True)
+    (folder / '合唱.m4a').write_bytes(b'existing')
+    mid = db.uid()
+    preview = mid + '.preview.m4a'
+    (old / preview).write_bytes(b'preview')
+    (old / (mid + '.m4a')).write_bytes(b'original')
+    with connect() as c:
+        c.execute("INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,preview)"
+                  " VALUES (?,?,?, 'audio/mp4',8,'.m4a',?,1,'music',?)",
+                  (mid, owner, '合唱.m4a', ts, preview))
+        c.execute("INSERT INTO records(id,kind,author,body,created,updated) VALUES (?,'music',?,?,?,?)",
+                  (db.uid(), owner, db.dumps({'title': '合唱', 'media': [mid]}), ts, ts))
+    music_drop.flatten_library()
+    music_drop.flatten_library()
+    assert (folder / '合唱.m4a').read_bytes() == b'existing'
+    assert (folder / '合唱 (2).m4a').read_bytes() == b'original'
+    assert not old.exists()
+    assert (db.DATA / 'music-old-previews' / preview).read_bytes() == b'preview'
+    assert client_b.get('/media/' + mid + '?preview=1').content == b'original'
+
+
+def test_music_attach_keeps_name_and_skips_transcoding(drop_env, monkeypatch):
+    from app import worker
+    _, _, owner = drop_env
+    mid, ts = db.uid(), now()
+    inbox = db.DATA / 'media' / 'inbox' / db.media_month(ts)
+    inbox.mkdir(parents=True, exist_ok=True)
+    (inbox / (mid + '.mp3')).write_bytes(b'ID3abc')
+    with connect() as c:
+        c.execute("INSERT INTO media(id,owner,name,mime,size,ext,created)"
+                  " VALUES (?,?,?, 'audio/mpeg',6,'.mp3',?)", (mid, owner, '我们的歌.mp3', ts))
+        db.mark_attached(c, [mid], zone='music')
+        row = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
+        assert db.original_path(row).name == '我们的歌.mp3'
+        c.execute("UPDATE media SET status='processing' WHERE id=?", (mid,))
+    monkeypatch.setattr(worker, 'claim_pending_media', lambda c: row)
+    monkeypatch.setattr(worker, 'probe_duration', lambda path: 177)
+    worker.process_media()
+    with connect() as c:
+        row = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
+        assert row['status'] == 'original' and not row['preview'] and row['duration'] == 177
+        assert db.original_path(row).read_bytes() == b'ID3abc'

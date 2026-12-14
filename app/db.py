@@ -1,9 +1,11 @@
 import asyncio
 import contextlib
 import datetime as dt
+import filecmp
 import json
 import os
 import secrets
+import shutil
 import sqlite3
 import threading
 import time
@@ -26,19 +28,81 @@ TYPED_ZONES = ('chat', 'timeline', 'album', 'private')
 
 
 def media_dir(zone, mime, created):
-    """媒体物理路径**唯一事实源**：data/media/<zone>/[type/]<YYYY-MM>。
+    """媒体物理路径**唯一事实源**：音乐原曲平铺，其余为 data/media/<zone>/[type/]<YYYY-MM>。
 
     zone 为空（未归类/上传残留）落 inbox；zone 逐字来自 ZONES，未知值一律
     回落 inbox（宁可放临时区，也不写到可能不属于它的分区）。
     旧签名 media_dir(mime, created) 的两参数调用形态必须为零——护栏测试钉死。
     """
     z = zone if zone in ZONES else 'inbox'
-    month = dt.datetime.fromtimestamp(created, dt.timezone.utc).strftime('%Y-%m')
     folder = DATA / 'media' / z
+    if z == 'music' and mime.startswith('audio/'):
+        return folder
+    month = media_month(created)
     if z in TYPED_ZONES:
         kind = 'image' if mime.startswith('image/') else ('video' if mime.startswith('video/') else 'voice')
         return folder / kind / month
     return folder / month
+
+
+def original_path(row):
+    folder = media_dir(row['zone'], row['mime'], row['created'])
+    name = row['id'] + row['ext']
+    if row['zone'] == 'music' and row['mime'].startswith('audio/'):
+        if 'music_file' in row.keys() and row['music_file']:
+            name = row['music_file']
+            if Path(name).name != name or name in ('.', '..'):
+                raise ValueError('无效音乐路径')
+        else:
+            old = folder / media_month(row['created']) / name
+            if old.is_file() and not old.is_symlink():
+                return old
+    return folder / name
+
+
+def same_music(src, dst):
+    return (not src.is_symlink() and not dst.is_symlink() and src.is_file() and dst.is_file()
+            and (src.samefile(dst) or filecmp.cmp(src, dst, shallow=False)))
+
+
+def publish_music(c, src, name, ext):
+    """在同一数据卷内用独占硬链接发布，避免重名覆盖和扫描到未写完的文件。"""
+    folder = media_dir('music', 'audio/mpeg', 0)
+    folder.mkdir(parents=True, exist_ok=True)
+    name = name.replace('\\', '/').split('/')[-1].replace('\x00', '')
+    if not name or name in ('.', '..'):
+        name = '音乐' + ext
+    if not Path(name).suffix:
+        name += ext
+    stem, suffix = Path(name).stem, Path(name).suffix
+    for n in range(1, 10001):
+        tail = (f' ({n})' if n > 1 else '') + suffix
+        candidate = stem.encode()[:max(1, 255-len(tail.encode()))].decode(errors='ignore') + tail
+        dst = folder / candidate
+        if c.execute("SELECT 1 FROM media WHERE zone='music' AND music_file=?", (candidate,)).fetchone():
+            continue
+        if src == dst:
+            return dst
+        try:
+            try:
+                os.link(src, dst)
+            except FileExistsError:
+                raise
+            except OSError:
+                # 跨挂载点 / 不支持硬链接的卷：独占创建，不覆盖用户已有文件。
+                with src.open('rb') as reader, dst.open('xb') as writer:
+                    try:
+                        shutil.copyfileobj(reader, writer)
+                        writer.flush()
+                    except Exception:
+                        writer.close()
+                        dst.unlink(missing_ok=True)
+                        raise
+            return dst
+        except FileExistsError:
+            if not dst.is_symlink() and dst.is_file() and dst.samefile(src):
+                return dst
+    raise FileExistsError('音乐文件重名过多')
 
 
 def media_dir_legacy(mime, created):
@@ -580,7 +644,15 @@ MIGRATIONS = {
     6: ('media 加 gps_source 列（坐标来源标记 exif/mediastore，可空）',
         lambda c: None if 'gps_source' in {r[1] for r in c.execute('PRAGMA table_info(media)')}
         else c.execute('ALTER TABLE media ADD COLUMN gps_source TEXT')),
+    7: ('音乐文件名与索引', lambda c: migrate_music_files(c)),
 }
+
+
+def migrate_music_files(c):
+    if 'music_file' not in {r[1] for r in c.execute('PRAGMA table_info(media)')}:
+        c.execute('ALTER TABLE media ADD COLUMN music_file TEXT')
+    c.execute("CREATE UNIQUE INDEX IF NOT EXISTS music_filename ON media(music_file) "
+              "WHERE zone='music' AND music_file IS NOT NULL")
 
 
 def migrate_media_exif(c):
@@ -755,6 +827,15 @@ def move_media_files(c, mid, zone, *, collect_manifest=None):
         src = next((p for p in candidates if p.is_file()), None)
         if src is None:
             missing += 1
+            continue
+        if zone == 'music' and row['mime'].startswith('audio/') and name == mid + row['ext']:
+            dst = publish_music(c, src, row['name'], row['ext'])
+            c.execute('UPDATE media SET music_file=? WHERE id=?', (dst.name, mid))
+            src.unlink()
+            moved += 1
+            if collect_manifest is not None:
+                collect_manifest.append({'id': mid, 'name': name, 'from': src.relative_to(DATA).as_posix(),
+                                         'to': dst.relative_to(DATA).as_posix()})
             continue
         dst = target / name
         if dst.exists():
@@ -955,8 +1036,11 @@ def purge_media_files(c, mid):
     if not row:
         return
     folder = media_dir(row['zone'], row['mime'], row['created'])
-    for name in _media_file_names(row):
-        (folder / name).unlink(missing_ok=True)
+    if row['zone'] == 'music' and row['mime'].startswith('audio/'):
+        original_path(row).unlink(missing_ok=True)
+    else:
+        for name in _media_file_names(row):
+            (folder / name).unlink(missing_ok=True)
     c.execute('DELETE FROM media WHERE id=?', (mid,))
 
 

@@ -1,20 +1,10 @@
-"""投放文件夹自动入库（2.4.12 条目四）。
-
-主人把音频文件丢进 data/music-drop/（容器内 /data/music-drop/），本模块自动：
-· 只扫顶层文件，子目录忽略并记日志；
-· 最近 2 分钟内修改的文件跳过（防拷一半的半成品）；
-· 白名单 + 魔数嗅探校验，sha256 查防重清单；
-· 建媒体行（zone=music）→ 文件搬移 → 建 kind='music' 记录 → 挂载；
-· 防重清单 data/music-drop-imported.json：命中且媒体仍在 → 删投放副本（已入库副本不留双份）；
-· 失败文件留在投放夹、记清单原因，文件没变化不热重试。
-
-不 import app.main（避免循环依赖），音频嗅探与 MIME_EXT 在本模块内独立实现。
-"""
+"""音乐库顶层原地索引，兼容旧 music-drop 投放目录。"""
 import hashlib
 import json
 import logging
-import shutil
+import re
 import subprocess
+import threading
 from pathlib import Path
 
 from . import db
@@ -25,10 +15,11 @@ log = logging.getLogger('love.music-drop')
 DROP_DIR = db.DATA / 'music-drop'
 IMPORTED = db.DATA / 'music-drop-imported.json'
 FRESH_SECONDS = 120          # 2 分钟内修改的视为半成品
-AUDIO_EXT = {'.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
+AUDIO_EXT = {'.flac': 'audio/flac', '.mp3': 'audio/mpeg', '.m4a': 'audio/mp4', '.aac': 'audio/aac',
              '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.wav': 'audio/wav',
              '.webm': 'audio/webm'}
 _SNIFF = {
+    'audio/flac': lambda b: b[:4] == b'fLaC',
     'audio/mpeg': lambda b: b[:3] == b'ID3' or (len(b) > 1 and b[0] == 0xFF and (b[1] & 0xE0) == 0xE0),
     'audio/mp4': lambda b: b[4:8] == b'ftyp',
     'audio/aac': lambda b: len(b) > 1 and b[0] == 0xFF and (b[1] & 0xF0) == 0xF0,
@@ -57,7 +48,9 @@ def _load_imported():
 
 
 def _save_imported(entries):
-    IMPORTED.write_text(dumps(entries), encoding='utf-8')
+    tmp = IMPORTED.with_suffix('.json.tmp')
+    tmp.write_text(dumps(entries), encoding='utf-8')
+    tmp.replace(IMPORTED)
 
 
 def _probe(path):
@@ -94,95 +87,128 @@ def _first_owner(c):
     return row['id'] if row else None
 
 
+_scan_lock = threading.Lock()
+
+
+def flatten_library():
+    """原曲按库内保存的原名归位。数据库提交后才解绑旧文件，预览单独暂存。"""
+    with connect() as c:
+        ids = [r['id'] for r in c.execute(
+            "SELECT id FROM media WHERE zone='music' AND mime LIKE 'audio/%' AND music_file IS NULL")]
+    for mid in ids:
+        try:
+            with connect() as c:
+                c.execute('BEGIN IMMEDIATE')
+                row = c.execute('SELECT * FROM media WHERE id=? AND music_file IS NULL', (mid,)).fetchone()
+                if not row:
+                    continue
+                name = mid + row['ext']
+                src = next((p for p in (db.original_path(row), *db.legacy_media_paths(row, name))
+                            if p.is_file() and not p.is_symlink()), None)
+                if not src or src.stat().st_size != row['size']:
+                    continue
+                dst = db.publish_music(c, src, row['name'], row['ext'])
+                c.execute("UPDATE media SET music_file=?,preview='',status='original' WHERE id=?",
+                          (dst.name, mid))
+            if src != dst and db.same_music(src, dst):
+                src.unlink()
+            if row['preview'] == mid + '.preview.m4a':
+                preview = src.parent / row['preview']
+                if preview.is_file() and not preview.is_symlink() and preview != dst:
+                    archive = db.DATA / 'music-old-previews'
+                    archive.mkdir(exist_ok=True)
+                    if not (archive / preview.name).exists():
+                        preview.rename(archive / preview.name)
+            if src.parent != dst.parent and src.parent.parent == dst.parent:
+                try:
+                    src.parent.rmdir()  # 仅删除已经空掉的月份目录
+                except OSError:
+                    pass
+        except Exception:
+            log.exception('音乐整理失败，保留旧文件 %s', mid)
+
+
 def scan_once():
-    """扫一轮投放夹。返回 {'imported': n, 'skipped': m, 'failed': k}。"""
+    with _scan_lock:
+        return _scan()
+
+
+def _scan():
+    library = db.media_dir('music', 'audio/mpeg', now())
+    library.mkdir(parents=True, exist_ok=True)
     DROP_DIR.mkdir(parents=True, exist_ok=True)
     imported = _load_imported()
     stats = {'imported': 0, 'skipped': 0, 'failed': 0}
-    owner = None
     with connect() as c:
         owner = _first_owner(c)
+        known = {r['music_file'] or r['id'] + r['ext'] for r in
+                 c.execute("SELECT music_file,id,ext FROM media WHERE zone='music'")}
     if not owner:
-        log.warning('投放夹有文件但空间还没有用户，跳过本轮')
         return stats
-    for path in sorted(DROP_DIR.iterdir()):
-        if path.is_dir():
-            log.info('投放夹子目录忽略：%s', path.name)
-            stats['skipped'] += 1
-            continue
-        if not path.is_file():
-            continue
-        try:
-            age = now() - path.stat().st_mtime
-        except OSError:
-            continue
-        if age < FRESH_SECONDS:
-            stats['skipped'] += 1
-            continue
-        suffix = path.suffix.lower()
-        mime = AUDIO_EXT.get(suffix)
-        if not mime:
-            stats['skipped'] += 1
-            log.info('投放文件非支持音频，跳过：%s', path.name)
-            continue
-        try:
-            head = path.open('rb').read(32)
-        except OSError:
-            continue
-        check = _SNIFF.get(mime)
-        if check and not check(head):
-            stats['failed'] += 1
-            imported[_sha256(path)] = {'reason': '魔数校验不过', 'name': path.name, 'at': now()}
-            _save_imported(imported)
-            log.warning('投放文件魔数校验不过，留在投放夹：%s', path.name)
-            continue
-        digest = _sha256(path)
-        entry = imported.get(digest)
-        # 防重判定：清单命中 + 媒体行在 + 对应 music 记录仍在（删歌→清单失效→可重投）
-        with connect() as c:
-            dup = bool(entry and entry.get('mid') and
-                       c.execute('SELECT 1 FROM media WHERE id=?', (entry['mid'],)).fetchone() and
-                       entry.get('rid') and
-                       c.execute("SELECT 1 FROM records WHERE id=? AND kind='music'",
-                                 (entry['rid'],)).fetchone())
-        if dup:
-            # 已入库且媒体仍在：删投放副本（哈希与清单一致才删，宁可留着不误删）
+    for directory in (library, DROP_DIR):
+        direct = directory == library
+        for path in sorted(directory.iterdir()):
+            if direct and path.name in known:
+                continue
             try:
-                path.unlink(missing_ok=True)
-                stats['skipped'] += 1
-            except OSError:
-                stats['skipped'] += 1
-            continue
-        dur, tag_title, tag_artist = _probe(path)
-        title = tag_title or path.stem[:120]
-        artist = tag_artist or ''
-        ts = now()
-        mid = db.uid()
-        rid = db.uid()
-        folder = db.media_dir('music', mime, ts)
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / (mid + suffix)
-        try:
-            shutil.move(str(path), str(target))   # 搬移不是复制
-            with connect() as c:
-                c.execute('BEGIN IMMEDIATE')
-                c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone)'
-                          ' VALUES (?,?,?,?,?,?,?,?,?)',
-                          (mid, owner, path.name[:200], mime, target.stat().st_size,
-                           suffix, ts, 1, 'music'))
-                body = {'title': title, 'content': artist,
-                        'media': [mid], 'dur': dur}
-                c.execute('INSERT INTO records(id,kind,author,body,created,updated,deleted,published)'
-                          ' VALUES (?,?,?,?,?,?,NULL,?)',
-                          (rid, 'music', owner, dumps(body), ts, ts, ts))
-                db.bump_shared(c)
-            imported[digest] = {'mid': mid, 'rid': rid, 'at': ts, 'name': path.name}
-            _save_imported(imported)
-            stats['imported'] += 1
-            log.info('投放入库成功：%s → music 记录 %s', path.name, rid)
-        except Exception:
-            log.exception('投放入库失败，文件保留在投放夹：%s', path.name)
-            imported[digest] = {'reason': '入库失败', 'name': path.name, 'at': now()}
-            _save_imported(imported)
-            stats['failed'] += 1
+                if (path.is_symlink() or not path.is_file() or path.name.startswith('.') or
+                        re.fullmatch(r'[0-9a-f]{32}\.preview\.m4a', path.name) or
+                        path.suffix.lower() not in AUDIO_EXT):
+                    stats['skipped'] += 1
+                    continue
+                before = path.stat()
+                if now() - before.st_mtime < FRESH_SECONDS:
+                    stats['skipped'] += 1
+                    continue
+                suffix = path.suffix.lower()
+                mime = AUDIO_EXT[suffix]
+                with path.open('rb') as f:
+                    head = f.read(32)
+                digest = _sha256(path)
+                if not _SNIFF[mime](head):
+                    stats['failed'] += 1
+                    imported[digest] = {'reason': '魔数校验不过', 'name': path.name, 'at': now()}
+                    continue
+                entry = imported.get(digest, {})
+                with connect() as c:
+                    dup = c.execute("SELECT m.* FROM media m JOIN records r ON r.id=? "
+                                    "WHERE m.id=? AND r.kind='music'",
+                                    (entry.get('rid'), entry.get('mid'))).fetchone()
+                if dup and db.original_path(dup).is_file():
+                    original = db.original_path(dup)
+                    if not direct and not original.is_symlink() and _sha256(original) == digest:
+                        path.unlink()
+                    stats['skipped'] += 1
+                    continue
+                dur, tag_title, artist = _probe(path)
+                title = tag_title or path.stem[:120]
+                ts, mid, rid = now(), db.uid(), db.uid()
+                with connect() as c:
+                    c.execute('BEGIN IMMEDIATE')
+                    after = path.stat()
+                    if (path.is_symlink() or before.st_size != after.st_size or
+                            before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino):
+                        stats['skipped'] += 1
+                        continue
+                    if direct and c.execute("SELECT 1 FROM media WHERE zone='music' AND music_file=?",
+                                            (path.name,)).fetchone():
+                        continue
+                    target = path if direct else db.publish_music(c, path, path.name, suffix)
+                    c.execute("INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,"
+                              "music_file,status,duration) VALUES (?,?,?,?,?,?,?,1,'music',?,'original',?)",
+                              (mid, owner, path.name, mime, before.st_size, suffix, ts, target.name, dur))
+                    body = {'title': title, 'content': artist, 'media': [mid], 'dur': dur,
+                            'song': {'title': title, 'artist': artist, 'mid': mid, 'dur': dur, 'sha256': digest}}
+                    c.execute("INSERT INTO records(id,kind,author,body,created,updated,deleted,published)"
+                              " VALUES (?,'music',?,?,?,?,NULL,?)", (rid, owner, dumps(body), ts, ts, ts))
+                    db.bump_shared(c)
+                if not direct and db.same_music(path, target):
+                    path.unlink()
+                imported[digest] = {'mid': mid, 'rid': rid, 'at': ts, 'name': target.name}
+                stats['imported'] += 1
+            except Exception:
+                log.exception('音乐导入失败 %s', path.name)
+                stats['failed'] += 1
+    if stats['imported'] or stats['failed']:
+        _save_imported(imported)
     return stats
