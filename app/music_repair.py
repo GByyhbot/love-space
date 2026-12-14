@@ -65,8 +65,8 @@ def replace(rid, data, user):
         with db.connect() as c:
             c.execute('BEGIN IMMEDIATE')
             row, body, song, old = load(c, rid, user)
-            if row['author'] != user['id'] or (old and (old['owner'] != user['id'] or old['zone'] != 'music')):
-                raise HTTPException(403, '只能替换自己音乐库中的原曲')
+            if old and old['zone'] != 'music':
+                raise HTTPException(403, '只能替换音乐库中的原曲')
             if row['updated'] != data.updated:
                 raise HTTPException(409, '歌曲已修改，请刷新后重新试听')
             candidate(c, data.mid, user)

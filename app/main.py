@@ -2292,6 +2292,8 @@ def delete_record(rid: str, user=Depends(current_user)):
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')  # 先读后写，见 update_record 注释
         row = get_record(c, rid, user, True)
+        if row['kind'] == 'music' and row['author'] != user['id']:
+            raise HTTPException(403, '只有添加者可以删除歌曲')
         c.execute('UPDATE records SET deleted=?,updated=? WHERE id=?', (now(), now(), rid))
         if row['kind'] == 'album':
             for item in c.execute("SELECT id,kind,body FROM records WHERE kind NOT IN ('diary','draft','surprise')").fetchall():

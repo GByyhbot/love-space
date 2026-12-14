@@ -138,14 +138,28 @@ class _MusicPageState extends ConsumerState<MusicPage> {
             icon: Icons.upload_rounded,
           ),
         ],
-      // 主题色实心胶囊悬浮钮（2.4.7 乙组，与甲组同源；搜索图标）。
-      floatingActionButton: toolFab(
-        context,
-        tooltip: '搜歌入单',
-        onPressed: () => _showSearch(context, ref),
-        icon: AppIcons.search,
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SafeArea(
+            top: false,
+            bottom: playback.current == null,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 6, 16, 8),
+              child: SizedBox(
+                width: double.infinity,
+                child: toolFab(
+                  context,
+                  tooltip: '搜歌入单',
+                  onPressed: () => _showSearch(context, ref),
+                  icon: AppIcons.search,
+                ),
+              ),
+            ),
+          ),
+          if (playback.current != null) const MiniPlayer(),
+        ],
       ),
-      bottomNavigationBar: playback.current == null ? null : const MiniPlayer(),
       body: RefreshIndicator(
         onRefresh: () => ref.read(togetherControllerProvider.notifier).load(),
         edgeOffset: glassPageTopInset(context),
@@ -226,7 +240,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       Expanded(child: InkWell(
         onTap: index == null ? null : () => _play(items,index:index,open:true),
         child: Row(children:[
-          MusicCover(item,size:46),
+          MusicCover(item,size:48),
           const SizedBox(width:Spacing.sm),
           Expanded(child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
             Text(item.title,maxLines:2,overflow:TextOverflow.ellipsis,

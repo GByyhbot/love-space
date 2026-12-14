@@ -16,6 +16,7 @@ import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:love_space/features/auth/auth_state.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/audio/song_playback.dart' show SongPlaybackController;
 import 'package:love_space/core/chat/chat_media.dart'
@@ -435,6 +436,36 @@ void main() {
       ));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('双方歌曲等高且都能纠错，只有自己的能删除，搜歌不覆盖列表', (tester) async {
+      final container = widgetSetup(_withMe((options, i) => _json([
+        _toolRecord('partner', 'music', author: 'u2', body: {
+          'title': '你懂得',
+          'song': {'src': 'https://example.org/song.mp3'},
+        }),
+        _toolRecord('own', 'music', body: {'title': '自己的歌'}),
+      ])));
+      addTearDown(container.dispose);
+      container.read(authProvider.notifier).reload();
+      await tester.pumpAndSettle();
+      await pumpPage(tester, container);
+      final partner = find.byKey(const ValueKey('partner'));
+      final own = find.byKey(const ValueKey('own'));
+      expect(tester.getSize(partner).height, tester.getSize(own).height);
+      expect(tester.getRect(find.byType(ListView).first).bottom,
+          lessThanOrEqualTo(tester.getRect(find.byTooltip('搜歌入单')).top));
+      for (final tile in [partner, own]) {
+        await tester.tap(find.descendant(
+            of: tile, matching: find.byTooltip('更多操作')));
+        await tester.pumpAndSettle();
+        expect(find.text('更换音源'), findsOneWidget);
+        expect(find.text('替换本地文件'), findsOneWidget);
+        expect(find.text('删除'), tile == own ? findsOneWidget : findsNothing);
+        if (tile == partner) expect(find.text('重新下载'), findsOneWidget);
+        await tester.tapAt(const Offset(2, 2));
+        await tester.pumpAndSettle();
+      }
+    });
 
     testWidgets('曲目校验失败不能绕过下载接口创建同名记录', (tester) async {
       final adapter = _withMe((options, i) {

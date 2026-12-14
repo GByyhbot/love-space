@@ -80,3 +80,22 @@ def test_online_audition_bypasses_library(song, client_a, monkeypatch):
         assert not row['attached'] and not row['zone']
         db.purge_media_files(c, temp)
     assert client_a.get('/media/'+mid).content == b'ID3old'
+
+
+def test_partner_can_correct_shared_song_but_not_delete_it(song, client_a, client_b):
+    path, mid, payload = song
+    record = '/api/records/' + path.split('/')[-1]
+    author = client_a.get(record).json()['author']
+    upload = client_b.post('/api/media', headers={'X-Love-Space': '1'},
+                           files={'file': ('搭档纠错.mp3', b'ID3fixed', 'audio/mpeg')})
+    assert upload.status_code == 200, upload.text
+    result = client_b.post(path + '/replace', json={**payload, 'mid': upload.json()['id']})
+    assert result.status_code == 200, result.text
+    assert result.json()['mid'] == mid
+    assert client_b.delete(record).status_code == 403
+    assert client_a.get(record).json()['author'] == author
+    for client in (client_a, client_b):
+        assert client.get('/media/' + mid).content == b'ID3fixed'
+        assert client.get(path).json()['name'] == '搭档纠错.mp3'
+    assert client_a.post(path + '/replace', json=payload).status_code == 409
+    assert client_a.delete(record).status_code == 200

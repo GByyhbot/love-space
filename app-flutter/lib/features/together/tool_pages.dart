@@ -186,7 +186,9 @@ class ToolTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final me = ref.watch(authProvider.notifier).me;
+    ref.watch(authProvider);
+    final me = ref.read(authProvider.notifier).me;
+    final music = record.kind == 'music';
     final own = me != null && me.user.id == record.author;
     final author = me?.byId(record.author);
     final authorName = author?.name ?? '?';
@@ -220,23 +222,23 @@ class ToolTile extends ConsumerWidget {
                   style: theme.textTheme.labelSmall
                       ?.copyWith(color: theme.colorScheme.outline)),
             ),
-            if (own)
+            if (own || music)
               PopupMenuButton<String>(
                 tooltip: '更多操作',
                 itemBuilder: (_) => [
                   const PopupMenuItem(value: 'edit', child: Text('编辑')),
                   for (final name in extraActions.keys)
                     PopupMenuItem(value: name, child: Text(name)),
-                  const PopupMenuItem(value: 'delete', child: Text('删除')),
+                  if (own) const PopupMenuItem(value: 'delete', child: Text('删除')),
                 ],
                 onSelected: (v) {
                   extraActions[v]?.call();
                   if (v == 'edit') onEdit();
-                  if (v == 'delete') _confirmDelete(context, ref, record);
+                  if (own && v == 'delete') _confirmDelete(context, ref, record);
                 },
               ),
           ]),
-          const SizedBox(height: Spacing.gap),
+          if (!music) const SizedBox(height: Spacing.gap),
           child,
         ]),
       ),
