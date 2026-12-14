@@ -183,6 +183,20 @@ void main() {
     return (auth, putPaths, putBodies);
   }
 
+  testWidgets('窄屏气泡分组可直接切换，计数独立显示，单行素材不占三行', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await pumpSheet(tester);
+    for (final label in ['第 1 组', '第 2 组', '第 3 组']) {
+      expect(find.text(label).hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.text('第 2 组'));
+    await tester.pumpAndSettle();
+    expect(find.text('本组 2 张 · 共 4 张'), findsOneWidget);
+    expect(tester.getSize(find.byType(GridView)).height, lessThan(110));
+  });
+
   testWidgets('保存走按人端点且不触发空间 PUT（mock 计数断言）', (tester) async {
     final (auth, putPaths, putBodies) = await pumpSheet(tester);
     await tester.tap(find.text('使用这个'));
@@ -340,6 +354,8 @@ class _FakeAdapter implements HttpClientAdapter {
       return _json(<String, dynamic>{
         'groups': <Map<String, dynamic>>[
           {'id': 'p1', 'count': 1, 'items': <String>['a.png']},
+          {'id': 'p2', 'count': 2, 'items': <String>['b.png', 'c.png']},
+          {'id': 'p3', 'count': 1, 'items': <String>['d.png']},
         ],
       });
     }

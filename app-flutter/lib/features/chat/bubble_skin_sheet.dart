@@ -10,7 +10,7 @@
 library;
 
 import '../settings/settings_widgets.dart'
-    show GlassActionBar, settingsSelectionBorder;
+    show GlassActionBar, SettingsSegmented, settingsSelectionBorder;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -239,33 +239,12 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
     final Widget body = Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        // 头部：embedded 模式下内联渲染（sheet 模式由 AppleSheetContainer 统一承载抓手、标题与关闭钮）
         if (widget.embedded)
           Padding(
-            padding: const EdgeInsets.fromLTRB(16, 8, 12, 8),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '聊天气泡',
-                        style: theme.textTheme.titleMedium?.copyWith(
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        '只换你发出的气泡，对方的由对方设置',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            padding: const EdgeInsets.fromLTRB(16, 10, 16, 8),
+            child: Text(
+              '只换你发出的气泡，对方的由对方设置',
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
         // 三档样式分段器（与 App 分段器口径一致：圆角 14 槽位 + 选中卡描边阴影）
@@ -298,79 +277,54 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: SizedBox(
-                              height: 32,
-                              child: ListView.separated(
-                                scrollDirection: Axis.horizontal,
-                                itemCount: _groups.length,
-                                separatorBuilder: (_, _) =>
-                                    const SizedBox(width: 6),
-                                itemBuilder: (_, i) {
-                                  final active = _groups[i].id == _pack;
-                                  return InkWell(
-                                    borderRadius: BorderRadius.circular(99),
-                                    onTap: () => _switchPack(_groups[i].id),
-                                    child: AnimatedContainer(
-                                      duration:
-                                          const Duration(milliseconds: 160),
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                      ),
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: active
-                                            ? cs.primary
-                                            : cs.surfaceContainerHighest
-                                                  .withValues(alpha: 0.7),
-                                        borderRadius: BorderRadius.circular(99),
-                                      ),
-                                      child: Text(
-                                        '第 ${i + 1} 组 · ${_groups[i].count}',
-                                        style: theme.textTheme.labelMedium
-                                            ?.copyWith(
-                                              fontWeight: active
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
-                                              color: active
-                                                  ? cs.onPrimary
-                                                  : cs.onSurfaceVariant,
-                                            ),
-                                      ),
+                    if (_groups.isNotEmpty) ...[
+                      Padding(
+                        padding: const EdgeInsets.all(10),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            LayoutBuilder(builder: (context, bounds) {
+                              final width = MediaQuery.textScalerOf(context).scale(12) * 5 + 16;
+                              final columns = (bounds.maxWidth / width).floor().clamp(1, _groups.length);
+                              return Column(children: [
+                                for (var start = 0; start < _groups.length; start += columns)
+                                  Padding(
+                                    padding: EdgeInsets.only(top: start == 0 ? 0 : 6),
+                                    child: SettingsSegmented<String>(
+                                      segments: [
+                                        for (var i = start; i < start + columns && i < _groups.length; i++)
+                                          (_groups[i].id, '第 ${i + 1} 组'),
+                                      ],
+                                      selected: _pack,
+                                      onChanged: _switchPack,
                                     ),
-                                  );
-                                },
-                              ),
-                            ),
-                          ),
-                          if (_groups.isNotEmpty) ...[
-                            const SizedBox(width: 8),
+                                  ),
+                              ]);
+                            }),
+                            const SizedBox(height: 6),
                             Text(
-                              '共 $total 张',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: cs.outline,
-                              ),
+                              '本组 ${_currentGroup?.count ?? 0} 张 · 共 $total 张',
+                              textAlign: TextAlign.center,
+                              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                             ),
                           ],
-                        ],
+                        ),
                       ),
-                    ),
-                    Divider(
-                      height: 1,
-                      color: cs.outlineVariant.withValues(alpha: 0.55),
-                    ),
-                    SizedBox(
-                      height: 216,
-                      child: AnimatedOpacity(
-                        duration: const Duration(milliseconds: 180),
-                        opacity: _mode == ChatBubbleMode.skin ? 1.0 : 0.55,
-                        child: _grid(theme, base),
-                      ),
-                    ),
+                      Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.55)),
+                    ],
+                    LayoutBuilder(builder: (context, bounds) {
+                      // 四列，按实际格宽显示完整行，少量素材不预留空行。
+                      final cell = (bounds.maxWidth - 20 - 3 * 8) / 4;
+                      final rows = (_shown / 4).ceil().clamp(1, 3);
+                      return SizedBox(
+                        height: _shown == 0 ? 120 : 20 + cell * rows + 8 * (rows - 1),
+                        child: AnimatedOpacity(
+                          duration: const Duration(milliseconds: 180),
+                          opacity: _mode == ChatBubbleMode.skin ? 1.0 : 0.55,
+                          child: _grid(theme, base),
+                        ),
+                      );
+                    }),
                   ],
                 ),
               ),

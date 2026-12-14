@@ -847,9 +847,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     return ListView.builder(
       // reverse：底端=最新 → 新消息自动贴底跟随；上翻翻历史不打扰（位置不跳）
       reverse: true,
-      // 顶栏统一化：reverse 列表的视觉顶部 = padding bottom，让出玻璃顶栏高度。
-      padding: EdgeInsets.fromLTRB(
-          0, 8, 0, glassPageTopInset(context) + 8),
+      // 整列已避开浮动顶栏，最新一条只需与输入栏保持正常间距。
+      padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: count,
       itemBuilder: (context, i) {
         if (i >= items.length) {
@@ -1160,16 +1159,6 @@ class _BubbleRow extends ConsumerWidget {
     final skinName = skin.authorMessageUrl;
     final lightText = skin.fg == 'light';
 
-    // 歌卡 / 位置卡 / 一起看邀请卡：整条卡片渲染
-    Widget? card;
-    if (visual.watchInvite != null) {
-      card = WatchInviteCardView(invite: visual.watchInvite!);
-    } else if (visual.song != null) {
-      card = SongCardView(song: visual.song!);
-    } else if (visual.location != null) {
-      card = LocationCardView(location: visual.location!);
-    }
-
     final nativeStyle = defaultChatBubbleStyle(
       theme,
       mine: mine,
@@ -1190,6 +1179,19 @@ class _BubbleRow extends ConsumerWidget {
             : (theme.textTheme.bodyMedium ?? const TextStyle())
                 .copyWith(color: nativeStyle.textColor);
     final skinFg = lightText ? skinLightFg : skinDarkFg;
+
+    // 歌卡 / 位置卡 / 一起看邀请卡：整条卡片渲染
+    Widget? card;
+    if (visual.watchInvite != null) {
+      card = WatchInviteCardView(
+        invite: visual.watchInvite!,
+        foreground: bodyStyle.color,
+      );
+    } else if (visual.song != null) {
+      card = SongCardView(song: visual.song!);
+    } else if (visual.location != null) {
+      card = LocationCardView(location: visual.location!);
+    }
 
     // 气泡内容（皮肤态 / 默认态共用同一份 child，保证两者宽度口径一致）
     final content = Column(

@@ -260,11 +260,10 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
           ],
         ]);
     if (widget.embedded) {
-      return SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: content,
-        ),
+      // 设置页的列表和保存栏已分别处理上下安全区。
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: content,
       );
     }
     return AppleSheetContainer(
@@ -276,10 +275,12 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
     );
   }
 
-  /// 效果预览区：当前选中背景（预设渐变 / 照片缺省占位）+ 遮罩黑层
+  /// 效果预览区：当前选中背景（预设渐变 / 照片）+ 遮罩黑层
   /// （α = dim/100）+ 对方/我方两条样例气泡。
   Widget _previewZone(ThemeData theme) {
     final cs = theme.colorScheme;
+    final base = ref.watch(chatBaseProvider).value;
+    final headers = ref.watch(mediaCookieHeadersProvider).value;
     return Container(
       key: const Key('wallpaper-preview'),
       height: 120,
@@ -294,6 +295,15 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
       ),
       child: Stack(
         children: [
+          if (_bg == 'photo' && _media.isNotEmpty && base != null)
+            Positioned.fill(
+              child: CachedNetworkImage(
+                imageUrl: mediaUrl(base, _media),
+                httpHeaders: headers,
+                fit: BoxFit.cover,
+                errorWidget: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined)),
+              ),
+            ),
           // 遮罩黑层实时跟随 _dim。
           Positioned.fill(
             child: ColoredBox(
@@ -381,6 +391,7 @@ class _Swatch extends StatelessWidget {
                 height: double.infinity,
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(6),
+                  color: bgKey.isEmpty ? theme.colorScheme.surface : null,
                   gradient: presetGradient(bgKey),
                 ),
                 child: bgKey == 'photo'
@@ -392,7 +403,9 @@ class _Swatch extends StatelessWidget {
                                 httpHeaders: headers,
                                 fit: BoxFit.cover))
                         : const Icon(Icons.photo_camera_rounded, size: 22))
-                    : null,
+                    : bgKey.isEmpty
+                        ? Icon(Icons.auto_awesome_outlined, size: 20, color: theme.colorScheme.primary)
+                        : null,
               ),
               // 2.4.1 第 4 项③：选中态统一勾徽（原只有「用照片」卡有边框，
               // 其余靠色差区分——现在全部主题色描边 + 右上角勾）。

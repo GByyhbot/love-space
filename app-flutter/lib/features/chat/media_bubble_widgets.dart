@@ -772,12 +772,14 @@ class LocationCardView extends StatelessWidget {
 
 /// 一起看邀请卡（body.watch_invite = {v: 1, title?, source_label?}）
 class WatchInviteCardView extends StatelessWidget {
-  const WatchInviteCardView({super.key, required this.invite});
+  const WatchInviteCardView({super.key, required this.invite, this.foreground});
+  final Color? foreground;
   final ChatWatchInvite invite;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ink = foreground ?? theme.colorScheme.onSurface;
     final sub = invite.title.isNotEmpty
         ? '《${invite.title}》 · 点开加入放映室'
         : '点开加入同步放映室';
@@ -803,18 +805,18 @@ class WatchInviteCardView extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text('邀请你一起看', style: theme.textTheme.titleSmall),
+                  Text('邀请你一起看', style: theme.textTheme.titleSmall?.copyWith(color: ink)),
                   Text(
                     sub,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: theme.colorScheme.outline),
+                        ?.copyWith(color: ink.withValues(alpha: 0.86)),
                   ),
                 ],
               ),
             ),
-            Icon(Icons.chevron_right_rounded, color: theme.colorScheme.outline),
+            Icon(Icons.chevron_right_rounded, color: ink.withValues(alpha: 0.86)),
           ],
         ),
       ),

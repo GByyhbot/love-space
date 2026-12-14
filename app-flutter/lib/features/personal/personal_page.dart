@@ -175,9 +175,11 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
     );
   }
 
-  Widget _tabs(ThemeData theme) {
+  Widget _tabs(ThemeData theme, double available) {
     final cs = theme.colorScheme;
     final style = theme.textTheme.labelLarge!.copyWith(
+      fontSize: available < 354 ? 12 : 13,
+      letterSpacing: 0,
       fontWeight: FontWeight.w600,
     );
     final scaler = MediaQuery.textScalerOf(context);
@@ -189,9 +191,15 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
         textDirection: Directionality.of(context),
         textScaler: scaler,
       )..layout();
-      widths.add(painter.width.ceilToDouble() + 40);
+      widths.add(painter.width.ceilToDouble());
       if (painter.height + 20 > height) height = painter.height + 20;
       painter.dispose();
+    }
+    // 正常字号让五项一次排完。大字号空间不足时保留横滑与选中项自动露出。
+    final spare = (available - 60 - widths.reduce((a, b) => a + b)) / widths.length;
+    final fits = spare >= 8;
+    for (var i = 0; i < widths.length; i++) {
+      widths[i] += fits ? spare : 40;
     }
     final start = widths.take(_tab).fold<double>(0, (sum, w) => sum + w);
     final reduced = GlassThemeExtension.of(context)
@@ -229,7 +237,9 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
                 child: ListView(
                   controller: _tabsCtrl,
                   scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.fromLTRB(12, 0, 40, 0),
+                  padding: fits
+                      ? const EdgeInsets.symmetric(horizontal: 16)
+                      : const EdgeInsets.fromLTRB(12, 0, 40, 0),
                   children: [
                     SegmentHighlight(
                       target: Rect.fromLTWH(
@@ -333,7 +343,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
             title: '我的小角落',
             subtitle: '有些心事留给自己，有些惊喜留给未来。',
           ),
-          _tabs(theme),
+          LayoutBuilder(builder: (_, bounds) => _tabs(theme, bounds.maxWidth)),
           // IndexedStack 常驻：五 tab 各自状态（滚动位置/加载态）切换不丢
           Expanded(
             child: IndexedStack(
@@ -441,7 +451,7 @@ class _TabFrame extends ConsumerWidget {
             // 2.4.1 第 11 项④：空状态玻璃圆徽（半透底 + 细边 + 外圈淡光晕），
             // 标题与副文跟紧成组居中——五 tab 空态共用同一样式（图标用各自现有）。
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 48),
+              padding: const EdgeInsets.symmetric(vertical: 24),
               child: Column(children: [
                 Container(
                   width: 72,

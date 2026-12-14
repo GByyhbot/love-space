@@ -818,7 +818,7 @@ class WebBackButton extends StatelessWidget {
 /// ── 顶栏统一化（2026-12-13）：文字型玻璃胶囊钮 ──────────────────────
 ///
 /// 供「全部已读」「添加渠道」这类**文字动作**使用：与 [WebTopIconButton]
-/// 同一玻璃底/描边/阴影语言，形态改为胶囊 + 文字（高 34，贴合顶栏行高）。
+/// 同一玻璃底/描边/阴影语言，形态改为胶囊 + 文字（高度跟随顶栏圆钮）。
 /// 纯图标动作仍用 [WebTopIconButton]，不要用本组件包图标。
 class WebCapsuleTextButton extends StatelessWidget {
   const WebCapsuleTextButton({
@@ -851,7 +851,7 @@ class WebCapsuleTextButton extends StatelessWidget {
         onTap: onPressed,
         borderRadius: BorderRadius.circular(AppRadius.pill),
         child: Container(
-          height: 34,
+          height: ChromeMetrics.topBtnSize,
           padding: const EdgeInsets.symmetric(horizontal: Spacing.md),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.pill),

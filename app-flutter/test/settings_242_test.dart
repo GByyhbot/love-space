@@ -25,6 +25,7 @@ import 'package:love_space/features/chat/chat_toast.dart' show ChatToastHost;
 import 'package:love_space/features/home/home_page.dart';
 import 'package:love_space/features/personal/personal_page.dart';
 import 'package:love_space/features/shell/shell_nav_state.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 import 'package:love_space/features/settings/chat_wallpaper_page.dart';
 import 'package:love_space/features/timeline/timeline_page.dart';
 import 'package:love_space/features/together/together_page.dart';
@@ -144,6 +145,20 @@ void main() {
     expect(page.contains(footnote), isTrue, reason: '分区末尾注脚保留');
   });
 
+  testWidgets('顶栏文字操作与圆钮等高，禁用时保持对齐', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: Scaffold(body: Row(children: [
+      WebTopIconButton(tooltip: '刷新', icon: Icons.refresh, onPressed: null),
+      WebCapsuleTextButton(label: '添加渠道', onPressed: null),
+      WebCapsuleTextButton(label: '全部已读', onPressed: null),
+    ]))));
+    final icon = tester.getRect(find.byType(WebTopIconButton));
+    for (final action in find.byType(WebCapsuleTextButton).evaluate()) {
+      final bounds = tester.getRect(find.byWidget(action.widget));
+      expect(bounds.top, icon.top);
+      expect(bounds.bottom, icon.bottom);
+    }
+  });
+
   testWidgets('🔴 第 1 项：393 宽设置页色卡网格与预览区左右同缘 + 文案仅一份',
       (tester) async {
     tester.view.physicalSize = const Size(393, 859);
@@ -160,6 +175,8 @@ void main() {
         page: const Scaffold(body: ChatWallpaperPage()));
     // 渲染断点诊断：AppBar 标题在 / 预览区在（说明 me 已就绪走到色卡后）
     expect(find.text('聊天背景'), findsOneWidget);
+    final card = tester.getRect(find.ancestor(of: find.text('我的手机'), matching: find.byType(Card)).first);
+    expect(tester.getRect(find.text('我的手机')).top - card.top, lessThan(36));
     expect(find.text('背景遮罩'), findsOneWidget,
         reason: '面板渲染到了滑杆（me 已就绪、色卡 GridView 在其上方应已 build）');
     // 文案只出现一次（注脚）
@@ -228,6 +245,7 @@ void main() {
     final diary = find.byKey(const Key('personal-tab-diary'));
     final draft = find.byKey(const Key('personal-tab-draft'));
     final before = tester.getSize(draft);
+    expect(find.byKey(const Key('personal-tab-personal_wish')).hitTestable(), findsOneWidget);
     await tester.tap(draft);
     await tester.pump(const Duration(milliseconds: 65));
     await tester.tap(diary);
@@ -241,6 +259,31 @@ void main() {
     expect(tester.widget<Semantics>(wish).properties.selected, isTrue);
     expect(tester.getRect(wish).right, lessThanOrEqualTo(320 - 30));
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('360 宽角落五个标签首屏均完整且可直接点选', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final adapter = _FakeAdapter((o, i) {
+      if (o.uri.path == '/api/me') return _json(_meFixture());
+      return _json(<Object>[]);
+    });
+    final container = _setup(adapter);
+    addTearDown(container.dispose);
+    await pumpPage(tester, container, page: const PersonalPage());
+    for (final tab in personalTabs) {
+      final button = find.byKey(Key('personal-tab-${tab.id}'));
+      final rect = tester.getRect(button);
+      expect(rect.left, greaterThanOrEqualTo(0));
+      expect(rect.right, lessThanOrEqualTo(360));
+      expect(button.hitTestable(), findsOneWidget);
+    }
+    await tester.tap(find.byKey(const Key('personal-tab-personal_wish')));
+    await tester.pumpAndSettle();
+    final wish = tester.widget<Semantics>(find.byKey(const Key('personal-tab-personal_wish')));
+    expect(wish.properties.selected, isTrue);
+    expect(find.text('许下第一份心愿'), findsOneWidget);
   });
 
   testWidgets('🔴 第 3 项：393 宽滚到末尾「个人心愿」完整可见且点选成功',

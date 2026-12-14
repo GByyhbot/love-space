@@ -169,6 +169,8 @@ void main() {
 
   testWidgets('① 真挂载：两面板容器圆角/高度一致，切换槽位不跳高', (tester) async {
     await _pumpChat(tester);
+    final conversation = find.byWidgetPredicate((w) => w is ListView && w.reverse);
+    expect(tester.widget<ListView>(conversation).padding, const EdgeInsets.symmetric(vertical: 8));
 
     // 工具面板 surface
     await _openFnPanel(tester);
