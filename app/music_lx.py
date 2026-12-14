@@ -77,8 +77,8 @@ def _text(value):
     return html.unescape(re.sub('<[^>]+>', '', str(value or ''))).strip()
 
 
-async def _search(client, source, term, limit, check_url):
-    via_go = bool(gateway())
+async def _search(client, source, term, limit, check_url, direct=False):
+    via_go = bool(gateway()) and not direct
     if via_go:
         if '://' in term:
             raise ValueError('请使用歌名或歌手搜索')
@@ -126,10 +126,10 @@ async def _search(client, source, term, limit, check_url):
     return items
 
 
-async def search(client, source, term, limit, check_url):
+async def search(client, source, term, limit, check_url, direct=False):
     if source != 'lx':
-        return await _search(client, source, term, limit, check_url)
-    results = await asyncio.gather(*(_search(client, p, term, limit, check_url)
+        return await _search(client, source, term, limit, check_url, direct)
+    results = await asyncio.gather(*(_search(client, p, term, limit, check_url, direct)
                                      for p in PLATFORMS), return_exceptions=True)
     groups = [rows for rows in results if isinstance(rows, list)]
     if not any(groups) and len(groups) < len(results):

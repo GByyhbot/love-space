@@ -6,13 +6,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/selection_sheet.dart';
+import 'music_login_sheet.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show filledFieldDecoration;
 
 const musicSources = {
   'kugou': '酷狗',
   'kuwo': '酷我',
-  'lx': '洛雪·轻量',
+  'lx': '酷狗＋酷我',
   'netease': '网易云',
   'gdstudio': 'GDStudio',
   'meting': 'Meting',
@@ -39,6 +41,9 @@ class _MusicSettingsSheet extends ConsumerStatefulWidget {
 
 class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
   String _provider = 'netease';
+  String _script = '';
+  Map<String, String> _scripts = {};
+  Map _methods = {};
   String _quality = 'standard';
   bool _autoDownload = true;
   bool _hasCookie = false;
@@ -76,6 +81,9 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
         final d = r.data as Map;
         setState(() {
           _provider = (d['provider'] ?? 'netease').toString();
+          _script = d['lx_script'] ?? '';
+          _scripts = Map<String, String>.from(d['lx_scripts'] ?? {});
+          _methods = d['login_methods'] ?? {};
           _quality = (d['quality'] ?? 'standard').toString();
           _autoDownload = d['auto_download'] != false;
           _hasCookie = d['has_cookie'] == true;
@@ -97,6 +105,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.put('/api/music/config', data: {
         'provider': _provider,
+        if (_scripts.isNotEmpty) 'lx_script': _script,
         'api_base': _apiBaseCtrl.text.trim(),
         if (_cookieCtrl.text.trim().isNotEmpty)
           'netease_cookie': _cookieCtrl.text.trim(),
@@ -135,6 +144,24 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
       }
       return false;
     }
+  }
+
+  Future<void> _login(String platform, bool sms) async {
+    final success = await showModalBottomSheet<bool>(
+      context: context, isScrollControlled: true, backgroundColor: Colors.transparent,
+      builder: (_) => MusicLoginSheet(platform: platform, sms: sms),
+    );
+    if (!mounted || success != true) return;
+    setState(() {
+      if (platform == 'netease') {
+        _hasCookie = true;
+        _clearCookie = false;
+        _cookieCtrl.clear();
+      }
+      _testOk = true;
+      _testResult = '${musicSources[platform]}已登录';
+    });
+    ref.read(chatToastProvider.notifier).show(_testResult!, tone: ChatToastTone.success);
   }
 
   Future<void> _test() async {
@@ -208,9 +235,45 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
                     ),
                 ],
               ),
-              if (const {'lx', 'kugou', 'kuwo'}.contains(_provider))
+              if (_scripts.isNotEmpty)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('洛雪解析脚本'),
+                  subtitle: Text(_scripts[_script] ?? '关闭 · 使用平台原线路'),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    final chosen = await showSelectionSheet<String>(
+                      context: context, title: '洛雪解析脚本', selected: _script,
+                      options: [
+                        const SelectionOption(value: '', label: '关闭 · 使用平台原线路'),
+                        for (final e in _scripts.entries)
+                          SelectionOption(value: e.key, label: e.value),
+                      ],
+                    );
+                    if (mounted && chosen != null) setState(() => _script = chosen);
+                  },
+                ),
+              if (_script.isNotEmpty)
+                const Text('仅对新搜索的酷狗、酷我、网易云歌曲生效。第三方脚本会收到曲目信息，平台登录凭据不会传给脚本。'),
+              if (_methods.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const Text('平台账号'),
+                for (final platform in ['netease', 'kugou'])
+                  Wrap(crossAxisAlignment: WrapCrossAlignment.center, spacing: 6, children: [
+                    Text(musicSources[platform]!),
+                    if ((_methods[platform] as List? ?? []).isEmpty)
+                      const Text('需先配置对应登录服务'),
+                    for (final method in _methods[platform] as List? ?? [])
+                      TextButton(
+                        onPressed: () => _login(platform, method == 'sms'),
+                        child: Text(method == 'sms' ? '短信登录' : '扫码登录'),
+                      ),
+                  ]),
+                const Text('酷我当前仅支持直接使用曲库。'),
+              ],
+              if (_script.isEmpty && const {'lx', 'kugou', 'kuwo'}.contains(_provider))
                 Text(
-                  (_provider == 'lx' ? '洛雪·轻量合并酷狗和酷我结果。' : '') +
+                  (_provider == 'lx' ? '同时搜索酷狗和酷我。' : '') +
                       (_goMusic ? '已配置自建 go-music-api，账号在该服务中管理。' : '当前直连平台，部分版本可能需要账号授权。'),
                   style: theme.textTheme.bodySmall,
                 ),

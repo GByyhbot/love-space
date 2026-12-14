@@ -71,6 +71,7 @@ services:
       AMAP_WEB_KEY: ${AMAP_WEB_KEY:-}
       # 在线音乐（默认对接网易云公开接口 + 开源解析，使用后自动下载到音乐库；
       # 若需 VIP 完整/无损曲目，可配置自建 NeteaseCloudMusicApi / Meting-API 地址与 Cookie）
+      MUSIC_KUGOU_API_BASE: ${MUSIC_KUGOU_API_BASE:-}
       MUSIC_GO_API_BASE: ${MUSIC_GO_API_BASE:-}
       MUSIC_PROVIDER: ${MUSIC_PROVIDER:-netease}
       MUSIC_API_BASE: ${MUSIC_API_BASE:-}

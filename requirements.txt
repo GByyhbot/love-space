@@ -10,3 +10,4 @@ cryptography==50.0.1
 tzdata==2026.2
 pywebpush==2.5.0
 sherpa-onnx==2.0.2
+qrcode==8.2

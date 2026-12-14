@@ -25,6 +25,7 @@ import 'package:love_space/core/together/together_data.dart';
 import 'package:love_space/features/chat/chat_toast.dart' show ChatToastHost;
 import 'package:love_space/features/together/ledger_page.dart';
 import 'package:love_space/features/together/music_page.dart';
+import 'package:love_space/features/together/music_login_sheet.dart';
 import 'package:love_space/features/together/quest_page.dart';
 import 'package:love_space/features/together/together_controller.dart';
 import 'package:love_space/features/together/together_page.dart';
@@ -465,6 +466,50 @@ void main() {
         await tester.tapAt(const Offset(2, 2));
         await tester.pumpAndSettle();
       }
+    });
+
+    testWidgets('音乐设置可选择脚本，短信验证码随会话验证并关闭登录面板', (tester) async {
+      final adapter = _withMe((options, i) {
+        if (options.uri.path == '/api/music/config') {
+          return _json({
+            'lx_scripts': {'fish': 'Fish'},
+            'login_methods': {'kugou': ['qr', 'sms']},
+          });
+        }
+        if (options.uri.path == '/api/music/login') {
+          return _json(options.data['action'] == 'sms'
+              ? {'ticket': 'ticket-1'} : {'status': 'success'});
+        }
+        return _json([]);
+      });
+      final container = widgetSetup(adapter);
+      addTearDown(container.dispose);
+      await pumpPage(tester, container);
+      Future<void> tap(Finder finder) async {
+        await tester.ensureVisible(finder);
+        await tester.pumpAndSettle();
+        await tester.tap(finder);
+        await tester.pumpAndSettle();
+      }
+      await tap(find.byKey(const Key('music-settings-btn')));
+      await tap(find.text('洛雪解析脚本'));
+      await tap(find.text('Fish'));
+      await tap(find.text('短信登录'));
+      final fields = find.descendant(
+          of: find.byType(MusicLoginSheet), matching: find.byType(TextField));
+      await tester.enterText(fields.first, '13800000000');
+      await tap(find.text('获取验证码'));
+      await tester.enterText(fields.at(1), '123456');
+      await tap(find.text('验证并登录'));
+      expect(find.byType(MusicLoginSheet), findsNothing);
+      final calls = adapter.requests.where((r) => r.uri.path == '/api/music/login');
+      expect(calls.last.data['ticket'], 'ticket-1');
+      expect(calls.last.data['code'], '123456');
+      await tap(find.byKey(const Key('music-settings-save-btn')));
+      final saved = adapter.requests.lastWhere((r) => r.method == 'PUT');
+      expect(saved.data['lx_script'], 'fish');
+      expect(saved.data.containsKey('code'), isFalse);
+      await tester.pump(const Duration(seconds: 3));
     });
 
     testWidgets('同一关键词切换酷狗与酷我，入库使用新平台编号', (tester) async {

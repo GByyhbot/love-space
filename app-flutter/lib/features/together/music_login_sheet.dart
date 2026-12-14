@@ -1,0 +1,178 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/api/api_client.dart' as api;
+import '../../core/ui/apple_ui.dart';
+import '../settings/settings_widgets.dart' show filledFieldDecoration;
+
+class MusicLoginSheet extends ConsumerStatefulWidget {
+  const MusicLoginSheet({super.key, required this.platform, required this.sms});
+  final String platform;
+  final bool sms;
+
+  @override
+  ConsumerState<MusicLoginSheet> createState() => _MusicLoginSheetState();
+}
+
+class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
+  final phone = TextEditingController();
+  final code = TextEditingController();
+  final userId = TextEditingController();
+  Timer? timer;
+  String ticket = '', image = '', hint = '';
+  bool busy = false;
+  int remaining = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.sms) Future.microtask(() => submit('qr'));
+  }
+
+  @override
+  void dispose() {
+    timer?.cancel();
+    phone.dispose();
+    code.dispose();
+    userId.dispose();
+    super.dispose();
+  }
+
+  Future<void> submit(String action) async {
+    if (busy || !mounted) return;
+    if (action == 'qr') {
+      timer?.cancel();
+      image = '';
+      hint = '正在获取二维码…';
+    }
+    setState(() => busy = true);
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      if (!mounted) return;
+      final data = api.readPayload<Map>(
+        await dio.post(
+          '/api/music/login',
+          data: {
+            'platform': widget.platform,
+            'action': action,
+            if (action == 'sms') 'phone': phone.text.trim(),
+            if (action == 'poll' || action == 'verify') 'ticket': ticket,
+            if (action == 'verify') ...{
+              'code': code.text.trim(),
+              'userid': userId.text.trim(),
+            },
+          },
+        ),
+      );
+      if (!mounted) return;
+      if (data['status'] == 'success') {
+        Navigator.of(context).pop(true);
+        return;
+      }
+      if (action == 'sms') {
+        ticket = data['ticket'] as String;
+        code.clear();
+        hint = '验证码已发送，3 分钟内有效。';
+        remaining = 60;
+        timer?.cancel();
+        timer = Timer.periodic(const Duration(seconds: 1), (t) {
+          if (mounted) setState(() => remaining--);
+          if (!mounted || remaining <= 0) t.cancel();
+        });
+      } else if (!widget.sms) {
+        if (action == 'qr') {
+          ticket = data['ticket'] as String;
+          image = data['image'] as String;
+        }
+        hint = data['status'] == 'scanned' ? '已扫码，请在官方客户端确认' : '请使用官方音乐客户端扫码';
+        timer = Timer(const Duration(seconds: 3), () => submit('poll'));
+      }
+    } catch (e) {
+      if (!mounted) return;
+      hint = api.errorDetail(e);
+      if (!widget.sms) image = '';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final kugou = widget.platform == 'kugou';
+    final name = kugou ? '酷狗' : '网易云';
+    return AppleSheetContainer(
+      title: '$name · ${widget.sms ? "短信登录" : "扫码登录"}',
+      subtitle: '登录后两人共享该音乐账号的播放权限，请确认后继续。',
+      onClose: () => Navigator.pop(context),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (widget.sms) ...[
+              TextField(
+                controller: phone,
+                keyboardType: TextInputType.phone,
+                enabled: !busy,
+                onChanged: (_) => setState(() {
+                  ticket = '';
+                  hint = '';
+                }),
+                decoration: filledFieldDecoration(hint: '中国大陆手机号'),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: code,
+                      keyboardType: TextInputType.number,
+                      autofillHints: const [AutofillHints.oneTimeCode],
+                      decoration: filledFieldDecoration(hint: '短信验证码'),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton(
+                    onPressed: busy || remaining > 0
+                        ? null
+                        : () => submit('sms'),
+                    child: Text(remaining > 0 ? '$remaining 秒' : '获取验证码'),
+                  ),
+                ],
+              ),
+              if (kugou) ...[
+                const SizedBox(height: 10),
+                TextField(
+                  controller: userId,
+                  keyboardType: TextInputType.number,
+                  decoration: filledFieldDecoration(hint: '酷狗用户 ID（多账号时填写）'),
+                ),
+              ],
+            ] else if (image.isNotEmpty)
+              Image.memory(
+                base64Decode(image),
+                width: 200,
+                height: 200,
+                filterQuality: FilterQuality.none,
+              )
+            else if (busy)
+              const CircularProgressIndicator(),
+            Padding(padding: const EdgeInsets.all(12), child: Text(hint)),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: busy || (widget.sms && ticket.isEmpty)
+                    ? null
+                    : () => submit(widget.sms ? 'verify' : 'qr'),
+                child: Text(widget.sms ? '验证并登录' : '刷新二维码'),
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+        ),
+      ),
+    );
+  }
+}

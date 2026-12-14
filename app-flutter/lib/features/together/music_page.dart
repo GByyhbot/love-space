@@ -470,7 +470,10 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                         subtitle: Text(
                             () {
                               final artist = (it['artist'] ?? '').toString();
-                              final platform = musicSources[it['provider']] ?? it['provider'] ?? '';
+                              final provider = it['provider'] ?? '';
+                              final platform = provider.startsWith('lx:')
+                                  ? '洛雪 · ${musicSources[provider.split(':').last] ?? provider}'
+                                  : musicSources[provider] ?? provider;
                               if (replace != null) {
                                 final seconds = int.tryParse(it['dur'] ?? '') ?? 0;
                                 return [artist, it['album'] ?? '', platform,
@@ -483,7 +486,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                               final tag = inLib
                                   ? '已在库'
                                   : (dl ? '可下载' : (vip ? 'VIP(需配置)' : '仅试听'));
-                              return [artist, platform, if (inLib || !{'kuwo', 'kugou'}.contains(it['provider'])) tag]
+                              return [artist, platform, if (inLib || (!provider.startsWith('lx:') && !{'kuwo', 'kugou'}.contains(provider))) tag]
                                   .where((v) => v.isNotEmpty).join(' · ');
                             }(),
                             maxLines: replace == null ? 1 : 2,

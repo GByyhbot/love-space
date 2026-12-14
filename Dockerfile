@@ -24,6 +24,8 @@ RUN if [ -n "$APT_MIRROR" ]; then \
     && apt-get install -y --no-install-recommends ffmpeg tzdata nodejs \
     && rm -rf /var/lib/apt/lists/*
 
+COPY --from=denoland/deno:bin-2.9.8 /deno /usr/local/bin/deno
+
 WORKDIR /srv
 
 COPY requirements.txt .
@@ -35,6 +37,7 @@ RUN if [ -n "$PIP_INDEX_URL" ]; then \
     fi
 
 COPY app app
+RUN deno --version && python -m app.lx_runtime
 COPY static static
 RUN chmod -R a+rX /srv/app /srv/static
 

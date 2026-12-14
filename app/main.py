@@ -49,7 +49,7 @@ from . import validation
 from . import rev_cache
 from . import importers
 from . import period
-from . import music_online, music_repair
+from . import music_online, music_repair, music_login, lx_runtime
 from . import auto_ledger
 from .config import APK_VERSION, BUILD_ID, WEB_VERSION, SPACE_ROUTES, route_origins
 from .serializers import serialize, serialize_many
@@ -127,6 +127,7 @@ async def lifespan(app):
 app = FastAPI(title='恋爱空间', lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 # 2.8.8 汉化批：422 校验错误一律中文口径，且响应体不带 input 回显（密码原文不许外泄）
 app.add_exception_handler(RequestValidationError, validation.validation_exception_handler)
+app.include_router(music_login.router)
 app.include_router(report_routes.router)  # 情侣主动报备（P0）：/api/peer/report、/ack、/report-presets
 
 
@@ -3635,6 +3636,7 @@ class MusicImportInput(BaseModel):
 
 
 class MusicConfigInput(BaseModel):
+    lx_script: str | None = Field(default=None, max_length=32)
     provider: str | None = Field(default=None, max_length=32)
     api_base: str | None = Field(default=None, max_length=300)
     netease_cookie: str | None = Field(default=None, max_length=4000)
@@ -3645,11 +3647,14 @@ class MusicConfigInput(BaseModel):
 
 @app.get('/api/music/config')
 def music_config(user=Depends(current_user)):
-    return music_online.get_public_config()
+    return {**music_online.get_public_config(), 'login_methods': music_login.methods(),
+            'lx_scripts': {k: v['name'] for k, v in lx_runtime.SCRIPTS.items()}}
 
 
 @app.put('/api/music/config')
 def update_music_config(body: MusicConfigInput, user=Depends(current_user)):
+    if body.lx_script and body.lx_script not in lx_runtime.SCRIPTS:
+        raise HTTPException(422, '未知的洛雪音源脚本')
     if body.provider is not None and body.provider.strip().lower() not in music_online.VALID_PROVIDERS:
         raise HTTPException(422, '不支持的在线音乐来源')
     if body.quality is not None and body.quality.strip().lower() not in music_online.VALID_QUALITIES:
@@ -3659,6 +3664,7 @@ def update_music_config(body: MusicConfigInput, user=Depends(current_user)):
         if parts.scheme not in ('http', 'https') or not parts.hostname:
             raise HTTPException(422, '自建音乐 API 地址格式不正确（需 http:// 或 https:// 开头）')
     return music_online.save_config(
+        lx_script=body.lx_script,
         provider=body.provider,
         api_base=body.api_base,
         netease_cookie=body.netease_cookie,

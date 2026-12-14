@@ -26,7 +26,8 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import db, music_lx
+from . import db, music_lx, lx_runtime
+from .security import cipher
 from .db import connect, dumps, now
 
 log = logging.getLogger('love.music-online')
@@ -107,6 +108,7 @@ def load_saved_config() -> dict:
 
 def save_config(
     *,
+    lx_script: str | None = None,
     provider: str | None = None,
     api_base: str | None = None,
     netease_cookie: str | None = None,
@@ -116,6 +118,8 @@ def save_config(
 ) -> dict:
     """持久化在线音乐配置到 settings 表并清空搜索缓存。"""
     cfg = load_saved_config()
+    if lx_script is not None:
+        cfg['lx_script'] = lx_script
     if provider is not None:
         p = provider.strip().lower()
         if p in VALID_PROVIDERS:
@@ -129,9 +133,13 @@ def save_config(
             if parts.scheme in ('http', 'https') and parts.hostname:
                 cfg['api_base'] = b[:300]
     if clear_cookie:
+        cfg.pop('sealed_music_cookie', None)
         cfg['netease_cookie'] = ''
     elif netease_cookie is not None and netease_cookie.strip():
-        cfg['netease_cookie'] = netease_cookie.strip()[:4000]
+        cfg.pop('netease_cookie', None)
+        cfg['sealed_music_cookie'] = cipher(b'love-space:music:v1').encrypt(
+            netease_cookie.strip()[:4000].encode()).decode()
+        cfg['cookie_base'] = cfg.get('api_base') or os.getenv('MUSIC_API_BASE', '').strip().rstrip('/')
     if quality is not None:
         q = quality.strip().lower()
         if q in VALID_QUALITIES:
@@ -166,6 +174,13 @@ def get_api_base() -> str:
 
 def get_netease_cookie() -> str:
     saved = load_saved_config()
+    if saved.get('sealed_music_cookie'):
+        if saved.get('cookie_base') != get_api_base():
+            return ''
+        try:
+            return cipher(b'love-space:music:v1').decrypt(saved['sealed_music_cookie'].encode()).decode()
+        except Exception:
+            return ''
     if 'netease_cookie' in saved:
         return str(saved.get('netease_cookie') or '').strip()
     return (os.environ.get('NETEASE_COOKIE') or '').strip()
@@ -191,6 +206,7 @@ def get_public_config() -> dict:
     env_base = (os.environ.get('MUSIC_API_BASE') or '').strip().rstrip('/')
     return {
         'provider': get_provider(),
+        'lx_script': load_saved_config().get('lx_script', ''),
         'api_base': saved_base,
         'quality': get_quality(),
         'auto_download': auto_download_enabled(),
@@ -601,6 +617,8 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
     sid = (song_id or '').strip()
     clean_title = (title or '').strip()[:120]
     clean_artist = (artist or '').strip()[:120]
+    if (provider or '').startswith('lx:'):
+        provider = provider.split(':')[-1]
     valid_sid = (
         (provider or '').lower() in ('netease', 'gdstudio', 'meting', '')
         and sid.isascii() and sid.isdecimal() and 1 <= len(sid) <= 20
@@ -721,7 +739,8 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     api_base = get_api_base()
     automatic = (not source and provider == 'netease' and not load_saved_config().get('provider')
                  and not os.getenv('MUSIC_PROVIDER'))
-    key = f'{provider}|{automatic}|{api_base}|{music_lx.gateway()}|{term}|{limit}'
+    script = load_saved_config().get('lx_script', '')
+    key = f'{script}|{provider}|{automatic}|{api_base}|{music_lx.gateway()}|{term}|{limit}'
     stamp = time.time()
     with _SEARCH_CACHE_LOCK:
         hit = _SEARCH_CACHE.get(key)
@@ -735,7 +754,7 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     try:
         async with httpx.AsyncClient(timeout=10.0, trust_env=False, follow_redirects=True) as client:
             if provider in music_lx.SOURCES:
-                items = await music_lx.search(client, provider, term, limit, music_url)
+                items = await music_lx.search(client, provider, term, limit, music_url, direct=bool(script))
             elif provider == 'meting':
                 if not api_base:
                     return {'provider': provider, 'items': [], 'error': '请先配置 Meting 接口地址'}
@@ -775,6 +794,12 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
         return {'items': [], 'provider': used_provider,
                 'error': '在线音乐暂时连不上，请稍后重试或从歌单里挑一首'}
 
+    if script in lx_runtime.SCRIPTS:
+        for item in items:
+            platform = item.get('provider')
+            if platform in lx_runtime.PLATFORMS:
+                item['provider'] = f'lx:{script}:{platform}'
+                item['preview'] = ''
     with _SEARCH_CACHE_LOCK:
         _SEARCH_CACHE[key] = (stamp, items, used_provider)
         if len(_SEARCH_CACHE) > 200:
@@ -880,6 +905,21 @@ async def resolve_audio_candidates(
     def _add(target: list[str], u: str):
         if u and u not in full_candidates and u not in fallback_candidates:
             target.append(u)
+
+    if prov.startswith('lx:'):
+        try:
+            _, name, platform = prov.split(':')
+            raw = await lx_runtime.resolve(name, platform, sid, title, artist, get_quality())
+            parsed = urlparse(raw)
+            cdns = ('.kuwo.cn', '.kugou.com', '.kugou.net', '.music.126.net',
+                    '.qqmusic.qq.com', '.migu.cn', '.music.tc.qq.com')
+            if (parsed.scheme in ('http', 'https') and parsed.username is None
+                    and parsed.port in (None, 80, 443) and (parsed.hostname or '').endswith(cdns)
+                    and len(raw) <= 4096):
+                return [raw]
+        except Exception:
+            log.info('LX 解析不可用: %s', prov)
+        return []
 
     if prov in music_lx.PLATFORMS:
         try:
@@ -1202,11 +1242,13 @@ async def import_song_to_library(
         )
         await _try_download_list(client, candidates)
         # 若主源失败或仅返回 30 秒 VIP 试听，自动走多源解灰（酷我/JOOX/酷狗/咪咕）拿完整版
-        if not audio_bytes and clean_title and prov not in music_lx.PLATFORMS:
+        if not audio_bytes and clean_title and prov not in music_lx.PLATFORMS and not prov.startswith('lx:'):
             unblock_urls = await _resolve_unblock_candidates(client, clean_title, clean_artist)
             if unblock_urls:
                 await _try_download_list(client, unblock_urls)
 
+    if not audio_bytes and prov.startswith('lx:'):
+        raise RuntimeError('该洛雪脚本未能获取完整音频，请切换脚本或选择平台直连后重新搜索')
     if not audio_bytes and prov in music_lx.PLATFORMS:
         raise RuntimeError('该版本暂时无法获取完整音频，请检查平台权限或手动更换音源')
     if not audition and not audio_bytes and trial_backup is not None:
