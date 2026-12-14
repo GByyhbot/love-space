@@ -494,7 +494,7 @@ const kindLabel = {
   'personal_wish': '个人心愿', 'mood': '每日心情', 'note': '留言板',
   'question': '情侣问答', 'habit': '共同打卡', 'chat': '聊天',
   'album': '相册', 'quest': '恋爱清单', 'ledger': '共同账本',
-  'period': '生理期', 'music': '音乐',
+  'period': '生理期', 'music': '音乐', 'trip': '双人旅记',
 };
 
 class MonthCount {

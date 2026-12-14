@@ -153,6 +153,13 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
                             onTap: () => context.push('/together/quest'),
                           ),
                           AppleGroupedRow(
+                            icon: Icons.explore_rounded,
+                            tone: AppleIconTone.teal,
+                            title: '双人旅记',
+                            subtitle: '一起排行程、备行李，记下沿途的风景',
+                            onTap: () => context.push('/together/trips'),
+                          ),
+                          AppleGroupedRow(
                             icon: Icons.account_balance_wallet_rounded,
                             tone: AppleIconTone.amber,
                             title: '共同账本',

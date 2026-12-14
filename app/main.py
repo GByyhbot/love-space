@@ -1453,6 +1453,9 @@ class PersonalWishUnlockInput(BaseModel):
 
 
 def clean_body(c, kind, data, user_id, previous=None):
+    if kind == 'trip':
+        from .trips import clean_trip
+        data = clean_trip(data, previous)
     if kind not in db.KINDS:
         raise HTTPException(422, '未知记录类型')
     if kind == 'personal_wish':
@@ -1465,6 +1468,8 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'album_only', 'dur', 'lock_mode',
                  'order_no', 'merchant', 'item_name', 'source_app', 'pay_mode', 'daifu_role',
                  'auto_captured', 'dedup_key', 'scope'}
+    if kind == 'trip':
+        permitted.update({'days', 'entries', 'budget', 'revision'})
     body = {k: v for k, v in data.items() if k in permitted}
     if 'watch_invite' in body:
         invite = body['watch_invite']
@@ -1742,6 +1747,8 @@ def clean_body(c, kind, data, user_id, previous=None):
         # 完全等价的重复校验，等于每张图多付一次全表扫描的代价
         if not row or not db.media_visible(c, mid, user_id):
             raise HTTPException(403, '附件不可访问')
+        if kind == 'trip' and not row['mime'].startswith('image/'):
+            raise HTTPException(422, '旅记只支持图片附件')
     if mids:
         # 附件随记录保存，脱离"未使用"状态，不再被孤儿清理
         # （原来靠 AFTER UPDATE ON media 触发器顺带推进共享 revision，已改为显式调用）

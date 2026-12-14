@@ -192,3 +192,17 @@ def test_edit_preserves_flag_without_explicit_key(client_a):
     assert r2.json()['body'].get('album_only') is not True
     listing = client_a.get('/api/records', headers=HEADERS, params={'kind': 'post', 'limit': 61})
     assert any(item['id'] == rid for item in listing.json())
+
+
+def test_trip_photo_shared_with_partner(client_a, client_b):
+    mid = upload(client_a)
+    stop = {'type': 'stop', 'name': '日出', 'photo': mid}
+    body = {'title': '青海湖', 'date': '2027-04-01', 'days': 1, 'entries': [stop, stop]}
+    created = client_a.post('/api/records', json={'kind': 'trip', 'body': body})
+    assert created.status_code == 200, created.text
+    path = '/api/records/' + created.json()['id']
+    shared = client_b.get(path).json()['body']
+    assert shared['media'] == [mid]
+    assert shared['entries'][0]['photo'] == mid
+    assert client_b.get('/media/' + mid).status_code == 200
+    assert client_a.delete(path).status_code == 200

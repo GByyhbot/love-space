@@ -1,0 +1,772 @@
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:go_router/go_router.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:uuid/uuid.dart';
+
+import '../../core/api/api_client.dart' as api;
+import '../../core/chat/chat_media.dart';
+import '../../core/together/trip.dart';
+import '../../core/ui/direct_date_picker.dart';
+import '../../core/ui/error_view.dart';
+import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/hold_to_confirm.dart';
+import '../../core/ui/selection_sheet.dart';
+import '../chat/chat_toast.dart';
+import '../settings/settings_widgets.dart';
+import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart';
+
+const _sections = [('stop', '行程'), ('pack', '行李'), ('cost', '花费')];
+
+class TripPage extends ConsumerStatefulWidget {
+  const TripPage({super.key, this.id});
+  final String? id;
+  @override
+  ConsumerState<TripPage> createState() => _TripPageState();
+}
+
+class _TripPageState extends ConsumerState<TripPage> {
+  int _day = 1;
+  String _section = 'stop';
+  bool _busy = false;
+
+  void _warn(String text) {
+    if (mounted) {
+      ref
+          .read(chatToastProvider.notifier)
+          .show(text, tone: ChatToastTone.error);
+    }
+  }
+
+  Future<bool> _write(
+    Trip? trip,
+    TripData? changes, {
+    String? clientId,
+    Object? session,
+  }) async {
+    if (!mounted || _busy) return false;
+    final scope = ref.read(api.sessionScopeProvider);
+    if (session != null && scope != session) return false;
+    setState(() => _busy = true);
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      if (!mounted || scope != ref.read(api.sessionScopeProvider)) return false;
+      final payload = {
+        'kind': 'trip',
+        'body': {...?trip?.body, ...?changes},
+      };
+      if (trip == null) {
+        api.readPayload<Map>(
+          await dio.post(
+            '/api/records',
+            data: {...payload, 'client_id': clientId},
+          ),
+        );
+      } else if (changes == null) {
+        final result = await dio.delete('/api/records/${trip.id}');
+        final err = api.writeResponseError(result);
+        if (err != null) {
+          _warn(err);
+          return false;
+        }
+      } else {
+        api.readPayload<Map>(
+          await dio.put('/api/records/${trip.id}', data: payload),
+        );
+      }
+      if (!mounted || scope != ref.read(api.sessionScopeProvider)) return false;
+      ref.invalidate(tripsProvider);
+      return true;
+    } catch (e) {
+      _warn(api.errorDetail(e));
+      return false;
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editTrip([Trip? trip]) async {
+    final scope = ref.read(api.sessionScopeProvider);
+    final key = const Uuid().v4();
+    var name = trip?.title ?? '';
+    var date = trip?.start ?? DateTime.now();
+    var days = trip?.days.toString() ?? '3';
+    var money = trip == null || trip.budget == 0 ? '' : tripMoney(trip.budget);
+    var pack = true;
+    await showFormSheet(
+      context,
+      title: trip == null ? '新建旅记' : '编辑旅记',
+      saveLabel: '保存',
+      onSave: (_, _) {},
+      builder: (set) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          _field('目的地或旅记名', name, (v) => name = v, limit: 60, hint: '例如，青海湖环线'),
+          OutlinedButton.icon(
+            icon: const Icon(Icons.calendar_month_rounded),
+            label: Text('出发  ${tripDate(date)}'),
+            onPressed: () async {
+              final pick = await showDirectDatePicker(
+                context: context,
+                initialDate: date,
+                firstDate: DateTime(2000),
+                lastDate: DateTime(2100, 12, 31),
+              );
+              if (pick != null && mounted) set(() => date = pick);
+            },
+          ),
+          _field(
+            '旅行天数',
+            days,
+            (v) => days = v,
+            limit: 2,
+            numeric: true,
+            hint: '1–90 天',
+          ),
+          _field('预算（元，可不填）', money, (v) => money = v, numeric: true),
+          if (trip == null)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              value: pack,
+              title: const Text('加入常用行李清单'),
+              onChanged: (v) => set(() => pack = v ?? false),
+            ),
+          const Text('你和 TA 都能查看和编辑这趟旅记。'),
+        ],
+      ),
+      asyncSave: () async {
+        final count = int.tryParse(days);
+        final budget = tripCents(money);
+        if (name.trim().isEmpty ||
+            count == null ||
+            count < 1 ||
+            count > 90 ||
+            budget == null) {
+          _warn('请填写旅记名、1–90 天和有效预算');
+          return false;
+        }
+        if (trip != null && trip.entries.any((e) => e['day'] > count)) {
+          _warn('请先移动或删除超出日期的安排和花费');
+          return false;
+        }
+        return _write(
+          trip,
+          {
+            'title': name.trim(),
+            'date': tripDate(date),
+            'days': count,
+            'budget': budget,
+            if (trip == null && pack)
+              'entries': [
+                for (final label in [
+                  '身份证件',
+                  '充电器和充电宝',
+                  '换洗衣物',
+                  '洗漱用品',
+                  '雨具',
+                  '常用药品',
+                ])
+                  {'type': 'pack', 'name': label},
+              ],
+          },
+          clientId: key,
+          session: scope,
+        );
+      },
+    );
+  }
+
+  Future<void> _editEntry(Trip trip, int day, [int? index]) async {
+    final scope = ref.read(api.sessionScopeProvider);
+    final old = index == null ? null : trip.entries[index];
+    final type = _section;
+    final stop = type == 'stop', cost = type == 'cost';
+    final label = stop
+        ? '地点'
+        : cost
+        ? '花费'
+        : '行李';
+    var name = old?['name'] as String? ?? '';
+    var note = old?['note'] as String? ?? '';
+    var time = old?['time'] as String? ?? '';
+    var amount = cost && old != null ? tripMoney(old['cents']) : '';
+    var photo = old?['photo'] as String? ?? '';
+    var selectedDay = old?['day'] as int? ?? (type == 'pack' ? 1 : day);
+    XFile? file;
+    final ok = await showFormSheet(
+      context,
+      title: '${old == null ? '添加' : '编辑'}$label',
+      saveLabel: '保存',
+      onSave: (_, _) {},
+      builder: (set) => Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (type != 'pack')
+            OutlinedButton(
+              onPressed: () async {
+                final picked = await showSelectionSheet<int>(
+                  context: context,
+                  title: '选择日期',
+                  selected: selectedDay,
+                  options: [
+                    for (var i = 1; i <= trip.days; i++)
+                      SelectionOption(
+                        value: i,
+                        label: '第 $i 天  ·  ${tripDate(trip.date(i))}',
+                      ),
+                  ],
+                );
+                if (picked != null && mounted) set(() => selectedDay = picked);
+              },
+              child: Text(
+                '第 $selectedDay 天  ·  ${tripDate(trip.date(selectedDay))}',
+              ),
+            ),
+          _field(
+            stop
+                ? '地点或行程安排'
+                : cost
+                ? '花费项目'
+                : '行李名称',
+            name,
+            (v) => name = v,
+            limit: 80,
+            hint: stop ? '景点、餐厅、住宿或车次' : null,
+          ),
+          if (stop)
+            _field('时间（可不填）', time, (v) => time = v, limit: 5, hint: '09:30'),
+          if (cost) _field('金额（元）', amount, (v) => amount = v, numeric: true),
+          _field(
+            '备注（可不填）',
+            note,
+            (v) => note = v,
+            limit: 1000,
+            lines: 3,
+            hint: stop ? '地址、预订信息或此刻的心情' : null,
+          ),
+          if (stop)
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () async {
+                      try {
+                        final picked = await ImagePicker().pickImage(
+                          source: ImageSource.gallery,
+                          maxWidth: 2400,
+                          imageQuality: 88,
+                        );
+                        if (picked != null && mounted) set(() => file = picked);
+                      } catch (_) {
+                        _warn('无法读取照片，请检查相册权限');
+                      }
+                    },
+                    icon: const Icon(Icons.photo_outlined),
+                    label: Text(
+                      file != null
+                          ? '已选照片，重新选择'
+                          : photo.isEmpty
+                          ? '添加照片'
+                          : '更换照片',
+                    ),
+                  ),
+                ),
+                if (file != null || photo.isNotEmpty)
+                  IconButton(
+                    tooltip: '移除照片',
+                    onPressed: () => set(() {
+                      photo = '';
+                      file = null;
+                    }),
+                    icon: const Icon(Icons.close),
+                  ),
+              ],
+            ),
+        ],
+      ),
+      asyncSave: () async {
+        if (!mounted || scope != ref.read(api.sessionScopeProvider)) {
+          return false;
+        }
+        final cents = tripCents(amount);
+        if (name.trim().isEmpty) {
+          _warn('请填写$label名称');
+          return false;
+        }
+        if (cost && (cents == null || cents <= 0)) {
+          _warn('请填写大于零的金额，最多两位小数');
+          return false;
+        }
+        if (stop &&
+            time.isNotEmpty &&
+            !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(time)) {
+          _warn('时间请按 09:30 的格式填写');
+          return false;
+        }
+        final picked = file;
+        if (picked != null) {
+          try {
+            final dio = await ref.read(api.dioProvider.future);
+            final bytes = await picked.readAsBytes();
+            if (!mounted || scope != ref.read(api.sessionScopeProvider)) {
+              return false;
+            }
+            photo = await uploadChatMedia(dio, picked.name, bytes);
+            file = null;
+          } catch (_) {
+            _warn('照片上传失败，请重试');
+            return false;
+          }
+        }
+        final entry = <String, dynamic>{
+          ...?old,
+          'type': type,
+          'name': name.trim(),
+          'note': note.trim(),
+          'day': selectedDay,
+          if (stop) 'time': time,
+          if (stop) 'photo': photo,
+          if (cost) 'cents': cents,
+        };
+        final entries = trip.entries.toList();
+        if (index == null) {
+          entries.add(entry);
+        } else {
+          entries[index] = entry;
+        }
+        return _write(trip, {'entries': entries}, session: scope);
+      },
+    );
+    if (ok == true && mounted && stop) setState(() => _day = selectedDay);
+  }
+
+  Widget _field(
+    String label,
+    String value,
+    ValueChanged<String> change, {
+    int limit = 12,
+    int lines = 1,
+    bool numeric = false,
+    String? hint,
+  }) => Padding(
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text(label),
+        const SizedBox(height: 6),
+        TextFormField(
+          initialValue: value,
+          onChanged: change,
+          maxLength: limit,
+          maxLines: lines,
+          keyboardType: numeric
+              ? const TextInputType.numberWithOptions(decimal: true)
+              : null,
+          decoration: filledFieldDecoration(hint: hint, counterText: ''),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _remove(Trip trip, [int? index]) async {
+    final scope = ref.read(api.sessionScopeProvider);
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text(index == null ? '删除整趟旅记？' : '删除这一项？'),
+        content: Text(
+          index == null
+              ? '「${trip.title}」的行程、行李和花费会一起移入回收站。'
+              : '这会同步删除双方旅记中的「${trip.entries[index]['name']}」。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          HoldToConfirmButton(onConfirm: () => Navigator.pop(ctx, true)),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    if (index == null) {
+      if (await _write(trip, null, session: scope) && mounted) context.pop();
+    } else {
+      await _write(trip, {
+        'entries': trip.entries.toList()..removeAt(index),
+      }, session: scope);
+    }
+  }
+
+  Future<void> _map(String place) async {
+    final url = Uri.https('uri.amap.com', '/search', {
+      'keyword': place,
+      'view': 'map',
+      'callnative': '1',
+    });
+    try {
+      if (await launchUrl(url, mode: LaunchMode.externalApplication)) return;
+    } catch (_) {}
+    _warn('无法打开地图，请检查地图或浏览器');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final result = ref.watch(tripsProvider);
+    final list = result.value ?? const <Trip>[];
+    final trip = list.where((t) => t.id == widget.id).firstOrNull;
+    final day = _day.clamp(1, trip?.days ?? 1);
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    return GlassPageScaffold(
+      title: trip?.title ?? '双人旅记',
+      actions: [
+        if (trip != null)
+          WebTopIconButton(
+            tooltip: '复制行程',
+            icon: Icons.copy_rounded,
+            onPressed: () async {
+              await Clipboard.setData(ClipboardData(text: trip.itinerary()));
+              if (mounted) {
+                ref
+                    .read(chatToastProvider.notifier)
+                    .show('已复制日期和地点，不含照片、备注和花费', tone: ChatToastTone.success);
+              }
+            },
+          ),
+        WebTopIconButton(
+          tooltip: '刷新旅记',
+          icon: Icons.refresh_rounded,
+          onPressed: () => ref.invalidate(tripsProvider),
+        ),
+      ],
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: () async {
+            try {
+              ref.invalidate(tripsProvider);
+              await ref.read(tripsProvider.future);
+            } catch (_) {}
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
+            children: [
+              if (_busy || result.isLoading) const LinearProgressIndicator(),
+              if (result.hasError)
+                AppErrorView(
+                  detail: api.errorDetail(result.error!),
+                  onRetry: () => ref.invalidate(tripsProvider),
+                )
+              else if (widget.id == null) ...[
+                _cover(context, null),
+                const SizedBox(height: 12),
+                FilledButton.icon(
+                  onPressed: _busy ? null : () => _editTrip(),
+                  icon: const Icon(Icons.add),
+                  label: const Text('新建旅记'),
+                ),
+                const SizedBox(height: 16),
+                for (final row in list)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(20),
+                      onTap: () => context.push('/together/trips/${row.id}'),
+                      child: _cover(context, row),
+                    ),
+                  ),
+              ] else if (trip != null) ...[
+                _cover(context, trip),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextButton.icon(
+                        onPressed: _busy ? null : () => _editTrip(trip),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('编辑旅记'),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: '删除旅记',
+                      onPressed: _busy ? null : () => _remove(trip),
+                      icon: Icon(Icons.delete_outline, color: colors.error),
+                    ),
+                  ],
+                ),
+                SettingsSegmented<String>(
+                  segments: _sections,
+                  selected: _section,
+                  onChanged: (v) => setState(() => _section = v),
+                ),
+                const SizedBox(height: 12),
+                if (_section == 'stop')
+                  Row(
+                    children: [
+                      IconButton(
+                        tooltip: '上一天',
+                        onPressed: day == 1
+                            ? null
+                            : () => setState(() => _day = day - 1),
+                        icon: const Icon(Icons.chevron_left),
+                      ),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () async {
+                            final pick = await showSelectionSheet<int>(
+                              context: context,
+                              title: '跳转日期',
+                              selected: day,
+                              options: [
+                                for (var i = 1; i <= trip.days; i++)
+                                  SelectionOption(
+                                    value: i,
+                                    label:
+                                        '第 $i 天  ·  ${tripDate(trip.date(i))}',
+                                  ),
+                              ],
+                            );
+                            if (pick != null && mounted) {
+                              setState(() => _day = pick);
+                            }
+                          },
+                          child: Text(
+                            '第 $day 天  ·  ${tripDate(trip.date(day))}',
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '下一天',
+                        onPressed: day == trip.days
+                            ? null
+                            : () => setState(() => _day = day + 1),
+                        icon: const Icon(Icons.chevron_right),
+                      ),
+                    ],
+                  ),
+                if (_section == 'cost') ...[
+                  Text(
+                    '共花费 ¥${tripMoney(trip.spent)}',
+                    style: theme.textTheme.titleLarge,
+                  ),
+                  if (trip.budget > 0) ...[
+                    const SizedBox(height: 8),
+                    LinearProgressIndicator(
+                      value: (trip.spent / trip.budget).clamp(0, 1).toDouble(),
+                      borderRadius: BorderRadius.circular(8),
+                      minHeight: 7,
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      '预算 ¥${tripMoney(trip.budget)} · ${trip.spent > trip.budget ? '超出' : '剩余'} ¥${tripMoney((trip.spent - trip.budget).abs())}',
+                    ),
+                  ],
+                  Text('仅在本趟旅记统计，不重复写入共同账本。', style: theme.textTheme.bodySmall),
+                ],
+                if (_section == 'pack')
+                  Text(
+                    '已备好 ${trip.ofType('pack').where((e) => e['done'] == true).length} / ${trip.ofType('pack').length} 件',
+                  ),
+                const SizedBox(height: 8),
+                FilledButton.icon(
+                  onPressed: _busy ? null : () => _editEntry(trip, day),
+                  icon: const Icon(Icons.add),
+                  label: Text(switch (_section) {
+                    'stop' => '添加地点',
+                    'pack' => '添加行李',
+                    _ => '记一笔旅费',
+                  }),
+                ),
+                const SizedBox(height: 10),
+                if (trip.indices(_section, day).isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(20),
+                    child: Text(switch (_section) {
+                      'stop' => '这一天还没有安排。可以先写下想去的地方，回来再补照片。',
+                      'pack' => '还没有要带的物品。',
+                      _ => '这趟旅行还没记录花费。',
+                    }, textAlign: TextAlign.center),
+                  ),
+                for (final i in trip.indices(_section, day))
+                  _entry(context, trip, i),
+              ] else if (!result.isLoading)
+                const Text('这趟旅记已被移除，返回列表查看其他行程。'),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _cover(BuildContext context, Trip? trip) {
+    final stops = trip?.ofType('stop') ?? [];
+    final photo = trip?.cover ?? '';
+    return Container(
+      constraints: const BoxConstraints(minHeight: 144),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(20),
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xff286b72), Color(0xff2d4b78)],
+        ),
+      ),
+      child: Stack(
+        children: [
+          if (photo.isNotEmpty)
+            Positioned.fill(child: _photo(photo))
+          else
+            const Positioned(
+              right: -12,
+              top: -18,
+              child: Icon(
+                Icons.landscape_rounded,
+                size: 166,
+                color: Colors.white12,
+              ),
+            ),
+          if (photo.isNotEmpty)
+            const Positioned.fill(child: ColoredBox(color: Colors.black54)),
+          Padding(
+            padding: const EdgeInsets.all(20),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  trip?.range ?? '我们一起出发',
+                  style: const TextStyle(color: Colors.white),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  trip?.title ?? '下一站，去哪里？',
+                  style: const TextStyle(
+                    fontSize: 22,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  trip == null
+                      ? '把每天的路线、行李和花费放在一起。'
+                      : '已去 ${stops.where((e) => e['done'] == true).length} / ${stops.length} 站   ·   花费 ¥${tripMoney(trip.spent)}',
+                  style: const TextStyle(color: Colors.white),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _photo(String mid) {
+    final base = ref.watch(chatBaseProvider).value;
+    final headers = ref.watch(mediaCookieHeadersProvider).value;
+    if (base == null || headers == null) return const SizedBox.shrink();
+    return CachedNetworkImage(
+      imageUrl: mediaUrl(base, mid),
+      httpHeaders: headers,
+      fit: BoxFit.cover,
+      memCacheWidth: 1080,
+      errorWidget: (_, _, _) =>
+          const Center(child: Icon(Icons.broken_image_outlined)),
+    );
+  }
+
+  Widget _entry(BuildContext context, Trip trip, int index) {
+    final entry = trip.entries[index];
+    final stop = entry['type'] == 'stop', cost = entry['type'] == 'cost';
+    final theme = Theme.of(context);
+    final done = entry['done'] == true;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 10),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (entry['photo'] != '')
+            SizedBox(height: 164, child: _photo(entry['photo'])),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
+            child: Row(
+              children: [
+                if (!cost)
+                  Checkbox(
+                    value: done,
+                    onChanged: _busy
+                        ? null
+                        : (v) {
+                            final updated = trip.entries.toList();
+                            updated[index] = {...entry, 'done': v};
+                            _write(trip, {'entries': updated});
+                          },
+                  ),
+                Expanded(
+                  child: InkWell(
+                    onTap: _busy
+                        ? null
+                        : () =>
+                              _editEntry(trip, _day.clamp(1, trip.days), index),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (stop || cost)
+                          Text(
+                            cost
+                                ? '第 ${entry['day']} 天 · ¥${tripMoney(entry['cents'])}'
+                                : entry['time'] == ''
+                                ? '时间待定'
+                                : entry['time'],
+                            style: theme.textTheme.labelLarge?.copyWith(
+                              color: theme.colorScheme.primary,
+                            ),
+                          ),
+                        Text(
+                          entry['name'],
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            decoration: done && !stop
+                                ? TextDecoration.lineThrough
+                                : null,
+                          ),
+                        ),
+                        if (entry['note'] != '') Text(entry['note']),
+                      ],
+                    ),
+                  ),
+                ),
+                IconButton(
+                  tooltip: '编辑',
+                  onPressed: _busy
+                      ? null
+                      : () => _editEntry(trip, _day.clamp(1, trip.days), index),
+                  icon: const Icon(Icons.edit_outlined, size: 19),
+                ),
+                IconButton(
+                  tooltip: '删除',
+                  onPressed: _busy ? null : () => _remove(trip, index),
+                  icon: const Icon(Icons.delete_outline, size: 19),
+                ),
+              ],
+            ),
+          ),
+          if (stop)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                onPressed: () => _map(entry['name']),
+                icon: const Icon(Icons.map_outlined, size: 18),
+                label: Text(done ? '已到访 · 高德地图' : '在高德地图查看'),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}

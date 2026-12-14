@@ -215,6 +215,7 @@ const Map<String, String> kNoticeRoutes = <String, String>{
   'mood': '/together/mood',
   'quest': '/together/quest',
   'ledger': '/together/ledger',
+  'trip': '/together/trips',
   'music': '/together/music',
   'watch': '/watch',
   'backup': '/backups',
@@ -340,6 +341,7 @@ const Map<String, NoticeTarget> _kKindTargets = <String, NoticeTarget>{
   'quest': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/quest'),
   'ledger':
       NoticeTarget(kind: NoticeTargetKind.route, route: '/together/ledger'),
+  'trip': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/trips'),
   'music': NoticeTarget(kind: NoticeTargetKind.route, route: '/together/music'),
   'personal_wish': NoticeTarget(
       kind: NoticeTargetKind.route,

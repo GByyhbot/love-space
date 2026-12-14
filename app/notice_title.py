@@ -32,6 +32,7 @@ KIND_NAMES = {
     'habit': '打卡目标',
     'quest': '清单任务',
     'ledger': '账本',
+    'trip': '双人旅记',
     'period': '生理期',
     'music': '音乐',
 }

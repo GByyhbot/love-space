@@ -49,6 +49,7 @@ import 'features/together/anniversary_page.dart';
 import 'features/together/calendar_page.dart';
 import 'features/together/dashboard_page.dart';
 import 'features/together/ledger_page.dart';
+import 'features/together/trip_page.dart';
 import 'features/together/music_page.dart';
 import 'features/together/peer_hub_page.dart';
 import 'features/together/peer_preview_page.dart';
@@ -297,6 +298,8 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       GoRoute(path: '/together/habit', builder: (_, _) => const HabitPage()),
       GoRoute(path: '/together/quest', builder: (_, _) => const QuestPage()),
+      GoRoute(path: '/together/trips', builder: (_, _) => const TripPage()),
+      GoRoute(path: '/together/trips/:id', builder: (_, state) => TripPage(id: state.pathParameters['id']!)),
       GoRoute(path: '/together/ledger', builder: (_, _) => const LedgerPage()),
       GoRoute(path: '/together/music', builder: (_, _) => const MusicPage()),
       GoRoute(path: '/watch', builder: (_, _) => const WatchRoomPage()),
