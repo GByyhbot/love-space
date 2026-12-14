@@ -424,6 +424,26 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                             final title = (it['title'] ?? '').toString();
                             final artist = (it['artist'] ?? '').toString();
                             final toast = ref.read(chatToastProvider.notifier);
+                            // 旧搜索接口只有试听链接，明确作为在线试听加入，不冒充完整下载。
+                            if ((it['id'] ?? '').isEmpty && (it['provider'] ?? '').isEmpty &&
+                                (it['preview'] ?? '').isNotEmpty) {
+                              final err = await ref.read(togetherControllerProvider.notifier).add('music', {
+                                'title': title,
+                                'content': artist,
+                                'song': {
+                                  'title': title,
+                                  'artist': artist,
+                                  'src': it['preview'],
+                                  'art': it['art'] ?? '',
+                                  'dur': int.tryParse(it['dur'] ?? '') ?? 0,
+                                },
+                              });
+                              if (!sheetCtx.mounted) return;
+                              toast.show(err == null ? '已加入在线试听' : '添加失败：$err',
+                                  tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+                              if (err == null) Navigator.of(sheetCtx).pop();
+                              return;
+                            }
                             toast.show('正在下载「$title」到音乐库…',
                                 tone: ChatToastTone.info);
                             try {
@@ -439,42 +459,20 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                                 'dur': int.tryParse(it['dur'] ?? '') ?? 0,
                                 'add_to_playlist': true,
                               });
-                              if (r.statusCode != null &&
-                                  r.statusCode! >= 200 &&
-                                  r.statusCode! < 300 &&
-                                  r.data is Map &&
-                                  ((r.data as Map)['mid'] ?? '').toString().isNotEmpty) {
-                                await ref.read(togetherControllerProvider.notifier).load();
-                                if (!sheetCtx.mounted) return;
-                                final dedup = (r.data as Map)['deduplicated'] == true;
-                                toast.show(dedup ? '音乐库已有这首歌' : '已自动下载到音乐库',
-                                    tone: ChatToastTone.success);
-                                Navigator.of(sheetCtx).pop();
-                                return;
+                              final data = api.readPayload<Map>(r);
+                              if ((data['mid'] ?? '').toString().isEmpty) {
+                                throw const FormatException('未返回歌曲文件');
                               }
-                            } catch (_) {}
-                            final err = await ref
-                                .read(togetherControllerProvider.notifier)
-                                .add('music', {
-                              'title': title,
-                              'content': artist,
-                              'song': {
-                                'title': title,
-                                'artist': artist,
-                                'provider': (it['provider'] ?? 'netease').toString(),
-                                'song_id': (it['id'] ?? '').toString(),
-                                'src': (it['preview'] ?? '').toString(),
-                                'art': (it['art'] ?? '').toString(),
-                                'dur': int.tryParse(it['dur'] ?? '') ?? 0,
-                              },
-                            });
-                            if (!sheetCtx.mounted) return;
-                            toast.show(
-                                err == null ? '已加入音乐库（后台下载中）' : '添加失败：$err',
-                                tone: err == null
-                                    ? ChatToastTone.success
-                                    : ChatToastTone.error);
-                            if (err == null) Navigator.of(sheetCtx).pop();
+                              await ref.read(togetherControllerProvider.notifier).load();
+                              if (!sheetCtx.mounted) return;
+                              final dedup = data['deduplicated'] == true;
+                              toast.show(dedup ? '音乐库已有这首歌' : '已自动下载到音乐库',
+                                  tone: ChatToastTone.success);
+                              Navigator.of(sheetCtx).pop();
+                            } catch (e) {
+                              if (!sheetCtx.mounted) return;
+                              toast.show('未能下载：${api.errorDetail(e)}', tone: ChatToastTone.error);
+                            }
                           },
                         ),
                       ),

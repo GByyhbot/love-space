@@ -13,6 +13,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:just_audio/just_audio.dart' show AudioPlayer;
@@ -97,7 +100,9 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
             )
           : downloadAudioToCache(
               dio,
-              cacheKey: 'src2_${item.src.isEmpty ? item.identity.hashCode : item.src.hashCode}',
+              cacheKey: 'src3_${sha256.convert(utf8.encode(jsonEncode([
+                item.provider, item.songId, item.title, item.artist, item.src,
+              ])))}',
               urlPath: '/api/music/stream',
               minValidBytes: 950 * 1024,
               query: {

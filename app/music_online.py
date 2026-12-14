@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import threading
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -530,6 +531,38 @@ async def _fetch_netease_lyric_by_id(client: httpx.AsyncClient, sid: str) -> dic
     return None
 
 
+def _music_name(value: str) -> str:
+    # 保留版本、伴奏、翻唱、现场等后缀，不能只看标题子串。
+    return ' '.join(unicodedata.normalize('NFKC', value or '').casefold().split())
+
+
+def _artist_set(value) -> frozenset[str]:
+    names = set()
+    for artist in value if isinstance(value, list) else [value]:
+        if isinstance(artist, dict):
+            artist = artist.get('name')
+        if isinstance(artist, str):
+            names.update(part.strip() for part in re.split(r'[/&、,;]', _music_name(artist)) if part.strip())
+    return frozenset(names)
+
+
+def _same_song(title: str, artist: str, other_title, other_artist) -> bool:
+    if not title or not isinstance(other_title, str) or _music_name(title) != _music_name(other_title):
+        return False
+    artists = _artist_set(artist)
+    return bool(artists) and artists == _artist_set(other_artist)
+
+
+def _unique_match(rows, title: str, artist: str) -> str:
+    ids = {
+        str(row['id']).strip() for row in rows
+        if isinstance(row, dict) and row.get('id') and _same_song(
+            title, artist, row.get('name'), row.get('ar') or row.get('artists') or row.get('artist'),
+        )
+    }
+    return ids.pop() if len(ids) == 1 else ''
+
+
 async def _fetch_lrclib_lyric(client: httpx.AsyncClient, title: str, artist: str) -> dict | None:
     """开源 LRCLIB 同步歌词库兜底（覆盖无网易云 ID 的本地上传/英文/华语曲目）。"""
     params = {'track_name': title}
@@ -545,6 +578,8 @@ async def _fetch_lrclib_lyric(client: httpx.AsyncClient, title: str, artist: str
         rows = resp.json()
         if not isinstance(rows, list):
             return None
+        rows = [row for row in rows if isinstance(row, dict) and _same_song(
+            title, artist, row.get('trackName'), row.get('artistName'))]
         for row in rows:
             if not isinstance(row, dict):
                 continue
@@ -574,7 +609,7 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
     if not valid_sid and not clean_title:
         return {'lrc': '', 'translation': ''}
 
-    cache_key = f'{sid}|{clean_title.lower()}|{clean_artist.lower()}'
+    cache_key = f'{provider}|{sid}|{clean_title.lower()}|{clean_artist.lower()}'
     stamp = time.time()
     with _LYRICS_CACHE_LOCK:
         hit = _LYRICS_CACHE.get(cache_key)
@@ -596,6 +631,8 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
                     found = await _search_gdstudio(client, query, 3)
                 for cand in found:
                     cid = str(cand.get('id') or '').strip()
+                    if not _same_song(clean_title, clean_artist, cand.get('title'), cand.get('artist')):
+                        continue
                     if cid.isdecimal() and cid != sid:
                         r2 = await _fetch_netease_lyric_by_id(client, cid)
                         if r2 and r2.get('lrc'):
@@ -742,12 +779,10 @@ async def _resolve_unblock_candidates(
     artist: str = '',
 ) -> list[str]:
     """借鉴 UnblockNeteaseMusic 多源解灰思路：按歌名+歌手在开源聚合多源（酷我/JOOX/酷狗/咪咕）匹配完整版直链。"""
-    clean_title = (title or '').strip()[:80]
-    if not clean_title:
+    clean_title = (title or '').strip()
+    if not clean_title or not _artist_set(artist):
         return []
-    term = f'{clean_title} {(artist or "").strip()[:40]}'.strip()
-    title_low = clean_title.lower()
-    artist_low = (artist or '').strip().lower()
+    term = f'{clean_title} {artist.strip()}'
     urls: list[str] = []
 
     for src in UNBLOCK_SOURCES:
@@ -762,28 +797,7 @@ async def _resolve_unblock_candidates(
             rows = resp.json()
             if not isinstance(rows, list) or not rows:
                 continue
-            # 优选歌名/歌手最匹配的一条
-            best = None
-            best_score = -1
-            for row in rows:
-                if not isinstance(row, dict):
-                    continue
-                r_id = str(row.get('id') or '').strip()
-                r_name = str(row.get('name') or '').strip().lower()
-                if not r_id or not r_name:
-                    continue
-                raw_ar = row.get('artist')
-                r_ar = (' '.join(str(a) for a in raw_ar) if isinstance(raw_ar, list) else str(raw_ar or '')).lower()
-                score = 0
-                if title_low == r_name:
-                    score += 4
-                elif title_low in r_name or r_name in title_low:
-                    score += 2
-                if artist_low and (artist_low in r_ar or any(p in r_ar for p in artist_low.split('/') if p.strip())):
-                    score += 3
-                if score > best_score:
-                    best_score = score
-                    best = r_id
+            best = _unique_match(rows, clean_title, artist)
             if not best:
                 continue
             u_resp = await client.get(
@@ -816,20 +830,10 @@ async def _find_netease_song_id_via_api(
 ) -> str:
     """当旧歌曲缺少 song_id（如历史 iTunes 试听入库）时，通过自建 API 反查最匹配的网易云 ID。"""
     clean_title = (title or '').strip()
-    if not clean_title:
+    if not clean_title or not _artist_set(artist):
         return ''
-    stripped = re.sub(r'\s*[\(（][^\)）]{1,24}[\)）]\s*$', '', clean_title).strip()
-    queries: list[str] = []
-    if artist.strip():
-        queries.append(f'{clean_title} {artist.strip()}')
-    queries.append(clean_title)
-    if stripped and stripped != clean_title:
-        if artist.strip():
-            queries.append(f'{stripped} {artist.strip()}')
-        queries.append(stripped)
-
+    queries = [f'{clean_title} {artist.strip()}', clean_title]
     cookie = get_netease_cookie()
-    target_title = (stripped or clean_title).lower()
     for q in queries:
         try:
             resp = await _ncm_api_call(
@@ -838,27 +842,9 @@ async def _find_netease_song_id_via_api(
             if resp.status_code != 200:
                 continue
             songs = (resp.json().get('result') or {}).get('songs') or []
-            best_id = ''
-            best_score = -1
-            for row in songs:
-                if not isinstance(row, dict):
-                    continue
-                rid = str(row.get('id') or '').strip()
-                rname = str(row.get('name') or '').strip().lower()
-                if not rid or not rname:
-                    continue
-                score = 0
-                if rname == clean_title.lower() or rname == target_title:
-                    score += 5
-                elif target_title in rname or rname in target_title:
-                    score += 3
-                if score > best_score:
-                    best_score = score
-                    best_id = rid
-            if best_id and best_score >= 3:
+            best_id = _unique_match(songs, clean_title, artist)
+            if best_id:
                 return best_id
-            if not best_id and songs and isinstance(songs[0], dict) and songs[0].get('id'):
-                return str(songs[0]['id']).strip()
         except Exception as exc:
             log.debug('cloudsearch song_id lookup failed (%s): %s', q, exc)
     return ''
@@ -891,7 +877,7 @@ async def resolve_audio_candidates(
         if sid and prov == 'itunes':
             prov = 'netease'
 
-    # 1. 自建 NeteaseCloudMusicApi 优先（Cookie 解锁完整/VIP + /song/url/match 内置解灰）
+    # 1. 按请求 ID 取原曲，不能直接取批量响应中的第一首。
     if api_base and sid and prov in ('netease', ''):
         cookie = get_netease_cookie()
         try:
@@ -900,35 +886,23 @@ async def resolve_audio_candidates(
             )
             if resp.status_code == 200:
                 data = resp.json().get('data') or []
-                if data and isinstance(data[0], dict):
-                    u = music_url(str(data[0].get('url') or ''), allow_http_cdn=True)
+                entry = next((item for item in data if isinstance(item, dict)
+                              and str(item.get('id')) == sid), None)
+                if entry:
+                    u = music_url(str(entry.get('url') or ''), allow_http_cdn=True)
                     try:
-                        size_bytes = int(data[0].get('size') or 0)
+                        size_bytes = int(entry.get('size') or 0)
                     except (TypeError, ValueError):
                         size_bytes = 0
-                    is_trial = bool(data[0].get('freeTrialInfo')) or (0 < size_bytes < TRIAL_MAX_BYTES)
+                    is_trial = bool(entry.get('freeTrialInfo')) or (0 < size_bytes < TRIAL_MAX_BYTES)
                     if u and not is_trial:
                         _add(full_candidates, u)
                     elif u:
                         _add(fallback_candidates, u)
         except Exception as exc:
             log.debug('self-hosted song url resolve failed: %s', exc)
-        # 若 /song/url/v1 未拿到完整直链（无版权 404 或仅 30 秒试听），立即走 /song/url/match 解灰完整版
-        if not full_candidates:
-            try:
-                m_resp = await _ncm_api_call(client, api_base, '/song/url/match', {'id': sid}, '')
-                if m_resp.status_code == 200:
-                    payload = m_resp.json()
-                    mu = music_url(str(payload.get('data') or ''), allow_http_cdn=True) if isinstance(payload, dict) else ''
-                    _add(full_candidates, mu)
-            except Exception:
-                pass
 
-    # 2. 多源解灰（酷我/JOOX/酷狗/咪咕完整版），优先于外链 30 秒试听
-    if include_unblock and title:
-        for u in await _resolve_unblock_candidates(client, title, artist):
-            _add(full_candidates, u)
-
+    # /song/url/match 仅返回其他平台的裸链接，无法确认演唱者和版本，跳过。
     # 3. 开源 GDStudio 网易云解析
     if sid and prov in ('netease', 'gdstudio', ''):
         try:
@@ -944,12 +918,19 @@ async def resolve_audio_candidates(
         except Exception as exc:
             log.debug('gdstudio url resolve failed: %s', exc)
 
+    # 原平台候选排在前面。 多源解灰（酷我/JOOX/酷狗/咪咕完整版），优先于外链 30 秒试听
+    if include_unblock and title:
+        for u in await _resolve_unblock_candidates(client, title, artist):
+            _add(full_candidates, u)
+
     # 4. 网易云官方外链（VIP 曲目会返回 30 秒试听，放在完整解灰源之后兜底）
     if sid and prov in ('netease', ''):
         _add(fallback_candidates, f'https://music.163.com/song/media/outer/url?id={sid}.mp3')
 
     # 5. 传入的 fallback_url（如历史 iTunes preview 或已知直链）
-    _add(fallback_candidates, music_url(fallback_url, allow_http_cdn=True))
+    outer = re.search(r'music\.163\.com/song/media/outer/url\?[^#]*?\bid=(\d+)', fallback_url or '')
+    if not outer or not sid or (prov in ('netease', 'gdstudio', '') and outer.group(1) == sid):
+        _add(fallback_candidates, music_url(fallback_url, allow_http_cdn=True))
 
     return full_candidates + fallback_candidates
 
@@ -990,19 +971,32 @@ def sniff_audio_format(head: bytes, content_type: str = '') -> tuple[str, str] |
     return None
 
 
-def _probe_duration(path: Path) -> int:
-    if not shutil.which('ffprobe'):
-        return 0
-    try:
-        out = subprocess.run(
-            ['ffprobe', '-v', 'error', '-show_format', '-of', 'json', str(path)],
-            capture_output=True, text=True, timeout=20, check=False)
-        if out.returncode != 0:
-            return 0
-        fmt = json.loads(out.stdout).get('format') or {}
-        return max(0, min(86400, int(float(fmt.get('duration') or 0))))
-    except Exception:
-        return 0
+def _probe_music(path: Path) -> tuple[int, str, str]:
+    if shutil.which('ffprobe'):
+        try:
+            out = subprocess.run(
+                ['ffprobe', '-v', 'error', '-show_entries', 'format=duration:format_tags=title,artist',
+                 '-of', 'json', str(path)],
+                capture_output=True, encoding='utf-8', timeout=20, check=False)
+            if out.returncode == 0:
+                fmt = json.loads(out.stdout).get('format') or {}
+                tags = {k.lower(): str(v).strip() for k, v in (fmt.get('tags') or {}).items()}
+                duration = str(fmt.get('duration') or '')
+                seconds = int(float(duration)) if re.fullmatch(r'\d+(?:\.\d+)?', duration) else 0
+                return min(86400, seconds), tags.get('title', ''), tags.get('artist', '')
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+            pass
+    return 0, '', ''
+
+
+def _check_music_identity(title: str, artist: str, dur: int, actual: tuple[int, str, str]):
+    seconds, tagged_title, tagged_artist = actual
+    if tagged_title and _music_name(title) != _music_name(tagged_title):
+        raise RuntimeError('音频文件中的歌名不符，已停止入库')
+    if artist and tagged_artist and _artist_set(artist) != _artist_set(tagged_artist):
+        raise RuntimeError('音频文件中的歌手不符，已停止入库')
+    if dur >= 90 and seconds and abs(seconds - dur) > max(5, dur * 0.03):
+        raise RuntimeError('音频时长与所选曲目不符，已停止入库，请换一个版本')
 
 
 def song_source_key(provider: str, song_id: str, title: str, artist: str) -> str:
@@ -1039,10 +1033,13 @@ def find_existing_library_song(c, *, source_key: str, sha256: str = '') -> dict 
                 str(song.get('title') or body.get('title') or ''),
                 str(song.get('artist') or body.get('content') or ''),
             )
-        if source_key and existing_key == source_key:
-            return {'record_id': r['id'], 'mid': mid, 'dur': int(body.get('dur') or song.get('dur') or 0)}
-        if sha256 and str(song.get('sha256') or '') == sha256:
-            return {'record_id': r['id'], 'mid': mid, 'dur': int(body.get('dur') or song.get('dur') or 0)}
+        if (source_key and existing_key == source_key) or (sha256 and song.get('sha256') == sha256):
+            return {
+                'record_id': r['id'], 'mid': mid,
+                'dur': int(body.get('dur') or song.get('dur') or 0),
+                'title': str(song.get('title') or body.get('title') or ''),
+                'artist': str(song.get('artist') or body.get('content') or ''),
+            }
     return None
 
 
@@ -1109,6 +1106,8 @@ async def import_song_to_library(
     with connect() as c:
         existing = find_existing_library_song(c, source_key=skey)
         if existing:
+            _check_music_identity(clean_title, clean_artist, dur,
+                                  (existing['dur'], existing['title'], existing['artist']))
             if target_record_id and target_record_id != existing['record_id']:
                 c.execute('BEGIN IMMEDIATE')
                 _attach_mid_to_record(c, target_record_id, existing['mid'], existing['dur'], skey, '')
@@ -1156,6 +1155,9 @@ async def import_song_to_library(
                     if not fmt:
                         continue
                     raw = bytes(buf)
+                    if (url == safe_src and prov == 'itunes') or (urlparse(url).hostname or '').endswith('.itunes.apple.com'):
+                        # Apple 搜索只提供试听，不能以文件大小认定为完整曲目。
+                        continue
                     if _looks_like_trial_clip(raw, dur):
                         if trial_backup is None:
                             trial_backup = (raw, fmt)
@@ -1195,6 +1197,8 @@ async def import_song_to_library(
     with connect() as c:
         existing_sha = find_existing_library_song(c, source_key='', sha256=digest)
         if existing_sha:
+            _check_music_identity(clean_title, clean_artist, dur,
+                                  (existing_sha['dur'], existing_sha['title'], existing_sha['artist']))
             if target_record_id and target_record_id != existing_sha['record_id']:
                 c.execute('BEGIN IMMEDIATE')
                 _attach_mid_to_record(c, target_record_id, existing_sha['mid'], existing_sha['dur'], skey, digest)
@@ -1223,8 +1227,13 @@ async def import_song_to_library(
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / (mid + ext)
     target.write_bytes(audio_bytes)
-    probed_dur = _probe_duration(target)
-    final_dur = probed_dur or max(0, min(86400, int(dur or 0)))
+    try:
+        actual = await asyncio.to_thread(_probe_music, target)
+        _check_music_identity(clean_title, clean_artist, dur, actual)
+    except (RuntimeError, asyncio.CancelledError):
+        target.unlink(missing_ok=True)
+        raise
+    final_dur = actual[0] or max(0, min(86400, int(dur or 0)))
     safe_filename = f'{clean_title[:80]}{ext}'.replace('/', '_').replace('\\', '_')
 
     song_meta = {

@@ -391,13 +391,13 @@ def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
     assert music_online.music_url('http://127.0.0.1:8080/secret', allow_http_cdn=True) == ''
 
     monkeypatch.setenv('MUSIC_API_BASE', 'http://netease-api:3000')
-    # 模拟历史 iTunes 30 秒试听记录（无 provider / song_id），通过自建 API 反查并优先返回解灰完整链接
+    # 模拟历史 iTunes 30 秒试听记录（无 provider / song_id），反查必须保留翻唱版本和歌手，不能信任未核验的裸链接
     def handle(req: httpx.Request):
         assert req.url.host == 'netease-api' and req.url.port == 3000
         path = req.url.path
         if path == '/cloudsearch':
             return httpx.Response(200, request=req, json={
-                'result': {'songs': [{'id': 254589, 'name': '很爱很爱你'}]},
+                'result': {'songs': [{'id': 254589, 'name': '很爱很爱你 (翻唱版)', 'ar': [{'name': '郝嘉玺'}]}]},
             })
         if path == '/song/url/v1':
             return httpx.Response(200, request=req, json={
@@ -426,9 +426,9 @@ def test_resolve_legacy_itunes_track_via_self_hosted_api(monkeypatch):
             )
 
     cands = asyncio.run(_run())
-    assert cands[0] == 'http://bd-er.kuwo.cn/full.mp3'
+    assert 'http://bd-er.kuwo.cn/full.mp3' not in cands
     assert preview in cands
-    assert cands.index('http://bd-er.kuwo.cn/full.mp3') < cands.index(preview)
+    assert 'https://music.163.com/song/media/outer/url?id=254589.mp3' in cands
 
     # 同时验证空 api_base 时 server_managed=True 且 get_api_base 回退到环境变量
     pub = music_online.get_public_config()
@@ -515,3 +515,28 @@ def test_music_search_cache_keeps_fallback_provider(client_a, monkeypatch):
     assert cached['items'] == first['items']
     direct.assert_awaited_once()
     fallback.assert_awaited_once()
+
+
+def test_wrong_track_is_not_saved_or_attached(client_a, monkeypatch, tmp_path):
+    from contextlib import asynccontextmanager
+
+    @asynccontextmanager
+    async def stream(*args, **kwargs):
+        yield httpx.Response(200, headers={'content-type': 'audio/mpeg'},
+                             content=b'ID3' + b'0' * (1100 * 1024))
+
+    monkeypatch.setattr(httpx.AsyncClient, 'stream', stream)
+    monkeypatch.setattr(music_online, 'resolve_audio_candidates',
+                        AsyncMock(return_value=['https://music.163.com/wrong.mp3']))
+    monkeypatch.setattr(db, 'media_dir', lambda *args: tmp_path)
+    monkeypatch.setattr(music_online, '_probe_music', lambda path: (177, '别的歌', '其他人'))
+    response = client_a.post('/api/music/import', json={
+        'title': '你懂得', 'artist': 'Xiao Shen Yang & 沈春阳',
+        'provider': 'netease', 'song_id': '9988', 'dur': 177, 'add_to_playlist': True,
+    })
+    assert response.status_code == 502
+    assert '歌名不符' in response.json()['detail']
+    assert not list(tmp_path.iterdir())
+    with db.connect() as c:
+        assert not c.execute("SELECT 1 FROM records WHERE kind='music'").fetchone()
+        assert not c.execute("SELECT 1 FROM media WHERE zone='music'").fetchone()

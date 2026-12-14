@@ -436,6 +436,39 @@ void main() {
       await tester.pumpAndSettle();
     }
 
+    testWidgets('曲目校验失败不能绕过下载接口创建同名记录', (tester) async {
+      final adapter = _withMe((options, i) {
+        if (options.uri.path == '/api/music/search') {
+          return _json({
+            'items': [
+              {'id': '123', 'provider': 'itunes', 'title': '你懂得',
+               'artist': 'Xiao Shen Yang & 沈春阳', 'dur': 177},
+            ],
+          });
+        }
+        if (options.uri.path == '/api/music/import') {
+          return _json({'detail': '音频文件中的歌手不符'}, 502);
+        }
+        return _json([]);
+      });
+      final container = widgetSetup(adapter);
+      addTearDown(container.dispose);
+      await pumpPage(tester, container);
+      await tester.tap(find.byTooltip('搜歌入单'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField).first, '你懂得');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('加入歌单'));
+      await tester.pumpAndSettle();
+      final request = adapter.requests.singleWhere((r) => r.uri.path == '/api/music/import');
+      expect(request.data['song_id'], '123');
+      expect(request.data['provider'], 'itunes');
+      expect(adapter.requests.where((r) => r.method == 'POST' && r.uri.path == '/api/records'), isEmpty);
+      expect(find.byTooltip('加入歌单'), findsOneWidget);
+      await tester.pump(const Duration(seconds: 3));
+    });
+
     testWidgets('搜索→加入歌单：POST kind=music 带 song 字段', (tester) async {
       var postCount = 0;
       final adapter = _withMe((options, i) {
