@@ -176,10 +176,12 @@ class ToolTile extends ConsumerWidget {
     required this.record,
     required this.child,
     required this.onEdit,
+    this.extraActions = const {},
   });
   final TogetherRecord record;
   final Widget child;
   final VoidCallback onEdit;
+  final Map<String, VoidCallback> extraActions;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -221,11 +223,14 @@ class ToolTile extends ConsumerWidget {
             if (own)
               PopupMenuButton<String>(
                 tooltip: '更多操作',
-                itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑')),
-                  PopupMenuItem(value: 'delete', child: Text('删除')),
+                itemBuilder: (_) => [
+                  const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                  for (final name in extraActions.keys)
+                    PopupMenuItem(value: name, child: Text(name)),
+                  const PopupMenuItem(value: 'delete', child: Text('删除')),
                 ],
                 onSelected: (v) {
+                  extraActions[v]?.call();
                   if (v == 'edit') onEdit();
                   if (v == 'delete') _confirmDelete(context, ref, record);
                 },

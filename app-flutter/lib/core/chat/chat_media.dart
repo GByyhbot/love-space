@@ -49,6 +49,7 @@ const Map<String, String> uploadWhitelist = {
   'webm': 'video/webm',
   'm4a': 'audio/mp4',
   'mp3': 'audio/mpeg',
+  'flac': 'audio/flac',
   'wav': 'audio/wav',
   'aac': 'audio/aac',
   'ogg': 'audio/ogg',
@@ -100,7 +101,8 @@ Future<String> uploadChatMedia(
   double? gpsLng,
 }) async {
   final fields = <String, dynamic>{
-    'file': MultipartFile.fromBytes(bytes, filename: filename),
+    'file': MultipartFile.fromBytes(bytes, filename: filename,
+        contentType: mimeOfName(filename).startsWith('audio/') ? DioMediaType.parse(mimeOfName(filename)) : null),
   };
   if (_isValidGpsPair(gpsLat, gpsLng)) {
     fields['gps_lat'] = gpsLat.toString();
@@ -211,18 +213,7 @@ final mediaCookieHeadersProvider = FutureProvider<Map<String, String>>((ref) asy
 /// base URL Provider（媒体 URL 拼装用）
 final chatBaseProvider = FutureProvider<String>((ref) => ref.watch(baseProvider.future));
 
-/// 音频「下载优先」缓存（歌单试听 / 聊天选歌卡 / 聊天歌曲卡共用）：
-/// Dio **全量 GET（无 Range）** → 文档目录/song_cache/{cacheKey}.m4a → 本地路径。
-/// 🔴 背景：中转线（iepose）对原生播放器的 Range 流式请求有已知缺陷（语音
-/// 曾栽过），setUrl 直拉远程流在该线不可靠——一律先下载后播本地文件。
-/// 命中缓存直接返回（在线 30s 试听片段约几百 KB，重复试听零下载）。
-Future<String> downloadAudioToCache(
-  Dio dio, {
-  required String cacheKey,
-  required String urlPath,
-  Map<String, String> query = const {},
-  int minValidBytes = 0,
-}) async {
+Future<File> _songCacheFile(String cacheKey) async {
   // 插件缺失/挂起兜底（测试环境 FakeAsync 下通道 Future 永不完成，必须
   // timeout 再回退；真机正常毫秒级返回）
   final docs = await getApplicationDocumentsDirectory()
@@ -231,18 +222,62 @@ Future<String> downloadAudioToCache(
   final dir = Directory('${docs.path}${Platform.pathSeparator}song_cache');
   if (!dir.existsSync()) dir.createSync(recursive: true);
   final safeKey = cacheKey.replaceAll(RegExp(r'[^a-zA-Z0-9_-]'), '_');
-  final file = File('${dir.path}${Platform.pathSeparator}$safeKey.m4a');
-  if (file.existsSync() && (minValidBytes <= 0 || file.lengthSync() >= minValidBytes)) {
-    return file.path; // 命中缓存
+  return File('${dir.path}${Platform.pathSeparator}$safeKey.m4a');
+}
+
+Future<void> clearSongCache(String mid) async {
+  if (mid.isEmpty) return;
+  try {
+    final file = await _songCacheFile('mid_$mid');
+    for (final entry in [file, File('${file.path}.etag')]) {
+      if (await entry.exists()) await entry.delete();
+    }
+  } on FileSystemException {
+    // 下次在线播放仍会通过 ETag 核对。
   }
-  final r = await dio.get(urlPath, queryParameters: query,
-      options: Options(responseType: ResponseType.bytes));
+}
+
+/// 音频「下载优先」缓存（歌单试听 / 聊天选歌卡 / 聊天歌曲卡共用）：
+/// Dio **全量 GET（无 Range）** → 文档目录/song_cache/{cacheKey}.m4a → 本地路径。
+/// 🔴 背景：中转线（iepose）对原生播放器的 Range 流式请求有已知缺陷（语音
+/// 曾栽过），setUrl 直拉远程流在该线不可靠——一律先下载后播本地文件。
+/// 在线外链直接复用缓存，库内音频用 ETag 核对是否已纠错。
+Future<String> downloadAudioToCache(
+  Dio dio, {
+  required String cacheKey,
+  required String urlPath,
+  Map<String, String> query = const {},
+  int minValidBytes = 0,
+}) async {
+  final file = await _songCacheFile(cacheKey);
+  final cached = file.existsSync() && file.lengthSync() >= minValidBytes && file.lengthSync() > 0;
+  final check = cacheKey.startsWith('mid_');
+  if (cached && !check) return file.path;
+  final tag = File('${file.path}.etag');
+  final etag = cached && tag.existsSync() ? await tag.readAsString() : '';
+  final Response<dynamic> r;
+  try {
+    r = await dio.get(urlPath, queryParameters: query,
+        options: Options(responseType: ResponseType.bytes,
+          headers: {if (etag.isNotEmpty) 'If-None-Match': etag},
+          validateStatus: (status) => status == 304 || (status != null && status >= 200 && status < 300)));
+  } on DioException catch (e) {
+    if (cached && (e.type == DioExceptionType.connectionError ||
+        e.type == DioExceptionType.connectionTimeout || e.type == DioExceptionType.receiveTimeout)) {
+      return file.path;
+    }
+    rethrow;
+  }
+  if (cached && r.statusCode == 304) return file.path;
   final code = r.statusCode ?? 0;
   if (code < 200 || code >= 300) {
     throw Exception('HTTP $code');
   }
   final bytes = (r.data as List?)?.cast<int>() ?? const <int>[];
   if (bytes.isEmpty) throw Exception('空响应体');
+  if (check && tag.existsSync()) await tag.delete();
   await file.writeAsBytes(bytes, flush: true);
+  final nextTag = r.headers.value('etag');
+  if (check && nextTag != null) await tag.writeAsString(nextTag, flush: true);
   return file.path;
 }

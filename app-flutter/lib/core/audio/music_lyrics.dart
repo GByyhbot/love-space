@@ -77,6 +77,7 @@ final lyricsProvider = FutureProvider.autoDispose.family<SongLyrics, (String, So
   final prefs = await SharedPreferences.getInstance();
   final saved = prefs.getString(localLyricsKey(user, item));
   if (saved != null) return SongLyrics.parse(saved);
+  if (item.lyrics.isNotEmpty) return SongLyrics.parse(item.lyrics);
   final cachedLrc = prefs.getString(_autoLyricsCacheKey(item));
   if (cachedLrc != null && cachedLrc.isNotEmpty) {
     final cachedTrans = prefs.getString('${_autoLyricsCacheKey(item)}.trans') ?? '';

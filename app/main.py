@@ -49,7 +49,7 @@ from . import validation
 from . import rev_cache
 from . import importers
 from . import period
-from . import music_online
+from . import music_online, music_repair
 from . import auto_ledger
 from .config import APK_VERSION, BUILD_ID, WEB_VERSION, SPACE_ROUTES, route_origins
 from .serializers import serialize, serialize_many
@@ -1484,6 +1484,10 @@ def clean_body(c, kind, data, user_id, previous=None):
                  'album_only', 'dur', 'lock_mode',
                  'order_no', 'merchant', 'item_name', 'source_app', 'pay_mode', 'daifu_role',
                  'auto_captured', 'dedup_key', 'scope'}
+    if kind == 'music':
+        permitted.update({'lyrics'})
+        if not isinstance(data.get('lyrics', ''), str) or len(data.get('lyrics', '')) > 30000:
+            raise HTTPException(422, '歌词最多 30000 字')
     if kind == 'trip':
         permitted.update({'days', 'entries', 'budget', 'revision'})
     body = {k: v for k, v in data.items() if k in permitted}
@@ -1579,6 +1583,14 @@ def clean_body(c, kind, data, user_id, previous=None):
             song_clean['provider'] = provider
         if song_id:
             song_clean['song_id'] = song_id
+        if kind == 'music':
+            if song.get('art') and not art and song.get('art') != ((previous or {}).get('song') or {}).get('art'):
+                raise HTTPException(422, '请使用支持的音乐平台封面地址')
+            prior = (previous or {}).get('song') or {}
+            if mid and prior.get('mid') == mid:
+                for key in ('sha256', 'source_key'):
+                    if key in prior:
+                        song_clean[key] = prior[key]
         body['song'] = song_clean
     if 'sticker' in body and (not isinstance(body['sticker'], str)
                               or not re.fullmatch(r'/static/stickers/[a-z0-9]+/\d+\.(webm|webp)', body['sticker'])):
@@ -2519,7 +2531,7 @@ def check(rid: str, user=Depends(current_user)):
 MIME_EXT = {'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp', 'image/gif': '.gif',
             'image/heic': '.heic', 'image/heif': '.heif', 'video/mp4': '.mp4', 'video/quicktime': '.mov',
             'video/webm': '.webm', 'audio/webm': '.webm', 'audio/ogg': '.ogg', 'audio/mp4': '.m4a',
-            'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/aac': '.aac'}
+            'audio/flac': '.flac', 'audio/mpeg': '.mp3', 'audio/wav': '.wav', 'audio/x-wav': '.wav', 'audio/aac': '.aac'}
 
 # 音视频魔数嗅探：MP4/MOV 是 `....ftyp`，WebM/Matroska 是 EBML，MP3 常带 ID3（也可能裸帧），
 # WAV 是 RIFF....WAVE，OGG 是 OggS，AAC 通常是 ADTS（12 位同步字 0xFFF）
@@ -2531,6 +2543,7 @@ _MEDIA_SNIFF = {
     'audio/ogg': lambda b: b[:4] == b'OggS',
     'audio/wav': lambda b: b[:4] == b'RIFF' and b[8:12] == b'WAVE',
     'audio/x-wav': lambda b: b[:4] == b'RIFF' and b[8:12] == b'WAVE',
+    'audio/flac': lambda b: b[:4] == b'fLaC',
     'audio/mpeg': lambda b: b[:3] == b'ID3' or (len(b) > 1 and b[0] == 0xFF and (b[1] & 0xE0) == 0xE0),
     'audio/aac': lambda b: len(b) > 1 and b[0] == 0xFF and (b[1] & 0xF0) == 0xF0,
     'audio/mp4': lambda b: b[4:8] == b'ftyp',
@@ -3692,6 +3705,27 @@ async def music_check(provider: str = 'netease', id: str = '', u: str = '', user
     return await music_online.check_song_downloadable(
         provider=provider, song_id=id, fallback_url=u,
     )
+
+
+@app.get('/api/music/library/{rid}')
+def music_file_info(rid: str, user=Depends(current_user)):
+    return music_repair.info(rid, user)
+
+
+@app.post('/api/music/audition')
+async def music_audition(body: MusicImportInput, request: Request, user=Depends(current_user)):
+    rate_limit(request, 'music-audition', 20, 300)
+    try:
+        return await music_online.import_song_to_library(
+            owner_id=user['id'], **body.model_dump(exclude={'add_to_playlist'}),
+            add_to_playlist=False, audition=True)
+    except RuntimeError as exc:
+        raise HTTPException(502, str(exc))
+
+
+@app.post('/api/music/library/{rid}/replace')
+def replace_music(rid: str, body: music_repair.Replacement, user=Depends(current_user)):
+    return music_repair.replace(rid, body, user)
 
 
 @app.post('/api/music/import')

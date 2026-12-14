@@ -1092,6 +1092,7 @@ async def import_song_to_library(
     dur: int = 0,
     add_to_playlist: bool = True,
     target_record_id: str = '',
+    audition: bool = False,
 ) -> dict:
     """下载在线音乐到媒体库（zone='music'）并自动去重写入音乐。"""
     clean_title = (title or '').strip()[:120] or '未命名'
@@ -1104,7 +1105,7 @@ async def import_song_to_library(
 
     # 1. 先查库去重：已入库直接复用 mid，不重复下载
     with connect() as c:
-        existing = find_existing_library_song(c, source_key=skey)
+        existing = None if audition else find_existing_library_song(c, source_key=skey)
         if existing:
             _check_music_identity(clean_title, clean_artist, dur,
                                   (existing['dur'], existing['title'], existing['artist']))
@@ -1184,7 +1185,7 @@ async def import_song_to_library(
             if unblock_urls:
                 await _try_download_list(client, unblock_urls)
 
-    if not audio_bytes and trial_backup is not None:
+    if not audition and not audio_bytes and trial_backup is not None:
         audio_bytes, detected = trial_backup
 
     if not audio_bytes or not detected:
@@ -1195,7 +1196,7 @@ async def import_song_to_library(
 
     # 3. 落盘前按内容 sha256 再查一次去重
     with connect() as c:
-        existing_sha = find_existing_library_song(c, source_key='', sha256=digest)
+        existing_sha = None if audition else find_existing_library_song(c, source_key='', sha256=digest)
         if existing_sha:
             _check_music_identity(clean_title, clean_artist, dur,
                                   (existing_sha['dur'], existing_sha['title'], existing_sha['artist']))
@@ -1223,7 +1224,7 @@ async def import_song_to_library(
     # 4. 写入媒体库（zone='music'）并建/更新音乐记录
     ts = now()
     mid = db.uid()
-    folder = db.media_dir('music', mime, ts)
+    folder = db.media_dir('' if audition else 'music', mime, ts)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / ("." + mid + ".part")
     target.write_bytes(audio_bytes)
@@ -1248,6 +1249,19 @@ async def import_song_to_library(
         'source_key': skey,
         'sha256': digest,
     }
+
+    if audition:
+        # 试听只写入本人未挂载的临时区，取消后由现有孤儿附件清理任务回收。
+        staged = folder / (mid + ext)
+        target.rename(staged)
+        try:
+            with connect() as c:
+                c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,duration) VALUES (?,?,?,?,?,?,?,?)',
+                          (mid, owner_id, safe_filename, mime, len(audio_bytes), ext, ts, final_dur))
+        except Exception:
+            staged.unlink(missing_ok=True)
+            raise
+        return {'mid': mid, 'song': song_meta}
 
     published = None
     try:

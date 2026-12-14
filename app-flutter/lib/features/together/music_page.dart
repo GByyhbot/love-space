@@ -5,7 +5,9 @@ import '../shell/glass_page_scaffold.dart';
 import '../shell/web_chrome.dart';
 import 'dart:async';
 
-import 'package:dio/dio.dart' show Dio;
+import 'package:dio/dio.dart' show Dio, Options;
+import 'package:shared_preferences/shared_preferences.dart';
+import '../auth/auth_state.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart'
     show
         MediaValidationError,
+        clearSongCache,
         uploadChatMedia,
         validateUploadFile;
 import '../../core/together/together_data.dart';
@@ -34,8 +37,10 @@ import 'music_settings_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
 
+part 'music_repair.dart';
+
 /// 音乐上传允许的扩展名（对齐 Web musicForm：建议 mp3，≤20MB——Web 口径）
-const _musicUploadExts = ['mp3', 'm4a', 'wav', 'aac', 'ogg'];
+const _musicUploadExts = ['mp3', 'm4a', 'wav', 'aac', 'ogg', 'flac'];
 const _musicUploadMaxBytes = 20 * 1024 * 1024;
 
 SongItem librarySong(TogetherRecord record) {
@@ -47,6 +52,7 @@ SongItem librarySong(TogetherRecord record) {
   final artist = value(song['artist']);
   return SongItem(
     recordId: record.id,
+    lyrics: value(body['lyrics']),
     title: title.isEmpty ? '未命名' : title,
     artist: artist.isEmpty ? value(body['content']) : artist,
     mid: record.audioMid.isNotEmpty ? record.audioMid : value(song['mid']),
@@ -66,6 +72,7 @@ class MusicPage extends ConsumerStatefulWidget {
 class _MusicPageState extends ConsumerState<MusicPage> {
   String _filter = '';
   bool _favoritesOnly = false;
+  bool _preparing = false;
 
   @override
   void initState() {
@@ -186,6 +193,13 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                   key: ValueKey(record.id),
                   record: record,
                   onEdit: () => _showEditMeta(context, ref, record),
+                  extraActions: {
+                    if (item.songId.isNotEmpty || item.src.isNotEmpty)
+                      '重新下载': () => _repair(record, online: Map<String, dynamic>.from(record.body['song'])),
+                    '更换音源': () => _showSearch(context, ref, replace: record),
+                    '替换本地文件': () => _repair(record),
+                    '歌曲文件信息': () => _fileInfo(record),
+                  },
                   child: _songBody(item, items, indices[item.recordId]),
                 ),
             if (st.error != null && songs.isNotEmpty) ...[
@@ -332,8 +346,8 @@ class _MusicPageState extends ConsumerState<MusicPage> {
   /// permitted 含 song，main.py:949-973 会校验并归一化 src/art 白名单）。
   /// 2.4.1 通则 A：搜索选择器同套底部 sheet 外壳（抓手+标题+关闭圆钮；
   /// 无玻璃栏——结果即选即加入，加入成功自动关 sheet）。
-  Future<void> _showSearch(BuildContext context, WidgetRef ref) async {
-    final queryCtrl = TextEditingController();
+  Future<void> _showSearch(BuildContext context, WidgetRef ref, {TogetherRecord? replace}) async {
+    final queryCtrl = TextEditingController(text: replace == null ? '' : librarySong(replace).title);
     final results = <Map<String, String>>[];
     var searching = false;
     String? tip;
@@ -344,7 +358,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       backgroundColor: Colors.transparent,
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) => AppleSheetContainer(
-          title: '搜歌入单',
+          title: replace == null ? '搜歌入单' : '更换音源 · ${librarySong(replace).title}',
           onClose: () => Navigator.of(sheetCtx).pop(),
           maxHeightFactor: 0.85,
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -407,6 +421,12 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                         subtitle: Text(
                             () {
                               final artist = (it['artist'] ?? '').toString();
+                              if (replace != null) {
+                                final seconds = int.tryParse(it['dur'] ?? '') ?? 0;
+                                return [artist, it['album'] ?? '', it['provider'] ?? '',
+                                  if (seconds > 0) musicTime(Duration(seconds: seconds))]
+                                  .where((v) => v.isNotEmpty).join(' · ');
+                              }
                               final inLib = it['in_library'] == 'true';
                               final dl = it['downloadable'] != 'false';
                               final vip = it['vip'] == 'true';
@@ -415,14 +435,19 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                                   : (dl ? '可下载' : (vip ? 'VIP(需配置)' : '仅试听'));
                               return artist.isEmpty ? tag : '$artist · $tag';
                             }(),
-                            maxLines: 1,
+                            maxLines: replace == null ? 1 : 2,
                             overflow: TextOverflow.ellipsis),
                         trailing: IconButton(
-                          tooltip: '加入歌单',
-                          icon: const Icon(Icons.playlist_add_rounded),
+                          tooltip: replace == null ? '加入歌单' : '试听此版本',
+                          icon: Icon(replace == null ? Icons.playlist_add_rounded : Icons.play_circle_outline),
                           onPressed: () async {
                             final title = (it['title'] ?? '').toString();
                             final artist = (it['artist'] ?? '').toString();
+                            if (replace != null) {
+                              Navigator.of(sheetCtx).pop();
+                              await _repair(replace, online: {...it, 'src': it['preview'], 'song_id': it['id']});
+                              return;
+                            }
                             final toast = ref.read(chatToastProvider.notifier);
                             // 旧搜索接口只有试听链接，明确作为在线试听加入，不冒充完整下载。
                             if ((it['id'] ?? '').isEmpty && (it['provider'] ?? '').isEmpty &&
@@ -491,6 +516,9 @@ class _MusicPageState extends ConsumerState<MusicPage> {
     final b = record.body;
     final titleCtrl = TextEditingController(text: (b['title'] ?? '').toString());
     final contentCtrl = TextEditingController(text: librarySong(record).artist);
+    final original = librarySong(record);
+    var art = original.art;
+    var lyrics = original.lyrics;
     final formKey = GlobalKey<FormState>();
     // 2.4.1 通则 A：底部表单 sheet。
     await showFormSheet(
@@ -523,6 +551,15 @@ class _MusicPageState extends ConsumerState<MusicPage> {
               decoration: filledFieldDecoration(counterText: ''),
             ),
           ]),
+          const SizedBox(height: 12),
+          const Text('封面地址（音乐平台图片网址）'),
+          TextFormField(initialValue: art, maxLength: 700, onChanged: (v) => art = v.trim(),
+            decoration: filledFieldDecoration(counterText: '', hint: '留空移除封面')),
+          const SizedBox(height: 12),
+          const Text('共享歌词（本机导入的歌词优先）'),
+          TextFormField(initialValue: lyrics, maxLength: 30000, minLines: 3, maxLines: 6,
+            onChanged: (v) => lyrics = v.trim(),
+            decoration: filledFieldDecoration(counterText: '', hint: '粘贴 LRC 或纯文本，留空自动匹配')),
         ]),
       ),
       onSave: (closeOk, _) {},
@@ -534,13 +571,20 @@ class _MusicPageState extends ConsumerState<MusicPage> {
             .edit(record.id, 'music', record.body, {
           'title': titleCtrl.text.trim(),
           'content': contentCtrl.text.trim(),
-          if (b['song'] is Map) 'song': {
-            ...b['song'] as Map,
+          'lyrics': lyrics,
+          if (b['song'] is Map || original.mid.isNotEmpty) 'song': {
+            if (b['song'] is Map) ...b['song'] as Map,
+            'mid': original.mid,
+            'art': art,
             'title': titleCtrl.text.trim(),
             'artist': contentCtrl.text.trim(),
           },
         });
         if (!context.mounted) return false;
+        if (err == null && ref.read(songPlaybackProvider).current?.sameAs(original) == true) {
+          await ref.read(songPlaybackProvider.notifier).stop();
+          if (!context.mounted) return false;
+        }
         ref.read(chatToastProvider.notifier).show(
             err == null ? '已保存' : '保存失败：$err',
             tone: err == null ? ChatToastTone.success : ChatToastTone.error);

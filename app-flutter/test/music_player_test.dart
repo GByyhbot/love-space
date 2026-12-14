@@ -47,6 +47,27 @@ class _FakePlayback extends SongPlaybackController {
 }
 
 void main() {
+  test('纠错请求不复用旧文件或去重标识', () {
+    final input = auditionRequest({
+      'title': '晚霞', 'provider': 'netease', 'song_id': '22',
+      'mid': 'old', 'sha256': 'oldHash', 'dur': '178',
+    });
+    expect(input['dur'], 178);
+    expect(input['song_id'], '22');
+    expect(input.containsKey('mid'), isFalse);
+    expect(input.containsKey('sha256'), isFalse);
+  });
+  test('音乐页读取共享歌词，本机歌词仍然优先', () async {
+    final item = librarySong(const TogetherRecord(
+      id: 'r', kind: 'music', author: 'a',
+      body: {'title':'晚霞','lyrics':'[00:00]双人歌词','song':{'mid':'song'}},
+    ));
+    SharedPreferences.setMockInitialValues({localLyricsKey('a',item): '本机歌词'});
+    final container = ProviderContainer();
+    addTearDown(container.dispose);
+    expect((await container.read(lyricsProvider(('a',item)).future)).lines.single.text,'本机歌词');
+    expect((await container.read(lyricsProvider(('b',item)).future)).lines.single.text,'双人歌词');
+  });
   test('多时间戳、偏移、译文与进度回退', () {
     final lyrics = SongLyrics.parse(
       '[ar:测试]\n[offset:100]\n[00:04.40][00:01.2]A\n[00:02.345]B',

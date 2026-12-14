@@ -39,6 +39,7 @@ class SongItem {
     this.recordId = '',
     this.provider = '',
     this.songId = '',
+    this.lyrics = '',
   });
 
   final String title;
@@ -50,6 +51,7 @@ class SongItem {
   final String recordId;
   final String provider;
   final String songId;
+  final String lyrics;
 
   String get sourceId {
     if (songId.isNotEmpty) return songId;
