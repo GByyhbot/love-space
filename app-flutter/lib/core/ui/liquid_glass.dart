@@ -7,6 +7,7 @@
 ///   半透明底色 + 同心圆角 + 1px 高光描边 + 轻阴影，保证低端机滚动流畅。
 library;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -146,6 +147,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.role,
     this.enableSpecular = true,
     this.showTopSheen = true,
+    this.lensListenable,
   });
 
   final Widget child;
@@ -158,6 +160,7 @@ class LiquidGlassSurface extends StatelessWidget {
   final GlassRole? role;
   final bool enableSpecular;
   final bool showTopSheen;
+  final ValueListenable<LiquidGlassLensState>? lensListenable;
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +257,7 @@ class LiquidGlassSurface extends StatelessWidget {
                 radius: br.topLeft.x,
                 sigmaOverride: sigma,
                 glass: glass,
+                lensListenable: lensListenable,
                 child: inner,
               )
             : (filter == null
@@ -283,6 +287,7 @@ class LiquidGlassBackdrop extends StatefulWidget {
     this.sigmaOverride,
     this.glass,
     this.animation,
+    this.lensListenable,
   });
 
   final GlassRole role;
@@ -290,6 +295,7 @@ class LiquidGlassBackdrop extends StatefulWidget {
   final double? sigmaOverride;
   final GlassThemeExtension? glass;
   final Listenable? animation;
+  final ValueListenable<LiquidGlassLensState>? lensListenable;
   final Widget child;
 
   @override
@@ -433,22 +439,34 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     if (!glass.shouldUseBackdrop(context, widget.role)) {
       return widget.child;
     }
-    final filter = glass.roleImageFilter(
-      context,
-      widget.role,
-      sigmaOverride: widget.sigmaOverride,
-      radius: widget.radius,
-      widgetRect: _rect,
-    );
-    if (filter == null) return widget.child;
-    final backdrop = BackdropFilter(
-      filter: filter,
-      child: widget.child,
-    );
-    if (!_needsRectTracking) return backdrop;
-    return _RectTrackerProxy(
-      onRectObserved: _handleObservedRect,
-      child: backdrop,
+    Widget buildBackdrop(LiquidGlassLensState? lens) {
+      final filter = glass.roleImageFilter(
+        context,
+        widget.role,
+        sigmaOverride: widget.sigmaOverride,
+        radius: widget.radius,
+        widgetRect: _rect,
+        lens: lens,
+      );
+      if (filter == null) return widget.child;
+      final backdrop = BackdropFilter(
+        filter: filter,
+        child: widget.child,
+      );
+      if (!_needsRectTracking) return backdrop;
+      return _RectTrackerProxy(
+        onRectObserved: _handleObservedRect,
+        child: backdrop,
+      );
+    }
+
+    final lensListenable = widget.lensListenable;
+    if (lensListenable == null || !_needsRectTracking) {
+      return buildBackdrop(null);
+    }
+    return ValueListenableBuilder<LiquidGlassLensState>(
+      valueListenable: lensListenable,
+      builder: (context, lens, _) => buildBackdrop(lens),
     );
   }
 }

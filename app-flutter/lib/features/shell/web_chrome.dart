@@ -12,10 +12,15 @@
 /// · 不改 tokens.dart 既有常量语义；tab 结构 / IndexedStack / 手势 / 路由零变化。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
+import '../../core/theme/liquid_glass_shader.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -288,10 +293,14 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
 
   late final AnimationController _drawerAnim;
   late final Animation<double> _drawerFade;
+  late final ValueNotifier<LiquidGlassLensState> _lensNotifier;
 
   @override
   void initState() {
     super.initState();
+    _lensNotifier = ValueNotifier<LiquidGlassLensState>(
+      LiquidGlassLensState.none,
+    );
     _drawerAnim = AnimationController(
       vsync: this,
       duration: Motion.gentle,
@@ -325,6 +334,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
 
   @override
   void dispose() {
+    _lensNotifier.dispose();
     _drawerAnim.dispose();
     super.dispose();
   }
@@ -471,6 +481,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                   radius: ChromeMetrics.dockRadius,
                   glass: glass,
                   animation: _drawerAnim,
+                  lensListenable: _lensNotifier,
                   child: dockSurface,
                 )
               : dockSurface,
@@ -486,6 +497,12 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     return DockSelectionTrack(
       count: tabs.length,
       selection: tabs.indexWhere((tab) => tab.$1 == widget.currentIndex),
+      onSelect: (slotIndex) {
+        if (slotIndex >= 0 && slotIndex < tabs.length) {
+          widget.onTab(tabs[slotIndex].$1);
+        }
+      },
+      lensNotifier: _lensNotifier,
       child: Row(children: [
         for (final tab in tabs)
           Expanded(child: _navItem(context, tab, reduceMotion)),
@@ -559,123 +576,418 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
   }
 }
 
-class DockSelectionTrack extends StatelessWidget {
+/// 底部液态玻璃导航选中胶囊与交互滑动放大镜轨道：
+/// · 采用欠阻尼物理弹簧（k=280, ζ=0.56，8 子步半隐式欧拉，参考酷安液态玻璃底栏 / AVF-BTN-007），
+///   切页带自然速度拉长与微过冲；静止时自动停 Ticker 零空转。
+/// · 支持水平按拖跟手滑动切页（含 iOS 0.55 橡皮筋越界阻尼、切格触觉反馈、松手继承惯性速度回弹），
+///   并同步驱动单 Pass GPU 着色器的 `uLensRect / uLensParams` 实时放大折射透镜与暖白光晕；
+///   与外层垂直上滑抽屉手势、各页签点击手势完全正交互不抢夺。
+class DockSelectionTrack extends StatefulWidget {
   const DockSelectionTrack({
     super.key,
     required this.count,
     required this.selection,
     required this.child,
+    this.onSelect,
+    this.lensNotifier,
   });
 
   final int count;
   final int selection;
   final Widget child;
+  final ValueChanged<int>? onSelect;
+  final ValueNotifier<LiquidGlassLensState>? lensNotifier;
+
+  @override
+  State<DockSelectionTrack> createState() => _DockSelectionTrackState();
+}
+
+class _DockSelectionTrackState extends State<DockSelectionTrack>
+    with SingleTickerProviderStateMixin {
+  static const double _posStiffness = 280.0;
+  static const double _posDampingRatio = 0.56;
+  static const double _lensStiffness = 420.0;
+  static const double _lensDampingRatio = 0.62;
+  static const double _rubberCoeff = 0.55;
+  static const int _substeps = 8;
+
+  late final Ticker _ticker;
+  Duration _lastElapsed = Duration.zero;
+  double _settleElapsed = 0.0;
+
+  double _trackWidth = 0.0;
+  double _trackHeight = ChromeMetrics.navItemHeight;
+  bool _initialized = false;
+
+  double _pos = 0.0; // 当前胶囊中心 x（轨道局部坐标）
+  double _vx = 0.0; // 水平弹簧速度（px/s）
+  double _smoothVel = 0.0; // 滑动平均速度（避免松手抖动）
+  double _lensA = 0.0; // 透镜浮现程度（0..1）
+  double _lensAv = 0.0; // 透镜弹簧速度
+
+  bool _dragging = false;
+  double _dragRawX = 0.0;
+  int _lastHoverSlot = -1;
+
+  @override
+  void initState() {
+    super.initState();
+    _ticker = createTicker(_onTick);
+  }
+
+  @override
+  void didUpdateWidget(covariant DockSelectionTrack oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.selection != widget.selection && _initialized && !_dragging) {
+      final reduceMotion = !context.motionOn;
+      final target = _slotCenter(widget.selection);
+      if (reduceMotion) {
+        _snapTo(target);
+      } else {
+        // 从静止点按切页时轻触发一次液态透镜微光，拖放释放（_lensA 已高）不额外弹起
+        if (_lensA < 0.25) {
+          _lensAv = math.max(_lensAv, 4.2);
+        }
+        _startTicker();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _ticker.dispose();
+    super.dispose();
+  }
+
+  double get _slotWidth =>
+      widget.count > 0 && _trackWidth > 0 ? _trackWidth / widget.count : 0.0;
+
+  double _slotCenter(int index) {
+    if (widget.count <= 0 || _trackWidth <= 0) return 0.0;
+    final clamped = index.clamp(0, widget.count - 1);
+    return (clamped + 0.5) * _slotWidth;
+  }
+
+  int _nearestSlot(double x) {
+    if (widget.count <= 0 || _slotWidth <= 0) return 0;
+    return (x / _slotWidth).floor().clamp(0, widget.count - 1);
+  }
+
+  /// iOS 橡皮筋位移公式（参考 橡皮筋与弹簧.js：c=0.55）。
+  static double _rubber(double excess, double maxPull) {
+    if (maxPull <= 0.0) return 0.0;
+    return excess.sign *
+        (1.0 - 1.0 / ((excess.abs() * _rubberCoeff) / maxPull + 1.0)) *
+        maxPull;
+  }
+
+  double _applyRubberBounds(double rawX) {
+    final slot = _slotWidth;
+    if (slot <= 0) return rawX;
+    final minX = slot * 0.5;
+    final maxX = _trackWidth - slot * 0.5;
+    final maxPull = slot * 0.42;
+    if (rawX < minX) return minX + _rubber(rawX - minX, maxPull);
+    if (rawX > maxX) return maxX + _rubber(rawX - maxX, maxPull);
+    return rawX;
+  }
+
+  void _startTicker() {
+    _settleElapsed = 0.0;
+    if (!_ticker.isActive) {
+      _lastElapsed = Duration.zero;
+      _ticker.start();
+    }
+  }
+
+  void _stopTicker() {
+    if (_ticker.isActive) {
+      _ticker.stop();
+    }
+    _lastElapsed = Duration.zero;
+    _settleElapsed = 0.0;
+  }
+
+  void _snapTo(double targetX) {
+    _stopTicker();
+    setState(() {
+      _pos = targetX;
+      _vx = 0.0;
+      _smoothVel = 0.0;
+      _lensA = 0.0;
+      _lensAv = 0.0;
+    });
+    _publishLensState();
+  }
+
+  void _onTick(Duration elapsed) {
+    if (!mounted) {
+      _stopTicker();
+      return;
+    }
+    final rawDt = _lastElapsed == Duration.zero
+        ? (1.0 / 60.0)
+        : (elapsed - _lastElapsed).inMicroseconds / 1e6;
+    _lastElapsed = elapsed;
+    final dt = rawDt.clamp(1.0 / 240.0, 1.0 / 30.0);
+
+    final targetX = _slotCenter(widget.selection);
+    final h = dt / _substeps;
+
+    if (_dragging) {
+      final nx = _applyRubberBounds(_dragRawX);
+      final instVel = (nx - _pos) / math.max(dt, 1e-3);
+      _smoothVel = _smoothVel * 0.6 + instVel * 0.4;
+      _pos = nx;
+      _vx = 0.0;
+      _settleElapsed = 0.0;
+    } else {
+      final c = 2.0 * _posDampingRatio * math.sqrt(_posStiffness);
+      for (var i = 0; i < _substeps; i++) {
+        final a = -_posStiffness * (_pos - targetX) - c * _vx;
+        _vx += a * h;
+        _pos += _vx * h;
+      }
+      _smoothVel = _smoothVel * 0.65 + _vx * 0.35;
+      _settleElapsed += dt;
+    }
+
+    // 透镜出现 / 收回弹簧（k=420, ζ=0.62）
+    final targetLens = _dragging ? 1.0 : 0.0;
+    final ca = 2.0 * _lensDampingRatio * math.sqrt(_lensStiffness);
+    for (var i = 0; i < _substeps; i++) {
+      final aa = -_lensStiffness * (_lensA - targetLens) - ca * _lensAv;
+      _lensAv += aa * h;
+      _lensA += _lensAv * h;
+    }
+    if (_lensA < 0.0) {
+      _lensA = 0.0;
+      if (_lensAv < 0.0) _lensAv = 0.0;
+    }
+
+    final settled = !_dragging &&
+        ((_pos - targetX).abs() < 0.25 &&
+                _vx.abs() < 2.0 &&
+                (_lensA - targetLens).abs() < 0.005 &&
+                _lensAv.abs() < 0.05 ||
+            _settleElapsed >= 1.2);
+    if (settled) {
+      _pos = targetX;
+      _vx = 0.0;
+      _smoothVel = 0.0;
+      _lensA = 0.0;
+      _lensAv = 0.0;
+      _stopTicker();
+    }
+
+    setState(() {});
+    _publishLensState();
+  }
+
+  double get _stretchAmount {
+    final a = _lensA.clamp(0.0, 1.0);
+    final raw = (_smoothVel.abs() * 0.00038).clamp(0.0, 0.30);
+    return raw * (a * 1.4 + 0.35).clamp(0.0, 1.0);
+  }
+
+  void _publishLensState() {
+    final notifier = widget.lensNotifier;
+    if (notifier == null || !mounted) return;
+    final a = _lensA.clamp(0.0, 1.0);
+    if (a <= 0.002 || _slotWidth <= 0) {
+      if (notifier.value.isActive) {
+        notifier.value = LiquidGlassLensState.none;
+      }
+      return;
+    }
+    final ro = context.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return;
+    final globalCenter = ro.localToGlobal(Offset(_pos, ro.size.height * 0.5));
+    if (!globalCenter.dx.isFinite || !globalCenter.dy.isFinite) return;
+    final st = _stretchAmount;
+    final halfW = (_slotWidth * (0.52 + 0.14 * a)) * (1.0 + st);
+    final halfH = (ro.size.height * (0.50 + 0.12 * a)) * (1.0 - st * 0.32);
+    final next = LiquidGlassLensState(
+      centerX: globalCenter.dx,
+      centerY: globalCenter.dy,
+      halfWidth: halfW,
+      halfHeight: halfH,
+      activeAmount: a,
+      magnify: 1.24,
+      velXNorm: (_smoothVel / 900.0).clamp(-1.0, 1.0),
+      stretch: st,
+    );
+    if (notifier.value != next) {
+      notifier.value = next;
+    }
+  }
+
+  void _onHorizontalDragStart(DragStartDetails d) {
+    if (widget.onSelect == null || widget.count <= 1 || _slotWidth <= 0) return;
+    final reduceMotion = !context.motionOn;
+    _dragging = true;
+    _dragRawX = d.localPosition.dx;
+    _lastHoverSlot = _nearestSlot(_dragRawX);
+    if (reduceMotion) {
+      setState(() => _pos = _slotCenter(_lastHoverSlot));
+      return;
+    }
+    _pos = _applyRubberBounds(_dragRawX);
+    _smoothVel = 0.0;
+    _startTicker();
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails d) {
+    if (!_dragging || _slotWidth <= 0) return;
+    _dragRawX = d.localPosition.dx;
+    final nextPos = _applyRubberBounds(_dragRawX);
+    final instVel = d.delta.dx * 60.0;
+    _smoothVel = _smoothVel * 0.6 + instVel * 0.4;
+    _pos = nextPos;
+    final hover = _nearestSlot(nextPos);
+    if (hover != _lastHoverSlot) {
+      _lastHoverSlot = hover;
+      HapticFeedback.selectionClick();
+    }
+    if (!context.motionOn) {
+      setState(() => _pos = _slotCenter(hover));
+      return;
+    }
+    setState(() {});
+    _publishLensState();
+    _startTicker();
+  }
+
+  void _finishHorizontalDrag([double? primaryVelocity]) {
+    if (!_dragging) return;
+    _dragging = false;
+    final finalPos = _applyRubberBounds(_dragRawX);
+    _pos = finalPos;
+    final slot = _nearestSlot(finalPos);
+    if (slot != widget.selection) {
+      widget.onSelect?.call(slot);
+    }
+    if (!context.motionOn) {
+      _snapTo(_slotCenter(slot));
+      return;
+    }
+    final throwVel = primaryVelocity ?? _smoothVel;
+    // 继承松手惯性速度（参考 酷安 dock-gl.js / 拖拽实验台）
+    _vx = ((_smoothVel * 0.55) + (throwVel * 0.45)).clamp(-1200.0, 1200.0) * 0.45;
+    _startTicker();
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final dark = theme.brightness == Brightness.dark;
-    final reduceMotion = !context.motionOn;
-    final duration = reduceMotion
-        ? Duration.zero
-        : const Duration(milliseconds: 340);
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
+    final cs = theme.colorScheme;
+
     return LayoutBuilder(builder: (context, constraints) {
-      final slot = constraints.maxWidth / count;
-      final target = selection * slot;
-      return Stack(
+      final width = constraints.maxWidth;
+      final height = constraints.hasBoundedHeight && constraints.maxHeight.isFinite
+          ? constraints.maxHeight
+          : ChromeMetrics.navItemHeight;
+      final widthChanged = (width - _trackWidth).abs() > 0.5;
+      _trackWidth = width;
+      _trackHeight = height;
+
+      final slot = widget.count > 0 ? width / widget.count : 0.0;
+      if (!_initialized || (widthChanged && !_dragging && !_ticker.isActive)) {
+        _pos = _slotCenter(widget.selection);
+        _initialized = true;
+      }
+
+      final a = _lensA.clamp(0.0, 1.0);
+      final st = _stretchAmount;
+      final pillW = (slot * (1.0 + 0.14 * a)) * (1.0 + st);
+      final pillH =
+          (_trackHeight * (1.0 + 0.08 * a)) * (1.0 - st * 0.30);
+      final minLeft = -slot * 0.12;
+      final maxLeft = math.max(minLeft, width - pillW + slot * 0.12);
+      final pillLeft = (_pos - pillW * 0.5).clamp(minLeft, maxLeft);
+      final pillTop = (_trackHeight - pillH) * 0.5;
+      // 透镜浮起时静态遮罩自动变清透，让底层单 Pass GPU 放大折射透镜直接透出
+      final fillFade = reduced ? 1.0 : (1.0 - a * 0.58).clamp(0.32, 1.0);
+      final rimBoost = reduced ? 0.0 : (a * 0.22);
+
+      final track = Stack(
+        clipBehavior: Clip.none,
         children: [
-          if (selection >= 0)
-            Positioned.fill(
+          if (widget.selection >= 0 && slot > 0)
+            Positioned(
+              left: pillLeft,
+              top: pillTop,
+              width: pillW,
+              height: pillH,
               child: IgnorePointer(
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(end: target),
-                  duration: duration,
-                  curve: const Cubic(0.13, 0.88, 0.26, 1),
-                  builder: (context, leading, child) =>
-                      TweenAnimationBuilder<double>(
-                    tween: Tween(end: target),
-                    duration: duration,
-                    curve: const Cubic(0.32, 0.1, 0.28, 1),
-                    builder: (context, trailing, child) {
-                      final delta = (leading - trailing).abs();
-                      final inset = 3 * (delta / slot).clamp(0.0, 1.0);
-                      return Stack(children: [
-                        Positioned(
-                          left: leading < trailing ? leading : trailing,
-                          width: slot + delta,
-                          top: inset,
-                          bottom: inset,
-                          child: child!,
-                        ),
-                      ]);
-                    },
-                    child: child,
-                  ),
-                  child: Builder(
-                    builder: (context) {
-                      final glass = GlassThemeExtension.of(context);
-                      final reduced =
-                          glass.effectiveReduceTransparency(context);
-                      final cs = theme.colorScheme;
-                      return DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: reduced
-                              ? (dark
-                                  ? cs.primaryContainer
-                                  : cs.primaryContainer)
-                              : null,
-                          gradient: reduced
-                              ? null
-                              : LinearGradient(
-                                  begin: Alignment.topLeft,
-                                  end: Alignment.bottomRight,
-                                  colors: dark
-                                      ? <Color>[
-                                          Colors.white.withValues(alpha: 0.28),
-                                          cs.primary.withValues(alpha: 0.20),
-                                          Colors.white.withValues(alpha: 0.12),
-                                        ]
-                                      : <Color>[
-                                          Colors.white.withValues(alpha: 0.56),
-                                          cs.primaryContainer
-                                              .withValues(alpha: 0.32),
-                                          Colors.white.withValues(alpha: 0.24),
-                                        ],
-                                ),
-                          borderRadius:
-                              BorderRadius.circular(ChromeMetrics.navItemRadius),
-                          border: Border.all(
-                            color: Colors.white.withValues(
-                              alpha: reduced
-                                  ? 0.0
-                                  : (dark ? 0.42 : 0.78),
-                            ),
-                            width: GlassStrokeTokens.cardRimWidth,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    color: reduced ? cs.primaryContainer : null,
+                    gradient: reduced
+                        ? null
+                        : LinearGradient(
+                            begin: Alignment.topLeft,
+                            end: Alignment.bottomRight,
+                            colors: dark
+                                ? <Color>[
+                                    Colors.white.withValues(alpha: 0.28 * fillFade),
+                                    cs.primary.withValues(alpha: 0.20 * fillFade),
+                                    Colors.white.withValues(alpha: 0.12 * fillFade),
+                                  ]
+                                : <Color>[
+                                    Colors.white.withValues(alpha: 0.56 * fillFade),
+                                    cs.primaryContainer
+                                        .withValues(alpha: 0.30 * fillFade),
+                                    Colors.white.withValues(alpha: 0.22 * fillFade),
+                                  ],
                           ),
-                          boxShadow: reduced
-                              ? null
-                              : <BoxShadow>[
-                                  BoxShadow(
-                                    color: Colors.black.withValues(
-                                      alpha: dark ? 0.24 : 0.08,
-                                    ),
-                                    blurRadius: 10,
-                                    offset: const Offset(0, 3),
-                                  ),
-                                ],
-                        ),
-                      );
-                    },
+                    borderRadius: BorderRadius.circular(
+                      ChromeMetrics.navItemRadius + a * 6.0,
+                    ),
+                    border: Border.all(
+                      color: Colors.white.withValues(
+                        alpha: reduced
+                            ? 0.0
+                            : ((dark ? 0.44 : 0.78) + rimBoost).clamp(0.0, 1.0),
+                      ),
+                      width: GlassStrokeTokens.cardRimWidth + a * 0.35,
+                    ),
+                    boxShadow: reduced
+                        ? null
+                        : <BoxShadow>[
+                            BoxShadow(
+                              color: Colors.black.withValues(
+                                alpha: (dark ? 0.24 : 0.08) * (1.0 + a * 0.5),
+                              ),
+                              blurRadius: 10 + a * 6,
+                              offset: Offset(0, 3 + a * 2),
+                            ),
+                          ],
                   ),
                 ),
               ),
             ),
-          child,
+          widget.child,
         ],
+      );
+
+      if (widget.onSelect == null || widget.count <= 1) {
+        return track;
+      }
+      return GestureDetector(
+        behavior: HitTestBehavior.translucent,
+        onHorizontalDragStart: _onHorizontalDragStart,
+        onHorizontalDragUpdate: _onHorizontalDragUpdate,
+        onHorizontalDragEnd: (d) =>
+            _finishHorizontalDrag(d.velocity.pixelsPerSecond.dx),
+        onHorizontalDragCancel: () => _finishHorizontalDrag(0.0),
+        child: track,
       );
     });
   }
-
 }
 
 /// ── 顶栏 42×42 圆形图标钮（style.css:278-284）────────────────────

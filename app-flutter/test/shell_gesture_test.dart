@@ -843,4 +843,49 @@ void main() {
       await _drainTimers(tester);
     });
   });
+
+  group('液态玻璃底栏水平拖拽透镜与弹簧归位', () {
+    testWidgets('Dock 水平按拖可切页、松手弹簧自然停稳且全程保持单 BackdropFilter',
+        (tester) async {
+      var selected = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(useMaterial3: true),
+          home: StatefulBuilder(
+            builder: (context, setState) => Scaffold(
+              body: Stack(
+                children: <Widget>[
+                  const SizedBox.expand(),
+                  Positioned(
+                    left: 12,
+                    right: 12,
+                    bottom: 12,
+                    child: WebDock(
+                      key: const Key('scrub-dock'),
+                      currentIndex: selected,
+                      onTab: (i) => setState(() => selected = i),
+                      onOpenDrawer: () {},
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byType(BackdropFilter), findsOneWidget);
+
+      final rect = tester.getRect(find.byKey(const Key('shell-nav-0')));
+      final target = tester.getRect(find.byKey(const Key('shell-nav-2')));
+      await tester.dragFrom(
+        rect.center,
+        Offset(target.center.dx - rect.center.dx, 0),
+      );
+      await tester.pumpAndSettle();
+      expect(selected, 2, reason: '水平按拖至「相册」松手应切换至 tab 2');
+      expect(find.byType(BackdropFilter), findsOneWidget,
+          reason: '拖拽透镜与弹簧回弹全程保持单 BackdropFilter');
+    });
+  });
 }

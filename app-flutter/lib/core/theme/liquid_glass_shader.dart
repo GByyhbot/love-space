@@ -1,10 +1,10 @@
-/// 真液态玻璃 GPU 折射滤镜管理（参考 Kyant0/AndroidLiquidGlass 光学模型 + Impeller 单 Pass 着色器）。
+/// 真液态玻璃 GPU 折射滤镜管理（综合 Kyant0 / AVF-BTN-007 / 酷安液态玻璃底栏 / 拖拽实验台光学模型）。
 ///
 /// 严格仅作用于导航栏（底部 Dock 与顶部导航栏），其余页面/弹层/卡片不启用着色器：
 /// · 传入组件真实屏幕物理矩形 `uRect`（left, top, width, height），SDF 严格贴合胶囊/Dock 边界；
-/// · 精确圆角矩形 SDF + `circleMap` 物理凸面折射（Kyant0 BottomTabs / Pill 光学参数）；
-/// · 7 色谱角部加权彩虹色散（红橙黄绿青蓝紫）+ 45° 对角双高光 + 1.5x Vibrancy；
-/// · 单 Pass 内置轻晶透模糊，零 `ImageFilter.compose(shader, blur)` 边界黑边。
+/// · 陡峭厚玻璃倒角折射 + 全周 7 色谱能量守恒色散 + 极低模糊（≤0.8dp）真通透；
+/// · 定向菲涅尔双高光 + 浅色极细内暗环 + 底部导航栏交互放大镜透镜（uLensRect / uLensParams）；
+/// · 单 Pass 内置轻晶透微模糊，零 `ImageFilter.compose(shader, blur)` 边界黑边。
 library;
 
 import 'dart:ui' as ui;
@@ -13,7 +13,71 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'glass_tokens.dart';
 
-/// Kyant0 风格液态玻璃光学参数（逻辑 dp，构建滤镜时自动乘以 DPR）。
+/// 底部导航栏交互滑动液态放大镜透镜状态（屏幕逻辑 dp 坐标）。
+class LiquidGlassLensState {
+  const LiquidGlassLensState({
+    required this.centerX,
+    required this.centerY,
+    required this.halfWidth,
+    required this.halfHeight,
+    required this.activeAmount,
+    this.magnify = 1.24,
+    this.velXNorm = 0.0,
+    this.stretch = 0.0,
+  });
+
+  static const LiquidGlassLensState none = LiquidGlassLensState(
+    centerX: 0.0,
+    centerY: 0.0,
+    halfWidth: 0.0,
+    halfHeight: 0.0,
+    activeAmount: 0.0,
+    magnify: 1.0,
+    velXNorm: 0.0,
+    stretch: 0.0,
+  );
+
+  final double centerX;
+  final double centerY;
+  final double halfWidth;
+  final double halfHeight;
+  final double activeAmount;
+  final double magnify;
+  final double velXNorm;
+  final double stretch;
+
+  bool get isActive =>
+      activeAmount > 0.001 &&
+      halfWidth >= 4.0 &&
+      halfHeight >= 4.0 &&
+      centerX.isFinite &&
+      centerY.isFinite;
+
+  @override
+  bool operator ==(Object other) {
+    if (identical(this, other)) return true;
+    return other is LiquidGlassLensState &&
+        (other.centerX - centerX).abs() < 0.25 &&
+        (other.centerY - centerY).abs() < 0.25 &&
+        (other.halfWidth - halfWidth).abs() < 0.25 &&
+        (other.halfHeight - halfHeight).abs() < 0.25 &&
+        (other.activeAmount - activeAmount).abs() < 0.003 &&
+        (other.magnify - magnify).abs() < 0.003 &&
+        (other.velXNorm - velXNorm).abs() < 0.01 &&
+        (other.stretch - stretch).abs() < 0.005;
+  }
+
+  @override
+  int get hashCode => Object.hash(
+        centerX.round(),
+        centerY.round(),
+        halfWidth.round(),
+        halfHeight.round(),
+        (activeAmount * 100).round(),
+      );
+}
+
+/// 液态玻璃光学参数（逻辑 dp，构建滤镜时自动乘以 DPR）。
 class LiquidGlassOptics {
   const LiquidGlassOptics({
     required this.refractionHeight,
@@ -36,27 +100,27 @@ class LiquidGlassOptics {
   /// 7 色谱彩虹色散强度（0.0–1.2）。
   final double chromaticAberration;
 
-  /// 中心晶透微模糊半径（dp，保持真正通透不发白）。
+  /// 中心晶透微模糊半径（dp，按 AVF-BTN-007 保持 ≤ 1.2dp 才真正通透不发雾）。
   final double blurDp;
 
-  /// Vibrancy 饱和度（Kyant0 默认 1.5）。
+  /// Vibrancy 饱和度（1.45–1.50）。
   final double saturation;
 
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
-            refractionHeight: 20.0,
-            refractionAmount: 24.0,
+            refractionHeight: 22.0,
+            refractionAmount: 28.0,
             depthEffect: 0.85,
-            chromaticAberration: 0.90,
-            blurDp: 1.4,
+            chromaticAberration: 1.0,
+            blurDp: 0.75,
             saturation: 1.50,
           ),
         GlassRole.chromeTop => const LiquidGlassOptics(
-            refractionHeight: 13.0,
-            refractionAmount: 20.0,
+            refractionHeight: 14.0,
+            refractionAmount: 22.0,
             depthEffect: 0.75,
-            chromaticAberration: 0.80,
-            blurDp: 1.2,
+            chromaticAberration: 0.85,
+            blurDp: 0.65,
             saturation: 1.45,
           ),
         GlassRole.floatingGroup ||
@@ -100,7 +164,7 @@ abstract final class LiquidGlassShader {
     }
   }
 
-  /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透模糊 + Vibrancy [ui.ImageFilter]。
+  /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透微模糊 + 交互放大镜透镜 [ui.ImageFilter]。
   ///
   /// [widgetRect] 为组件在屏幕坐标系中的逻辑 dp 矩形（来自 `RenderBox.localToGlobal`）；
   /// 未就绪或尺寸无效时自动回落标准毛玻璃滤镜，绝不以全屏 `uSize` 错画 SDF。
@@ -112,6 +176,7 @@ abstract final class LiquidGlassShader {
     required bool isDark,
     required LiquidGlassOptics optics,
     ui.Rect? widgetRect,
+    LiquidGlassLensState? lens,
     bool reduceTransparency = false,
   }) {
     if (reduceTransparency) return null;
@@ -136,8 +201,8 @@ abstract final class LiquidGlassShader {
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);
       final shader = program.fragmentShader();
-      // 索引 0, 1 为 uSize（由 Impeller 自动写入绑定纹理尺寸，即全屏物理尺寸）
-      // 索引 2, 3, 4, 5 为 uRect（组件真实屏幕物理矩形：left, top, width, height）
+      // 索引 0, 1 为 uSize（由 Impeller 自动写入全屏绑定纹理尺寸）
+      // 索引 2..5 为 uRect（组件真实屏幕物理矩形：left, top, width, height）
       shader.setFloat(2, widgetRect.left * dpr);
       shader.setFloat(3, widgetRect.top * dpr);
       shader.setFloat(4, widgetRect.width * dpr);
@@ -150,6 +215,26 @@ abstract final class LiquidGlassShader {
       shader.setFloat(11, optics.blurDp * dpr);
       shader.setFloat(12, optics.saturation);
       shader.setFloat(13, isDark ? 1.0 : 0.0);
+      // 索引 14..17 为 uLensRect，18..21 为 uLensParams
+      if (lens != null && lens.isActive) {
+        shader.setFloat(14, lens.centerX * dpr);
+        shader.setFloat(15, lens.centerY * dpr);
+        shader.setFloat(16, lens.halfWidth * dpr);
+        shader.setFloat(17, lens.halfHeight * dpr);
+        shader.setFloat(18, lens.activeAmount.clamp(0.0, 1.0));
+        shader.setFloat(19, lens.magnify.clamp(1.0, 1.40));
+        shader.setFloat(20, lens.velXNorm.clamp(-1.0, 1.0));
+        shader.setFloat(21, lens.stretch.clamp(0.0, 0.40));
+      } else {
+        shader.setFloat(14, 0.0);
+        shader.setFloat(15, 0.0);
+        shader.setFloat(16, 0.0);
+        shader.setFloat(17, 0.0);
+        shader.setFloat(18, 0.0);
+        shader.setFloat(19, 1.0);
+        shader.setFloat(20, 0.0);
+        shader.setFloat(21, 0.0);
+      }
       return ui.ImageFilter.shader(shader);
     } catch (e) {
       debugPrint('[liquid-glass] shader filter fallback: $e');

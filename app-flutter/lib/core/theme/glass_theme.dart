@@ -112,12 +112,12 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     var alpha = isDark
         ? lerpDouble(spec.darkAlpha, spec.scrolledDarkAlpha, t)!
         : lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
-    // 仅在顶部/底部导航栏（dock / chromeTop）启用真液态低遮盖，其余页面/弹层保持原状。
+    // 仅在顶部/底部导航栏（dock / chromeTop）启用真液态超低遮盖（第20期真玻璃原则：中心不加白发雾，靠边折射显厚度）。
     final isNavGlass = role == GlassRole.dock || role == GlassRole.chromeTop;
     if (LiquidGlassShader.isReady && isNavGlass) {
       alpha = switch (role) {
-        GlassRole.dock => alpha * (isDark ? 0.55 : 0.35),
-        GlassRole.chromeTop => alpha * (isDark ? 0.55 : 0.36),
+        GlassRole.dock => alpha * (isDark ? 0.42 : 0.22),
+        GlassRole.chromeTop => alpha * (isDark ? 0.44 : 0.24),
         _ => alpha,
       };
     }
@@ -149,7 +149,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         t,
       )!;
       if (LiquidGlassShader.isReady && role == GlassRole.chromeTop) {
-        opacity *= isDark ? 0.52 : 0.34;
+        opacity *= isDark ? 0.42 : 0.24;
       }
       final base = isDark ? cs.surfaceContainerLow : Colors.white;
       final tint = Color.alphaBlend(cs.primary.withValues(alpha: spec.tintStrength), base);
@@ -243,6 +243,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     double? sigmaOverride,
     double radius = 24.0,
     Rect? widgetRect,
+    LiquidGlassLensState? lens,
   }) {
     if (!shouldUseBackdrop(context, role)) return null;
     final spec = GlassRoleSpec.of(role);
@@ -256,6 +257,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       isDark: isDark,
       optics: LiquidGlassOptics.forRole(role),
       widgetRect: widgetRect,
+      lens: lens,
       reduceTransparency: false,
     );
     final shaderActive = LiquidGlassShader.isReady &&

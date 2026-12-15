@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/theme/glass_tokens.dart';
+import '../../core/theme/liquid_glass_shader.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
@@ -76,6 +77,15 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
 
   /// 轨迹页是否处于全屏（全屏时隐藏本壳的返回栏 / 底栏 / 悬浮 +）。
   bool _trackFullscreen = false;
+
+  late final ValueNotifier<LiquidGlassLensState> _lensNotifier =
+      ValueNotifier<LiquidGlassLensState>(LiquidGlassLensState.none);
+
+  @override
+  void dispose() {
+    _lensNotifier.dispose();
+    super.dispose();
+  }
 
   void _setTab(int index) {
     final next = index.clamp(0, 3);
@@ -212,9 +222,12 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                   role: GlassRole.dock,
                   borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
                   padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
+                  lensListenable: _lensNotifier,
                   child: DockSelectionTrack(
                     count: _tabs.length,
                     selection: _tab,
+                    onSelect: _setTab,
+                    lensNotifier: _lensNotifier,
                     child: Row(
                       children: [
                         for (var i = 0; i < _tabs.length; i++)
