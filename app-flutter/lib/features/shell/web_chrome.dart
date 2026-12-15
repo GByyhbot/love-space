@@ -356,7 +356,11 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
-    final filter = glass.roleImageFilter(context, GlassRole.dock);
+    final filter = glass.roleImageFilter(
+      context,
+      GlassRole.dock,
+      radius: ChromeMetrics.dockRadius,
+    );
     // 极清透液态玻璃 Dock（收起与展开全程保持同一底色，零跳变）。
     final liquidBg = glass.roleFillColor(context, cs, GlassRole.dock);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);

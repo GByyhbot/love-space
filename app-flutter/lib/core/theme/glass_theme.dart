@@ -9,6 +9,7 @@ import 'dart:ui' show lerpDouble;
 import 'package:flutter/material.dart';
 
 import 'glass_tokens.dart';
+import 'liquid_glass_shader.dart';
 
 /// 统一动效门控入口：App 动效开关（space.motion，经主题 [GlassThemeExtension.reduceMotion]
 /// 注入）或系统「移除动画」任一开启即视为关闭。组件一律经此判断，不再各自读
@@ -108,9 +109,18 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     }
 
     final t = scrollProgress.clamp(0.0, 1.0);
-    final alpha = isDark
+    var alpha = isDark
         ? lerpDouble(spec.darkAlpha, spec.scrolledDarkAlpha, t)!
         : lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
+    // 真液态着色器生效时大幅降低乳白遮盖，让玻璃真正清透见底、靠边缘折射与厚度立住层次。
+    if (LiquidGlassShader.isReady && spec.usesBackdrop) {
+      alpha = switch (role) {
+        GlassRole.dock || GlassRole.floatingGroup => alpha * (isDark ? 0.55 : 0.35),
+        GlassRole.chromeTop => alpha * (isDark ? 0.55 : 0.36),
+        GlassRole.sheet => alpha * (isDark ? 0.72 : 0.58),
+        _ => alpha,
+      };
+    }
     final neutral = isDark ? cs.surfaceContainerHigh : Colors.white;
     final tint = isDark ? cs.primaryContainer : cs.primary;
     final tinted = spec.tintStrength > 0
@@ -133,11 +143,16 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     // Keep text legible across the entire panel, including over bright photos.
     LinearGradient readableSurface() {
       final spec = GlassRoleSpec.of(role);
-      final opacity = lerpDouble(
+      var opacity = lerpDouble(
         isDark ? spec.darkAlpha : spec.lightAlpha,
         isDark ? spec.scrolledDarkAlpha : spec.scrolledLightAlpha,
         t,
       )!;
+      if (LiquidGlassShader.isReady && spec.usesBackdrop) {
+        opacity *= role == GlassRole.sheet
+            ? (isDark ? 0.72 : 0.58)
+            : (isDark ? 0.52 : 0.34);
+      }
       final base = isDark ? cs.surfaceContainerLow : Colors.white;
       final tint = Color.alphaBlend(cs.primary.withValues(alpha: spec.tintStrength), base);
       return LinearGradient(
@@ -145,9 +160,9 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         end: Alignment.bottomRight,
         stops: const [0.0, 0.52, 1.0],
         colors: [
-          base.withValues(alpha: opacity + 0.10),
+          base.withValues(alpha: (opacity + (LiquidGlassShader.isReady ? 0.05 : 0.10)).clamp(0.0, 1.0)),
           tint.withValues(alpha: opacity),
-          base.withValues(alpha: opacity + 0.04),
+          base.withValues(alpha: (opacity + (LiquidGlassShader.isReady ? 0.02 : 0.04)).clamp(0.0, 1.0)),
         ],
       );
     }
@@ -215,19 +230,27 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     BuildContext context,
     GlassRole role, {
     double? sigmaOverride,
+    double radius = 24.0,
   }) {
     final spec = GlassRoleSpec.of(role);
     if (!spec.usesBackdrop) return null;
     if (effectiveReduceTransparency(context)) return null;
     if (GlassBackdropScope.isSampledOf(context)) return null;
     final sigma = sigmaOverride ?? spec.sigma;
-    final filter = buildGlassImageFilter(
+    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
+    final filter = LiquidGlassShader.buildFilter(
       sigma: sigma,
       saturation: spec.saturation,
+      radius: radius,
+      devicePixelRatio: dpr,
+      isDark: isDark,
+      optics: LiquidGlassOptics.forRole(role),
       reduceTransparency: false,
     );
-    if (role != GlassRole.chromeTop || filter == null) return filter;
-    // 限制背后照片的极暗或极亮通道，中灰保持原样；不叠加第二层底色。
+    if (role != GlassRole.chromeTop || filter == null || LiquidGlassShader.isReady) {
+      return filter;
+    }
+    // 非着色器回退路径：限制背后照片的极暗或极亮通道，中灰保持原样。
     return ui.ImageFilter.compose(
       outer: isDark
           ? const ColorFilter.mode(Color(0xff808080), BlendMode.darken)

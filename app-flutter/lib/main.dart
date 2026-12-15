@@ -15,6 +15,7 @@ import 'package:go_router/go_router.dart';
 import 'core/album/album_data.dart' show PhotoItem;
 import 'core/theme/glass_theme.dart';
 import 'core/theme/glass_tokens.dart';
+import 'core/theme/liquid_glass_shader.dart';
 import 'core/theme/tokens.dart';
 import 'core/ui/apple_ui.dart' show ApplePageBackground;
 import 'core/together/together_data.dart' show TogetherRecord;
@@ -79,6 +80,7 @@ import 'features/chat/voice_playback.dart' show voiceInterruptHook;
 /// 冷启动点击通知的 launch 详情只有在 initialize 完成后才可恢复。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await LiquidGlassShader.init();
   try {
     await NotifyCoordinator.platformInit();
   } catch (_) {}

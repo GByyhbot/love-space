@@ -635,6 +635,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       context,
       GlassRole.chromeTop,
       sigmaOverride: sigma,
+      radius: 999.0,
     );
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
     final pillBr = BorderRadius.circular(999);
@@ -964,7 +965,11 @@ class AppleSheetContainer extends StatelessWidget {
     final sheetGrad = GlassBackdropScope.isSampledOf(context)
         ? null
         : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    final sheetFilter = glass.roleImageFilter(context, GlassRole.sheet);
+    final sheetFilter = glass.roleImageFilter(
+      context,
+      GlassRole.sheet,
+      radius: AppRadius.xl,
+    );
     final sheetBody = Container(
       decoration: BoxDecoration(
         color: sheetGrad == null ? surface : null,
