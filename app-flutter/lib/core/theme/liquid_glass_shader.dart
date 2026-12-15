@@ -125,34 +125,20 @@ abstract final class LiquidGlassShader {
         ui.ImageFilter.isShaderFilterSupported &&
         optics.refraction > 0 &&
         optics.bevel > 0;
-    // 真液态玻璃中段需保持晶透（极轻模糊），且 blur 必须用 TileMode.clamp
-    // 防止默认 decal 透明黑边被折射采样带入形成黑带。
-    final effectiveSigma = useShader
-        ? (sigma * 0.36).clamp(0.6, 1.8)
-        : sigma;
-    final ui.ImageFilter? base;
-    if (useShader) {
-      final blur = ui.ImageFilter.blur(
-        sigmaX: effectiveSigma,
-        sigmaY: effectiveSigma,
-        tileMode: ui.TileMode.clamp,
-      );
-      final sat = saturation < 1.32 ? 1.32 : saturation;
-      base = ui.ImageFilter.compose(
-        outer: blur,
-        inner: glassSaturationFilter(sat),
-      );
-    } else {
-      base = buildGlassImageFilter(
+    if (!useShader) {
+      return buildGlassImageFilter(
         sigma: sigma,
         saturation: saturation,
         reduceTransparency: false,
       );
     }
-    if (!useShader) return base;
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);
       final shader = program.fragmentShader();
+      // 单 Pass 完成折射 + 轻晶透模糊 + 增饱和 + 色散，完全不走 ImageFilter.compose(shader, blur)，
+      // 彻底消除 blur 扩展纹理边界与 shader 坐标错位导致的顶/底黑边。
+      final blurPx = (sigma * 0.42).clamp(0.8, 2.2) * dpr;
+      final sat = saturation < 1.32 ? 1.32 : saturation;
       // 索引 0, 1 为 uSize（由 Impeller 自动写入绑定纹理尺寸）
       shader.setFloat(2, (radius.clamp(0.0, 200.0)) * dpr);
       shader.setFloat(3, optics.bevel * dpr);
@@ -160,12 +146,16 @@ abstract final class LiquidGlassShader {
       shader.setFloat(5, optics.dispersion);
       shader.setFloat(6, optics.specular);
       shader.setFloat(7, isDark ? 1.0 : 0.0);
-      final refract = ui.ImageFilter.shader(shader);
-      if (base == null) return refract;
-      return ui.ImageFilter.compose(outer: refract, inner: base);
+      shader.setFloat(8, blurPx);
+      shader.setFloat(9, sat);
+      return ui.ImageFilter.shader(shader);
     } catch (e) {
       debugPrint('[liquid-glass] shader filter fallback: $e');
-      return base;
+      return buildGlassImageFilter(
+        sigma: sigma,
+        saturation: saturation,
+        reduceTransparency: false,
+      );
     }
   }
 }
