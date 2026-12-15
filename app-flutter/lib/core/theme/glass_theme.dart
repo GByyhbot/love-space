@@ -112,12 +112,12 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     var alpha = isDark
         ? lerpDouble(spec.darkAlpha, spec.scrolledDarkAlpha, t)!
         : lerpDouble(spec.lightAlpha, spec.scrolledLightAlpha, t)!;
-    // 真液态着色器生效时大幅降低乳白遮盖，让玻璃真正清透见底、靠边缘折射与厚度立住层次。
-    if (LiquidGlassShader.isReady && spec.usesBackdrop) {
+    // 仅在顶部/底部导航栏（dock / chromeTop）启用真液态低遮盖，其余页面/弹层保持原状。
+    final isNavGlass = role == GlassRole.dock || role == GlassRole.chromeTop;
+    if (LiquidGlassShader.isReady && isNavGlass) {
       alpha = switch (role) {
-        GlassRole.dock || GlassRole.floatingGroup => alpha * (isDark ? 0.55 : 0.35),
+        GlassRole.dock => alpha * (isDark ? 0.55 : 0.35),
         GlassRole.chromeTop => alpha * (isDark ? 0.55 : 0.36),
-        GlassRole.sheet => alpha * (isDark ? 0.72 : 0.58),
         _ => alpha,
       };
     }
@@ -148,21 +148,20 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         isDark ? spec.scrolledDarkAlpha : spec.scrolledLightAlpha,
         t,
       )!;
-      if (LiquidGlassShader.isReady && spec.usesBackdrop) {
-        opacity *= role == GlassRole.sheet
-            ? (isDark ? 0.72 : 0.58)
-            : (isDark ? 0.52 : 0.34);
+      if (LiquidGlassShader.isReady && role == GlassRole.chromeTop) {
+        opacity *= isDark ? 0.52 : 0.34;
       }
       final base = isDark ? cs.surfaceContainerLow : Colors.white;
       final tint = Color.alphaBlend(cs.primary.withValues(alpha: spec.tintStrength), base);
+      final navShader = LiquidGlassShader.isReady && role == GlassRole.chromeTop;
       return LinearGradient(
         begin: Alignment.topLeft,
         end: Alignment.bottomRight,
         stops: const [0.0, 0.52, 1.0],
         colors: [
-          base.withValues(alpha: (opacity + (LiquidGlassShader.isReady ? 0.05 : 0.10)).clamp(0.0, 1.0)),
+          base.withValues(alpha: (opacity + (navShader ? 0.05 : 0.10)).clamp(0.0, 1.0)),
           tint.withValues(alpha: opacity),
-          base.withValues(alpha: (opacity + (LiquidGlassShader.isReady ? 0.02 : 0.04)).clamp(0.0, 1.0)),
+          base.withValues(alpha: (opacity + (navShader ? 0.02 : 0.04)).clamp(0.0, 1.0)),
         ],
       );
     }

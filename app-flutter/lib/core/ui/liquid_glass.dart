@@ -11,7 +11,6 @@ import 'package:flutter/material.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
-import 'package:love_space/core/theme/liquid_glass_shader.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'pressable_scale.dart';
@@ -169,7 +168,7 @@ class LiquidGlassSurface extends StatelessWidget {
     final spec = GlassTierSpec.of(tier);
     final br = borderRadius ?? BorderRadius.circular(kGlassSheetRadius);
 
-    final rawFill = reduceTransparency
+    final fill = reduceTransparency
         ? (role != null
             ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
             : glass.fallbackColor(cs, tier, accentTint: accentTint))
@@ -177,16 +176,7 @@ class LiquidGlassSurface extends StatelessWidget {
             (role != null
                 ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
                 : glass.liquidTintColor(cs, tier, accentTint: accentTint)));
-    // 真液态着色器开启且无显式 tint 时进一步降低遮盖，保证晶透折射质感。
-    final fill = (!reduceTransparency &&
-            tint == null &&
-            role == null &&
-            accentTint == null &&
-            LiquidGlassShader.isReady)
-        ? rawFill.withValues(alpha: rawFill.a * 0.45)
-        : rawFill;
 
-    final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
     final filter = parentSampled
         ? null
         : (role != null
@@ -196,13 +186,9 @@ class LiquidGlassSurface extends StatelessWidget {
                 sigmaOverride: sigma,
                 radius: br.topLeft.x,
               )
-            : LiquidGlassShader.buildFilter(
+            : buildGlassImageFilter(
                 sigma: sigma ?? spec.liquidSigma,
                 saturation: spec.saturation,
-                radius: br.topLeft.x,
-                devicePixelRatio: dpr,
-                isDark: dark,
-                optics: LiquidGlassOptics.forTier(tier),
                 reduceTransparency: reduceTransparency,
               ));
 
@@ -309,34 +295,16 @@ class LiquidGlassRimPainter extends CustomPainter {
     }
     canvas.drawRRect(innerRect, rimPaint);
 
-    // 3. 内侧物理玻璃厚度倒角光带（双层内缩光带 + 底部厚度折光唇，撑出明显 3D 玻璃厚度感）
+    // 3. 内侧微距厚度倒角光带（在亮边内缩 1.4px 处再补一层柔光，撑出物理玻璃厚度感）
     if (gradient != null && size.width > 24 && size.height > 24) {
-      final isDarkBg = contrastAlpha > 0.25;
-      final bevelRect = rrect.deflate(strokeWidth + 1.5);
+      final bevelRect = rrect.deflate(strokeWidth + 1.35);
       final bevelPaint = Paint()
         ..style = PaintingStyle.stroke
-        ..strokeWidth = 1.6
-        ..shader = LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          stops: const [0.0, 0.45, 0.78, 1.0],
-          colors: [
-            Colors.white.withValues(alpha: isDarkBg ? 0.26 : 0.50),
-            Colors.white.withValues(alpha: isDarkBg ? 0.04 : 0.10),
-            Colors.white.withValues(alpha: isDarkBg ? 0.06 : 0.14),
-            Colors.white.withValues(alpha: isDarkBg ? 0.20 : 0.36),
-          ],
-        ).createShader(rect);
+        ..strokeWidth = 0.8
+        ..color = Colors.white.withValues(
+          alpha: contrastAlpha > 0.25 ? 0.12 : 0.24,
+        );
       canvas.drawRRect(bevelRect, bevelPaint);
-
-      if (size.width > 44 && size.height > 32) {
-        final deepBevel = rrect.deflate(strokeWidth + 3.4);
-        final deepPaint = Paint()
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.0
-          ..color = Colors.white.withValues(alpha: isDarkBg ? 0.08 : 0.18);
-        canvas.drawRRect(deepBevel, deepPaint);
-      }
     }
   }
 

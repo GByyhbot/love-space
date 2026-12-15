@@ -965,11 +965,7 @@ class AppleSheetContainer extends StatelessWidget {
     final sheetGrad = GlassBackdropScope.isSampledOf(context)
         ? null
         : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    final sheetFilter = glass.roleImageFilter(
-      context,
-      GlassRole.sheet,
-      radius: AppRadius.xl,
-    );
+    final sheetFilter = glass.roleImageFilter(context, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(
         color: sheetGrad == null ? surface : null,

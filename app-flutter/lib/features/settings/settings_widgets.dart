@@ -15,7 +15,6 @@ import 'package:flutter/material.dart';
 
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
-import '../../core/theme/liquid_glass_shader.dart';
 import '../../core/theme/tokens.dart' show AppRadius;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/segment_highlight.dart';
@@ -289,17 +288,11 @@ class GlassActionBar extends StatelessWidget {
                 ? cs.surfaceContainerHigh.withValues(alpha: 0.34)
                 : Colors.white.withValues(alpha: 0.32)));
     final rimColor = glass.borderColor(cs);
-    final filter = staticOnly
-        ? null
-        : LiquidGlassShader.buildFilter(
-            sigma: GlassRoleSpec.dock.sigma,
-            saturation: GlassRoleSpec.dock.saturation,
-            radius: radius.topLeft.x,
-            devicePixelRatio: MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0,
-            isDark: dark,
-            optics: LiquidGlassOptics.forRole(GlassRole.dock),
-            reduceTransparency: reduceTransparency,
-          );
+    final filter = buildGlassImageFilter(
+      sigma: staticOnly ? 0 : GlassRoleSpec.dock.sigma,
+      saturation: GlassRoleSpec.dock.saturation,
+      reduceTransparency: reduceTransparency,
+    );
     final innerButtons = safeAreaBottom
         ? SafeArea(top: false, child: _buttons(cs))
         : _buttons(cs);

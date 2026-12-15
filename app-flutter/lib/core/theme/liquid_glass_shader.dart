@@ -37,27 +37,19 @@ class LiquidGlassOptics {
             bevel: 22.0,
             refraction: 18.0,
             dispersion: 0.22,
-            specular: 0.88,
-          ),
-        GlassRole.floatingGroup => const LiquidGlassOptics(
-            bevel: 20.0,
-            refraction: 16.0,
-            dispersion: 0.20,
             specular: 0.85,
           ),
         GlassRole.chromeTop => const LiquidGlassOptics(
             bevel: 17.0,
-            refraction: 13.5,
+            refraction: 14.0,
             dispersion: 0.16,
             specular: 0.80,
           ),
-        GlassRole.sheet => const LiquidGlassOptics(
-            bevel: 22.0,
-            refraction: 14.0,
-            dispersion: 0.14,
-            specular: 0.72,
-          ),
-        GlassRole.content || GlassRole.field || GlassRole.protected =>
+        GlassRole.floatingGroup ||
+        GlassRole.sheet ||
+        GlassRole.content ||
+        GlassRole.field ||
+        GlassRole.protected =>
           const LiquidGlassOptics(
             bevel: 0.0,
             refraction: 0.0,
@@ -133,16 +125,30 @@ abstract final class LiquidGlassShader {
         ui.ImageFilter.isShaderFilterSupported &&
         optics.refraction > 0 &&
         optics.bevel > 0;
-    // 真液态玻璃中段需保持晶透（极轻模糊），避免传统磨砂发白糊掉背景；
-    // 回退路径（无 Impeller）沿用原 sigma。
+    // 真液态玻璃中段需保持晶透（极轻模糊），且 blur 必须用 TileMode.clamp
+    // 防止默认 decal 透明黑边被折射采样带入形成黑带。
     final effectiveSigma = useShader
-        ? (sigma * 0.38).clamp(0.65, 2.0)
+        ? (sigma * 0.36).clamp(0.6, 1.8)
         : sigma;
-    final base = buildGlassImageFilter(
-      sigma: effectiveSigma,
-      saturation: useShader ? (saturation < 1.32 ? 1.32 : saturation) : saturation,
-      reduceTransparency: false,
-    );
+    final ui.ImageFilter? base;
+    if (useShader) {
+      final blur = ui.ImageFilter.blur(
+        sigmaX: effectiveSigma,
+        sigmaY: effectiveSigma,
+        tileMode: ui.TileMode.clamp,
+      );
+      final sat = saturation < 1.32 ? 1.32 : saturation;
+      base = ui.ImageFilter.compose(
+        outer: blur,
+        inner: glassSaturationFilter(sat),
+      );
+    } else {
+      base = buildGlassImageFilter(
+        sigma: sigma,
+        saturation: saturation,
+        reduceTransparency: false,
+      );
+    }
     if (!useShader) return base;
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);

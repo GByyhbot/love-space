@@ -50,11 +50,7 @@ class GlassDialog extends StatelessWidget {
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
-    final dialogFilter = glass.roleImageFilter(
-      context,
-      GlassRole.sheet,
-      radius: br.topLeft.x,
-    );
+    final dialogFilter = glass.roleImageFilter(context, GlassRole.sheet);
     final surfaceGrad = dialogFilter == null
         ? null
         : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
