@@ -1,8 +1,10 @@
-/// 真液态玻璃 GPU 折射滤镜管理（Impeller `ImageFilter.shader` + GLSL 光学折射）。
+/// 真液态玻璃 GPU 折射滤镜管理（参考 Kyant0/AndroidLiquidGlass 光学模型 + Impeller 单 Pass 着色器）。
 ///
-/// 在真机 Impeller 渲染管线下，将 `shaders/liquid_glass.frag` 与轻模糊/饱和度复合，
-/// 对玻璃边缘倒角产生真实斯涅尔定律弯曲折射、RGB 边缘色散、菲涅尔亮边与物理厚度感；
-/// 在无 Impeller 的单测或软件回退环境下自动回退到标准模糊+饱和度滤镜，零异常、零回归。
+/// 严格仅作用于导航栏（底部 Dock 与顶部导航栏），其余页面/弹层/卡片不启用着色器：
+/// · 精确圆角矩形 SDF + `circleMap` 物理凸面折射（24dp 厚倒角）；
+/// · 7 色谱角部加权彩虹色散（红橙黄绿青蓝紫）；
+/// · 45° 对角双高光 + 1.5x Vibrancy 色彩增艳；
+/// · 单 Pass 内置轻晶透模糊，零 `ImageFilter.compose(shader, blur)` 边界黑边。
 library;
 
 import 'dart:ui' as ui;
@@ -11,39 +13,51 @@ import 'package:flutter/foundation.dart' show debugPrint;
 
 import 'glass_tokens.dart';
 
-/// 液态玻璃折射光学参数配置（逻辑像素，构建滤镜时自动乘以 DPR）。
+/// Kyant0 风格液态玻璃光学参数（逻辑 dp，构建滤镜时自动乘以 DPR）。
 class LiquidGlassOptics {
   const LiquidGlassOptics({
-    required this.bevel,
-    required this.refraction,
-    required this.dispersion,
-    required this.specular,
+    required this.refractionHeight,
+    required this.refractionAmount,
+    required this.depthEffect,
+    required this.chromaticAberration,
+    required this.blurDp,
+    required this.saturation,
   });
 
-  /// 物理玻璃边缘倒角厚度（逻辑像素，越大玻璃越厚）。
-  final double bevel;
+  /// 玻璃边缘物理倒角厚度（dp，越大玻璃越厚；Kyant0 BottomTabs 为 24dp）。
+  final double refractionHeight;
 
-  /// 光学折射位移强度（逻辑像素，越大边缘弯曲越明显）。
-  final double refraction;
+  /// 折射位移量（dp，越大边缘弯曲越强；Kyant0 BottomTabs 为 24dp）。
+  final double refractionAmount;
 
-  /// RGB 边缘色散系数（0.0–0.35）。
-  final double dispersion;
+  /// 3D 球面深度弯曲权重（0.0–1.0）。
+  final double depthEffect;
 
-  /// 菲涅尔高光与内壁焦散强度。
-  final double specular;
+  /// 7 色谱彩虹色散强度（0.0–1.2）。
+  final double chromaticAberration;
+
+  /// 中心晶透微模糊半径（dp，保持真正通透不发白）。
+  final double blurDp;
+
+  /// Vibrancy 饱和度（Kyant0 默认 1.5）。
+  final double saturation;
 
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
-            bevel: 22.0,
-            refraction: 18.0,
-            dispersion: 0.22,
-            specular: 0.85,
+            refractionHeight: 24.0,
+            refractionAmount: 24.0,
+            depthEffect: 1.0,
+            chromaticAberration: 1.0,
+            blurDp: 1.5,
+            saturation: 1.5,
           ),
         GlassRole.chromeTop => const LiquidGlassOptics(
-            bevel: 17.0,
-            refraction: 14.0,
-            dispersion: 0.16,
-            specular: 0.80,
+            refractionHeight: 18.0,
+            refractionAmount: 18.0,
+            depthEffect: 1.0,
+            chromaticAberration: 0.85,
+            blurDp: 1.3,
+            saturation: 1.45,
           ),
         GlassRole.floatingGroup ||
         GlassRole.sheet ||
@@ -51,42 +65,17 @@ class LiquidGlassOptics {
         GlassRole.field ||
         GlassRole.protected =>
           const LiquidGlassOptics(
-            bevel: 0.0,
-            refraction: 0.0,
-            dispersion: 0.0,
-            specular: 0.0,
-          ),
-      };
-
-  static LiquidGlassOptics forTier(GlassTier tier) => switch (tier) {
-        GlassTier.ultraThin => const LiquidGlassOptics(
-            bevel: 16.0,
-            refraction: 12.0,
-            dispersion: 0.15,
-            specular: 0.78,
-          ),
-        GlassTier.thin || GlassTier.clear => const LiquidGlassOptics(
-            bevel: 20.0,
-            refraction: 16.0,
-            dispersion: 0.20,
-            specular: 0.86,
-          ),
-        GlassTier.regular => const LiquidGlassOptics(
-            bevel: 22.0,
-            refraction: 18.0,
-            dispersion: 0.22,
-            specular: 0.88,
-          ),
-        GlassTier.thick => const LiquidGlassOptics(
-            bevel: 26.0,
-            refraction: 21.0,
-            dispersion: 0.24,
-            specular: 0.92,
+            refractionHeight: 0.0,
+            refractionAmount: 0.0,
+            depthEffect: 0.0,
+            chromaticAberration: 0.0,
+            blurDp: 0.0,
+            saturation: 1.0,
           ),
       };
 }
 
-/// 全局编译并缓存 `shaders/liquid_glass.frag`，提供线程/生命周期安全的滤镜构建。
+/// 全局编译并缓存 `shaders/liquid_glass.frag`，提供生命周期安全的滤镜构建。
 abstract final class LiquidGlassShader {
   static ui.FragmentProgram? _program;
   static bool _loading = false;
@@ -108,8 +97,7 @@ abstract final class LiquidGlassShader {
     }
   }
 
-  /// 构建真液态折射 + 晶透轻模糊 + 色彩增饱和复合 [ui.ImageFilter]。
-  /// 不支持 shader 滤镜或降透明时自动安全退化。
+  /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透模糊 + Vibrancy [ui.ImageFilter]。
   static ui.ImageFilter? buildFilter({
     required double sigma,
     required double saturation,
@@ -123,8 +111,8 @@ abstract final class LiquidGlassShader {
     final program = _program;
     final useShader = program != null &&
         ui.ImageFilter.isShaderFilterSupported &&
-        optics.refraction > 0 &&
-        optics.bevel > 0;
+        optics.refractionAmount > 0 &&
+        optics.refractionHeight > 0;
     if (!useShader) {
       return buildGlassImageFilter(
         sigma: sigma,
@@ -135,19 +123,15 @@ abstract final class LiquidGlassShader {
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);
       final shader = program.fragmentShader();
-      // 单 Pass 完成折射 + 轻晶透模糊 + 增饱和 + 色散，完全不走 ImageFilter.compose(shader, blur)，
-      // 彻底消除 blur 扩展纹理边界与 shader 坐标错位导致的顶/底黑边。
-      final blurPx = (sigma * 0.42).clamp(0.8, 2.2) * dpr;
-      final sat = saturation < 1.32 ? 1.32 : saturation;
       // 索引 0, 1 为 uSize（由 Impeller 自动写入绑定纹理尺寸）
       shader.setFloat(2, (radius.clamp(0.0, 200.0)) * dpr);
-      shader.setFloat(3, optics.bevel * dpr);
-      shader.setFloat(4, optics.refraction * dpr);
-      shader.setFloat(5, optics.dispersion);
-      shader.setFloat(6, optics.specular);
-      shader.setFloat(7, isDark ? 1.0 : 0.0);
-      shader.setFloat(8, blurPx);
-      shader.setFloat(9, sat);
+      shader.setFloat(3, optics.refractionHeight * dpr);
+      shader.setFloat(4, optics.refractionAmount * dpr);
+      shader.setFloat(5, optics.depthEffect);
+      shader.setFloat(6, optics.chromaticAberration);
+      shader.setFloat(7, optics.blurDp * dpr);
+      shader.setFloat(8, optics.saturation);
+      shader.setFloat(9, isDark ? 1.0 : 0.0);
       return ui.ImageFilter.shader(shader);
     } catch (e) {
       debugPrint('[liquid-glass] shader filter fallback: $e');
