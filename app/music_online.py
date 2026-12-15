@@ -937,7 +937,8 @@ async def resolve_audio_candidates(
             raw = await lx_runtime.resolve(name, platform, sid, title, artist, get_quality())
             parsed = urlparse(raw)
             cdns = ('.kuwo.cn', '.kugou.com', '.kugou.net', '.126.net', '.163.com',
-                    '.qqmusic.qq.com', '.migu.cn', '.tc.qq.com', '.bilivideo.com')
+                    '.qqmusic.qq.com', '.migu.cn', '.tc.qq.com', '.bilivideo.com',
+                    '.haitangw.net', '.haitangw.cc', '.nxinxz.com', '.sayqz.com')
             if (parsed.scheme in ('http', 'https') and parsed.username is None
                     and parsed.port in (None, 80, 443) and (parsed.hostname or '').endswith(cdns)
                     and len(raw) <= 4096):

@@ -64,6 +64,8 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
   bool _testOk = false;
   int _cacheBytes = 0;
   bool _clearingCache = false;
+  String _ncmStatusLabel = '';
+  bool _ncmExpired = false;
 
   final _apiBaseCtrl = TextEditingController();
   final _cookieCtrl = TextEditingController();
@@ -90,6 +92,31 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
   Future<void> _refreshCacheSize() async {
     final size = await songCacheSizeBytes();
     if (mounted) setState(() => _cacheBytes = size);
+  }
+
+  Future<void> _refreshNcmStatus() async {
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.get('/api/music/login/status');
+      if (!mounted || r.data is! Map) return;
+      final ncm = (r.data as Map)['netease'];
+      if (ncm is! Map) return;
+      if (ncm['logged_in'] == true) {
+        final nick = (ncm['nickname'] ?? '').toString().trim();
+        final vip = (ncm['vip_label'] ?? '').toString().trim();
+        setState(() {
+          _ncmExpired = false;
+          _ncmStatusLabel = nick.isNotEmpty
+              ? '$nick${vip.isNotEmpty ? "（$vip）" : ""}'
+              : (vip.isNotEmpty ? vip : '已登录');
+        });
+      } else if (ncm['expired'] == true) {
+        setState(() {
+          _ncmExpired = true;
+          _ncmStatusLabel = '登录态已过期，请重新扫码';
+        });
+      }
+    } catch (_) {}
   }
 
   Future<void> _clearCache() async {
@@ -135,6 +162,7 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
           _loading = false;
           _loadError = null;
         });
+        if (_hasCookie) unawaited(_refreshNcmStatus());
         return;
       }
       setState(() {
@@ -209,11 +237,13 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
       if (platform == 'netease') {
         _hasCookie = true;
         _clearCookie = false;
+        _ncmExpired = false;
         _cookieCtrl.clear();
       }
       _testOk = true;
       _testResult = '${musicSources[platform]}已登录';
     });
+    if (platform == 'netease') unawaited(_refreshNcmStatus());
     ref.read(chatToastProvider.notifier).show(_testResult!, tone: ChatToastTone.success);
   }
 
@@ -395,9 +425,13 @@ class _MusicSettingsSheetState extends ConsumerState<_MusicSettingsSheet> {
                               Expanded(
                                 child: Text(
                                   platform == 'netease' && _hasCookie && !_clearCookie
-                                      ? '${musicSources[platform]!}（已登录）'
+                                      ? (_ncmStatusLabel.isNotEmpty
+                                          ? '${musicSources[platform]!} · $_ncmStatusLabel'
+                                          : '${musicSources[platform]!}（已登录）')
                                       : musicSources[platform]!,
-                                  style: theme.textTheme.bodyMedium,
+                                  style: theme.textTheme.bodyMedium?.copyWith(
+                                    color: platform == 'netease' && _ncmExpired ? cs.error : null,
+                                  ),
                                 ),
                               ),
                               if ((_methods[platform] as List? ?? []).isEmpty)

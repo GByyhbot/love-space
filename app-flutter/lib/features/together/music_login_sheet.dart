@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:dio/dio.dart' show DioException;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -112,18 +113,23 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
           hint = status == 'expired' ? '二维码已过期，请点击下方刷新' : '登录已取消或失败，请刷新重试';
           return;
         }
-        hint = status == 'scanned' ? '已扫码，请在官方客户端确认' : '请使用官方音乐客户端扫码';
+        final nick = (data['nickname'] ?? '').toString().trim();
+        hint = status == 'scanned'
+            ? (nick.isNotEmpty ? '已扫码（$nick），请在网易云 App 确认' : '已扫码，请在官方客户端确认')
+            : '请使用官方音乐客户端扫码';
         timer?.cancel();
         timer = Timer(const Duration(seconds: 3), () => submit('poll'));
       }
     } catch (e) {
       if (!mounted) return;
-      if (action == 'poll' && qrBytes != null && _pollErrors < 3) {
+      final statusCode = e is DioException ? (e.response?.statusCode ?? 0) : 0;
+      if (action == 'poll' && statusCode != 410 && qrBytes != null && _pollErrors < 3) {
         _pollErrors++;
         hint = '网络波动，正在继续检查扫码状态…';
         timer?.cancel();
         timer = Timer(const Duration(seconds: 3), () => submit('poll'));
       } else {
+        timer?.cancel();
         hint = api.errorDetail(e);
         if (!widget.sms && action == 'qr') qrBytes = null;
       }
@@ -138,7 +144,9 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
     final name = kugou ? '酷狗' : '网易云';
     return AppleSheetContainer(
       title: '$name · ${widget.sms ? "短信登录" : "扫码登录"}',
-      subtitle: '登录后两人共享该音乐账号的播放权限，请确认后继续。',
+      subtitle: widget.sms && !kugou
+          ? '登录后两人共享网易云会员播放权限。若遇网易云风控拦截，建议改用「扫码登录」。'
+          : '登录后两人共享该音乐账号的播放权限，请确认后继续。',
       onClose: () => Navigator.pop(context),
       child: SingleChildScrollView(
         child: Column(

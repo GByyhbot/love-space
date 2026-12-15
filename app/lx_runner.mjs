@@ -1,8 +1,9 @@
 // Deno, no permissions. All external I/O goes through the bounded host protocol.
-import {createHash, createCipheriv} from 'node:crypto';
+import {createHash, createCipheriv, randomBytes} from 'node:crypto';
 import {Buffer} from 'node:buffer';
 const cryptoTools = {
   md5(value) { return createHash('md5').update(value).digest('hex'); },
+  randomBytes(size) { return new Uint8Array(randomBytes(size)); },
   aesEncrypt(data, mode, key, iv) {
     if (!/^aes-(128|192|256)-(cbc|ecb)$/i.test(mode)) throw new Error('Unsupported AES mode');
     const cipher = createCipheriv(mode, key, mode.endsWith('ecb') ? null : iv);
@@ -49,9 +50,10 @@ globalThis.lx = {
   on(event, cb) { if (event === events.request) handler = cb; queueMicrotask(invoke); },
   send(event, value) { if (event === events.inited) initialized = value; queueMicrotask(invoke); },
   request(url, options, callback) {
+    if (typeof options === 'function') { callback = options; options = {}; }
     const id = ++counter;
     pending.set(id, callback);
-    emit({id,url,options});
+    emit({id,url,options: options || {}});
     return () => pending.delete(id);
   }
 };
