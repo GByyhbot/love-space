@@ -503,6 +503,14 @@ String errorDetail(Object? e) {
         e.type == DioExceptionType.connectionTimeout) {
       return '网络连接不上，稍后再试';
     }
+    if (e.type == DioExceptionType.receiveTimeout ||
+        e.type == DioExceptionType.sendTimeout) {
+      return '服务器响应超时，请稍后再试';
+    }
+    final status = e.response?.statusCode ?? 0;
+    if (status == 502 || status == 503 || status == 504) {
+      return '音源服务暂时不可用，请切换曲库或脚本重试';
+    }
   }
   return genericErrorText;
 }

@@ -1077,9 +1077,12 @@ def _check_music_identity(title: str, artist: str, dur: int, actual: tuple[int, 
     seconds, tagged_title, tagged_artist = actual
     if tagged_title and _music_name(title) != _music_name(tagged_title):
         raise RuntimeError('音频文件中的歌名不符，已停止入库')
-    if artist and tagged_artist and _artist_set(artist) != _artist_set(tagged_artist):
-        raise RuntimeError('音频文件中的歌手不符，已停止入库')
-    if dur >= 90 and seconds and abs(seconds - dur) > max(5, dur * 0.03):
+    if artist and tagged_artist:
+        expected_artists = _artist_set(artist)
+        actual_artists = _artist_set(tagged_artist)
+        if expected_artists and actual_artists and not (expected_artists & actual_artists):
+            raise RuntimeError('音频文件中的歌手不符，已停止入库')
+    if dur >= 90 and seconds and abs(seconds - dur) > max(8, dur * 0.04):
         raise RuntimeError('音频时长与所选曲目不符，已停止入库，请换一个版本')
 
 

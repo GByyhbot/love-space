@@ -3728,7 +3728,9 @@ async def music_audition(body: MusicImportInput, request: Request, user=Depends(
             owner_id=user['id'], **body.model_dump(exclude={'add_to_playlist'}),
             add_to_playlist=False, audition=True)
     except RuntimeError as exc:
-        raise HTTPException(502, str(exc))
+        log.warning('music audition failed (provider=%s title=%s): %s', body.provider, body.title, exc)
+        # 用 422 返回业务原因，避免反向代理拦截 502 并替换掉 JSON detail 导致客户端只看到通用报错。
+        raise HTTPException(422, str(exc))
 
 
 @app.post('/api/music/library/{rid}/replace')
@@ -3753,6 +3755,7 @@ async def music_import(body: MusicImportInput, user=Depends(current_user)):
             add_to_playlist=body.add_to_playlist,
         )
     except RuntimeError as exc:
+        log.warning('music import failed (provider=%s title=%s): %s', body.provider, body.title, exc)
         raise HTTPException(502, str(exc))
 
 

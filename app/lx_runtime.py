@@ -97,8 +97,10 @@ async def _request(message):
     if not addresses or any(not a.is_global or a.is_multicast or a.is_reserved or a.is_loopback
                             or a.is_link_local or a.is_unspecified for a in addresses):
         raise ValueError()
+    addresses.sort(key=lambda a: a.version)  # IPv4 优先，避免仅 IPv4 的 Docker 网桥连 IPv6 失败
+    blocked_headers = {'host', 'cookie', 'connection', 'content-length', 'transfer-encoding', 'accept-encoding'}
     headers = {k: str(v) for k, v in (opts.get('headers') or {}).items()
-               if k.lower() in ('user-agent', 'accept', 'content-type', 'referer', 'origin')}
+               if k.lower() not in blocked_headers and len(str(v)) <= 1024}
     headers.update({'host': host, 'accept-encoding': 'identity'})
     body = opts.get('body', '')
     if not isinstance(body, str):
