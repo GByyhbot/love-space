@@ -19,8 +19,13 @@
 let songAudio=null,songCur=null;   // songCur={node,kind:'bubble'|'preview'}
 function songSrcOf(s){
  if(!s)return '';
- if(s.mid)return '/media/'+s.mid;
- if(s.src||s.song_id)return '/api/music/stream?'+new URLSearchParams({u:s.src||'',id:s.song_id||'',provider:s.provider||''});
+ if(s.mid)return '/media/'+encodeURIComponent(s.mid)+'?preview=true';
+ if(s.src||s.song_id||s.id){
+  const qs=new URLSearchParams({u:s.src||'',id:s.song_id||s.id||'',provider:s.provider||''});
+  if(s.title)qs.set('title',s.title);
+  if(s.artist)qs.set('artist',s.artist);
+  return '/api/music/stream?'+qs;
+ }
  return '';
 }
 /* 封面同样走同源转发：Apple 的图床不在 CSP 的 img-src 里，直连会被拦成空白 */
@@ -136,10 +141,13 @@ function songListRow(r){
 }
 function onlineSongRow(it,i){
  const sub=[it.artist,it.album].filter(Boolean).join(' · ');
+ const qs=new URLSearchParams({u:it.preview||'',id:it.id||'',provider:it.provider||''});
+ if(it.title)qs.set('title',it.title);
+ if(it.artist)qs.set('artist',it.artist);
  return `<div class="song-pick" role="button" tabindex="0" data-action="chat-song-online" data-idx="${i}">
   <span class="sp-cover">${it.art?`<img src="${esc(artSrcOf(it.art))}" alt="" loading="lazy" decoding="async">`:icon('music')}</span>
   <span class="sp-body"><b>${esc(it.title||'未命名')}</b><small>${esc(sub||'在线试听')}</small></span>
-  <button type="button" class="sp-btn" data-action="song-try" data-src="/api/music/stream?u=${encodeURIComponent(it.preview||'')}" aria-label="试听">${icon('play')}</button>
+  <button type="button" class="sp-btn" data-action="song-try" data-src="/api/music/stream?${esc(qs.toString())}" aria-label="试听">${icon('play')}</button>
  </div>`;
 }
 function renderSongPane(){
@@ -236,7 +244,7 @@ async function sendOnlineSong(idx){
 
 function musicSource(record){
  const media=songMedia(record);
- return media?'/media/'+encodeURIComponent(media.id):songSrcOf(record.body?.song);
+ return media?'/media/'+encodeURIComponent(media.id)+'?preview=true':songSrcOf(record.body?.song);
 }
 function libraryQueue(){
  return recordsOf('music').filter(musicSource).sort((a,b)=>b.created-a.created);
@@ -253,6 +261,7 @@ function musicPanel(){
  const art=artSrcOf(b.song?.art);
  if(!current)return !libraryQueue().length?'':'<button class="button" data-action="music-start">播放全部</button>';
  const lines=libraryPlayer.lines.map(({time,text})=>
+   time==null?'<p class="music-line-plain">'+esc(text)+'</p>':
    '<button data-action="music-line" data-time="'+time+'">'+esc(text)+'</button>').join('');
  const lyricBody=libraryPlayer.loading?'正在获取歌词…':libraryPlayer.error?
    '<button data-action="music-retry">歌词加载失败，点击重试</button>':lines||'暂无歌词';
@@ -283,6 +292,7 @@ function paintMusicProgress(){
  const box=panel.querySelector('.music-lyrics');
  if(!box)return;
  const lines=libraryPlayer.lines;
+ if(!lines.length||lines[0].time==null)return;
  let i=lines.length-1;
  while(i>=0&&lines[i].time>a.currentTime)i--;
  if(box.dataset.active===String(i))return;
@@ -295,27 +305,45 @@ function paintMusicProgress(){
  }
 }
 function parseMusicLyrics(raw,translation){
- const rows=new Map();
+ const rows=new Map(),plain=[];
  for(const [i,text] of [raw,translation].entries()){
   const offset=Number(text?.match(/\[offset:\s*([+-]?\d+)\]/i)?.[1]||0);
-  for(const line of (text||'').split('\n')){
+  for(const line of (text||'').replace(/^\uFEFF/,'').split('\n')){
    const stamp=/\[(\d{1,4}):([0-5]\d)(?:[.:](\d{1,3}))?\]/g;
    const words=line.replace(stamp,'').trim();
-   if(!words)continue;
-   for(const match of line.matchAll(stamp)){
-    const ms=Number(match[1])*60000+Number(match[2])*1000+Number((match[3]||'').padEnd(3,'0'))-offset;
-    if(i&&!rows.has(ms))continue;
-    const row=rows.get(ms)||new Set();
-    row.add(words);rows.set(ms,row);
+   if(!words||/^\[[a-z]+:.*\]$/i.test(words))continue;
+   const matches=[...line.matchAll(stamp)];
+   if(!matches.length&&!i){plain.push({time:null,text:words});continue;}
+   for(const match of matches){
+    const ms=Math.max(0,Number(match[1])*60000+Number(match[2])*1000+Number((match[3]||'').padEnd(3,'0'))-offset);
+    if(i){
+     let key=rows.has(ms)?ms:null;
+     if(key===null){
+      let best=151;
+      for(const k of rows.keys()){const d=Math.abs(k-ms);if(d<best){best=d;key=k;}}
+     }
+     if(key===null)continue;
+     rows.get(key).add(words);
+    }else{
+     const row=rows.get(ms)||new Set();
+     row.add(words);rows.set(ms,row);
+    }
    }
   }
  }
+ if(!rows.size)return plain;
  return [...rows].sort((a,b)=>a[0]-b[0]).map(([ms,row])=>({time:ms/1000,text:[...row].join('\n')}));
 }
 async function loadMusicLyrics(){
  const current=songCur;
  if(current?.kind!=='library'||libraryPlayer.loading)return;
  const b=current.record.body||{},song=b.song||{};
+ if(typeof b.lyrics==='string'&&b.lyrics.trim()){
+  libraryPlayer.lines=parseMusicLyrics(b.lyrics,'');
+  libraryPlayer.error=false;
+  refreshMusicPanel();
+  return;
+ }
  const id=song.song_id||song.id||song.src?.match(/^https?:\/\/music\.163\.com\/song\/media\/outer\/url\?id=(\d+)/)?.[1]||'';
  const title=(b.title||song.title||'').trim();
  const artist=(song.artist||b.content||'').trim();
@@ -404,7 +432,7 @@ document.addEventListener('input',event=>{
 function songMedia(r){return (r.media||[]).find(m=>String(m.mime||'').startsWith('audio/'))||null;}
 function musicCard(r){
  const b=r.body||{},own=r.author===state.me.user.id;
- return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu">${own?`<details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button><button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button></div></details>`:''}</div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
+ return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu"><details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button>${own?`<button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button>`:''}</div></details></div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
 }
 function musicPage(){
  const items=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
@@ -422,7 +450,11 @@ function musicForm(record=null){
    let media=record?(record.media||[]).map(m=>m.id):[];
    if(file&&file.size>20*1024*1024)throw new Error('音频超过 20 MB，换个小一点的吧');
    if(file)media=[(await uploadFile(file)).id];
-   const body={title:data.title,content:data.content||'',media};
+   const prev=record?.body||{};
+   const body={...prev,title:data.title,content:data.content||'',media};
+   if(body.song&&typeof body.song==='object'){
+    body.song={...body.song,title:data.title,artist:body.song.artist||data.content||'',...(file&&media[0]?{mid:media[0]}:{})};
+   }
    if(record)await put('/records/'+record.id,{kind:'music',body});
    else await post('/records',{kind:'music',body,client_id:uuid()});
    closeModal();await refresh();toast('已经放进歌单了');

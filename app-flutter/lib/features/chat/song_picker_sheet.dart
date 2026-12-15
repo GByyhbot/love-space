@@ -1,8 +1,10 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:cached_network_image/cached_network_image.dart';
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,6 +19,7 @@ import '../../core/api/api_client.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_state.dart';
 import '../../core/ui/apple_ui.dart';
+import '../together/music_settings_sheet.dart' show musicSources;
 import 'chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../../core/api/json_number.dart';
 import '../../core/ui/error_view.dart';
@@ -76,17 +79,21 @@ Future<Map<String, dynamic>?> importOnlineMusicToLibrary(
   bool addToPlaylist = true,
 }) async {
   try {
-    final r = await dio.post('/api/music/import', data: {
-      'title': it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120)),
-      'artist': it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200)),
-      'album': it.album.isEmpty ? '' : it.album.substring(0, it.album.length.clamp(0, 200)),
-      'provider': it.provider,
-      'song_id': it.id,
-      'src': it.preview,
-      'art': it.art,
-      'dur': it.dur.round(),
-      'add_to_playlist': addToPlaylist,
-    });
+    final r = await dio.post(
+      '/api/music/import',
+      options: Options(receiveTimeout: const Duration(seconds: 90)),
+      data: {
+        'title': it.title.isEmpty ? '未命名' : it.title.substring(0, it.title.length.clamp(0, 120)),
+        'artist': it.artist.isEmpty ? '' : it.artist.substring(0, it.artist.length.clamp(0, 200)),
+        'album': it.album.isEmpty ? '' : it.album.substring(0, it.album.length.clamp(0, 200)),
+        'provider': it.provider,
+        'song_id': it.id,
+        'src': it.preview,
+        'art': it.art,
+        'dur': it.dur.round(),
+        'add_to_playlist': addToPlaylist,
+      },
+    );
     if (r.statusCode != null && r.statusCode! >= 200 && r.statusCode! < 300 && r.data is Map) {
       return Map<String, dynamic>.from((r.data as Map).cast<String, dynamic>());
     }
@@ -94,11 +101,14 @@ Future<Map<String, dynamic>?> importOnlineMusicToLibrary(
   return null;
 }
 
-/// 在线搜歌（GET /api/music/search?q=&limit=20；返回 items 与 error 文案）
+/// 在线搜歌（GET /api/music/search?q=&limit=20[&source=]；返回 items 与 error 文案）
 Future<(List<MusicSearchResult>, String?)> searchOnlineMusic(
-    Dio dio, String q) async {
-  final r = await dio
-      .get('/api/music/search', queryParameters: {'q': q, 'limit': 20});
+    Dio dio, String q, {String source = ''}) async {
+  final r = await dio.get('/api/music/search', queryParameters: {
+    'q': q,
+    'limit': 20,
+    if (source.isNotEmpty) 'source': source,
+  });
   final data = readPayload<Map>(r);
   final items = ((data['items'] ?? const []) as List)
       .whereType<Map>()
@@ -140,6 +150,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   StreamSubscription<PlayerState>? _previewSub; // 播完归位订阅
   // 音乐 tab（定版反转补齐：只做选择+发送，歌单管理归条目 6）
   String _tab = 'online';
+  String _source = '';
   List<ChatRecord> _playlist = const [];
   bool _playlistLoading = false;
 
@@ -216,22 +227,37 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
   Future<void> _togglePlaylistPreview(int i, ChatRecord r) async {
     final item = _libraryItem(r);
     if (!item.playable) return;
+    final key = sha256.convert(utf8.encode(jsonEncode([
+      item.provider, item.songId, item.title, item.artist, item.src,
+    ])));
     await _preview(i, item.identity, item.title, item.artist,
       (dio) => item.mid.isNotEmpty
-          ? downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}', urlPath: '/media/${item.mid}', query: const {'preview': 'true'})
-          : downloadAudioToCache(dio, cacheKey: 'src_${item.identity.hashCode}', urlPath: '/api/music/stream',
-              query: {'u': item.src, 'id': item.songId, 'provider': item.provider}));
+          ? downloadAudioToCache(dio, cacheKey: 'mid_${item.mid}', urlPath: '/media/${item.mid}',
+              query: const {'preview': 'true'}, revalidateInBackground: true)
+          : downloadAudioToCache(dio, cacheKey: 'src3_$key', urlPath: '/api/music/stream',
+              query: {
+                'u': item.src,
+                if (item.songId.isNotEmpty) 'id': item.songId,
+                if (item.provider.isNotEmpty) 'provider': item.provider,
+                if (item.title.isNotEmpty) 'title': item.title,
+                if (item.artist.isNotEmpty) 'artist': item.artist,
+              }));
   }
 
   Future<void> _togglePreview(int i, MusicSearchResult it) {
-    final key = '${it.provider}|${it.id}|${it.preview}'.hashCode;
+    final key = sha256.convert(utf8.encode(jsonEncode([
+      it.provider, it.id, it.title, it.artist, it.preview,
+    ])));
     return _preview(i, 'src:$key', it.title, it.artist,
         (dio) => downloadAudioToCache(dio,
-          cacheKey: 'src_$key',
+          cacheKey: 'src3_$key',
           urlPath: '/api/music/stream',
-          query: {'u': it.preview, if (it.id.isNotEmpty) ...{
-            'id': it.id, 'provider': it.provider,
-          }}));
+          query: {
+            'u': it.preview,
+            if (it.id.isNotEmpty) ...{'id': it.id, 'provider': it.provider},
+            if (it.title.isNotEmpty) 'title': it.title,
+            if (it.artist.isNotEmpty) 'artist': it.artist,
+          }));
   }
 
   // 下载、切换音频焦点和解码都可能晚于下一次点选。
@@ -324,7 +350,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     try {
       final dio = await ref.read(dioProvider.future);
       if (seq != _seq || !mounted) return;
-      final (items, error) = await searchOnlineMusic(dio, q);
+      final (items, error) = await searchOnlineMusic(dio, q, source: _source);
       if (seq != _seq || !mounted) return;
       setState(() { _items = items; _error = error; _searching = false; });
     } catch (e) {
@@ -417,10 +443,34 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
               ),
             ),
           ),
+          const SizedBox(height: 6),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final entry in const {'': '默认', ...musicSources}.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(entry.value),
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      selected: _source == entry.key,
+                      onSelected: (_) {
+                        if (_source == entry.key) return;
+                        setState(() => _source = entry.key);
+                        if (_q.text.trim().isNotEmpty) _runSearch();
+                      },
+                    ),
+                  ),
+              ]),
+            ),
+          ),
           const SizedBox(height: 4),
           if (!compact) Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('已对接网易云/开源曲库，点选使用后会自动下载保存到音乐库。',
+            child: Text('已对接网易云/酷我/酷狗曲库，点选使用后会自动下载保存到音乐库。',
                 style: theme.textTheme.bodySmall
                     ?.copyWith(color: theme.colorScheme.outline)),
           ),

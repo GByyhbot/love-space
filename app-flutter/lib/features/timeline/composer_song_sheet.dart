@@ -25,6 +25,7 @@ import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../chat/song_picker_sheet.dart'
     show MusicSearchResult, importOnlineMusicToLibrary, searchOnlineMusic;
+import '../together/music_settings_sheet.dart' show musicSources;
 import '../together/together_controller.dart' show togetherControllerProvider;
 
 /// 待上传的本地音频文件描述符（便于生产 picker 与单测注入共用同一处理管线）。
@@ -281,6 +282,7 @@ class ComposerSongSheet extends ConsumerStatefulWidget {
 
 class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
   int _tab = 0; // 0=音乐库 1=在线音乐 2=本地上传
+  String _source = '';
   final _query = TextEditingController();
   List<MusicSearchResult> _online = const [];
   bool _searching = false;
@@ -316,7 +318,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
     setState(() => _searching = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final (items, err) = await searchOnlineMusic(dio, q);
+      final (items, err) = await searchOnlineMusic(dio, q, source: _source);
       if (mounted) {
         setState(() {
           _online = items;
@@ -489,11 +491,13 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
             ]),
           ),
           const SizedBox(height: 10),
-          if (_tab == 1)
+          if (_tab == 1) ...[
             Row(children: [
               Expanded(
                 child: TextField(
                   controller: _query,
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _search(),
                   decoration: InputDecoration(
                     hintText: '搜歌名或歌手，例如：晚安',
                     isDense: true,
@@ -509,6 +513,28 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
                 child: Text(_searching ? '搜索中' : '搜索'),
               ),
             ]),
+            const SizedBox(height: 6),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: [
+                for (final entry in const {'': '默认', ...musicSources}.entries)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(entry.value),
+                      showCheckmark: false,
+                      visualDensity: VisualDensity.compact,
+                      selected: _source == entry.key,
+                      onSelected: (_) {
+                        if (_source == entry.key) return;
+                        setState(() => _source = entry.key);
+                        if (_query.text.trim().isNotEmpty) _search();
+                      },
+                    ),
+                  ),
+              ]),
+            ),
+          ],
           if (_error != null)
             Padding(
               padding: const EdgeInsets.only(top: 8),
@@ -553,17 +579,11 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
         ]),
       );
     }
-    final filtered = _query.text.trim().isEmpty
-        ? records
-        : records
-            .where((r) =>
-                (r.body['title'] ?? '').toString().contains(_query.text.trim()))
-            .toList();
     return ListView.builder(
       controller: ctrl,
-      itemCount: filtered.length,
+      itemCount: records.length,
       itemBuilder: (_, i) {
-        final r = filtered[i];
+        final r = records[i];
         final rawSong = r.body['song'];
         final song = rawSong is Map ? rawSong : const {};
         final online = (song['src'] ?? '').toString().isNotEmpty;

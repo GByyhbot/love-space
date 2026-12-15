@@ -24,6 +24,6 @@ services:
       - "127.0.0.1:3000:3000"
     environment:
       TZ: Asia/Shanghai
-      ENABLE_GENERAL_UNBLOCK: "true"
+      ENABLE_GENERAL_UNBLOCK: "${ENABLE_GENERAL_UNBLOCK:-false}"
       http_proxy: ""
       https_proxy: ""

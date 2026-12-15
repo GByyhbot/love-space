@@ -172,7 +172,7 @@ def _scan():
                 entry = imported.get(digest, {})
                 with connect() as c:
                     dup = c.execute("SELECT m.* FROM media m JOIN records r ON r.id=? "
-                                    "WHERE m.id=? AND r.kind='music'",
+                                    "WHERE m.id=? AND r.kind='music' AND r.deleted IS NULL",
                                     (entry.get('rid'), entry.get('mid'))).fetchone()
                 if dup and db.original_path(dup).is_file():
                     original = db.original_path(dup)
@@ -194,9 +194,10 @@ def _scan():
                                             (path.name,)).fetchone():
                         continue
                     target = path if direct else db.publish_music(c, path, path.name, suffix)
+                    next_status = 'pending' if (before.st_size > 6 * 1024 * 1024 or suffix in {'.flac', '.wav'}) else 'original'
                     c.execute("INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,"
-                              "music_file,status,duration) VALUES (?,?,?,?,?,?,?,1,'music',?,'original',?)",
-                              (mid, owner, path.name, mime, before.st_size, suffix, ts, target.name, dur))
+                              "music_file,status,duration) VALUES (?,?,?,?,?,?,?,1,'music',?,?,?)",
+                              (mid, owner, path.name, mime, before.st_size, suffix, ts, target.name, next_status, dur))
                     body = {'title': title, 'content': artist, 'media': [mid], 'dur': dur,
                             'song': {'title': title, 'artist': artist, 'mid': mid, 'dur': dur, 'sha256': digest}}
                     c.execute("INSERT INTO records(id,kind,author,body,created,updated,deleted,published)"

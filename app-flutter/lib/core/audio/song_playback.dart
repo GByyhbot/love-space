@@ -97,6 +97,7 @@ class SongPlaybackController extends Notifier<SongPlaybackState> {
               cacheKey: 'mid_${item.mid}',
               urlPath: '/media/${item.mid}',
               query: const {'preview': 'true'},
+              revalidateInBackground: true,
             )
           : downloadAudioToCache(
               dio,

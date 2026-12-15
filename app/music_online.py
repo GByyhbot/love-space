@@ -484,25 +484,50 @@ def _annotate_library_status(items: list[dict]) -> list[dict]:
     if not items:
         return []
     unlocked = bool(get_netease_cookie()) or bool(get_api_base())
-    out = []
+    existing_keys: set[str] = set()
     try:
         with connect() as c:
-            for raw in items:
-                it = dict(raw)
-                skey = song_source_key(
-                    str(it.get('provider') or ''),
-                    str(it.get('id') or ''),
-                    str(it.get('title') or ''),
-                    str(it.get('artist') or ''),
-                )
-                in_lib = find_existing_library_song(c, source_key=skey) is not None
-                vip = bool(it.get('vip', False))
-                it['in_library'] = in_lib
-                it['vip'] = vip
-                it['downloadable'] = in_lib or (not vip) or (unlocked and it.get('provider') == 'netease')
-                out.append(it)
+            media_ids = {row[0] for row in c.execute("SELECT id FROM media WHERE mime LIKE 'audio/%'")}
+            for r in c.execute("SELECT body FROM records WHERE kind='music' AND deleted IS NULL"):
+                try:
+                    body = json.loads(r['body'])
+                except (TypeError, ValueError):
+                    continue
+                song = body.get('song') if isinstance(body.get('song'), dict) else {}
+                mids = body.get('media') if isinstance(body.get('media'), list) else []
+                mid = str(song.get('mid') or (mids[0] if mids else '') or '').strip()
+                if not mid or mid not in media_ids:
+                    continue
+                ek = str(song.get('source_key') or '').strip()
+                if not ek:
+                    ek = song_source_key(
+                        str(song.get('provider') or ''),
+                        str(song.get('song_id') or ''),
+                        str(song.get('title') or body.get('title') or ''),
+                        str(song.get('artist') or body.get('content') or ''),
+                    )
+                if ek:
+                    existing_keys.add(ek)
     except Exception:
         return [dict(raw) for raw in items]
+
+    out = []
+    for raw in items:
+        it = dict(raw)
+        prov = str(it.get('provider') or '').strip().lower()
+        base_prov = prov.split(':')[2] if prov.startswith('lx:') and len(prov.split(':')) >= 3 else prov
+        skey = song_source_key(
+            prov,
+            str(it.get('id') or ''),
+            str(it.get('title') or ''),
+            str(it.get('artist') or ''),
+        )
+        in_lib = skey in existing_keys
+        vip = bool(it.get('vip', False))
+        it['in_library'] = in_lib
+        it['vip'] = vip
+        it['downloadable'] = in_lib or (not vip) or prov.startswith('lx:') or (unlocked and base_prov == 'netease')
+        out.append(it)
     return out
 
 
@@ -911,8 +936,8 @@ async def resolve_audio_candidates(
             _, name, platform = prov.split(':')
             raw = await lx_runtime.resolve(name, platform, sid, title, artist, get_quality())
             parsed = urlparse(raw)
-            cdns = ('.kuwo.cn', '.kugou.com', '.kugou.net', '.music.126.net',
-                    '.qqmusic.qq.com', '.migu.cn', '.music.tc.qq.com')
+            cdns = ('.kuwo.cn', '.kugou.com', '.kugou.net', '.126.net', '.163.com',
+                    '.qqmusic.qq.com', '.migu.cn', '.tc.qq.com', '.bilivideo.com')
             if (parsed.scheme in ('http', 'https') and parsed.username is None
                     and parsed.port in (None, 80, 443) and (parsed.hostname or '').endswith(cdns)
                     and len(raw) <= 4096):
@@ -962,8 +987,8 @@ async def resolve_audio_candidates(
             log.debug('self-hosted song url resolve failed: %s', exc)
 
     # /song/url/match 仅返回其他平台的裸链接，无法确认演唱者和版本，跳过。
-    # 3. 开源 GDStudio 网易云解析
-    if sid and prov in ('netease', 'gdstudio', ''):
+    # 3. 开源 GDStudio 网易云解析（仅当自建源未拿到完整音频时才请求，避免无谓阻塞）
+    if not full_candidates and sid and prov in ('netease', 'gdstudio', ''):
         try:
             resp = await client.get(
                 GDSTUDIO_API_URL,
@@ -1060,6 +1085,10 @@ def _check_music_identity(title: str, artist: str, dur: int, actual: tuple[int, 
 
 def song_source_key(provider: str, song_id: str, title: str, artist: str) -> str:
     prov = (provider or '').strip().lower()
+    if prov.startswith('lx:'):
+        parts = prov.split(':')
+        if len(parts) >= 3 and parts[2]:
+            prov = parts[2]
     sid = (song_id or '').strip()
     if prov == 'gdstudio':
         # GDStudio search is pinned to NetEase IDs. Reuse existing library entries.
@@ -1335,9 +1364,9 @@ async def import_song_to_library(
             c.execute('BEGIN IMMEDIATE')
             published = db.publish_music(c, target, safe_filename, ext)
             c.execute(
-                'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,music_file)'
-                ' VALUES (?,?,?,?,?,?,?,?,?,?)',
-                (mid, owner_id, published.name, mime, len(audio_bytes), ext, ts, 1, 'music', published.name),
+                'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,music_file,duration)'
+                ' VALUES (?,?,?,?,?,?,?,?,?,?,?)',
+                (mid, owner_id, published.name, mime, len(audio_bytes), ext, ts, 1, 'music', published.name, final_dur or None),
             )
             playlist_rid = ''
             if target_record_id:

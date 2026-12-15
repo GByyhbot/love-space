@@ -87,12 +87,14 @@ async def _search(client, source, term, limit, check_url, direct=False):
     elif source == 'kugou':
         data = await _get(client, 'https://mobilecdn.kugou.com/api/v3/search/song',
                           dict(format='json', keyword=term, page=1, pagesize=limit))
-        rows = data['data']['info']
+        rows = (data.get('data') or {}).get('info') or []
     else:
         data = await _get(client, 'https://search.kuwo.cn/r.s',
-                          dict(all=term, ft='music', itemset='web_2013', client='kt', pn=0,
-                               rn=limit, rformat='json', encoding='utf8'))
-        rows = data['abslist']
+                          dict(all=term, ft='music', client='kt', pn=0, rn=limit,
+                               uid='794762570', ver='kwplayer_ar_9.2.2.1', vipver='1',
+                               show_copyright_off='1', newver='1', cluster='0', strategy='2012',
+                               rformat='json', encoding='utf8', vermerge='1', mobi='1', issubtitle='1'))
+        rows = data.get('abslist') or []
     if not isinstance(rows, list):
         raise ValueError('曲库响应格式异常')
     items = []

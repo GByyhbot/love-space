@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -22,9 +23,21 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
   final code = TextEditingController();
   final userId = TextEditingController();
   Timer? timer;
-  String ticket = '', image = '', hint = '';
+  String ticket = '', hint = '';
+  Uint8List? qrBytes;
   bool busy = false;
   int remaining = 0;
+  int _pollErrors = 0;
+
+  Uint8List? _decodeQr(String raw) {
+    final cleaned = raw.contains(',') ? raw.split(',').last : raw;
+    if (cleaned.trim().isEmpty) return null;
+    try {
+      return base64Decode(cleaned.trim());
+    } catch (_) {
+      return null;
+    }
+  }
 
   @override
   void initState() {
@@ -45,7 +58,8 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
     if (busy || !mounted) return;
     if (action == 'qr') {
       timer?.cancel();
-      image = '';
+      qrBytes = null;
+      _pollErrors = 0;
       hint = '正在获取二维码…';
     }
     setState(() => busy = true);
@@ -68,12 +82,13 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
         ),
       );
       if (!mounted) return;
-      if (data['status'] == 'success') {
+      final status = (data['status'] ?? '').toString();
+      if (status == 'success') {
         Navigator.of(context).pop(true);
         return;
       }
       if (action == 'sms') {
-        ticket = data['ticket'] as String;
+        ticket = (data['ticket'] ?? '').toString();
         code.clear();
         hint = '验证码已发送，3 分钟内有效。';
         remaining = 60;
@@ -83,17 +98,35 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
           if (!mounted || remaining <= 0) t.cancel();
         });
       } else if (!widget.sms) {
+        _pollErrors = 0;
         if (action == 'qr') {
-          ticket = data['ticket'] as String;
-          image = data['image'] as String;
+          ticket = (data['ticket'] ?? '').toString();
+          qrBytes = _decodeQr((data['image'] ?? '').toString());
+          if (qrBytes == null) {
+            hint = '二维码格式异常，请点击刷新重试';
+            return;
+          }
         }
-        hint = data['status'] == 'scanned' ? '已扫码，请在官方客户端确认' : '请使用官方音乐客户端扫码';
+        if (status == 'expired' || status == 'failed') {
+          timer?.cancel();
+          hint = status == 'expired' ? '二维码已过期，请点击下方刷新' : '登录已取消或失败，请刷新重试';
+          return;
+        }
+        hint = status == 'scanned' ? '已扫码，请在官方客户端确认' : '请使用官方音乐客户端扫码';
+        timer?.cancel();
         timer = Timer(const Duration(seconds: 3), () => submit('poll'));
       }
     } catch (e) {
       if (!mounted) return;
-      hint = api.errorDetail(e);
-      if (!widget.sms) image = '';
+      if (action == 'poll' && qrBytes != null && _pollErrors < 3) {
+        _pollErrors++;
+        hint = '网络波动，正在继续检查扫码状态…';
+        timer?.cancel();
+        timer = Timer(const Duration(seconds: 3), () => submit('poll'));
+      } else {
+        hint = api.errorDetail(e);
+        if (!widget.sms && action == 'qr') qrBytes = null;
+      }
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -117,6 +150,8 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
                 keyboardType: TextInputType.phone,
                 enabled: !busy,
                 onChanged: (_) => setState(() {
+                  timer?.cancel();
+                  remaining = 0;
                   ticket = '';
                   hint = '';
                 }),
@@ -150,9 +185,9 @@ class _MusicLoginSheetState extends ConsumerState<MusicLoginSheet> {
                   decoration: filledFieldDecoration(hint: '酷狗用户 ID（多账号时填写）'),
                 ),
               ],
-            ] else if (image.isNotEmpty)
+            ] else if (qrBytes != null)
               Image.memory(
-                base64Decode(image),
+                qrBytes!,
                 width: 200,
                 height: 200,
                 filterQuality: FilterQuality.none,

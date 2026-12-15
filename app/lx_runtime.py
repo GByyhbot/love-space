@@ -3,19 +3,37 @@ import asyncio
 import hashlib
 import ipaddress
 import json
+import logging
+import os
 import re
-import socket
 import shutil
+import socket
+import tempfile
+import threading
+import weakref
 from pathlib import Path
 
 import httpx
 
+log = logging.getLogger('love.lx')
 _ROOT = Path(__file__).parent
 _manifest = json.loads((_ROOT / 'lx_sources.json').read_text('utf8'))
 SCRIPTS = _manifest['sources']
 PLATFORMS = {'kugou': 'kg', 'kuwo': 'kw', 'netease': 'wy', 'qq': 'tx', 'migu': 'mg'}
 _cache = {}
-_slots = asyncio.Semaphore(2)
+_cache_lock = threading.Lock()
+_loop_sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_loop_sems_lock = threading.Lock()
+
+
+def _get_slots() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    with _loop_sems_lock:
+        sem = _loop_sems.get(loop)
+        if sem is None:
+            sem = asyncio.Semaphore(2)
+            _loop_sems[loop] = sem
+        return sem
 
 
 def _decode(name, raw):
@@ -53,11 +71,16 @@ async def _prefetch():
 
 
 async def _script(name):
-    if name not in _cache:
-        path = _file(name)
-        raw = path.read_bytes() if path.is_file() else await _download(name)
-        _cache[name] = _decode(name, raw)
-    return _cache[name]
+    with _cache_lock:
+        cached = _cache.get(name)
+    if cached is not None:
+        return cached
+    path = _file(name)
+    raw = path.read_bytes() if path.is_file() else await _download(name)
+    decoded = _decode(name, raw)
+    with _cache_lock:
+        _cache[name] = decoded
+    return decoded
 
 
 async def _request(message):
@@ -100,23 +123,44 @@ async def _request(message):
                                 if k in ('location', 'content-type', 'content-length')}}
 
 
+def _deno_env() -> dict[str, str]:
+    env = {
+        'DENO_DIR': str(Path(tempfile.gettempdir()) / 'love-lx'),
+        'DENO_NO_UPDATE_CHECK': '1',
+    }
+    for key in ('PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERPROFILE', 'HOME', 'SSL_CERT_FILE'):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    return env
+
+
 async def _run(data):
     proc = await asyncio.create_subprocess_exec(
         shutil.which('deno') or 'deno', 'run', '--no-prompt', '--no-npm', '--no-config', '--no-lock', '--cached-only',
         '--no-remote', '--v8-flags=--max-old-space-size=64', str(_ROOT / 'lx_runner.mjs'),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL, env={'DENO_DIR': '/tmp/love-lx', 'DENO_NO_UPDATE_CHECK': '1'})
+        stderr=asyncio.subprocess.PIPE, env=_deno_env())
     try:
         for _ in range(13):
             proc.stdin.write(json.dumps(data, ensure_ascii=False).encode() + b'\n')
             await proc.stdin.drain()
-            msg = json.loads(await proc.stdout.readline())
+            raw_line = await proc.stdout.readline()
+            if not raw_line:
+                err_out = (await proc.stderr.read(2048)).decode('utf8', errors='replace').strip() if proc.stderr else ''
+                if err_out:
+                    log.warning('LX runner exited early: %s', err_out[:400])
+                return ''
+            msg = json.loads(raw_line)
             if 'id' not in msg:
+                if msg.get('error'):
+                    log.info('LX script %s returned error: %s', data.get('name'), msg.get('error'))
                 return msg.get('url', '')
             data = {'id': msg['id']}
             try:
                 data['response'] = await _request(msg)
-            except Exception:
+            except Exception as exc:
+                log.debug('LX broker request failed: %s', exc)
                 data['error'] = True
         return ''
     finally:
@@ -138,7 +182,7 @@ async def resolve(name, platform, sid, title, artist, quality):
         info['rid'] = sid
     if platform == 'migu':
         info['copyrightId'] = sid
-    async with asyncio.timeout(18), _slots:
+    async with asyncio.timeout(18), _get_slots():
         script = await _script(name)
         version = re.search(r'@version\s+([^\s]+)', script)
         return await _run(dict(script=script, source=PLATFORMS[platform], info=info, name=name,

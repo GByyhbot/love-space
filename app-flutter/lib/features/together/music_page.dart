@@ -527,17 +527,21 @@ class _MusicPageState extends ConsumerState<MusicPage> {
                                 tone: ChatToastTone.info);
                             try {
                               final dio = await ref.read(api.dioProvider.future);
-                              final r = await dio.post('/api/music/import', data: {
-                                'title': title,
-                                'artist': artist,
-                                'album': (it['album'] ?? '').toString(),
-                                'provider': (it['provider'] ?? 'netease').toString(),
-                                'song_id': (it['id'] ?? '').toString(),
-                                'src': (it['preview'] ?? '').toString(),
-                                'art': (it['art'] ?? '').toString(),
-                                'dur': int.tryParse(it['dur'] ?? '') ?? 0,
-                                'add_to_playlist': true,
-                              });
+                              final r = await dio.post(
+                                '/api/music/import',
+                                options: Options(receiveTimeout: const Duration(seconds: 90)),
+                                data: {
+                                  'title': title,
+                                  'artist': artist,
+                                  'album': (it['album'] ?? '').toString(),
+                                  'provider': (it['provider'] ?? 'netease').toString(),
+                                  'song_id': (it['id'] ?? '').toString(),
+                                  'src': (it['preview'] ?? '').toString(),
+                                  'art': (it['art'] ?? '').toString(),
+                                  'dur': int.tryParse(it['dur'] ?? '') ?? 0,
+                                  'add_to_playlist': true,
+                                },
+                              );
                               final data = api.readPayload<Map>(r);
                               if ((data['mid'] ?? '').toString().isEmpty) {
                                 throw const FormatException('未返回歌曲文件');

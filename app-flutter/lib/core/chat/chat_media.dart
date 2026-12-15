@@ -7,6 +7,7 @@
 /// 本地预检（不发请求）：格式白名单 + 250MB 上限（MAX_UPLOAD_MB 默认 250）。
 library;
 
+import 'dart:async';
 import 'dart:io';
 
 import 'package:dio/dio.dart';
@@ -237,28 +238,183 @@ Future<void> clearSongCache(String mid) async {
   }
 }
 
+Future<int> songCacheSizeBytes() async {
+  try {
+    final docs = await getApplicationDocumentsDirectory()
+        .timeout(const Duration(seconds: 3))
+        .catchError((_) => Future<Directory>.value(Directory.systemTemp));
+    final dir = Directory('${docs.path}${Platform.pathSeparator}song_cache');
+    if (!dir.existsSync()) return 0;
+    var total = 0;
+    for (final entity in dir.listSync()) {
+      if (entity is File) total += entity.lengthSync();
+    }
+    return total;
+  } catch (_) {
+    return 0;
+  }
+}
+
+Future<void> clearAllSongCache() async {
+  try {
+    final docs = await getApplicationDocumentsDirectory()
+        .timeout(const Duration(seconds: 3))
+        .catchError((_) => Future<Directory>.value(Directory.systemTemp));
+    final dir = Directory('${docs.path}${Platform.pathSeparator}song_cache');
+    if (dir.existsSync()) {
+      for (final entity in dir.listSync()) {
+        if (entity is File) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    }
+  } catch (_) {}
+}
+
+const _songCacheMaxBytes = 300 * 1024 * 1024;
+final _revalidatingKeys = <String>{};
+
+Future<void> evictSongCacheFile(String path) async {
+  if (path.isEmpty) return;
+  try {
+    final file = File(path);
+    for (final entry in [file, File('$path.etag'), File('$path.tmp')]) {
+      if (await entry.exists()) await entry.delete();
+    }
+  } on FileSystemException {
+    // 忽略清理失败
+  }
+}
+
+void _pruneSongCacheAsync(Directory dir) {
+  unawaited(() async {
+    try {
+      final files = dir
+          .listSync()
+          .whereType<File>()
+          .where((f) => f.path.endsWith('.m4a'))
+          .toList();
+      final stats = <(File, FileStat)>[];
+      var total = 0;
+      for (final f in files) {
+        final st = f.statSync();
+        total += st.size;
+        stats.add((f, st));
+      }
+      if (total <= _songCacheMaxBytes) return;
+      stats.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+      for (final (f, st) in stats) {
+        if (total <= _songCacheMaxBytes * 0.8) break;
+        await evictSongCacheFile(f.path);
+        total -= st.size;
+      }
+    } catch (_) {}
+  }());
+}
+
+Future<void> _writeAtomically(File target, List<int> bytes) async {
+  final tmp = File('${target.path}.tmp.${DateTime.now().microsecondsSinceEpoch}');
+  try {
+    await tmp.writeAsBytes(bytes, flush: true);
+    await tmp.rename(target.path);
+  } catch (_) {
+    if (await tmp.exists()) await tmp.delete();
+    rethrow;
+  }
+}
+
+bool _isInvalidAudioResponse(Response<dynamic> r) {
+  final ct = (r.headers.value('content-type') ?? '').toLowerCase();
+  return ct.startsWith('text/') ||
+      ct.contains('application/json') ||
+      ct.contains('application/xml');
+}
+
+void _revalidateSongCacheInBackground(
+  Dio dio, {
+  required String cacheKey,
+  required File file,
+  required String urlPath,
+  required Map<String, String> query,
+}) {
+  if (!_revalidatingKeys.add(cacheKey)) return;
+  unawaited(() async {
+    try {
+      final tag = File('${file.path}.etag');
+      final etag = tag.existsSync() ? await tag.readAsString() : '';
+      final r = await dio.get(
+        urlPath,
+        queryParameters: query,
+        options: Options(
+          responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 90),
+          headers: {if (etag.isNotEmpty) 'If-None-Match': etag},
+          validateStatus: (status) =>
+              status == 304 || (status != null && status >= 200 && status < 300),
+        ),
+      );
+      if (r.statusCode == 304) return;
+      if (_isInvalidAudioResponse(r)) return;
+      final bytes = (r.data as List?)?.cast<int>() ?? const <int>[];
+      if (bytes.isEmpty) return;
+      await _writeAtomically(file, bytes);
+      final nextTag = r.headers.value('etag');
+      if (nextTag != null && nextTag.isNotEmpty) {
+        await tag.writeAsString(nextTag, flush: true);
+      }
+      _pruneSongCacheAsync(file.parent);
+    } catch (_) {
+      // 后台静默刷新失败不影响正在播放的本地缓存
+    } finally {
+      _revalidatingKeys.remove(cacheKey);
+    }
+  }());
+}
+
 /// 音频「下载优先」缓存（歌单试听 / 聊天选歌卡 / 聊天歌曲卡共用）：
-/// Dio **全量 GET（无 Range）** → 文档目录/song_cache/{cacheKey}.m4a → 本地路径。
-/// 🔴 背景：中转线（iepose）对原生播放器的 Range 流式请求有已知缺陷（语音
-/// 曾栽过），setUrl 直拉远程流在该线不可靠——一律先下载后播本地文件。
-/// 在线外链直接复用缓存，库内音频用 ETag 核对是否已纠错。
+/// Dio 全量 GET → 文档目录/song_cache/{cacheKey}.m4a → 本地路径。
+/// · 当 [revalidateInBackground] 为 true 且本地已有有效缓存时，立即返回本地路径（0ms 秒开），
+///   同时后台静默校对 ETag（换音源/转码完成后自动更新）；
+/// · 校验 Content-Type 防止错误页毒化缓存，使用临时文件原子落盘，并维护 300MB LRU 上限。
 Future<String> downloadAudioToCache(
   Dio dio, {
   required String cacheKey,
   required String urlPath,
   Map<String, String> query = const {},
   int minValidBytes = 0,
+  bool revalidateInBackground = false,
 }) async {
   final file = await _songCacheFile(cacheKey);
   final cached = file.existsSync() && file.lengthSync() >= minValidBytes && file.lengthSync() > 0;
   final check = cacheKey.startsWith('mid_');
-  if (cached && !check) return file.path;
+  if (cached && !check) {
+    try {
+      file.setLastModifiedSync(DateTime.now());
+    } catch (_) {}
+    return file.path;
+  }
+  if (cached && check && revalidateInBackground) {
+    try {
+      file.setLastModifiedSync(DateTime.now());
+    } catch (_) {}
+    _revalidateSongCacheInBackground(
+      dio,
+      cacheKey: cacheKey,
+      file: file,
+      urlPath: urlPath,
+      query: query,
+    );
+    return file.path;
+  }
   final tag = File('${file.path}.etag');
   final etag = cached && tag.existsSync() ? await tag.readAsString() : '';
   final Response<dynamic> r;
   try {
     r = await dio.get(urlPath, queryParameters: query,
         options: Options(responseType: ResponseType.bytes,
+          receiveTimeout: const Duration(seconds: 90),
           headers: {if (etag.isNotEmpty) 'If-None-Match': etag},
           validateStatus: (status) => status == 304 || (status != null && status >= 200 && status < 300)));
   } on DioException catch (e) {
@@ -273,11 +429,15 @@ Future<String> downloadAudioToCache(
   if (code < 200 || code >= 300) {
     throw Exception('HTTP $code');
   }
+  if (_isInvalidAudioResponse(r)) {
+    throw Exception('服务器返回了非音频响应');
+  }
   final bytes = (r.data as List?)?.cast<int>() ?? const <int>[];
   if (bytes.isEmpty) throw Exception('空响应体');
   if (check && tag.existsSync()) await tag.delete();
-  await file.writeAsBytes(bytes, flush: true);
+  await _writeAtomically(file, bytes);
   final nextTag = r.headers.value('etag');
   if (check && nextTag != null) await tag.writeAsString(nextTag, flush: true);
+  _pruneSongCacheAsync(file.parent);
   return file.path;
 }

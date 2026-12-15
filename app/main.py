@@ -3757,9 +3757,9 @@ async def music_import(body: MusicImportInput, user=Depends(current_user)):
 
 
 @app.get('/api/music/stream')
-async def music_stream(u: str = '', provider: str = '', id: str = '', title: str = '', artist: str = '',
+async def music_stream(request: Request, u: str = '', provider: str = '', id: str = '', title: str = '', artist: str = '',
                        user=Depends(current_user)):
-    """音频/封面同源转发：支持网易云/开源多源解灰动态解析与 Apple 试听片段转发。"""
+    """音频/封面同源转发：按优先级解析、支持 Range/206、仅在主源不可用时才触发多源解灰。"""
     url = _music_url(u)
     sid = (id or '').strip()[:64]
     prov = (provider or '').strip().lower()[:32]
@@ -3772,23 +3772,34 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
     if not url and not sid and not title.strip():
         raise HTTPException(400, '音频地址不正确')
 
+    range_header = (request.headers.get('range') or '').strip()
     client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0),
                                trust_env=False, follow_redirects=True)
     # 封面图片等静态 URL 直接转发，无需走音频解析
     is_image = bool(url and any(ext in url.lower() for ext in ('.jpg', '.jpeg', '.png', '.webp', 'param=')))
-    if is_image or (not sid and not title.strip()):
-        candidates = [url] if url else []
-    else:
-        candidates = await music_online.resolve_audio_candidates(
-            client, provider=prov, song_id=sid, fallback_url=url,
-            title=title, artist=artist, include_unblock=bool(title.strip()),
-        )
+    trial_backup_url = ''
+
+    def _stream_headers(cand: str) -> dict[str, str]:
+        if '163.com' in cand or '126.net' in cand:
+            hdrs = dict(music_online._NETEASE_HEADERS)
+        else:
+            hdrs = {'User-Agent': music_online._NETEASE_HEADERS['User-Agent']}
+            if 'bilivideo.com' in cand:
+                hdrs['Referer'] = 'https://www.bilibili.com/'
+            elif 'qqmusic.qq.com' in cand or 'tc.qq.com' in cand:
+                hdrs['Referer'] = 'https://y.qq.com/'
+            elif 'kugou.com' in cand or 'kugou.net' in cand:
+                hdrs['Referer'] = 'https://www.kugou.com/'
+            elif 'kuwo.cn' in cand:
+                hdrs['Referer'] = 'https://www.kuwo.cn/'
+        if not is_image and range_header:
+            hdrs['Range'] = range_header
+        return hdrs
 
     async def _open_candidate(cand: str, *, skip_short: bool) -> tuple | None:
         nonlocal trial_backup_url
         try:
-            hdrs = dict(music_online._NETEASE_HEADERS) if ('163.com' in cand or '126.net' in cand) else {'User-Agent': 'LoveSpace/1.0'}
-            req = client.build_request('GET', cand, headers=hdrs)
+            req = client.build_request('GET', cand, headers=_stream_headers(cand))
             resp = await client.send(req, stream=True)
             if resp.status_code >= 400:
                 await resp.aclose()
@@ -3797,7 +3808,7 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
             if not is_image and ('text/html' in ct or 'application/json' in ct):
                 await resp.aclose()
                 return None
-            if not is_image and skip_short:
+            if not is_image and skip_short and resp.status_code == 200:
                 try:
                     cl = int(resp.headers.get('content-length') or 0)
                 except (TypeError, ValueError):
@@ -3813,7 +3824,7 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
             except StopAsyncIteration:
                 await resp.aclose()
                 return None
-            if not is_image and not music_online.sniff_audio_format(chunk0[:32], ct):
+            if not is_image and resp.status_code == 200 and not music_online.sniff_audio_format(chunk0[:32], ct):
                 await resp.aclose()
                 return None
             return (resp, ait, chunk0)
@@ -3823,26 +3834,52 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
 
     upstream = None
     first_chunk = b''
-    trial_backup_url = ''
-    for idx, cand in enumerate(candidates):
-        res = await _open_candidate(cand, skip_short=(idx < len(candidates) - 1))
-        if res is not None:
-            resp, ait, first_chunk = res
-            upstream = (resp, ait)
-            break
+    try:
+        if is_image or (not sid and not title.strip()):
+            candidates = [url] if url else []
+        else:
+            candidates = await music_online.resolve_audio_candidates(
+                client, provider=prov, song_id=sid, fallback_url=url,
+                title=title, artist=artist, include_unblock=False,
+            )
 
-    if upstream is None and trial_backup_url:
-        res = await _open_candidate(trial_backup_url, skip_short=False)
-        if res is not None:
-            resp, ait, first_chunk = res
-            upstream = (resp, ait)
+        for idx, cand in enumerate(candidates):
+            res = await _open_candidate(cand, skip_short=(idx < len(candidates) - 1 or bool(title.strip())))
+            if res is not None:
+                resp, ait, first_chunk = res
+                upstream = (resp, ait)
+                break
+
+        # 仅当主源全部失败或仅有 30 秒试听时，才按需触发多源解灰
+        if (upstream is None and not is_image and title.strip()
+                and prov not in music_lx.PLATFORMS and not prov.startswith('lx:')):
+            unblock_urls = await music_online._resolve_unblock_candidates(client, title, artist)
+            for idx, cand in enumerate(unblock_urls):
+                res = await _open_candidate(cand, skip_short=(idx < len(unblock_urls) - 1))
+                if res is not None:
+                    resp, ait, first_chunk = res
+                    upstream = (resp, ait)
+                    break
+
+        if upstream is None and trial_backup_url:
+            res = await _open_candidate(trial_backup_url, skip_short=False)
+            if res is not None:
+                resp, ait, first_chunk = res
+                upstream = (resp, ait)
+    except BaseException:
+        await client.aclose()
+        raise
 
     if upstream is None:
         await client.aclose()
         raise HTTPException(502, '试听线路暂时打不开')
 
     resp, ait = upstream
-    headers = {'Cache-Control': 'private, max-age=86400'}
+    headers = {'Cache-Control': 'private, max-age=3600' if not is_image else 'private, max-age=86400'}
+    for hdr in ('content-length', 'content-range', 'accept-ranges'):
+        val = resp.headers.get(hdr)
+        if val:
+            headers[hdr.title()] = val
 
     async def relay():
         try:
@@ -3863,6 +3900,7 @@ async def music_stream(u: str = '', provider: str = '', id: str = '', title: str
             mime = 'audio/mp4'
     return StreamingResponse(
         relay(),
+        status_code=resp.status_code if resp.status_code in (200, 206) else 200,
         media_type=mime or ('image/jpeg' if is_image else 'audio/mpeg'),
         headers=headers)
 

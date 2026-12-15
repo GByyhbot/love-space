@@ -1130,6 +1130,12 @@ def media_in_visible_record(c, media_id, user_id):
         "   AND j.value=? LIMIT 1", (*PRIVATE, media_id)).fetchone()
     if row:
         return True
+    song_row = c.execute(
+        "SELECT 1 FROM records r"
+        f" WHERE r.deleted IS NULL AND r.kind NOT IN ({_PRIVATE_PLACEHOLDERS})"
+        "   AND json_extract(r.body,'$.song.mid')=? LIMIT 1", (*PRIVATE, media_id)).fetchone()
+    if song_row:
+        return True
     # 只有作者本人能看到自己的私密记录，所以这里限定 author=?，集合很小
     for r in c.execute(
             f"SELECT id,kind,body FROM records WHERE deleted IS NULL AND author=?"

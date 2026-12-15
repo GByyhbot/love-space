@@ -182,7 +182,22 @@ def process_media(stop=None):
     duration = None
     try:
         if row['zone'] == 'music' and row['mime'].startswith('audio/'):
-            finish_media(row, 'original', duration=probe_duration(path))
+            duration = probe_duration(path)
+            ext = (row['ext'] or '').lower()
+            orig_size = path.stat().st_size if path.is_file() else 0
+            needs_preview = orig_size > 6 * 1024 * 1024 or ext in {'.flac', '.wav', '.alac', '.ape'}
+            if needs_preview and shutil.which('ffmpeg'):
+                preview = row['id'] + '.preview.m4a'
+                preview_path = folder / preview
+                args = ['ffmpeg', '-y', '-i', str(path), '-map_metadata', '-1', '-vn',
+                        '-threads', '2', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart',
+                        str(preview_path)]
+                run_ffmpeg(args, MEDIA_TIMEOUT, stop)
+                if preview_path.is_file() and preview_path.stat().st_size < orig_size:
+                    finish_media(row, 'ready', preview=preview, duration=duration)
+                    return
+                preview_path.unlink(missing_ok=True)
+            finish_media(row, 'original', duration=duration)
             return
         if row['mime'].startswith('image/'):
             preview = row['id'] + '.preview.jpg'

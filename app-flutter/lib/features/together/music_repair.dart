@@ -212,8 +212,17 @@ extension _RepairMusic on _MusicPageState {
                 favorites.add(id);
                 await prefs.setStringList(key, favorites.toList());
               }
-              await prefs.remove('lyrics.auto.$id');
-              await prefs.remove('lyrics.auto.$id.trans');
+              if (original.identity != id) {
+                final oldLocalLrc = prefs.getString('lyrics.$user.${original.identity}');
+                if (oldLocalLrc != null) {
+                  await prefs.setString('lyrics.$user.$id', oldLocalLrc);
+                  await prefs.remove('lyrics.$user.${original.identity}');
+                }
+              }
+              for (final ident in {original.identity, id}) {
+                await prefs.remove('lyrics.auto.$ident');
+                await prefs.remove('lyrics.auto.$ident.trans');
+              }
             } catch (_) {
               _notice('音频已替换，请检查本机收藏和歌词缓存', error: true);
             }
@@ -233,12 +242,14 @@ extension _RepairMusic on _MusicPageState {
       _notice(api.errorDetail(e), error: true);
     } finally {
       _preparing = false;
-      if (active() &&
-          mid.isNotEmpty &&
-          ref.read(songPlaybackProvider).current?.mid == mid) {
-        await engine.stop();
+      if (mid.isNotEmpty) {
+        try {
+          if (ref.read(songPlaybackProvider).current?.mid == mid) {
+            await engine.stop();
+          }
+        } catch (_) {}
+        await clearSongCache(mid);
       }
-      await clearSongCache(mid);
     }
   }
 }

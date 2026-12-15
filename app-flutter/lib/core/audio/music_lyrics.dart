@@ -44,14 +44,31 @@ class SongLyrics {
         final stamps = _stamp.allMatches(line);
         if (stamps.isEmpty && !translated) plain.add(LyricLine(null, text));
         for (final stamp in stamps) {
-          final ms =
+          final rawMs =
               int.parse(stamp[1]!) * 60000 +
               int.parse(stamp[2]!) * 1000 +
               int.parse((stamp[3] ?? '').padRight(3, '0')) -
               offset;
-          if (translated && !timed.containsKey(ms)) continue;
-          final row = timed.putIfAbsent(ms, () => []);
-          if (!row.contains(text)) row.add(text);
+          final ms = rawMs < 0 ? 0 : rawMs;
+          if (translated) {
+            int? targetKey = timed.containsKey(ms) ? ms : null;
+            if (targetKey == null) {
+              var bestDiff = 151;
+              for (final k in timed.keys) {
+                final diff = (k - ms).abs();
+                if (diff < bestDiff) {
+                  bestDiff = diff;
+                  targetKey = k;
+                }
+              }
+            }
+            if (targetKey == null) continue;
+            final row = timed[targetKey]!;
+            if (!row.contains(text)) row.add(text);
+          } else {
+            final row = timed.putIfAbsent(ms, () => []);
+            if (!row.contains(text)) row.add(text);
+          }
         }
       }
     }

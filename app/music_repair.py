@@ -84,28 +84,40 @@ def replace(rid, data, user):
                     os.replace(original, saved)
                     backup = saved
                 c.execute('UPDATE media SET music_file=NULL WHERE id=?', (mid,))
+            old_preview = (db.media_dir(old['zone'], old['mime'], old['created']) / old['preview']
+                           if old and old['preview'] else None)
             dst = db.publish_music(c, source, staged['name'], staged['ext'])
+            needs_preview = (staged['size'] > 6 * 1024 * 1024
+                             or (staged['ext'] or '').lower() in {'.flac', '.wav', '.alac', '.ape'})
+            next_status = 'pending' if needs_preview else 'original'
             c.execute("UPDATE media SET name=?,music_file=?,mime=?,ext=?,size=?,duration=?,"
-                      "zone='music',attached=1,status='original',preview='',error=NULL,transcript=NULL WHERE id=?",
-                      (staged['name'], dst.name, staged['mime'], staged['ext'], staged['size'], seconds, mid))
+                      "zone='music',attached=1,status=?,preview='',error=NULL,transcript=NULL WHERE id=?",
+                      (staged['name'], dst.name, staged['mime'], staged['ext'], staged['size'], seconds, next_status, mid))
             if old:
                 c.execute('DELETE FROM media WHERE id=?', (data.mid,))
+            title = str(body.get('title') or song.get('title') or '未命名')
             artist = song.get('artist') or body.get('content') or ''
             provider, sid = data.provider.strip(), data.song_id.strip()
-            body['song'] = {'mid': mid, 'title': body['title'], 'artist': artist,
+            body['song'] = {'mid': mid, 'title': title, 'artist': artist,
                             'art': music_online.music_url(data.art) or song.get('art', ''),
                             'src': music_online.music_url(data.src), 'dur': seconds,
                             'provider': provider, 'song_id': sid, 'sha256': digest,
-                            'source_key': music_online.song_source_key(provider, sid, body['title'], artist)}
+                            'source_key': music_online.song_source_key(provider, sid, title, artist)}
             body['media'] = [mid] + [m for m in body.get('media', []) if m != mid]
             body['dur'] = seconds
             c.execute('UPDATE records SET body=?,updated=? WHERE id=?', (db.dumps(body), db.now(), rid))
+            db.bump_shared(c)
     except Exception:
         if dst and db.same_music(source, dst):
-            dst.unlink()
+            dst.unlink(missing_ok=True)
         if backup and not original.exists():
             os.replace(backup, original)
         raise
+    if old_preview and old_preview.is_file() and not old_preview.is_symlink():
+        try:
+            old_preview.unlink(missing_ok=True)
+        except OSError:
+            pass
     try:
         source.unlink(missing_ok=True)
     except OSError:

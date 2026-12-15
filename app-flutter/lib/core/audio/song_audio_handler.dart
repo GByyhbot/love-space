@@ -25,6 +25,7 @@ import 'dart:math';
 import 'package:audio_service/audio_service.dart';
 import 'package:just_audio/just_audio.dart';
 
+import '../chat/chat_media.dart' show evictSongCacheFile;
 import 'tagged_sources.dart' show taggedFileSource;
 
 /// 播放项（引擎与 handler 共用）。
@@ -80,6 +81,35 @@ class SongItem {
 
   /// 队列标识：同曲判定（页面级 toggle 用）。
   bool sameAs(SongItem other) => identity == other.identity;
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SongItem &&
+          title == other.title &&
+          artist == other.artist &&
+          mid == other.mid &&
+          src == other.src &&
+          art == other.art &&
+          duration == other.duration &&
+          recordId == other.recordId &&
+          provider == other.provider &&
+          songId == other.songId &&
+          lyrics == other.lyrics;
+
+  @override
+  int get hashCode => Object.hash(
+        title,
+        artist,
+        mid,
+        src,
+        art,
+        duration,
+        recordId,
+        provider,
+        songId,
+        lyrics,
+      );
 }
 
 enum MusicMode { sequential, repeatAll, repeatOne, shuffle }
@@ -228,11 +258,13 @@ class SongAudioHandler extends BaseAudioHandler {
     _loading = true;
     error = null;
     _broadcast(playing: false);
+    String? resolvedFile;
     try {
       final player = _player;
       await player.stop();
       if (request != _generation) return;
       final file = await _resolve!(item);
+      resolvedFile = file;
       if (request != _generation) return;
       final baseMedia = item.toMediaItem();
       final source = taggedFileSource(file, baseMedia);
@@ -256,9 +288,27 @@ class SongAudioHandler extends BaseAudioHandler {
       // 立即广播 playing:true + ready，触发 Android AudioService 前台通知、锁屏与灵动岛/流体云接管
       _broadcast(playing: _playWhenReady);
       if (_playWhenReady) unawaited(resume());
+      _prefetchNext(request);
     } catch (e) {
+      if (resolvedFile != null) {
+        unawaited(evictSongCacheFile(resolvedFile));
+      }
       if (request == _generation) _fail(e);
     }
+  }
+
+  /// 后台静默预缓存队列下一首库内歌曲，切歌时 0ms 秒开。
+  void _prefetchNext(int request) {
+    if (!_queue.queueMode || _queue.items.length <= 1 || _resolve == null) return;
+    final nextIdx = _queue.index + 1 < _queue.items.length ? _queue.index + 1 : 0;
+    final nextItem = _queue.items[nextIdx];
+    if (nextItem.mid.isEmpty || nextItem.sameAs(current!)) return;
+    unawaited(() async {
+      try {
+        if (request != _generation) return;
+        await _resolve!(nextItem);
+      } catch (_) {}
+    }());
   }
 
   Future<void> load(
