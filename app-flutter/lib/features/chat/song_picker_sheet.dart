@@ -443,37 +443,39 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
               ),
             ),
           ),
-          const SizedBox(height: 6),
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: Row(children: [
-                for (final entry in const {'': '默认', ...musicSources}.entries)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      label: Text(entry.value),
-                      showCheckmark: false,
-                      visualDensity: VisualDensity.compact,
-                      selected: _source == entry.key,
-                      onSelected: (_) {
-                        if (_source == entry.key) return;
-                        setState(() => _source = entry.key);
-                        if (_q.text.trim().isNotEmpty) _runSearch();
-                      },
+          if (!compact) ...[
+            const SizedBox(height: 6),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(children: [
+                  for (final entry in const {'': '默认', ...musicSources}.entries)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Text(entry.value),
+                        showCheckmark: false,
+                        visualDensity: VisualDensity.compact,
+                        selected: _source == entry.key,
+                        onSelected: (_) {
+                          if (_source == entry.key) return;
+                          setState(() => _source = entry.key);
+                          if (_q.text.trim().isNotEmpty) _runSearch();
+                        },
+                      ),
                     ),
-                  ),
-              ]),
+                ]),
+              ),
             ),
-          ),
-          const SizedBox(height: 4),
-          if (!compact) Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Text('已对接网易云/酷我/酷狗曲库，点选使用后会自动下载保存到音乐库。',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
-          ),
+            const SizedBox(height: 4),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Text('已对接网易云/酷我/酷狗曲库，点选使用后会自动下载保存到音乐库。',
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.outline)),
+            ),
+          ],
         ] else if (!compact)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
