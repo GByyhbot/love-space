@@ -13,7 +13,7 @@ class GlassTransition extends StatelessWidget {
     super.key,
     required this.animation,
     required this.child,
-    this.beginScale = 0.96,
+    this.beginScale = 0.91,
     this.beginOffset = const Offset(0, 0.03),
   });
 
@@ -27,23 +27,25 @@ class GlassTransition extends StatelessWidget {
     if (GlassThemeExtension.of(context).effectiveReduceMotion(context)) {
       return child;
     }
-    final curved = CurvedAnimation(
-      parent: animation,
-      curve: Motion.emphasizedCurve,
-      reverseCurve: Curves.easeInCubic,
+    final fadeAnim = animation.drive(
+      CurveTween(curve: Curves.easeOutCubic),
+    );
+    final slideAnim = animation.drive(
+      Tween<Offset>(begin: beginOffset, end: Offset.zero).chain(
+        CurveTween(curve: Curves.easeOutCubic),
+      ),
+    );
+    final scaleAnim = animation.drive(
+      Tween<double>(begin: beginScale, end: 1.0).chain(
+        CurveTween(curve: Curves.easeOutBack),
+      ),
     );
     return FadeTransition(
-      opacity: curved,
+      opacity: fadeAnim,
       child: SlideTransition(
-        position: Tween<Offset>(
-          begin: beginOffset,
-          end: Offset.zero,
-        ).animate(curved),
+        position: slideAnim,
         child: ScaleTransition(
-          scale: Tween<double>(
-            begin: beginScale,
-            end: 1.0,
-          ).animate(curved),
+          scale: scaleAnim,
           child: child,
         ),
       ),

@@ -22,6 +22,7 @@ import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/like_burst.dart' show LikeBurstIcon, LikeCountLabel;
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../chat/media_bubble_widgets.dart' show SongCardView;
 import 'comment_sheet.dart';
 import 'composer_sheet.dart';
@@ -328,7 +329,7 @@ class _OwnMenu extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    return PopupMenuButton<String>(
+    return LiquidGlassPopupMenuButton<String>(
       tooltip: '更多',
       icon: const Icon(Icons.more_horiz_rounded, size: 20),
       padding: EdgeInsets.zero,
@@ -340,20 +341,17 @@ class _OwnMenu extends ConsumerWidget {
         }
       },
       itemBuilder: (_) => const [
-        PopupMenuItem(
-            value: 'edit',
-            child: Row(children: [
-              Icon(Icons.edit_rounded, size: 18),
-              SizedBox(width: 10),
-              Text('编辑'),
-            ])),
-        PopupMenuItem(
-            value: 'delete',
-            child: Row(children: [
-              Icon(Icons.delete_outline_rounded, size: 18),
-              SizedBox(width: 10),
-              Text('删除'),
-            ])),
+        LiquidGlassMenuItem(
+          value: 'edit',
+          label: '编辑',
+          icon: Icons.edit_rounded,
+        ),
+        LiquidGlassMenuItem(
+          value: 'delete',
+          label: '删除',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+        ),
       ],
     );
   }

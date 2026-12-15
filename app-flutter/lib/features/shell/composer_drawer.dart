@@ -17,12 +17,14 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/pressable_scale.dart';
 import 'web_chrome.dart';
 
 /// 六个类型快捷项（名称/图标/emoji/图标徽章色系语义对齐）。
@@ -131,51 +133,73 @@ class _ActionCard extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
-    return Material(
-      color: Colors.transparent,
-      child: InkWell(
-        key: Key('drawer-item-${action.name}'),
-        borderRadius: BorderRadius.circular(AppRadius.medium),
-        onTap: () => onPick(action),
-        child: AnimatedContainer(
-          duration: Motion.fast,
-          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-          decoration: BoxDecoration(
-            color: reduced
-                ? (dark ? cs.surfaceContainerHigh : cs.surface)
-                : (dark
-                    ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.white.withValues(alpha: 0.54)),
-            borderRadius: BorderRadius.circular(AppRadius.medium),
-            border: Border.all(
+    return GlassTapScale(
+      pressedScale: 0.95,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          key: Key('drawer-item-${action.name}'),
+          borderRadius: BorderRadius.circular(AppRadius.medium),
+          onTap: () {
+            HapticFeedback.lightImpact();
+            onPick(action);
+          },
+          child: AnimatedContainer(
+            duration: Motion.fast,
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+            decoration: BoxDecoration(
               color: reduced
-                  ? cs.outlineVariant
-                  : Colors.white.withValues(alpha: dark ? 0.24 : 0.72),
-              width: GlassStrokeTokens.cardRimWidth,
-            ),
-            boxShadow: reduced
-                ? null
-                : <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
-                      blurRadius: 8,
-                      offset: const Offset(0, 2),
+                  ? (dark ? cs.surfaceContainerHigh : cs.surface)
+                  : null,
+              gradient: reduced
+                  ? null
+                  : LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      stops: const <double>[0.0, 0.5, 1.0],
+                      colors: dark
+                          ? <Color>[
+                              Colors.white.withValues(alpha: 0.18),
+                              Colors.white.withValues(alpha: 0.08),
+                              Colors.white.withValues(alpha: 0.13),
+                            ]
+                          : <Color>[
+                              Colors.white.withValues(alpha: 0.44),
+                              Colors.white.withValues(alpha: 0.20),
+                              Colors.white.withValues(alpha: 0.30),
+                            ],
                     ),
-                  ],
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              AppleIconBadge(icon: action.icon, tone: action.tone, size: 38),
-              const SizedBox(height: 8),
-              Text(action.label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelLarge?.copyWith(
-                    color: cs.onSurface,
-                    fontWeight: FontWeight.w600,
-                  )),
-            ],
+              borderRadius: BorderRadius.circular(AppRadius.medium),
+              border: Border.all(
+                color: reduced
+                    ? cs.outlineVariant
+                    : Colors.white.withValues(alpha: dark ? 0.26 : 0.78),
+                width: GlassStrokeTokens.cardRimWidth,
+              ),
+              boxShadow: reduced
+                  ? null
+                  : <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.18 : 0.045),
+                        blurRadius: 8,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                AppleIconBadge(icon: action.icon, tone: action.tone, size: 38),
+                const SizedBox(height: 8),
+                Text(action.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: cs.onSurface,
+                      fontWeight: FontWeight.w600,
+                    )),
+              ],
+            ),
           ),
         ),
       ),

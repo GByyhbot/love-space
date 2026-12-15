@@ -31,6 +31,7 @@ import '../../core/ui/apple_ui.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/ui/progress.dart';
 import 'amap_track_map.dart';
 import 'track_replay.dart';
@@ -398,7 +399,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           ),
           Text(time),
           if (runs.length > 1)
-            PopupMenuButton<int>(
+            LiquidGlassPopupMenuButton<int>(
               tooltip: '选择连续轨迹段',
               initialValue: _replayIndex,
               onSelected: (index) => setState(() {
@@ -408,7 +409,11 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               }),
               itemBuilder: (_) => [
                 for (var i = 0; i < runs.length; i++)
-                  PopupMenuItem(value: i, child: Text('第 ${i + 1} 段')),
+                  LiquidGlassMenuItem(
+                    value: i,
+                    label: '第 ${i + 1} 段',
+                    icon: Icons.route_rounded,
+                  ),
               ],
               child: Padding(
                 padding: const EdgeInsets.all(12),

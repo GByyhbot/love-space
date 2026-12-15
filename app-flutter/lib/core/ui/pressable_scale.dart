@@ -48,3 +48,48 @@ class _PressableScaleState extends State<PressableScale> {
     );
   }
 }
+
+/// 不参与手势竞技场的纯按压微缩放反馈（基于 [Listener]，与内部 [InkWell] 完全零冲突）。
+class GlassTapScale extends StatefulWidget {
+  const GlassTapScale({
+    super.key,
+    required this.child,
+    this.enabled = true,
+    this.pressedScale = 0.94,
+  });
+
+  final Widget child;
+  final bool enabled;
+  final double pressedScale;
+
+  @override
+  State<GlassTapScale> createState() => _GlassTapScaleState();
+}
+
+class _GlassTapScaleState extends State<GlassTapScale> {
+  bool _down = false;
+
+  void _setDown(bool next) {
+    if (_down == next || !mounted) return;
+    setState(() => _down = next);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reduceMotion =
+        GlassThemeExtension.of(context).effectiveReduceMotion(context);
+    final active = widget.enabled && _down;
+    return Listener(
+      behavior: HitTestBehavior.translucent,
+      onPointerDown: widget.enabled ? (_) => _setDown(true) : null,
+      onPointerUp: (_) => _setDown(false),
+      onPointerCancel: (_) => _setDown(false),
+      child: AnimatedScale(
+        scale: reduceMotion ? 1.0 : (active ? widget.pressedScale : 1.0),
+        duration: reduceMotion ? Duration.zero : Motion.fast,
+        curve: active ? Curves.easeOut : Curves.easeOutBack,
+        child: widget.child,
+      ),
+    );
+  }
+}

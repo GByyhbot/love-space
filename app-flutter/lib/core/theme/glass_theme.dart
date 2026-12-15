@@ -244,24 +244,27 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     double radius = 24.0,
     Rect? widgetRect,
     LiquidGlassLensState? lens,
+    LiquidGlassOptics? opticsOverride,
   }) {
     if (!shouldUseBackdrop(context, role)) return null;
     final spec = GlassRoleSpec.of(role);
     final sigma = sigmaOverride ?? spec.sigma;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
+    final optics = opticsOverride ?? LiquidGlassOptics.forRole(role);
     final filter = LiquidGlassShader.buildFilter(
       sigma: sigma,
       saturation: spec.saturation,
       radius: radius,
       devicePixelRatio: dpr,
       isDark: isDark,
-      optics: LiquidGlassOptics.forRole(role),
+      optics: optics,
       widgetRect: widgetRect,
       lens: lens,
       reduceTransparency: false,
     );
     final shaderActive = LiquidGlassShader.isReady &&
-        LiquidGlassShader.supportsRole(role) &&
+        (LiquidGlassShader.supportsRole(role) ||
+            (optics.refractionAmount > 0 && optics.refractionHeight > 0)) &&
         widgetRect != null &&
         widgetRect.width >= 8.0 &&
         widgetRect.height >= 8.0;

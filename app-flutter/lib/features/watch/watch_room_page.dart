@@ -18,6 +18,7 @@ import '../../core/sse/sse_client.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_button.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_controller.dart';
 import '../auth/auth_state.dart';
@@ -410,14 +411,19 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                             mainAxisAlignment: MainAxisAlignment.end,
                             children: [
                               if (ws.servers.length > 1)
-                                PopupMenuButton<String>(
+                                LiquidGlassPopupMenuButton<String>(
                                   tooltip: '切换线路',
+                                  forceDark: true,
                                   onSelected: (sid) => ref
                                       .read(watchControllerProvider.notifier)
                                       .switchServer(sid),
                                   itemBuilder: (_) => [
                                     for (final s in ws.servers)
-                                      PopupMenuItem(value: s.id, child: Text(s.label)),
+                                      LiquidGlassMenuItem(
+                                        value: s.id,
+                                        label: s.label,
+                                        icon: Icons.dns_outlined,
+                                      ),
                                   ],
                                   child: Container(
                                     padding: const EdgeInsets.symmetric(
@@ -431,16 +437,18 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                                   ),
                                 ),
                               const SizedBox(width: 6),
-                              PopupMenuButton<double>(
+                              LiquidGlassPopupMenuButton<double>(
                                 tooltip: '播放倍速',
+                                initialValue: ws.playbackRate,
+                                forceDark: true,
                                 onSelected: (r) => ref
                                     .read(watchControllerProvider.notifier)
                                     .setPlaybackRate(r),
                                 itemBuilder: (_) => const [
-                                  PopupMenuItem(value: 1.0, child: Text('1.0x')),
-                                  PopupMenuItem(value: 1.25, child: Text('1.25x')),
-                                  PopupMenuItem(value: 1.5, child: Text('1.5x')),
-                                  PopupMenuItem(value: 2.0, child: Text('2.0x')),
+                                  LiquidGlassMenuItem(value: 1.0, label: '1.0x', icon: Icons.speed_rounded),
+                                  LiquidGlassMenuItem(value: 1.25, label: '1.25x', icon: Icons.speed_rounded),
+                                  LiquidGlassMenuItem(value: 1.5, label: '1.5x', icon: Icons.speed_rounded),
+                                  LiquidGlassMenuItem(value: 2.0, label: '2.0x', icon: Icons.speed_rounded),
                                 ],
                                 child: Container(
                                   padding: const EdgeInsets.symmetric(

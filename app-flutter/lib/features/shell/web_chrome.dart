@@ -26,6 +26,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/pressable_scale.dart';
 
 /// chrome 语义色表（深浅两档显式取值，widget 测试逐值断言）。
 ///
@@ -309,8 +310,8 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     );
     _drawerFade = CurvedAnimation(
       parent: _drawerAnim,
-      curve: const Interval(0.45, 1.0, curve: Curves.easeOut),
-      reverseCurve: const Interval(0.0, 0.55, curve: Curves.easeIn),
+      curve: const Interval(0.36, 1.0, curve: Curves.easeOut),
+      reverseCurve: const Interval(0.0, 0.50, curve: Curves.easeIn),
     );
   }
 
@@ -326,7 +327,9 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         _drawerAnim.animateTo(
           widget.drawerExpanded ? 1.0 : 0.0,
           duration: widget.drawerExpanded ? Motion.gentle : Motion.slow,
-          curve: Motion.springCurve,
+          curve: widget.drawerExpanded
+              ? const Cubic(0.16, 1.0, 0.30, 1.0)
+              : Curves.easeInCubic,
         );
       }
     }
@@ -385,6 +388,12 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                 if (!widget.drawerExpanded && _drawerAnim.value <= 0.0) {
                   return const SizedBox.shrink();
                 }
+                final slide = _drawerFade.drive(
+                  Tween<Offset>(
+                    begin: const Offset(0, 0.045),
+                    end: Offset.zero,
+                  ),
+                );
                 return SizeTransition(
                   sizeFactor: _drawerAnim,
                   alignment: Alignment.topCenter,
@@ -392,7 +401,10 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                     ignoring: !widget.drawerExpanded,
                     child: FadeTransition(
                       opacity: _drawerFade,
-                      child: child,
+                      child: SlideTransition(
+                        position: slide,
+                        child: child,
+                      ),
                     ),
                   ),
                 );
@@ -414,11 +426,17 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                         ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
                         : widget.onOpenDrawer,
                     borderRadius: BorderRadius.circular(99),
-                    child: Container(
-                      width: ChromeMetrics.dockHandleWidth,
+                    child: AnimatedContainer(
+                      duration: reduceMotion ? Duration.zero : Motion.base,
+                      curve: Curves.easeOutCubic,
+                      width: widget.drawerExpanded
+                          ? ChromeMetrics.dockHandleWidth + 8
+                          : ChromeMetrics.dockHandleWidth,
                       height: ChromeMetrics.dockHandleHeight,
                       decoration: BoxDecoration(
-                        color: colors.dockHandle,
+                        color: widget.drawerExpanded
+                            ? colors.dockHandle.withValues(alpha: 0.72)
+                            : colors.dockHandle,
                         borderRadius: BorderRadius.circular(99),
                       ),
                     ),
@@ -1030,6 +1048,68 @@ class WebTopIconButton extends StatelessWidget {
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
     final dark = theme.brightness == Brightness.dark;
+    final circleBtn = Container(
+      decoration: BoxDecoration(
+        shape: BoxShape.circle,
+        color: reduced ? colors.topBtnBg : null,
+        gradient: reduced
+            ? null
+            : LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                stops: const <double>[0.0, 0.5, 1.0],
+                colors: dark
+                    ? <Color>[
+                        Colors.white.withValues(alpha: 0.18),
+                        Colors.white.withValues(alpha: 0.07),
+                        Colors.white.withValues(alpha: 0.12),
+                      ]
+                    : <Color>[
+                        Colors.white.withValues(alpha: 0.34),
+                        Colors.white.withValues(alpha: 0.12),
+                        Colors.white.withValues(alpha: 0.22),
+                      ],
+              ),
+        border: Border.all(
+          color: reduced
+              ? colors.topBtnBorder
+              : Colors.white.withValues(alpha: dark ? 0.36 : 0.78),
+          width: GlassStrokeTokens.cardRimWidth,
+        ),
+        boxShadow: reduced
+            ? null
+            : <BoxShadow>[
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
+                  offset: const Offset(0, 1.5),
+                  blurRadius: 5,
+                ),
+              ],
+      ),
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onPressed == null
+              ? null
+              : () {
+                  HapticFeedback.selectionClick();
+                  onPressed!();
+                },
+          customBorder: const CircleBorder(),
+          child: Center(
+            child: Icon(
+              icon,
+              size: ChromeMetrics.topBtnIconSize,
+              color: onPressed == null
+                  ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+      ),
+    );
     return Tooltip(
       message: tooltip,
       child: SizedBox(
@@ -1038,47 +1118,10 @@ class WebTopIconButton extends StatelessWidget {
         child: Stack(
           clipBehavior: Clip.none,
           children: <Widget>[
-            Container(
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: reduced
-                    ? colors.topBtnBg
-                    : (dark
-                        ? Colors.white.withValues(alpha: 0.16)
-                        : Colors.white.withValues(alpha: 0.38)),
-                border: Border.all(
-                  color: reduced
-                      ? colors.topBtnBorder
-                      : Colors.white.withValues(alpha: dark ? 0.38 : 0.74),
-                  width: GlassStrokeTokens.cardRimWidth,
-                ),
-                boxShadow: <BoxShadow>[
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? 0.22 : 0.06),
-                    offset: const Offset(0, 2),
-                    blurRadius: 6,
-                  ),
-                ],
-              ),
-              child: Material(
-                color: Colors.transparent,
-                shape: const CircleBorder(),
-                clipBehavior: Clip.antiAlias,
-                child: InkWell(
-                  onTap: onPressed,
-                  customBorder: const CircleBorder(),
-                  child: Center(
-                    child: Icon(
-                      icon,
-                      size: ChromeMetrics.topBtnIconSize,
-                      color: onPressed == null
-                          ? theme.colorScheme.onSurfaceVariant
-                              .withValues(alpha: 0.4)
-                          : theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-              ),
+            GlassTapScale(
+              enabled: onPressed != null,
+              pressedScale: 0.92,
+              child: circleBtn,
             ),
             Positioned(
               right: -2,
@@ -1173,15 +1216,29 @@ class WebCapsuleTextButton extends StatelessWidget {
           padding: const EdgeInsets.symmetric(horizontal: Spacing.md),
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(AppRadius.pill),
-            color: reduced
-                ? colors.topBtnBg
-                : (dark
-                    ? Colors.white.withValues(alpha: 0.16)
-                    : Colors.white.withValues(alpha: 0.38)),
+            color: reduced ? colors.topBtnBg : null,
+            gradient: reduced
+                ? null
+                : LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    stops: const <double>[0.0, 0.5, 1.0],
+                    colors: dark
+                        ? <Color>[
+                            Colors.white.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.07),
+                            Colors.white.withValues(alpha: 0.12),
+                          ]
+                        : <Color>[
+                            Colors.white.withValues(alpha: 0.34),
+                            Colors.white.withValues(alpha: 0.12),
+                            Colors.white.withValues(alpha: 0.22),
+                          ],
+                  ),
             border: Border.all(
               color: reduced
                   ? colors.topBtnBorder
-                  : Colors.white.withValues(alpha: dark ? 0.38 : 0.74),
+                  : Colors.white.withValues(alpha: dark ? 0.36 : 0.78),
               width: GlassStrokeTokens.cardRimWidth,
             ),
           ),

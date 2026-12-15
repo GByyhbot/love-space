@@ -288,6 +288,7 @@ class LiquidGlassBackdrop extends StatefulWidget {
     this.glass,
     this.animation,
     this.lensListenable,
+    this.opticsOverride,
   });
 
   final GlassRole role;
@@ -296,6 +297,7 @@ class LiquidGlassBackdrop extends StatefulWidget {
   final GlassThemeExtension? glass;
   final Listenable? animation;
   final ValueListenable<LiquidGlassLensState>? lensListenable;
+  final LiquidGlassOptics? opticsOverride;
   final Widget child;
 
   @override
@@ -311,8 +313,14 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   Animation<double>? _routeAnim;
   Animation<double>? _routeSecondaryAnim;
 
-  bool get _needsRectTracking =>
-      LiquidGlassShader.isReady && LiquidGlassShader.supportsRole(widget.role);
+  bool get _needsRectTracking {
+    if (!LiquidGlassShader.isReady) return false;
+    final o = widget.opticsOverride;
+    if (o != null && o.refractionAmount > 0 && o.refractionHeight > 0) {
+      return true;
+    }
+    return LiquidGlassShader.supportsRole(widget.role);
+  }
 
   @override
   void initState() {
@@ -447,6 +455,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
         radius: widget.radius,
         widgetRect: _rect,
         lens: lens,
+        opticsOverride: widget.opticsOverride,
       );
       if (filter == null) return widget.child;
       final backdrop = BackdropFilter(

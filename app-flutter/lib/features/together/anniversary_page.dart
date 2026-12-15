@@ -20,6 +20,7 @@ import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
@@ -138,11 +139,20 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
                       .copyWith(fontFeatures: AppType.tabularFeatures)),
             ),
             if (own)
-              PopupMenuButton<String>(
+              LiquidGlassPopupMenuButton<String>(
                 tooltip: '更多操作',
                 itemBuilder: (_) => const [
-                  PopupMenuItem(value: 'edit', child: Text('编辑')),
-                  PopupMenuItem(value: 'delete', child: Text('删除')),
+                  LiquidGlassMenuItem(
+                    value: 'edit',
+                    label: '编辑',
+                    icon: Icons.edit_rounded,
+                  ),
+                  LiquidGlassMenuItem(
+                    value: 'delete',
+                    label: '删除',
+                    icon: Icons.delete_outline_rounded,
+                    destructive: true,
+                  ),
                 ],
                 onSelected: (v) {
                   if (v == 'edit') _showForm(context, ref, r);

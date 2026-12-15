@@ -106,6 +106,16 @@ class LiquidGlassOptics {
   /// Vibrancy 饱和度（1.45–1.50）。
   final double saturation;
 
+  /// 悬浮形变菜单专用光学参数（厚倒角折光 + 清晰可读微模糊）。
+  static const LiquidGlassOptics menu = LiquidGlassOptics(
+    refractionHeight: 16.0,
+    refractionAmount: 22.0,
+    depthEffect: 0.78,
+    chromaticAberration: 0.85,
+    blurDp: 0.85,
+    saturation: 1.48,
+  );
+
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
             refractionHeight: 22.0,

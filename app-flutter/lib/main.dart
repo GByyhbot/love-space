@@ -614,11 +614,11 @@ ThemeData buildAppTheme(
     popupMenuTheme: PopupMenuThemeData(
       color: sheetSurface,
       surfaceTintColor: Colors.transparent,
-      shadowColor: Colors.black.withValues(alpha: dark ? 0.28 : 0.08),
-      elevation: dark ? 4 : 2,
+      shadowColor: Colors.black.withValues(alpha: dark ? 0.34 : 0.12),
+      elevation: dark ? 6 : 3,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(AppRadius.medium),
-        side: BorderSide(color: sheetBorder, width: 0.8),
+        borderRadius: BorderRadius.circular(AppRadius.large),
+        side: BorderSide(color: sheetBorder, width: 0.9),
       ),
     ),
     datePickerTheme: DatePickerThemeData(

@@ -11,6 +11,7 @@ import '../shell/web_chrome.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/watch/hpp_client_engine.dart';
 import '../../core/chat/chat_media.dart' show chatBaseProvider, mediaCookieHeadersProvider;
 import '../../core/watch/watch_controller.dart';
@@ -502,7 +503,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                         for (final p in filteredPlugins)
                           ListTile(
                             onTap: p.enabled ? () => _checkSource(plugin: p) : null,
-                            leading: server ? null : PopupMenuButton<String>(
+                            leading: server ? null : LiquidGlassPopupMenuButton<String>(
                               icon: const Icon(Icons.tune_rounded),
                               tooltip: '插件选项',
                               onSelected: (value) {
@@ -514,8 +515,17 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                               },
                               itemBuilder: (_) => [
                                 if (p.configurable)
-                                  const PopupMenuItem(value: 'settings', child: Text('插件设置')),
-                                const PopupMenuItem(value: 'cookies', child: Text('清除 Cookie')),
+                                  const LiquidGlassMenuItem(
+                                    value: 'settings',
+                                    label: '插件设置',
+                                    icon: Icons.settings_outlined,
+                                  ),
+                                const LiquidGlassMenuItem(
+                                  value: 'cookies',
+                                  label: '清除 Cookie',
+                                  icon: Icons.delete_sweep_outlined,
+                                  destructive: true,
+                                ),
                               ],
                             ),
                             title: Row(

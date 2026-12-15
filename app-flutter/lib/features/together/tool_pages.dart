@@ -23,6 +23,7 @@ import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/ui/progress.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
@@ -223,13 +224,27 @@ class ToolTile extends ConsumerWidget {
                       ?.copyWith(color: theme.colorScheme.outline)),
             ),
             if (own || music)
-              PopupMenuButton<String>(
+              LiquidGlassPopupMenuButton<String>(
                 tooltip: '更多操作',
                 itemBuilder: (_) => [
-                  const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                  const LiquidGlassMenuItem(
+                    value: 'edit',
+                    label: '编辑',
+                    icon: Icons.edit_rounded,
+                  ),
                   for (final name in extraActions.keys)
-                    PopupMenuItem(value: name, child: Text(name)),
-                  if (own) const PopupMenuItem(value: 'delete', child: Text('删除')),
+                    LiquidGlassMenuItem(
+                      value: name,
+                      label: name,
+                      icon: Icons.auto_awesome_outlined,
+                    ),
+                  if (own)
+                    const LiquidGlassMenuItem(
+                      value: 'delete',
+                      label: '删除',
+                      icon: Icons.delete_outline_rounded,
+                      destructive: true,
+                    ),
                 ],
                 onSelected: (v) {
                   extraActions[v]?.call();

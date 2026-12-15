@@ -17,6 +17,7 @@ import '../../core/chat/chat_media.dart';
 import '../../core/theme/glass_theme.dart';
 import '../../core/ui/apple_ui.dart'
     show AppleGlassAppBar, AppleSheetContainer;
+import '../../core/ui/liquid_glass_menu.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart';
 
@@ -601,8 +602,9 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                           lyrics: lyrics,
                           onChanged: (v) => setState(() => lyrics = v),
                         ),
-                        PopupMenuButton<String>(
+                        LiquidGlassPopupMenuButton<String>(
                           tooltip: '歌词、倍速和定时关闭',
+                          forceDark: true,
                           onSelected: (value) {
                             if (value == 'import' || value == 'clear') {
                               unawaited(_localLyrics(item, user, value == 'clear'));
@@ -616,20 +618,41 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                           },
                           itemBuilder: (_) => [
                             if (user.isNotEmpty)
-                              const PopupMenuItem(value: 'import', child: Text('导入本机歌词')),
-                            if (user.isNotEmpty)
-                              const PopupMenuItem(value: 'clear', child: Text('清除本机歌词')),
-                            const PopupMenuDivider(),
-                            for (final s in [0.75, 1.0, 1.25, 1.5, 2.0])
-                              PopupMenuItem(
-                                value: 'speed:$s',
-                                child: Text('倍速 ${s}x${state.speed == s ? ' ✓' : ''}'),
+                              const LiquidGlassMenuItem(
+                                value: 'import',
+                                label: '导入本机歌词',
+                                icon: Icons.subtitles_outlined,
                               ),
-                            const PopupMenuDivider(),
+                            if (user.isNotEmpty)
+                              const LiquidGlassMenuItem(
+                                value: 'clear',
+                                label: '清除本机歌词',
+                                icon: Icons.delete_outline_rounded,
+                                destructive: true,
+                              ),
+                            if (user.isNotEmpty)
+                              const LiquidGlassMenuDivider(),
+                            for (final s in [0.75, 1.0, 1.25, 1.5, 2.0])
+                              LiquidGlassMenuItem(
+                                value: 'speed:$s',
+                                label: '倍速 ${s}x',
+                                icon: Icons.speed_rounded,
+                                selected: state.speed == s,
+                              ),
+                            const LiquidGlassMenuDivider(),
                             for (final n in [15, 30, 60])
-                              PopupMenuItem(value: '$n', child: Text('$n 分钟后停止')),
+                              LiquidGlassMenuItem(
+                                value: '$n',
+                                label: '$n 分钟后停止',
+                                icon: Icons.timer_outlined,
+                              ),
                             if (asleep != null)
-                              const PopupMenuItem(value: '0', child: Text('取消定时关闭')),
+                              const LiquidGlassMenuItem(
+                                value: '0',
+                                label: '取消定时关闭',
+                                icon: Icons.timer_off_outlined,
+                                destructive: true,
+                              ),
                           ],
                           child: Container(
                             width: 40,
@@ -771,16 +794,21 @@ class _MusicPlayerPageState extends ConsumerState<MusicPlayerPage> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            PopupMenuButton<MusicMode>(
+                            LiquidGlassPopupMenuButton<MusicMode>(
                               tooltip: mode.$1,
                               initialValue: state.mode,
+                              forceDark: true,
                               onSelected: engine.setMode,
                               itemBuilder: (_) => [
                                 for (final entry in _modes.entries)
                                   if (state.canSkip ||
                                       entry.key == MusicMode.repeatOne ||
                                       entry.key == MusicMode.sequential)
-                                    PopupMenuItem(value: entry.key, child: Text(entry.value.$1)),
+                                    LiquidGlassMenuItem(
+                                      value: entry.key,
+                                      label: entry.value.$1,
+                                      icon: entry.value.$2,
+                                    ),
                               ],
                               child: Padding(
                                 padding: const EdgeInsets.all(10),

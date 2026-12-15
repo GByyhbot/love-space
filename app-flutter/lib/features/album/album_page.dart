@@ -28,6 +28,7 @@ import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/page_heading.dart';
 import '../../core/ui/selection_sheet.dart';
@@ -708,7 +709,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                     color: Colors.black.withValues(alpha: 0.45),
                     shape: BoxShape.circle,
                   ),
-                  child: PopupMenuButton<String>(
+                  child: LiquidGlassPopupMenuButton<String>(
                     tooltip: '更多',
                     padding: EdgeInsets.zero,
                     iconSize: 16,
@@ -717,7 +718,21 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                         size: 15, color: Colors.white),
                     itemBuilder: (_) => [
                       for (final opt in _albumMenuOptions(album))
-                        PopupMenuItem(value: opt.value, child: Text(opt.label)),
+                        LiquidGlassMenuItem(
+                          value: opt.value,
+                          label: opt.label,
+                          icon: switch (opt.value) {
+                            'lock_shared' => Icons.lock_outline_rounded,
+                            'lock_personal' => Icons.enhanced_encryption_outlined,
+                            'lock_settings' => Icons.fingerprint_rounded,
+                            'unlock_off' => Icons.lock_open_rounded,
+                            'cover' => Icons.photo_outlined,
+                            'rename' => Icons.drive_file_rename_outline_rounded,
+                            'delete' => Icons.delete_outline_rounded,
+                            _ => null,
+                          },
+                          destructive: opt.value == 'delete',
+                        ),
                     ],
                     onSelected: onAction,
                   ),

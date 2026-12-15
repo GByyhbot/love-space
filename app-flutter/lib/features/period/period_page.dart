@@ -26,6 +26,7 @@ import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/liquid_glass_menu.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../personal/personal_controller.dart';
 import 'period_actions.dart';
@@ -1727,10 +1728,15 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                                   ?.copyWith(color: cs.outline))),
                         ]),
                   ),
-                  PopupMenuButton<String>(
+                  LiquidGlassPopupMenuButton<String>(
                     tooltip: '更多操作',
                     itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'delete', child: Text('删除这次')),
+                      LiquidGlassMenuItem(
+                        value: 'delete',
+                        label: '删除这次',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                      ),
                     ],
                     onSelected: (v) {
                       if (v == 'delete') _confirmDeleteEpisode(ep);
