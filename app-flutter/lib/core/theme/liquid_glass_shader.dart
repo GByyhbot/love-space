@@ -1,9 +1,9 @@
 /// 真液态玻璃 GPU 折射滤镜管理（参考 Kyant0/AndroidLiquidGlass 光学模型 + Impeller 单 Pass 着色器）。
 ///
 /// 严格仅作用于导航栏（底部 Dock 与顶部导航栏），其余页面/弹层/卡片不启用着色器：
-/// · 精确圆角矩形 SDF + `circleMap` 物理凸面折射（24dp 厚倒角）；
-/// · 7 色谱角部加权彩虹色散（红橙黄绿青蓝紫）；
-/// · 45° 对角双高光 + 1.5x Vibrancy 色彩增艳；
+/// · 传入组件真实屏幕物理矩形 `uRect`（left, top, width, height），SDF 严格贴合胶囊/Dock 边界；
+/// · 精确圆角矩形 SDF + `circleMap` 物理凸面折射（Kyant0 BottomTabs / Pill 光学参数）；
+/// · 7 色谱角部加权彩虹色散（红橙黄绿青蓝紫）+ 45° 对角双高光 + 1.5x Vibrancy；
 /// · 单 Pass 内置轻晶透模糊，零 `ImageFilter.compose(shader, blur)` 边界黑边。
 library;
 
@@ -24,10 +24,10 @@ class LiquidGlassOptics {
     required this.saturation,
   });
 
-  /// 玻璃边缘物理倒角厚度（dp，越大玻璃越厚；Kyant0 BottomTabs 为 24dp）。
+  /// 玻璃边缘物理倒角厚度（dp，越大玻璃越厚）。
   final double refractionHeight;
 
-  /// 折射位移量（dp，越大边缘弯曲越强；Kyant0 BottomTabs 为 24dp）。
+  /// 折射位移量（dp，越大边缘弯曲越强）。
   final double refractionAmount;
 
   /// 3D 球面深度弯曲权重（0.0–1.0）。
@@ -44,19 +44,19 @@ class LiquidGlassOptics {
 
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
-            refractionHeight: 24.0,
+            refractionHeight: 20.0,
             refractionAmount: 24.0,
-            depthEffect: 1.0,
-            chromaticAberration: 1.0,
-            blurDp: 1.5,
-            saturation: 1.5,
+            depthEffect: 0.85,
+            chromaticAberration: 0.90,
+            blurDp: 1.4,
+            saturation: 1.50,
           ),
         GlassRole.chromeTop => const LiquidGlassOptics(
-            refractionHeight: 18.0,
-            refractionAmount: 18.0,
-            depthEffect: 1.0,
-            chromaticAberration: 0.85,
-            blurDp: 1.3,
+            refractionHeight: 13.0,
+            refractionAmount: 20.0,
+            depthEffect: 0.75,
+            chromaticAberration: 0.80,
+            blurDp: 1.2,
             saturation: 1.45,
           ),
         GlassRole.floatingGroup ||
@@ -83,6 +83,9 @@ abstract final class LiquidGlassShader {
   static bool get isReady =>
       _program != null && ui.ImageFilter.isShaderFilterSupported;
 
+  static bool supportsRole(GlassRole role) =>
+      role == GlassRole.dock || role == GlassRole.chromeTop;
+
   /// 在 `main()` 启动阶段预加载着色器，确保首帧即启用真液态折射。
   static Future<void> init() async {
     if (_program != null || _loading) return;
@@ -98,6 +101,9 @@ abstract final class LiquidGlassShader {
   }
 
   /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透模糊 + Vibrancy [ui.ImageFilter]。
+  ///
+  /// [widgetRect] 为组件在屏幕坐标系中的逻辑 dp 矩形（来自 `RenderBox.localToGlobal`）；
+  /// 未就绪或尺寸无效时自动回落标准毛玻璃滤镜，绝不以全屏 `uSize` 错画 SDF。
   static ui.ImageFilter? buildFilter({
     required double sigma,
     required double saturation,
@@ -105,12 +111,19 @@ abstract final class LiquidGlassShader {
     required double devicePixelRatio,
     required bool isDark,
     required LiquidGlassOptics optics,
+    ui.Rect? widgetRect,
     bool reduceTransparency = false,
   }) {
     if (reduceTransparency) return null;
     final program = _program;
+    final hasValidRect = widgetRect != null &&
+        widgetRect.left.isFinite &&
+        widgetRect.top.isFinite &&
+        widgetRect.width >= 8.0 &&
+        widgetRect.height >= 8.0;
     final useShader = program != null &&
         ui.ImageFilter.isShaderFilterSupported &&
+        hasValidRect &&
         optics.refractionAmount > 0 &&
         optics.refractionHeight > 0;
     if (!useShader) {
@@ -123,15 +136,20 @@ abstract final class LiquidGlassShader {
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);
       final shader = program.fragmentShader();
-      // 索引 0, 1 为 uSize（由 Impeller 自动写入绑定纹理尺寸）
-      shader.setFloat(2, (radius.clamp(0.0, 200.0)) * dpr);
-      shader.setFloat(3, optics.refractionHeight * dpr);
-      shader.setFloat(4, optics.refractionAmount * dpr);
-      shader.setFloat(5, optics.depthEffect);
-      shader.setFloat(6, optics.chromaticAberration);
-      shader.setFloat(7, optics.blurDp * dpr);
-      shader.setFloat(8, optics.saturation);
-      shader.setFloat(9, isDark ? 1.0 : 0.0);
+      // 索引 0, 1 为 uSize（由 Impeller 自动写入绑定纹理尺寸，即全屏物理尺寸）
+      // 索引 2, 3, 4, 5 为 uRect（组件真实屏幕物理矩形：left, top, width, height）
+      shader.setFloat(2, widgetRect.left * dpr);
+      shader.setFloat(3, widgetRect.top * dpr);
+      shader.setFloat(4, widgetRect.width * dpr);
+      shader.setFloat(5, widgetRect.height * dpr);
+      shader.setFloat(6, (radius.clamp(0.0, 200.0)) * dpr);
+      shader.setFloat(7, optics.refractionHeight * dpr);
+      shader.setFloat(8, optics.refractionAmount * dpr);
+      shader.setFloat(9, optics.depthEffect);
+      shader.setFloat(10, optics.chromaticAberration);
+      shader.setFloat(11, optics.blurDp * dpr);
+      shader.setFloat(12, optics.saturation);
+      shader.setFloat(13, isDark ? 1.0 : 0.0);
       return ui.ImageFilter.shader(shader);
     } catch (e) {
       debugPrint('[liquid-glass] shader filter fallback: $e');

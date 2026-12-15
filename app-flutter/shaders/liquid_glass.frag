@@ -2,21 +2,39 @@
 #include <flutter/runtime_effect.glsl>
 
 // Ported from Kyant0/AndroidLiquidGlass (RoundedRectRefractionWithDispersion + DefaultHighlight + Vibrancy)
-// Adapted for Flutter Impeller single-pass ImageFilter.shader (zero blur-compose black edge).
+// Adapted for Flutter Impeller single-pass ImageFilter.shader.
+//
+// Impeller coordinate contract (verified against runtime_effect_filter_contents.cc):
+// - uSize (slots 0, 1): automatically set by Impeller to the full backdrop texture size (physical px).
+// - FlutterFragCoord().xy: physical pixel coordinate in that backdrop texture (top-left origin on all backends).
+// - uRect (slots 2, 3, 4, 5): exact widget bounding box (left, top, width, height) in physical screen px.
+//   SDF & refraction are evaluated strictly in uRect-local coordinates so the thick lens bevel follows
+//   the real navigation bar capsule/dock perimeter; uSize is used solely for normalized texture sampling.
 
-uniform vec2 uSize;
-uniform float uRadius;
-uniform float uRefractionHeight;
-uniform float uRefractionAmount;
-uniform float uDepthEffect;
-uniform float uChromaticAberration;
-uniform float uBlurPx;
-uniform float uSaturation;
-uniform float uDark;
+uniform vec2 uSize;                 // slots 0, 1 (auto-filled by Impeller)
+uniform vec4 uRect;                 // slots 2, 3, 4, 5 (left, top, width, height in physical px)
+uniform float uRadius;              // slot 6 (corner radius in physical px)
+uniform float uRefractionHeight;    // slot 7 (glass bevel thickness in physical px)
+uniform float uRefractionAmount;    // slot 8 (lens displacement in physical px)
+uniform float uDepthEffect;         // slot 9 (3D spherical curvature blend, 0..1)
+uniform float uChromaticAberration; // slot 10 (7-band rainbow dispersion strength)
+uniform float uBlurPx;              // slot 11 (subtle crystal blur radius in physical px)
+uniform float uSaturation;          // slot 12 (vibrancy multiplier, e.g. 1.45 - 1.50)
+uniform float uDark;                // slot 13 (0.0 light, 1.0 dark)
 
 uniform sampler2D uTexture;
 
 out vec4 fragColor;
+
+vec2 toTexUv(vec2 px) {
+  vec2 safeSize = max(uSize, vec2(2.0));
+  vec2 clamped = clamp(px, vec2(1.0), safeSize - vec2(1.0));
+  vec2 uv = clamped / safeSize;
+#ifdef IMPELLER_TARGET_OPENGLES
+  uv.y = 1.0 - uv.y;
+#endif
+  return uv;
+}
 
 float sdRoundedRect(vec2 coord, vec2 halfSize, float radius) {
   vec2 cornerCoord = abs(coord) - (halfSize - vec2(radius));
@@ -45,8 +63,7 @@ float circleMap(float x) {
 
 // Alpha-safe backdrop sample: never produces black border on padded/clipped edges.
 vec3 sampleSafe(vec2 px, vec3 fallbackRgb) {
-  vec2 clamped = clamp(px, vec2(1.0), max(uSize - vec2(1.0), vec2(1.0)));
-  vec4 c = texture(uTexture, clamped / uSize);
+  vec4 c = texture(uTexture, toTexUv(px));
   if (c.a < 0.05) return fallbackRgb;
   vec3 rgb = c.a < 0.999 ? clamp(c.rgb / c.a, 0.0, 1.0) : c.rgb;
   return mix(fallbackRgb, rgb, smoothstep(0.05, 0.95, c.a));
@@ -75,24 +92,33 @@ vec3 applyVibrancy(vec3 rgb, float sat) {
 
 void main() {
   vec2 coord = FlutterFragCoord().xy;
-#ifdef IMPELLER_TARGET_OPENGLES
-  coord.y = uSize.y - coord.y;
-#endif
 
-  vec4 centerTex = texture(uTexture, clamp(coord, vec2(0.5), uSize - vec2(0.5)) / uSize);
+  vec4 centerTex = texture(uTexture, toTexUv(coord));
   vec3 fallbackRgb = centerTex.a > 0.05
       ? (centerTex.a < 0.999 ? clamp(centerTex.rgb / centerTex.a, 0.0, 1.0) : centerTex.rgb)
       : mix(vec3(0.95, 0.96, 0.98), vec3(0.12, 0.13, 0.16), uDark);
 
-  vec2 halfSize = uSize * 0.5;
-  vec2 centeredCoord = coord - halfSize;
+  // Guard: if widget rect is degenerate, render clean crystal blur with vibrancy.
+  if (uRect.z < 4.0 || uRect.w < 4.0) {
+    vec3 safeColor = applyVibrancy(sampleCrystalBlur(coord, uBlurPx, fallbackRgb), uSaturation);
+    fragColor = vec4(safeColor, 1.0);
+    return;
+  }
+
+  vec2 halfSize = uRect.zw * 0.5;
+  vec2 rectCenter = uRect.xy + halfSize;
+  vec2 centeredCoord = coord - rectCenter;
   float minHalf = max(min(halfSize.x, halfSize.y), 1.0);
   float radius = min(uRadius, minHalf);
-  float refHeight = clamp(uRefractionHeight, 2.0, minHalf * 0.85);
+  float refHeight = clamp(uRefractionHeight, 2.0, minHalf * 0.78);
 
   float sd = sdRoundedRect(centeredCoord, halfSize, radius);
   float gradRadius = min(radius * 1.5, minHalf);
   vec2 rawGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
+
+  // Smoothly attenuate outside uRect (prevents stray white wedges on 1px AA or transition frames).
+  float insideMask = smoothstep(2.0, -0.5, sd);
+  float outerDecay = smoothstep(14.0, 1.5, sd);
 
   vec3 color;
   if (-sd >= refHeight) {
@@ -100,8 +126,8 @@ void main() {
     color = sampleCrystalBlur(coord, uBlurPx, fallbackRgb);
   } else {
     float clampedSd = min(sd, 0.0);
-    // Kyant0 exact circleMap refraction (negative amount pulls backdrop inward like thick lens).
-    float d = circleMap(1.0 - (-clampedSd / refHeight)) * (-uRefractionAmount);
+    // Kyant0 exact circleMap refraction (negative amount pulls backdrop inward like thick convex lens).
+    float d = circleMap(1.0 - (-clampedSd / refHeight)) * (-uRefractionAmount) * outerDecay;
     vec2 centerDir = length(centeredCoord) > 1e-4 ? normalize(centeredCoord) : vec2(0.0);
     vec2 gradVec = rawGrad + uDepthEffect * centerDir;
     vec2 grad = length(gradVec) > 1e-4 ? normalize(gradVec) : rawGrad;
@@ -110,8 +136,8 @@ void main() {
 
     if (uChromaticAberration > 0.001) {
       // Kyant0 exact 7-band corner-weighted rainbow chromatic dispersion.
-      float dispersionIntensity =
-          uChromaticAberration * ((centeredCoord.x * centeredCoord.y) / max(halfSize.x * halfSize.y, 1.0));
+      vec2 normCentered = clamp(centeredCoord / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
+      float dispersionIntensity = uChromaticAberration * (normCentered.x * normCentered.y);
       vec2 dispersedCoord = d * grad * dispersionIntensity;
 
       vec3 col = vec3(0.0);
@@ -132,18 +158,17 @@ void main() {
     }
   }
 
-  // Kyant0 vibrancy (1.5x saturation) makes refracted colors pop like real crystal.
+  // Kyant0 vibrancy makes refracted colors pop like real crystal.
   color = applyVibrancy(color, uSaturation);
 
-  // Kyant0 DefaultHighlight (45 deg diagonal dual-specular rim) on the outer bevel edge.
+  // Subtle internal 45 deg dual-specular optical sheen + thin bevel glow (harmonizes with LiquidGlassRimPainter).
   float edgeDepth = max(-sd, 0.0);
-  float rimBand = 1.0 - smoothstep(0.0, max(refHeight * 0.22, 3.5), edgeDepth);
+  float rimBand = insideMask * (1.0 - smoothstep(0.0, max(refHeight * 0.28, 4.0), edgeDepth));
   vec2 lightNormal = vec2(0.70710678, 0.70710678); // 45 deg
-  float diagHighlight = pow(abs(dot(rawGrad, lightNormal)), 1.2);
-  float highlightAlpha = rimBand * diagHighlight * mix(0.42, 0.28, uDark);
+  float diagHighlight = pow(abs(dot(rawGrad, lightNormal)), 1.5);
+  float highlightAlpha = rimBand * diagHighlight * mix(0.26, 0.20, uDark);
 
-  // Subtle ambient rim glow around entire glass perimeter for physical thickness.
-  float ambientRim = (1.0 - smoothstep(0.0, max(refHeight * 0.14, 2.5), edgeDepth)) * mix(0.16, 0.12, uDark);
+  float ambientRim = insideMask * (1.0 - smoothstep(0.0, max(refHeight * 0.14, 2.5), edgeDepth)) * mix(0.08, 0.08, uDark);
 
   color = clamp(color + vec3(highlightAlpha + ambientRim), 0.0, 1.0);
   fragColor = vec4(color, 1.0);

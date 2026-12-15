@@ -224,17 +224,28 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     };
   }
 
+  /// 当前上下文是否允许对该角色挂载实时背景滤镜。
+  bool shouldUseBackdrop(BuildContext context, GlassRole role) {
+    final spec = GlassRoleSpec.of(role);
+    if (!spec.usesBackdrop) return false;
+    if (effectiveReduceTransparency(context)) return false;
+    if (GlassBackdropScope.isSampledOf(context)) return false;
+    return true;
+  }
+
   /// 按用途角色解析实时背景滤镜（降透明 / 受保护 / 父级已取样时返回 null）。
+  ///
+  /// 导航栏（[GlassRole.dock] / [GlassRole.chromeTop]）传入 [widgetRect] 后自动激活
+  /// 真液态折射着色器；未传 [widgetRect] 或非导航角色回落标准毛玻璃滤镜。
   ui.ImageFilter? roleImageFilter(
     BuildContext context,
     GlassRole role, {
     double? sigmaOverride,
     double radius = 24.0,
+    Rect? widgetRect,
   }) {
+    if (!shouldUseBackdrop(context, role)) return null;
     final spec = GlassRoleSpec.of(role);
-    if (!spec.usesBackdrop) return null;
-    if (effectiveReduceTransparency(context)) return null;
-    if (GlassBackdropScope.isSampledOf(context)) return null;
     final sigma = sigmaOverride ?? spec.sigma;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
     final filter = LiquidGlassShader.buildFilter(
@@ -244,9 +255,15 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       devicePixelRatio: dpr,
       isDark: isDark,
       optics: LiquidGlassOptics.forRole(role),
+      widgetRect: widgetRect,
       reduceTransparency: false,
     );
-    if (role != GlassRole.chromeTop || filter == null || LiquidGlassShader.isReady) {
+    final shaderActive = LiquidGlassShader.isReady &&
+        LiquidGlassShader.supportsRole(role) &&
+        widgetRect != null &&
+        widgetRect.width >= 8.0 &&
+        widgetRect.height >= 8.0;
+    if (role != GlassRole.chromeTop || filter == null || shaderActive) {
       return filter;
     }
     // 非着色器回退路径：限制背后照片的极暗或极亮通道，中灰保持原样。

@@ -631,12 +631,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       GlassRole.chromeTop,
       scrollProgress: t,
     );
-    final filter = glass.roleImageFilter(
-      context,
-      GlassRole.chromeTop,
-      sigmaOverride: sigma,
-      radius: 999.0,
-    );
+    final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.chromeTop);
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
     final pillBr = BorderRadius.circular(999);
 
@@ -666,7 +661,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                 : GlassStrokeTokens.outerContrastLightAlpha,
             strokeWidth: GlassStrokeTokens.liquidRimWidth,
           ),
-          child: filter != null
+          child: useBackdrop
               ? GlassBackdropScope(sampled: true, child: padded)
               : padded,
         ),
@@ -694,12 +689,15 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         ),
         child: ClipRRect(
           borderRadius: pillBr,
-          child: filter == null
-              ? surface
-              : BackdropFilter(
-                  filter: filter,
+          child: useBackdrop
+              ? LiquidGlassBackdrop(
+                  role: GlassRole.chromeTop,
+                  radius: 999.0,
+                  sigmaOverride: sigma,
+                  glass: glass,
                   child: surface,
-                ),
+                )
+              : surface,
         ),
       );
     }
@@ -803,22 +801,23 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // 顶部状态栏柔光渐变遮罩：防止滚动正文冲入状态栏时钟/信号区域撞字
+            // 顶部状态栏柔光渐变遮罩：防止滚动正文冲入状态栏时钟/信号区域撞字；
+            // 全宽顶栏胶囊从 topPad + 2 起绘，遮罩在 topPad + 2 处自然归零，避免切过透明玻璃顶部形成横条。
             IgnorePointer(
               child: Align(
                 alignment: Alignment.topCenter,
                 child: SizedBox(
-                  height: topPad + (actionsCapsuleOnly ? toolbarHeight + 8 : 12),
+                  height: topPad + (actionsCapsuleOnly ? toolbarHeight + 8 : 2),
                   width: double.infinity,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.65, 1.0],
+                        stops: const <double>[0.0, 0.70, 1.0],
                         colors: <Color>[
                           canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
-                          canvasBg.withValues(alpha: actionsCapsuleOnly ? 0.78 : (dark ? 0.55 : 0.60)),
+                          canvasBg.withValues(alpha: actionsCapsuleOnly ? 0.78 : (dark ? 0.62 : 0.66)),
                           canvasBg.withValues(alpha: 0.0),
                         ],
                       ),

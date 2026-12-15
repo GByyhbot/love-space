@@ -356,11 +356,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
-    final filter = glass.roleImageFilter(
-      context,
-      GlassRole.dock,
-      radius: ChromeMetrics.dockRadius,
-    );
+    final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.dock);
     // 极清透液态玻璃 Dock（收起与展开全程保持同一底色，零跳变）。
     final liquidBg = glass.roleFillColor(context, cs, GlassRole.dock);
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
@@ -451,7 +447,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
               : GlassStrokeTokens.outerContrastLightAlpha,
           strokeWidth: GlassStrokeTokens.liquidRimWidth,
         ),
-        child: filter != null
+        child: useBackdrop
             ? GlassBackdropScope(sampled: true, child: dockContent)
             : dockContent,
       ),
@@ -469,9 +465,15 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         ),
         child: ClipRRect(
           borderRadius: dockBr,
-          child: filter == null
-              ? dockSurface
-              : BackdropFilter(filter: filter, child: dockSurface),
+          child: useBackdrop
+              ? LiquidGlassBackdrop(
+                  role: GlassRole.dock,
+                  radius: ChromeMetrics.dockRadius,
+                  glass: glass,
+                  animation: _drawerAnim,
+                  child: dockSurface,
+                )
+              : dockSurface,
         ),
       ),
     );

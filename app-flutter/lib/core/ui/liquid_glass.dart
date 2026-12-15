@@ -8,9 +8,11 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
+import 'package:love_space/core/theme/liquid_glass_shader.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'pressable_scale.dart';
@@ -177,7 +179,12 @@ class LiquidGlassSurface extends StatelessWidget {
                 ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
                 : glass.liquidTintColor(cs, tier, accentTint: accentTint)));
 
-    final filter = parentSampled
+    final useNavBackdrop = role != null && LiquidGlassShader.supportsRole(role!);
+    final canSample = !parentSampled &&
+        (role != null
+            ? glass.shouldUseBackdrop(context, role!)
+            : !reduceTransparency);
+    final filter = (!canSample || useNavBackdrop)
         ? null
         : (role != null
             ? glass.roleImageFilter(
@@ -222,7 +229,7 @@ class LiquidGlassSurface extends StatelessWidget {
                 strokeWidth: GlassStrokeTokens.liquidRimWidth,
               )
             : null,
-        child: filter != null
+        child: canSample
             ? GlassBackdropScope(sampled: true, child: contentChild)
             : contentChild,
       ),
@@ -241,14 +248,246 @@ class LiquidGlassSurface extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: br,
-        child: filter == null
-            ? inner
-            : BackdropFilter(
-                filter: filter,
+        child: useNavBackdrop
+            ? LiquidGlassBackdrop(
+                role: role!,
+                radius: br.topLeft.x,
+                sigmaOverride: sigma,
+                glass: glass,
                 child: inner,
-              ),
+              )
+            : (filter == null
+                ? inner
+                : BackdropFilter(
+                    filter: filter,
+                    child: inner,
+                  )),
       ),
     );
+  }
+}
+
+/// 导航栏专用真液态玻璃背景滤镜容器：
+/// 精确追踪组件在屏幕坐标系中的真实边界矩形（`uRect`），供 Impeller 单 Pass 折射着色器
+/// 以组件自身尺寸计算圆角矩形 SDF 与凸面色散，彻底杜绝全屏 `uSize` 导致的斜切白角。
+///
+/// · 不引入 `RepaintBoundary`（满足单测护栏与 BackdropFilter 合成要求）；
+/// · 自动监听尺寸变化、路由切换动画、屏幕指标变化及外部驱动动画（如 Dock 抽屉展开）；
+/// · 降透明 / 父级已取样时直接返回 [child]（零 `BackdropFilter`）。
+class LiquidGlassBackdrop extends StatefulWidget {
+  const LiquidGlassBackdrop({
+    super.key,
+    required this.role,
+    required this.radius,
+    required this.child,
+    this.sigmaOverride,
+    this.glass,
+    this.animation,
+  });
+
+  final GlassRole role;
+  final double radius;
+  final double? sigmaOverride;
+  final GlassThemeExtension? glass;
+  final Listenable? animation;
+  final Widget child;
+
+  @override
+  State<LiquidGlassBackdrop> createState() => _LiquidGlassBackdropState();
+}
+
+class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
+    with WidgetsBindingObserver {
+  Rect? _rect;
+  Rect? _pendingRect;
+  bool _measureScheduled = false;
+  bool _observingMetrics = false;
+  Animation<double>? _routeAnim;
+  Animation<double>? _routeSecondaryAnim;
+
+  bool get _needsRectTracking =>
+      LiquidGlassShader.isReady && LiquidGlassShader.supportsRole(widget.role);
+
+  @override
+  void initState() {
+    super.initState();
+    _syncObservers();
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _syncRouteAnimations();
+  }
+
+  @override
+  void didUpdateWidget(covariant LiquidGlassBackdrop oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animation != widget.animation) {
+      oldWidget.animation?.removeListener(_onExternalTick);
+      if (_needsRectTracking) {
+        widget.animation?.addListener(_onExternalTick);
+      }
+    }
+    if (oldWidget.role != widget.role) {
+      _syncObservers();
+      _syncRouteAnimations();
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_observingMetrics) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingMetrics = false;
+    }
+    widget.animation?.removeListener(_onExternalTick);
+    _routeAnim?.removeListener(_onExternalTick);
+    _routeSecondaryAnim?.removeListener(_onExternalTick);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() {
+    if (_needsRectTracking) {
+      _scheduleMeasure();
+    }
+  }
+
+  void _syncObservers() {
+    if (_needsRectTracking && !_observingMetrics) {
+      WidgetsBinding.instance.addObserver(this);
+      _observingMetrics = true;
+      widget.animation?.addListener(_onExternalTick);
+      _scheduleMeasure();
+    } else if (!_needsRectTracking && _observingMetrics) {
+      WidgetsBinding.instance.removeObserver(this);
+      _observingMetrics = false;
+      widget.animation?.removeListener(_onExternalTick);
+    }
+  }
+
+  void _syncRouteAnimations() {
+    final route = ModalRoute.of(context);
+    final nextPrimary = _needsRectTracking ? route?.animation : null;
+    final nextSecondary = _needsRectTracking ? route?.secondaryAnimation : null;
+    if (_routeAnim != nextPrimary) {
+      _routeAnim?.removeListener(_onExternalTick);
+      _routeAnim = nextPrimary;
+      _routeAnim?.addListener(_onExternalTick);
+    }
+    if (_routeSecondaryAnim != nextSecondary) {
+      _routeSecondaryAnim?.removeListener(_onExternalTick);
+      _routeSecondaryAnim = nextSecondary;
+      _routeSecondaryAnim?.addListener(_onExternalTick);
+    }
+  }
+
+  void _onExternalTick() {
+    _scheduleMeasure();
+  }
+
+  static bool _rectAlmostEqual(Rect? a, Rect? b) {
+    if (a == null || b == null) return a == b;
+    const eps = 0.5;
+    return (a.left - b.left).abs() < eps &&
+        (a.top - b.top).abs() < eps &&
+        (a.width - b.width).abs() < eps &&
+        (a.height - b.height).abs() < eps;
+  }
+
+  void _handleObservedRect(Rect measured) {
+    if (!_needsRectTracking) return;
+    if (_rectAlmostEqual(_rect, measured)) return;
+    _pendingRect = measured;
+    _scheduleMeasure();
+  }
+
+  void _scheduleMeasure() {
+    if (_measureScheduled || !mounted) return;
+    _measureScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _measureScheduled = false;
+      if (!mounted) return;
+      Rect? next = _pendingRect;
+      _pendingRect = null;
+      final ro = context.findRenderObject();
+      if (ro is RenderBox && ro.attached && ro.hasSize) {
+        final origin = ro.localToGlobal(Offset.zero);
+        if (origin.dx.isFinite &&
+            origin.dy.isFinite &&
+            ro.size.width >= 8.0 &&
+            ro.size.height >= 8.0) {
+          next = origin & ro.size;
+        }
+      }
+      if (next != null && !_rectAlmostEqual(_rect, next)) {
+        setState(() => _rect = next);
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final glass = widget.glass ?? GlassThemeExtension.of(context);
+    if (!glass.shouldUseBackdrop(context, widget.role)) {
+      return widget.child;
+    }
+    final filter = glass.roleImageFilter(
+      context,
+      widget.role,
+      sigmaOverride: widget.sigmaOverride,
+      radius: widget.radius,
+      widgetRect: _rect,
+    );
+    if (filter == null) return widget.child;
+    final backdrop = BackdropFilter(
+      filter: filter,
+      child: widget.child,
+    );
+    if (!_needsRectTracking) return backdrop;
+    return _RectTrackerProxy(
+      onRectObserved: _handleObservedRect,
+      child: backdrop,
+    );
+  }
+}
+
+class _RectTrackerProxy extends SingleChildRenderObjectWidget {
+  const _RectTrackerProxy({
+    required this.onRectObserved,
+    required super.child,
+  });
+
+  final ValueChanged<Rect> onRectObserved;
+
+  @override
+  _RenderRectTrackerProxy createRenderObject(BuildContext context) =>
+      _RenderRectTrackerProxy(onRectObserved);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderRectTrackerProxy renderObject,
+  ) {
+    renderObject.onRectObserved = onRectObserved;
+  }
+}
+
+class _RenderRectTrackerProxy extends RenderProxyBox {
+  _RenderRectTrackerProxy(this.onRectObserved);
+
+  ValueChanged<Rect> onRectObserved;
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    super.paint(context, offset);
+    if (attached && hasSize && size.width >= 8.0 && size.height >= 8.0) {
+      final origin = localToGlobal(Offset.zero);
+      if (origin.dx.isFinite && origin.dy.isFinite) {
+        onRectObserved(origin & size);
+      }
+    }
   }
 }
 
