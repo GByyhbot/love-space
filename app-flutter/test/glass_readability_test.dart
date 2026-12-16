@@ -489,4 +489,23 @@ void main() {
     expect(brightPhotoTitle.computeLuminance(), lessThan(0.25));
     expect(brightPhotoDock.computeLuminance(), lessThan(0.25));
   });
+
+  test('菜单/弹窗/抽屉共享同口径晶透玻璃渐变与外扩清透阴影（BlurStyle.outer）', () {
+    for (final brightness in Brightness.values) {
+      final glass = GlassThemeExtension.fromBrightness(brightness);
+      final cs = ThemeData(brightness: brightness).colorScheme;
+      final grad = glass.menuGlassSurfaceGradient(cs);
+      expect(grad.colors.length, 3);
+      final boosted = glass.menuGlassSurfaceGradient(cs, alphaBoost: 0.06);
+      expect(boosted.colors[1].a, greaterThan(grad.colors[1].a));
+
+      final liveShadows = glass.menuGlassShadows(reduced: false);
+      expect(liveShadows, isNotEmpty);
+      expect(liveShadows.every((s) => s.blurStyle == BlurStyle.outer), isTrue);
+
+      final reducedShadows = glass.menuGlassShadows(reduced: true);
+      expect(reducedShadows.length, 1);
+      expect(reducedShadows.first.blurStyle, BlurStyle.normal);
+    }
+  });
 }

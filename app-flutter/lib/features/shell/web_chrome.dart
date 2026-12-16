@@ -464,34 +464,89 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     );
 
     // 关键：CustomPaint 包在 Padding 之外，确保三层玻璃倒角边严格贴合 Dock 外沿（零 6px 内缩双框）。
-    final dockSurface = Container(
-      decoration: BoxDecoration(
-        color: liquidBg,
-        borderRadius: dockBr,
-      ),
-      foregroundDecoration: reduceTransparency
-          ? null
-          : BoxDecoration(
-              borderRadius: dockBr,
-              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
-            ),
-      child: CustomPaint(
-        foregroundPainter: LiquidGlassRimPainter(
+    final liveDockShader = LiquidGlassShader.isReady && !reduceTransparency;
+    Widget buildDockSurface(double drawerProgress) {
+      final t = drawerProgress.clamp(0.0, 1.0);
+      LinearGradient? surfaceGrad;
+      if (liveDockShader && t > 0.001) {
+        final collapsedGrad = LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          stops: const <double>[0.0, 0.5, 1.0],
+          colors: <Color>[liquidBg, liquidBg, liquidBg],
+        );
+        surfaceGrad = LinearGradient.lerp(
+          collapsedGrad,
+          glass.menuGlassSurfaceGradient(cs),
+          t,
+        );
+      }
+      final rimRole =
+          (liveDockShader && t > 0.35) ? GlassRole.chromeTop : GlassRole.dock;
+      return Container(
+        decoration: BoxDecoration(
+          color: surfaceGrad == null ? liquidBg : null,
+          gradient: surfaceGrad,
           borderRadius: dockBr,
-          gradient: reduceTransparency
-              ? null
-              : glass.roleRimGradient(cs, GlassRole.dock),
-          solidColor: reduceTransparency ? colors.dockLine : null,
-          contrastAlpha: glass.isDark
-              ? GlassStrokeTokens.outerContrastDarkAlpha
-              : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.liquidRimWidth,
         ),
-        child: useBackdrop
-            ? GlassBackdropScope(sampled: true, child: dockContent)
-            : dockContent,
-      ),
-    );
+        foregroundDecoration: reduceTransparency
+            ? null
+            : BoxDecoration(
+                borderRadius: dockBr,
+                gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+              ),
+        child: CustomPaint(
+          foregroundPainter: LiquidGlassRimPainter(
+            borderRadius: dockBr,
+            gradient: reduceTransparency
+                ? null
+                : glass.roleRimGradient(cs, rimRole),
+            solidColor: reduceTransparency ? colors.dockLine : null,
+            contrastAlpha: glass.isDark
+                ? GlassStrokeTokens.outerContrastDarkAlpha
+                : GlassStrokeTokens.outerContrastLightAlpha,
+            strokeWidth: GlassStrokeTokens.liquidRimWidth,
+          ),
+          child: useBackdrop
+              ? GlassBackdropScope(sampled: true, child: dockContent)
+              : dockContent,
+        ),
+      );
+    }
+
+    final Widget dockBody;
+    if (!useBackdrop) {
+      dockBody = buildDockSurface(widget.drawerExpanded ? 1.0 : 0.0);
+    } else if (liveDockShader) {
+      dockBody = AnimatedBuilder(
+        animation: _drawerAnim,
+        builder: (context, _) {
+          final t = _drawerAnim.value.clamp(0.0, 1.0);
+          return LiquidGlassBackdrop(
+            role: GlassRole.dock,
+            radius: ChromeMetrics.dockRadius,
+            glass: glass,
+            animation: _drawerAnim,
+            lensListenable: _lensNotifier,
+            opticsOverride: t > 0.35 ? LiquidGlassOptics.menu : null,
+            surfaceOverlayColor: t > 0.35
+                ? glass.menuGlassSurfaceGradient(cs).colors[1]
+                : null,
+            child: buildDockSurface(t),
+          );
+        },
+      );
+    } else {
+      dockBody = LiquidGlassBackdrop(
+        role: GlassRole.dock,
+        radius: ChromeMetrics.dockRadius,
+        glass: glass,
+        animation: _drawerAnim,
+        lensListenable: _lensNotifier,
+        child: buildDockSurface(0.0),
+      );
+    }
+
     // 2.3.6：+ 钮移除，五 tab 严格等宽（Expanded ×5）；顶部把手行 +
     // Dock 整体上滑手势（ GestureDetector 挂 Dock 容器内）。
     return GestureDetector(
@@ -501,20 +556,13 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-          boxShadow: glass.roleShadows(GlassRole.dock),
+          boxShadow: liveDockShader
+              ? glass.menuGlassShadows(reduced: false)
+              : glass.roleShadows(GlassRole.dock),
         ),
         child: ClipRRect(
           borderRadius: dockBr,
-          child: useBackdrop
-              ? LiquidGlassBackdrop(
-                  role: GlassRole.dock,
-                  radius: ChromeMetrics.dockRadius,
-                  glass: glass,
-                  animation: _drawerAnim,
-                  lensListenable: _lensNotifier,
-                  child: dockSurface,
-                )
-              : dockSurface,
+          child: dockBody,
         ),
       ),
     );

@@ -54,20 +54,16 @@ class GlassDialog extends StatelessWidget {
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
-    final baseGrad = !useBackdrop
+    // 统一采用与菜单完全一致的液态水晶玻璃材质（二级嵌套弹窗微增 0.06 底色拉开层次）。
+    final surfaceGrad = !useBackdrop
         ? null
-        : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    // 二级嵌套弹窗在一级抽屉/弹窗之上适度增强可读底色与立体纵深，层次分明不糊成一片。
-    final surfaceGrad = (baseGrad != null && isNested && LiquidGlassShader.isReady)
-        ? LinearGradient(
-            begin: baseGrad.begin,
-            end: baseGrad.end,
-            stops: baseGrad.stops,
-            colors: baseGrad.colors
-                .map((c) => c.withValues(alpha: (c.a + 0.10).clamp(0.0, 0.92)))
-                .toList(growable: false),
-          )
-        : baseGrad;
+        : (LiquidGlassShader.isReady
+            ? glass.menuGlassSurfaceGradient(
+                cs,
+                darkOverride: dark,
+                alphaBoost: isNested ? 0.06 : 0.0,
+              )
+            : glass.roleSurfaceGradient(context, cs, GlassRole.sheet));
     final body = Builder(
       builder: (dialogCtx) => _dialogBody(
         dialogCtx,
@@ -83,17 +79,11 @@ class GlassDialog extends StatelessWidget {
         padding,
       ),
     );
-    final shadows = isNested
-        ? <BoxShadow>[
-            ...glass.glassShadows(tier, elevated: true),
-            BoxShadow(
-              color: Colors.black.withValues(alpha: dark ? 0.42 : 0.14),
-              blurRadius: 34,
-              spreadRadius: -2,
-              offset: const Offset(0, 14),
-            ),
-          ]
-        : glass.glassShadows(tier, elevated: true);
+    final shadows = glass.menuGlassShadows(
+      darkOverride: dark,
+      reduced: reduceTransparency,
+      elevated: isNested,
+    );
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -120,7 +110,7 @@ class GlassDialog extends StatelessWidget {
                     role: GlassRole.sheet,
                     radius: AppRadius.xl,
                     glass: glass,
-                    opticsOverride: LiquidGlassOptics.dialog,
+                    opticsOverride: LiquidGlassOptics.menu,
                     surfaceOverlayColor: Color.alphaBlend(
                       (surfaceGrad?.colors[1] ?? fill),
                       glassModalBarrier(theme.brightness),
@@ -178,7 +168,7 @@ class GlassDialog extends StatelessWidget {
       foregroundDecoration: (enableSpecular && !reduceTransparency)
           ? BoxDecoration(
               borderRadius: br,
-              gradient: glass.topSpecularSheen(tier, isLiquid: isNested),
+              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
             )
           : null,
       child: CustomPaint(
@@ -186,10 +176,7 @@ class GlassDialog extends StatelessWidget {
           borderRadius: br,
           gradient: reduceTransparency
               ? null
-              : glass.roleRimGradient(
-                  cs,
-                  isNested ? GlassRole.chromeTop : GlassRole.sheet,
-                ),
+              : glass.roleRimGradient(cs, GlassRole.chromeTop),
           solidColor: reduceTransparency ? rimColor : null,
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha

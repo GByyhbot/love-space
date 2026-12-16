@@ -175,6 +175,69 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         : cs.primary;
   }
 
+  /// 菜单 / 弹窗 / 抽屉共用的「液态水晶玻璃」表面渐变（与 [LiquidGlassPopupMenuButton] 完全同口径）：
+  /// 浅色 0.48→0.34→0.42 晶透白光，深色 0.56→0.46→0.54 烟熏晶面，兼顾折射通透与高可读性。
+  LinearGradient menuGlassSurfaceGradient(
+    ColorScheme cs, {
+    bool? darkOverride,
+    double alphaBoost = 0.0,
+  }) {
+    final dark = darkOverride ?? isDark;
+    final live = LiquidGlassShader.isReady;
+    double a(double base) => (base + alphaBoost).clamp(0.0, 0.94);
+    return LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      stops: const <double>[0.0, 0.5, 1.0],
+      colors: dark
+          ? <Color>[
+              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.56 : 0.80)),
+              cs.surfaceContainerLow.withValues(alpha: a(live ? 0.46 : 0.74)),
+              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.54 : 0.78)),
+            ]
+          : <Color>[
+              Colors.white.withValues(alpha: a(live ? 0.48 : 0.76)),
+              Colors.white.withValues(alpha: a(live ? 0.34 : 0.68)),
+              Colors.white.withValues(alpha: a(live ? 0.42 : 0.72)),
+            ],
+    );
+  }
+
+  /// 菜单 / 弹窗 / 抽屉共用的外扩清透阴影（`BlurStyle.outer`，绝不往透明玻璃内侧透灰）。
+  List<BoxShadow> menuGlassShadows({
+    bool? darkOverride,
+    bool reduced = false,
+    bool elevated = false,
+  }) {
+    final dark = darkOverride ?? isDark;
+    if (reduced) {
+      return <BoxShadow>[
+        BoxShadow(
+          color: Colors.black.withValues(alpha: dark ? 0.42 : 0.14),
+          blurRadius: 18,
+          offset: const Offset(0, 8),
+        ),
+      ];
+    }
+    return <BoxShadow>[
+      BoxShadow(
+        blurStyle: BlurStyle.outer,
+        color: Colors.black.withValues(alpha: dark ? 0.34 : 0.08),
+        blurRadius: 6,
+        offset: const Offset(0, 2),
+      ),
+      BoxShadow(
+        blurStyle: BlurStyle.outer,
+        color: Colors.black.withValues(
+          alpha: dark ? (elevated ? 0.50 : 0.46) : (elevated ? 0.18 : 0.14),
+        ),
+        blurRadius: elevated ? 30 : 24,
+        spreadRadius: -3,
+        offset: Offset(0, elevated ? 12 : 10),
+      ),
+    ];
+  }
+
   /// 按用途角色解析填充底色（自动遵守降透明、高对比与滚动插值）。
   Color roleFillColor(
     BuildContext context,

@@ -947,31 +947,63 @@ class AppleSheetContainer extends StatelessWidget {
                 const SizedBox(width: Spacing.md),
               ],
               Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    Text(
-                      title!,
-                      maxLines: compactHeader ? 1 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
-                      ),
-                    ),
-                    if (!compactHeader && subtitle != null && subtitle!.isNotEmpty) ...<Widget>[
-                      const SizedBox(height: 2),
-                      Text(
-                        subtitle!,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: cs.onSurfaceVariant,
+                child: Builder(
+                  builder: (headerCtx) {
+                    final liveHeader =
+                        LiquidGlassShader.isReady && !reduceTransparency;
+                    final overDark = liveHeader
+                        ? glass.adaptiveIsOverDark(headerCtx)
+                        : dark;
+                    final titleColor = liveHeader
+                        ? glass.adaptiveGlassForeground(
+                            cs,
+                            darkOverride: overDark,
+                          )
+                        : cs.onSurface;
+                    final subColor = liveHeader
+                        ? glass.adaptiveGlassForeground(
+                            cs,
+                            emphasis: false,
+                            darkOverride: overDark,
+                          )
+                        : cs.onSurfaceVariant;
+                    final headerShadows = liveHeader
+                        ? glass.adaptiveGlassTextShadows(
+                            headerCtx,
+                            darkOverride: overDark,
+                          )
+                        : null;
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: <Widget>[
+                        Text(
+                          title!,
+                          maxLines: compactHeader ? 1 : 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                            color: titleColor,
+                            shadows: headerShadows,
+                          ),
                         ),
-                      ),
-                    ],
-                  ],
+                        if (!compactHeader &&
+                            subtitle != null &&
+                            subtitle!.isNotEmpty) ...<Widget>[
+                          const SizedBox(height: 2),
+                          Text(
+                            subtitle!,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: subColor,
+                              shadows: headerShadows,
+                            ),
+                          ),
+                        ],
+                      ],
+                    );
+                  },
                 ),
               ),
               if (onClose != null) ...<Widget>[
@@ -997,9 +1029,13 @@ class AppleSheetContainer extends StatelessWidget {
 
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
     final modalDepth = GlassModalDepthScope.depthOf(context);
+    final liveMenuGlass = LiquidGlassShader.isReady && !reduceTransparency;
+    // 真液态着色器就绪时统一采用与菜单完全一致的水晶液态玻璃材质；单测环境回落原像素守卫 golden 0.00% diff。
     final sheetGrad = GlassBackdropScope.isSampledOf(context)
         ? null
-        : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
+        : (liveMenuGlass
+            ? glass.menuGlassSurfaceGradient(cs, darkOverride: dark)
+            : glass.roleSurfaceGradient(context, cs, GlassRole.sheet));
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(
@@ -1011,14 +1047,20 @@ class AppleSheetContainer extends StatelessWidget {
           ? null
           : BoxDecoration(
               borderRadius: sheetBr,
-              gradient: glass.topSpecularSheen(GlassTier.thick, isLiquid: false),
+              gradient: glass.topSpecularSheen(
+                liveMenuGlass ? GlassTier.thin : GlassTier.thick,
+                isLiquid: liveMenuGlass,
+              ),
             ),
       child: CustomPaint(
         foregroundPainter: LiquidGlassRimPainter(
           borderRadius: sheetBr,
           gradient: reduceTransparency
               ? null
-              : glass.roleRimGradient(cs, GlassRole.sheet),
+              : glass.roleRimGradient(
+                  cs,
+                  liveMenuGlass ? GlassRole.chromeTop : GlassRole.sheet,
+                ),
           solidColor: reduceTransparency ? rim : null,
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha
@@ -1043,7 +1085,9 @@ class AppleSheetContainer extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: sheetBr,
-        boxShadow: glass.glassShadows(GlassTier.thick, elevated: true),
+        boxShadow: liveMenuGlass
+            ? glass.menuGlassShadows(darkOverride: dark, reduced: false)
+            : glass.glassShadows(GlassTier.thick, elevated: true),
       ),
       child: ClipRRect(
         borderRadius: sheetBr,
@@ -1053,8 +1097,11 @@ class AppleSheetContainer extends StatelessWidget {
                 role: GlassRole.sheet,
                 radius: AppRadius.xl,
                 glass: glass,
-                opticsOverride: LiquidGlassOptics.sheet,
-                surfaceOverlayColor: glassModalBarrier(theme.brightness),
+                opticsOverride: LiquidGlassOptics.menu,
+                surfaceOverlayColor: Color.alphaBlend(
+                  sheetGrad?.colors[1] ?? surface,
+                  glassModalBarrier(theme.brightness),
+                ),
                 child: GlassBackdropScope(
                   sampled: true,
                   child: GlassModalDepthScope(

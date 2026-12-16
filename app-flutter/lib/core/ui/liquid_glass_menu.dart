@@ -342,37 +342,10 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.chromeTop);
     final br = BorderRadius.circular(AppRadius.large);
 
-    // 清晰可读的极轻晶透底色（真着色器就绪时保持通透，降透明时高对比实体底）
+    // 菜单 / 弹窗 / 抽屉统一晶透液态玻璃材质（降透明时回落高对比实体底）
     final surfaceGrad = reduced
         ? null
-        : LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            stops: const <double>[0.0, 0.5, 1.0],
-            colors: dark
-                ? <Color>[
-                    cs.surfaceContainerHigh.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.56 : 0.80,
-                    ),
-                    cs.surfaceContainerLow.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.46 : 0.74,
-                    ),
-                    cs.surfaceContainerHigh.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.54 : 0.78,
-                    ),
-                  ]
-                : <Color>[
-                    Colors.white.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.48 : 0.76,
-                    ),
-                    Colors.white.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.34 : 0.68,
-                    ),
-                    Colors.white.withValues(
-                      alpha: LiquidGlassShader.isReady ? 0.42 : 0.72,
-                    ),
-                  ],
-          );
+        : glass.menuGlassSurfaceGradient(cs, darkOverride: dark);
 
     final fallbackColor = dark
         ? cs.surfaceContainerHigh.withValues(alpha: 0.96)
@@ -458,29 +431,10 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: br,
-        boxShadow: reduced
-            ? <BoxShadow>[
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.42 : 0.14),
-                  blurRadius: 18,
-                  offset: const Offset(0, 8),
-                ),
-              ]
-            : <BoxShadow>[
-                BoxShadow(
-                  blurStyle: BlurStyle.outer,
-                  color: Colors.black.withValues(alpha: dark ? 0.34 : 0.08),
-                  blurRadius: 6,
-                  offset: const Offset(0, 2),
-                ),
-                BoxShadow(
-                  blurStyle: BlurStyle.outer,
-                  color: Colors.black.withValues(alpha: dark ? 0.46 : 0.14),
-                  blurRadius: 24,
-                  spreadRadius: -3,
-                  offset: const Offset(0, 10),
-                ),
-              ],
+        boxShadow: glass.menuGlassShadows(
+          darkOverride: dark,
+          reduced: reduced,
+        ),
       ),
       child: ClipRRect(
         borderRadius: br,
