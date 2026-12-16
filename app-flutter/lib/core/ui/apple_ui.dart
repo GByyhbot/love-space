@@ -20,6 +20,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'package:love_space/core/theme/glass_luminance.dart';
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/liquid_glass_shader.dart';
@@ -698,6 +699,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                   radius: 999.0,
                   sigmaOverride: sigma,
                   glass: glass,
+                  lockTone: forceDark,
                   child: surface,
                 )
               : surface,
@@ -705,54 +707,75 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
-    final textShadows = glass.adaptiveGlassTextShadows(
-      context,
-      darkOverride: dark,
-    );
-    final titleColor = glass.adaptiveGlassForeground(cs, darkOverride: dark);
-
-    final titleWidget = title != null
-        // 自定义标题：常显（不受 collapseProgress 透明度驱动），统一附加高可读前景色与柔光晕。
-        ? Align(
-            alignment: Alignment.centerLeft,
-            child: MediaQuery.withClampedTextScaling(
-              maxScaleFactor: 1.15,
-              child: DefaultTextStyle.merge(
+    Widget buildTitle(BuildContext titleCtx) {
+      final overDark = glass.adaptiveIsOverDark(titleCtx, forceDark: forceDark);
+      final textShadows = glass.adaptiveGlassTextShadows(
+        titleCtx,
+        darkOverride: overDark,
+      );
+      final targetColor = glass.adaptiveGlassForeground(
+        cs,
+        darkOverride: overDark,
+      );
+      final colorDuration = reduceMotion
+          ? Duration.zero
+          : const Duration(milliseconds: 180);
+      if (title != null) {
+        // 自定义标题：常显（不受 collapseProgress 透明度驱动），按背后亮度自动切换前景色。
+        return Align(
+          alignment: Alignment.centerLeft,
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.15,
+            child: TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: targetColor),
+              duration: colorDuration,
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedColor, child) => DefaultTextStyle.merge(
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  color: titleColor,
+                  color: animatedColor ?? targetColor,
                   shadows: textShadows,
                 ),
-                child: title!,
+                child: child!,
+              ),
+              child: title!,
+            ),
+          ),
+        );
+      }
+      if (collapsedTitle == null) return const SizedBox.shrink();
+      return AnimatedOpacity(
+        duration: animDuration,
+        opacity: t,
+        child: AnimatedSlide(
+          duration: animDuration,
+          curve: Motion.springCurve,
+          offset: Offset(0, (1 - t) * 0.25),
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: targetColor),
+            duration: colorDuration,
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedColor, _) => Text(
+              collapsedTitle!,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: baseTheme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                letterSpacing: -0.2,
+                color: animatedColor ?? targetColor,
+                shadows: textShadows,
               ),
             ),
-          )
-        : collapsedTitle == null
-            ? const SizedBox.shrink()
-            : AnimatedOpacity(
-                duration: animDuration,
-                opacity: t,
-                child: AnimatedSlide(
-                  duration: animDuration,
-                  curve: Motion.springCurve,
-                  offset: Offset(0, (1 - t) * 0.25),
-                  child: Text(
-                    collapsedTitle!,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: baseTheme.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w700,
-                      letterSpacing: -0.2,
-                      color: titleColor,
-                      shadows: textShadows,
-                    ),
-                  ),
-                ),
-              );
+          ),
+        ),
+      );
+    }
+
+    final Widget titleWidget = Builder(builder: buildTitle);
 
     // 主壳五页（actions 非空且无 leading）：只用一块液态透明玻璃胶囊紧凑包裹右侧四个按钮，
-    // 左侧标题按滚动自然浮现，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
+    // 左侧标题按滚动自然浮现并独立探测背后亮度，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
     final safe = MediaQuery.paddingOf(context);
     final compact = MediaQuery.sizeOf(context).width - safe.horizontal < 360;
     final bool actionsCapsuleOnly = actions.isNotEmpty && leading == null;
@@ -761,7 +784,13 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
             padding: EdgeInsets.fromLTRB(safe.left + Spacing.lg, topPad + 2, safe.right + 10, 2),
             child: Row(
               children: <Widget>[
-                Expanded(child: titleWidget),
+                Expanded(
+                  child: GlassAdaptiveToneProbe(
+                    defaultDark: dark,
+                    disabled: forceDark || reduceTransparency || !glass.autoContrast,
+                    child: titleWidget,
+                  ),
+                ),
                 wrapGlassCapsule(
                   Row(
                     mainAxisSize: MainAxisSize.min,
@@ -1025,6 +1054,7 @@ class AppleSheetContainer extends StatelessWidget {
                 radius: AppRadius.xl,
                 glass: glass,
                 opticsOverride: LiquidGlassOptics.sheet,
+                surfaceOverlayColor: glassModalBarrier(theme.brightness),
                 child: GlassBackdropScope(
                   sampled: true,
                   child: GlassModalDepthScope(

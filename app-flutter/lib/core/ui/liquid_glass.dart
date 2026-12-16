@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
+import 'package:love_space/core/theme/glass_luminance.dart';
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/theme/liquid_glass_shader.dart';
@@ -267,6 +268,9 @@ class LiquidGlassSurface extends StatelessWidget {
                 glass: glass,
                 lensListenable: lensListenable,
                 opticsOverride: opticsOverride,
+                surfaceOverlayColor: accentTint != null
+                    ? fill
+                    : null,
                 child: inner,
               )
             : (filter == null
@@ -298,6 +302,8 @@ class LiquidGlassBackdrop extends StatefulWidget {
     this.animation,
     this.lensListenable,
     this.opticsOverride,
+    this.lockTone = false,
+    this.surfaceOverlayColor,
   });
 
   final GlassRole role;
@@ -307,6 +313,12 @@ class LiquidGlassBackdrop extends StatefulWidget {
   final Listenable? animation;
   final ValueListenable<LiquidGlassLensState>? lensListenable;
   final LiquidGlassOptics? opticsOverride;
+
+  /// 为 true 时（如黑底沉浸查看页 `forceDark`）锁定前景极性不随背景翻转。
+  final bool lockTone;
+
+  /// 玻璃自身的半透明表面叠色（如弹窗遮罩/染色底），用于在计算背景亮度时一并合成。
+  final Color? surfaceOverlayColor;
   final Widget child;
 
   @override
@@ -321,8 +333,12 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   bool _observingMetrics = false;
   Animation<double>? _routeAnim;
   Animation<double>? _routeSecondaryAnim;
+  GlassBackdropSampler? _sampler;
+  bool? _isOverDark;
+  double? _backdropLuma;
 
   bool get _needsRectTracking {
+    if (_sampler != null) return true;
     if (!LiquidGlassShader.isReady) return false;
     final o = widget.opticsOverride;
     if (o != null && o.refractionAmount > 0 && o.refractionHeight > 0) {
@@ -340,7 +356,16 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final nextSampler = GlassBackdropHost.maybeOf(context);
+    if (nextSampler != _sampler) {
+      _sampler?.removeListener(_onBackdropSampled);
+      _sampler = nextSampler;
+      _sampler?.addListener(_onBackdropSampled);
+      _syncObservers();
+      _sampler?.scheduleSample(immediate: true);
+    }
     _syncRouteAnimations();
+    _recomputeAdaptiveTone(notify: false);
   }
 
   @override
@@ -356,10 +381,16 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       _syncObservers();
       _syncRouteAnimations();
     }
+    if (oldWidget.lockTone != widget.lockTone ||
+        oldWidget.surfaceOverlayColor != widget.surfaceOverlayColor ||
+        oldWidget.glass?.brightness != widget.glass?.brightness) {
+      _recomputeAdaptiveTone(notify: false);
+    }
   }
 
   @override
   void dispose() {
+    _sampler?.removeListener(_onBackdropSampled);
     if (_observingMetrics) {
       WidgetsBinding.instance.removeObserver(this);
       _observingMetrics = false;
@@ -410,6 +441,47 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     _scheduleMeasure();
   }
 
+  void _onBackdropSampled() {
+    if (!mounted) return;
+    _recomputeAdaptiveTone(notify: true);
+  }
+
+  void _recomputeAdaptiveTone({required bool notify}) {
+    final glass = widget.glass ?? GlassThemeExtension.of(context);
+    if (widget.lockTone ||
+        !glass.autoContrast ||
+        glass.effectiveReduceTransparency(context)) {
+      if (_isOverDark != glass.isDark || _backdropLuma != null) {
+        _isOverDark = glass.isDark;
+        _backdropLuma = null;
+        if (notify && mounted) setState(() {});
+      }
+      return;
+    }
+    final rect = _rect;
+    final sampler = _sampler;
+    if (rect == null || sampler == null) {
+      _isOverDark ??= glass.isDark;
+      return;
+    }
+    final rawLuma = sampler.sampleLuminance(rect);
+    if (rawLuma == null) return;
+    final effectiveLuma = blendOverlayLuminance(
+      rawLuma,
+      widget.surfaceOverlayColor,
+    );
+    final prev = _isOverDark ?? glass.isDark;
+    final next = resolveAdaptiveIsOverDark(
+      luminance: effectiveLuma,
+      previousIsOverDark: prev,
+    );
+    if (next != _isOverDark || _backdropLuma != effectiveLuma) {
+      _isOverDark = next;
+      _backdropLuma = effectiveLuma;
+      if (notify && mounted) setState(() {});
+    }
+  }
+
   static bool _rectAlmostEqual(Rect? a, Rect? b) {
     if (a == null || b == null) return a == b;
     const eps = 0.5;
@@ -445,7 +517,10 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
         }
       }
       if (next != null && !_rectAlmostEqual(_rect, next)) {
-        setState(() => _rect = next);
+        _rect = next;
+        _recomputeAdaptiveTone(notify: false);
+        setState(() {});
+        _sampler?.scheduleSample();
       }
     });
   }
@@ -453,9 +528,11 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   @override
   Widget build(BuildContext context) {
     final glass = widget.glass ?? GlassThemeExtension.of(context);
-    if (!glass.shouldUseBackdrop(context, widget.role)) {
-      return widget.child;
-    }
+    final effectiveOverDark = (widget.lockTone ||
+            !glass.autoContrast ||
+            glass.effectiveReduceTransparency(context))
+        ? glass.isDark
+        : (_isOverDark ?? glass.isDark);
     Widget buildBackdrop(LiquidGlassLensState? lens) {
       final filter = glass.roleImageFilter(
         context,
@@ -478,13 +555,22 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       );
     }
 
+    final Widget content;
     final lensListenable = widget.lensListenable;
-    if (lensListenable == null || !_needsRectTracking) {
-      return buildBackdrop(null);
+    if (!glass.shouldUseBackdrop(context, widget.role)) {
+      content = widget.child;
+    } else if (lensListenable == null || !LiquidGlassShader.isReady) {
+      content = buildBackdrop(null);
+    } else {
+      content = ValueListenableBuilder<LiquidGlassLensState>(
+        valueListenable: lensListenable,
+        builder: (context, lens, _) => buildBackdrop(lens),
+      );
     }
-    return ValueListenableBuilder<LiquidGlassLensState>(
-      valueListenable: lensListenable,
-      builder: (context, lens, _) => buildBackdrop(lens),
+    return GlassAdaptiveContentScope(
+      isOverDark: effectiveOverDark,
+      backdropLuminance: _backdropLuma,
+      child: content,
     );
   }
 }

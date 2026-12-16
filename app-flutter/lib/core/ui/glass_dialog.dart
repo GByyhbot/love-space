@@ -68,18 +68,20 @@ class GlassDialog extends StatelessWidget {
                 .toList(growable: false),
           )
         : baseGrad;
-    final body = _dialogBody(
-      context,
-      theme,
-      cs,
-      br,
-      fill,
-      surfaceGrad,
-      rimColor,
-      enableSpecular,
-      reduceTransparency,
-      isNested,
-      padding,
+    final body = Builder(
+      builder: (dialogCtx) => _dialogBody(
+        dialogCtx,
+        theme,
+        cs,
+        br,
+        fill,
+        surfaceGrad,
+        rimColor,
+        enableSpecular,
+        reduceTransparency,
+        isNested,
+        padding,
+      ),
     );
     final shadows = isNested
         ? <BoxShadow>[
@@ -119,6 +121,10 @@ class GlassDialog extends StatelessWidget {
                     radius: AppRadius.xl,
                     glass: glass,
                     opticsOverride: LiquidGlassOptics.dialog,
+                    surfaceOverlayColor: Color.alphaBlend(
+                      (surfaceGrad?.colors[1] ?? fill),
+                      glassModalBarrier(theme.brightness),
+                    ),
                     child: GlassBackdropScope(
                       sampled: true,
                       child: GlassModalDepthScope(
@@ -149,11 +155,19 @@ class GlassDialog extends StatelessWidget {
     final glass = GlassThemeExtension.of(context);
     final dark = theme.brightness == Brightness.dark;
     final liveGlass = LiquidGlassShader.isReady && !reduceTransparency;
+    final overDark = liveGlass ? glass.adaptiveIsOverDark(context) : dark;
+    final titleColor = liveGlass
+        ? glass.adaptiveGlassForeground(cs, darkOverride: overDark)
+        : cs.onSurface;
     final titleShadows = liveGlass
-        ? glass.adaptiveGlassTextShadows(context, darkOverride: dark)
+        ? glass.adaptiveGlassTextShadows(context, darkOverride: overDark)
         : null;
     final bodyColor = liveGlass
-        ? Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.32)!
+        ? glass.adaptiveGlassForeground(
+            cs,
+            emphasis: false,
+            darkOverride: overDark,
+          )
         : cs.onSurfaceVariant;
     return Container(
       decoration: BoxDecoration(
@@ -200,7 +214,7 @@ class GlassDialog extends StatelessWidget {
                     DefaultTextStyle.merge(
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
-                        color: cs.onSurface,
+                        color: titleColor,
                         shadows: titleShadows,
                       ),
                       child: title!,

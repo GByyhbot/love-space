@@ -63,7 +63,11 @@ class ComposerDrawerContent extends StatelessWidget {
     final cs = theme.colorScheme;
     final colors = ChromeColors.of(theme);
     final glass = GlassThemeExtension.of(context);
-    final textShadows = glass.adaptiveGlassTextShadows(context);
+    final overDark = glass.adaptiveIsOverDark(context);
+    final textShadows = glass.adaptiveGlassTextShadows(
+      context,
+      darkOverride: overDark,
+    );
     final actions = ComposerDrawerAction.values;
     // 3 列 × 2 行：前 3 一行、后 3 一行。
     final rows = <List<ComposerDrawerAction>>[
@@ -87,7 +91,10 @@ class ComposerDrawerContent extends StatelessWidget {
                       '记录此刻',
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
-                        color: glass.adaptiveGlassForeground(cs),
+                        color: glass.adaptiveGlassForeground(
+                          cs,
+                          darkOverride: overDark,
+                        ),
                         shadows: textShadows,
                       ),
                     ),
@@ -98,6 +105,7 @@ class ComposerDrawerContent extends StatelessWidget {
                         color: glass.adaptiveGlassForeground(
                           cs,
                           emphasis: false,
+                          darkOverride: overDark,
                         ),
                         shadows: textShadows,
                       ),
@@ -144,9 +152,9 @@ class _ActionCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
+    final dark = glass.adaptiveIsOverDark(context);
     return GlassTapScale(
       pressedScale: 0.95,
       child: Material(

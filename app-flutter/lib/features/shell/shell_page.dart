@@ -23,6 +23,7 @@ import '../../core/notify/notify_service.dart' show NotifyCoordinator, onAppResu
 import '../../core/peer/peer_permissions.dart';
 import '../../core/sse/sse_client.dart';
 import '../../core/theme/app_icons.dart';
+import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -280,7 +281,10 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       onPopInvokedWithResult: (didPop, result) {
         if (!didPop && _drawerOpen) _closeComposerDrawer();
       },
-      child: Scaffold(
+      child: GlassBackdropHost(
+        trigger: _tab * 2 + (_drawerOpen ? 1 : 0),
+        fallbackColor: appleCanvasColor(theme),
+        child: Scaffold(
       backgroundColor: appleCanvasColor(theme),
       // 真玻璃壳层：正文滚入毛玻璃顶栏背后，顶栏紧凑标题随滚动平滑淡入。
       extendBodyBehindAppBar: true,
@@ -338,18 +342,21 @@ class _ShellPageState extends ConsumerState<ShellPage> {
           const SizedBox(width: Spacing.xs),
         ],
       ),
-      body: ApplePageBackground(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: ShellChromeScope(
-                topInset: topInset,
-                child: NotificationListener<ScrollNotification>(
-                  onNotification: _onTabScroll,
-                  child: MotionIndexedStack(index: _tab, children: pages),
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: GlassBackdropContent(
+              child: ApplePageBackground(
+                child: ShellChromeScope(
+                  topInset: topInset,
+                  child: NotificationListener<ScrollNotification>(
+                    onNotification: _onTabScroll,
+                    child: MotionIndexedStack(index: _tab, children: pages),
+                  ),
                 ),
               ),
             ),
+          ),
             // 「记录此刻」展开态遮罩：压暗正文、点按收起；Dock 本体在
             // 其上层不受覆盖。收起时透明且不拦截手势（IgnorePointer）。
             Positioned.fill(

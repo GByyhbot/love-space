@@ -8,17 +8,13 @@
 // - CoolApk Liquid Glass Dock (dock-gl.js): interactive magnifying glass lens with edge refraction & chromatic fringe
 // - Liquid Glass Drag Lab (液态玻璃高光.glsl): directional Fresnel rim + velocity-stretched warm-white touch glow
 // - Waterdrop / 6-Layer Glass: hairline light-mode inner dark meniscus for crisp glass thickness on white pages
-// - Dual Adaptive Legibility Engine: per-pixel background luminance floor/ceiling + high-frequency busy-text
-//   softening inside the text plateau, guaranteeing crisp WCAG contrast over dark photos, bright cards & busy text
-//   while keeping smooth matching backgrounds 100% crystal-clear transparent.
 //
 // Impeller coordinate contract (verified against runtime_effect_filter_contents.cc):
 // - uSize (slots 0, 1): automatically filled by Impeller with full backdrop texture size (physical px).
 // - FlutterFragCoord().xy: physical pixel coordinate in that backdrop texture (top-left origin on all backends).
-// - uRect (slots 2..5): exact widget screen rect (left, top, width, height) in physical px.
+// - uRect (slots 2..5): exact widget screen rect (left, top, width, height in physical px).
 // - uLensRect (slots 14..17): interactive sliding lens (centerX, centerY, halfW, halfH) in physical px.
 // - uLensParams (slots 18..21): (activeAmount 0..1, magnify 1.0..1.35, velXNorm -1..1, stretch 0..0.35).
-// - uAutoContrast (slot 22): automatic background-adaptive text visibility strength (0.0 off .. 1.0 full).
 
 uniform vec2 uSize;                 // slots 0, 1 (auto-filled by Impeller)
 uniform vec4 uRect;                 // slots 2, 3, 4, 5 (left, top, width, height in physical px)
@@ -32,7 +28,6 @@ uniform float uSaturation;          // slot 12 (vibrancy multiplier, e.g. 1.45 -
 uniform float uDark;                // slot 13 (0.0 light, 1.0 dark)
 uniform vec4 uLensRect;             // slots 14, 15, 16, 17 (centerX, centerY, halfW, halfH in physical px)
 uniform vec4 uLensParams;           // slots 18, 19, 20, 21 (activeAmount, magnify, velXNorm, stretch)
-uniform float uAutoContrast;        // slot 22 (0.0..1.0 adaptive background contrast protection)
 
 uniform sampler2D uTexture;
 
@@ -46,10 +41,6 @@ vec2 toTexUv(vec2 px) {
   uv.y = 1.0 - uv.y;
 #endif
   return uv;
-}
-
-float lumaOf(vec3 rgb) {
-  return dot(rgb, vec3(0.2126, 0.7152, 0.0722));
 }
 
 float sdRoundedRect(vec2 coord, vec2 halfSize, float radius) {
@@ -85,14 +76,20 @@ vec3 sampleSafe(vec2 px, vec3 fallbackRgb) {
   return mix(fallbackRgb, rgb, smoothstep(0.05, 0.95, c.a));
 }
 
-// Ultra-clean 5-tap crystal micro-blur (per AVF-BTN-007: <= 1.2dp keeps glass truly clear, never milky).
+// Smooth 9-tap isotropic Gaussian micro-blur (zero cross-ghosting, crystal clear <= 1.2dp).
 vec3 sampleCrystalBlur(vec2 px, float r, vec3 fallbackRgb) {
   if (r <= 0.25) return sampleSafe(px, fallbackRgb);
-  vec3 sum = sampleSafe(px, fallbackRgb) * 0.36;
-  sum += sampleSafe(px + vec2( r,  0.0), fallbackRgb) * 0.16;
-  sum += sampleSafe(px + vec2(-r,  0.0), fallbackRgb) * 0.16;
-  sum += sampleSafe(px + vec2( 0.0,  r), fallbackRgb) * 0.16;
-  sum += sampleSafe(px + vec2( 0.0, -r), fallbackRgb) * 0.16;
+  float d = min(r, 3.0);
+  float diag = d * 0.70710678;
+  vec3 sum = sampleSafe(px, fallbackRgb) * 0.28;
+  sum += sampleSafe(px + vec2( d,  0.0), fallbackRgb) * 0.11;
+  sum += sampleSafe(px + vec2(-d,  0.0), fallbackRgb) * 0.11;
+  sum += sampleSafe(px + vec2( 0.0,  d), fallbackRgb) * 0.11;
+  sum += sampleSafe(px + vec2( 0.0, -d), fallbackRgb) * 0.11;
+  sum += sampleSafe(px + vec2( diag,  diag), fallbackRgb) * 0.07;
+  sum += sampleSafe(px + vec2(-diag,  diag), fallbackRgb) * 0.07;
+  sum += sampleSafe(px + vec2( diag, -diag), fallbackRgb) * 0.07;
+  sum += sampleSafe(px + vec2(-diag, -diag), fallbackRgb) * 0.07;
   return sum;
 }
 
@@ -131,55 +128,11 @@ void main() {
   float insideMask = smoothstep(2.0, -0.5, sd);
   float outerDecay = smoothstep(14.0, 1.5, sd);
   float edgeDepth = max(-sd, 0.0);
-  float textZone = insideMask * smoothstep(2.0, max(refHeight * 0.55, 8.0), edgeDepth);
-
-  // Per-pixel local background luminance & detail variance probe (9-tap dual-ring neighborhood):
-  // - Outer cardinal ring catches macro photo/card brightness changes.
-  // - Inner diagonal ring (~2-4dp) catches thin scrolling text strokes to prevent "字叠字".
-  float autoStrength = clamp(uAutoContrast, 0.0, 1.0);
-  float localLuma = lumaOf(fallbackRgb);
-  float localSpread = 0.0;
-  vec3 wideAvg = fallbackRgb;
-  if (autoStrength > 0.001) {
-    float probeR = clamp(minHalf * 0.36, 12.0, 26.0);
-    float probeM = probeR * 0.45;
-    vec3 p0 = fallbackRgb;
-    vec3 p1 = sampleSafe(coord + vec2( probeR,  0.0), fallbackRgb);
-    vec3 p2 = sampleSafe(coord + vec2(-probeR,  0.0), fallbackRgb);
-    vec3 p3 = sampleSafe(coord + vec2( 0.0,  probeR), fallbackRgb);
-    vec3 p4 = sampleSafe(coord + vec2( 0.0, -probeR), fallbackRgb);
-    vec3 q1 = sampleSafe(coord + vec2( probeM,  probeM), fallbackRgb);
-    vec3 q2 = sampleSafe(coord + vec2(-probeM,  probeM), fallbackRgb);
-    vec3 q3 = sampleSafe(coord + vec2( probeM, -probeM), fallbackRgb);
-    vec3 q4 = sampleSafe(coord + vec2(-probeM, -probeM), fallbackRgb);
-    float l0 = lumaOf(p0);
-    float l1 = lumaOf(p1);
-    float l2 = lumaOf(p2);
-    float l3 = lumaOf(p3);
-    float l4 = lumaOf(p4);
-    float m1 = lumaOf(q1);
-    float m2 = lumaOf(q2);
-    float m3 = lumaOf(q3);
-    float m4 = lumaOf(q4);
-    localLuma = l0 * 0.20 + (l1 + l2 + l3 + l4) * 0.10 + (m1 + m2 + m3 + m4) * 0.10;
-    float lMax = max(l0, max(max(max(l1, l2), max(l3, l4)), max(max(m1, m2), max(m3, m4))));
-    float lMin = min(l0, min(min(min(l1, l2), min(l3, l4)), min(min(m1, m2), min(m3, m4))));
-    localSpread = lMax - lMin;
-    wideAvg = p0 * 0.16 + (p1 + p2 + p3 + p4) * 0.11 + (q1 + q2 + q3 + q4) * 0.10;
-  }
-
-  // High-frequency detail / competing-text detector: zero over smooth backgrounds, softens colliding text.
-  float busy = smoothstep(0.12, 0.48, localSpread) * textZone * autoStrength;
 
   vec3 color;
   if (-sd >= refHeight) {
-    // Crystal-clear flat center plateau: zero geometric distortion on text/icons;
-    // dynamically softens ONLY when sharp competing background text passes behind.
-    float adaptiveBlur = uBlurPx + busy * max(uBlurPx * 2.8, 5.5);
-    color = sampleCrystalBlur(coord, adaptiveBlur, fallbackRgb);
-    if (busy > 0.001) {
-      color = mix(color, wideAvg, busy * 0.52);
-    }
+    // Crystal-clear flat center plateau: zero geometric distortion & zero ghosting.
+    color = sampleCrystalBlur(coord, uBlurPx, fallbackRgb);
   } else {
     float clampedSd = min(sd, 0.0);
     float t = clamp(-clampedSd / refHeight, 0.0, 1.0);
@@ -221,24 +174,6 @@ void main() {
 
   // Vibrancy makes refracted colors pop like real crystal.
   color = applyVibrancy(color, uSaturation);
-
-  // Adaptive per-pixel background legibility cushion:
-  // - Light mode (dark text): zero change over light areas; smoothly lifts dark photos into luminous crystal.
-  // - Dark mode (white text): zero change over dark areas; smoothly deepens bright photos into smoky crystal.
-  // Outer bevel keeps stronger raw color refraction while center text plateau maintains WCAG AA/AAA contrast.
-  if (autoStrength > 0.001) {
-    if (uDark < 0.5) {
-      float needLift = smoothstep(0.68, 0.12, localLuma) * autoStrength;
-      float liftStrength = clamp(needLift * (0.26 + 0.48 * textZone) + busy * 0.24, 0.0, 0.78);
-      vec3 lightCushion = mix(vec3(0.94, 0.95, 0.97), clamp(color * 0.42 + vec3(0.58), 0.0, 1.0), 0.35);
-      color = mix(color, lightCushion, liftStrength);
-    } else {
-      float needDim = smoothstep(0.32, 0.86, localLuma) * autoStrength;
-      float dimStrength = clamp(needDim * (0.28 + 0.48 * textZone) + busy * 0.26, 0.0, 0.80);
-      vec3 darkCushion = mix(vec3(0.09, 0.10, 0.13), color * 0.30, 0.30);
-      color = mix(color, darkCushion, dimStrength);
-    }
-  }
 
   // Subtle top-down internal optical depth sheen (AVF-BTN-007 line 24).
   float topSheen = smoothstep(halfSize.y * 0.35, -halfSize.y, centeredCoord.y);
@@ -294,16 +229,6 @@ void main() {
         sampleSafe(samplePos - lCa, fallbackRgb).b
       );
       lensCol = applyVibrancy(lensCol, uSaturation * 1.04);
-      // Keep text readable inside the active sliding lens too.
-      if (autoStrength > 0.001) {
-        if (uDark < 0.5) {
-          float lensLift = smoothstep(0.66, 0.12, lumaOf(lensCol)) * autoStrength * 0.58;
-          lensCol = mix(lensCol, vec3(0.95, 0.96, 0.98), lensLift);
-        } else {
-          float lensDim = smoothstep(0.34, 0.86, lumaOf(lensCol)) * autoStrength * 0.62;
-          lensCol = mix(lensCol, vec3(0.10, 0.11, 0.14), lensDim);
-        }
-      }
       lensCol = clamp(lensCol * mix(1.03, 1.05, uDark) + vec3(0.025) * lensA, 0.0, 1.0);
 
       // Directional rim highlight on moving glass droplet

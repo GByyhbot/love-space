@@ -17,6 +17,7 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../../core/theme/glass_luminance.dart';
 import '../../core/ui/apple_ui.dart';
 import 'web_chrome.dart';
 
@@ -85,31 +86,40 @@ class GlassPageScaffold extends StatelessWidget {
         (showBack && canPop
             ? WebBackButton(forceDark: forceDark)
             : null);
-    return Scaffold(
-      backgroundColor: backgroundColor ?? appleCanvasColor(theme),
-      extendBodyBehindAppBar: true,
-      resizeToAvoidBottomInset: resizeToAvoidBottomInset,
-      appBar: AppleGlassAppBar(
-        collapsedTitle: title,
-        title: titleWidget,
-        // 二级页无「页头大标题滚动收起」交互：恒 1.0，标题常显。
-        collapseProgress: 1.0,
-        leading: effectiveLeading,
-        actions: actions,
-        forceDark: forceDark,
-        scrimColor: scrimColor,
-      ),
-      floatingActionButton: floatingActionButton,
-      floatingActionButtonLocation: floatingActionButtonLocation,
-      bottomNavigationBar: bottomNavigationBar,
-      body: ShellChromeScope(
-        topInset: topInset,
-        child: MediaQuery(
-          // 注入顶部让位：SafeArea 与读 MediaQuery.padding 的容器自动生效。
-          data: MediaQuery.of(context).copyWith(
-            padding: MediaQuery.paddingOf(context).copyWith(top: topInset),
+    final canvasColor =
+        (backgroundColor != null && backgroundColor != Colors.transparent)
+            ? backgroundColor!
+            : appleCanvasColor(theme);
+    return GlassBackdropHost(
+      fallbackColor: canvasColor,
+      child: Scaffold(
+        backgroundColor: backgroundColor ?? appleCanvasColor(theme),
+        extendBodyBehindAppBar: true,
+        resizeToAvoidBottomInset: resizeToAvoidBottomInset,
+        appBar: AppleGlassAppBar(
+          collapsedTitle: title,
+          title: titleWidget,
+          // 二级页无「页头大标题滚动收起」交互：恒 1.0，标题常显。
+          collapseProgress: 1.0,
+          leading: effectiveLeading,
+          actions: actions,
+          forceDark: forceDark,
+          scrimColor: scrimColor,
+        ),
+        floatingActionButton: floatingActionButton,
+        floatingActionButtonLocation: floatingActionButtonLocation,
+        bottomNavigationBar: bottomNavigationBar,
+        body: GlassBackdropContent(
+          child: ShellChromeScope(
+            topInset: topInset,
+            child: MediaQuery(
+              // 注入顶部让位：SafeArea 与读 MediaQuery.padding 的容器自动生效。
+              data: MediaQuery.of(context).copyWith(
+                padding: MediaQuery.paddingOf(context).copyWith(top: topInset),
+              ),
+              child: wrapBackground ? ApplePageBackground(child: body) : body,
+            ),
           ),
-          child: wrapBackground ? ApplePageBackground(child: body) : body,
         ),
       ),
     );

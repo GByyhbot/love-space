@@ -8,6 +8,7 @@ import 'dart:ui' show lerpDouble;
 
 import 'package:flutter/material.dart';
 
+import 'glass_luminance.dart';
 import 'glass_tokens.dart';
 import 'liquid_glass_shader.dart';
 
@@ -105,8 +106,20 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   bool effectiveReduceMotion(BuildContext context) =>
       reduceMotion || MediaQuery.disableAnimationsOf(context);
 
-  /// 液态玻璃前景文字/图标的自适应柔和对比光晕：
-  /// 降低极亮/极暗照片或滚动细字透底时造成的笔画粘连，降透明/关闭自适应时自动清空。
+  /// 解析当前玻璃前景文字应遵循的背景极性（true = 玻璃下为暗背景，应显示亮白文字；
+  /// false = 玻璃下为亮背景，应显示深墨文字）。
+  bool adaptiveIsOverDark(
+    BuildContext context, {
+    bool forceDark = false,
+  }) {
+    if (forceDark) return true;
+    if (!autoContrast || effectiveReduceTransparency(context)) {
+      return isDark;
+    }
+    return GlassAdaptiveContentScope.isOverDarkOf(context) ?? isDark;
+  }
+
+  /// 液态玻璃前景文字/图标的轻量对比微光晕（保持清晰边缘，不做重雾涂抹）。
   List<Shadow> adaptiveGlassTextShadows(
     BuildContext context, {
     bool? darkOverride,
@@ -114,30 +127,52 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     if (!autoContrast || effectiveReduceTransparency(context)) {
       return const <Shadow>[];
     }
-    final dark = darkOverride ?? isDark;
+    final dark = darkOverride ?? adaptiveIsOverDark(context);
     return <Shadow>[
       Shadow(
         color: dark
-            ? Colors.black.withValues(alpha: 0.56)
-            : Colors.white.withValues(alpha: 0.86),
-        blurRadius: 6,
+            ? Colors.black.withValues(alpha: 0.42)
+            : Colors.white.withValues(alpha: 0.68),
+        blurRadius: 4,
       ),
     ];
   }
 
-  /// 液态玻璃表面上的高可读前景色（主/次文字与未选图标），避免低对比灰字透底消失。
+  /// 液态玻璃表面上的背景自适应前景色（主/次文字与图标）：
+  /// 玻璃下方为暗照片时自动切亮白，亮背景时自动切深墨（跨明暗主题均保持高对比）。
   Color adaptiveGlassForeground(
     ColorScheme cs, {
     bool emphasis = true,
     bool? darkOverride,
   }) {
-    final dark = darkOverride ?? isDark;
-    if (emphasis) {
-      return dark ? Colors.white.withValues(alpha: 0.96) : cs.onSurface;
+    final overDark = darkOverride ?? isDark;
+    if (overDark) {
+      return Colors.white.withValues(alpha: emphasis ? 0.96 : 0.86);
     }
-    return dark
-        ? Colors.white.withValues(alpha: 0.86)
+    if (isDark) {
+      // 深色主题下遇到纯白/高光背景时强制回落深墨，避免 cs.onSurface 仍是白色导致看不见。
+      return const Color(0xFF14161B).withValues(alpha: emphasis ? 0.94 : 0.78);
+    }
+    return emphasis
+        ? cs.onSurface
         : Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.55)!;
+  }
+
+  /// 液态玻璃表面上的自适应强调色（选中 Tab / 勾选图标）：暗底提亮、亮底压深。
+  Color adaptiveGlassAccent(
+    ColorScheme cs, {
+    bool? darkOverride,
+  }) {
+    final overDark = darkOverride ?? isDark;
+    final luma = cs.primary.computeLuminance();
+    if (overDark) {
+      return luma < 0.28
+          ? Color.lerp(cs.primary, Colors.white, 0.52)!
+          : cs.primary;
+    }
+    return luma > 0.36
+        ? Color.lerp(cs.primary, const Color(0xFF14161B), 0.35)!
+        : cs.primary;
   }
 
   /// 按用途角色解析填充底色（自动遵守降透明、高对比与滚动插值）。
@@ -323,7 +358,6 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       optics: optics,
       widgetRect: widgetRect,
       lens: lens,
-      autoContrast: autoContrast ? 1.0 : 0.0,
       reduceTransparency: false,
     );
     final shaderActive = LiquidGlassShader.isReady &&

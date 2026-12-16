@@ -421,32 +421,44 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                 height: ChromeMetrics.dockHandleRow,
                 width: double.infinity,
                 child: Center(
-                  child: InkWell(
-                    onTap: widget.drawerExpanded
-                        ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
-                        : widget.onOpenDrawer,
-                    borderRadius: BorderRadius.circular(99),
-                    child: AnimatedContainer(
-                      duration: reduceMotion ? Duration.zero : Motion.base,
-                      curve: Curves.easeOutCubic,
-                      width: widget.drawerExpanded
-                          ? ChromeMetrics.dockHandleWidth + 8
-                          : ChromeMetrics.dockHandleWidth,
-                      height: ChromeMetrics.dockHandleHeight,
-                      decoration: BoxDecoration(
-                        color: widget.drawerExpanded
-                            ? colors.dockHandle.withValues(alpha: 0.72)
-                            : colors.dockHandle,
+                  child: Builder(
+                    builder: (handleCtx) {
+                      final overDark = glass.adaptiveIsOverDark(handleCtx);
+                      final handleBase = overDark
+                          ? Colors.white.withValues(alpha: 0.46)
+                          : (glass.isDark
+                              ? const Color(0xFF14161B).withValues(alpha: 0.32)
+                              : colors.dockHandle);
+                      return InkWell(
+                        onTap: widget.drawerExpanded
+                            ? (widget.onCloseDrawer ?? widget.onOpenDrawer)
+                            : widget.onOpenDrawer,
                         borderRadius: BorderRadius.circular(99),
-                      ),
-                    ),
+                        child: AnimatedContainer(
+                          duration: reduceMotion ? Duration.zero : Motion.base,
+                          curve: Curves.easeOutCubic,
+                          width: widget.drawerExpanded
+                              ? ChromeMetrics.dockHandleWidth + 8
+                              : ChromeMetrics.dockHandleWidth,
+                          height: ChromeMetrics.dockHandleHeight,
+                          decoration: BoxDecoration(
+                            color: widget.drawerExpanded
+                                ? handleBase.withValues(alpha: 0.72)
+                                : handleBase,
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      );
+                    },
                   ),
                 ),
               ),
             ),
           ),
           const SizedBox(height: 2),
-          _navigation(context, reduceMotion),
+          Builder(
+            builder: (navCtx) => _navigation(navCtx, reduceMotion),
+          ),
         ],
       ),
     );
@@ -535,15 +547,19 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
   ) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
+    final overDark = glass.adaptiveIsOverDark(context);
     final active = tab.$1 == widget.currentIndex;
     final fg = active
-        ? cs.primary
-        : glass.adaptiveGlassForeground(cs, emphasis: false, darkOverride: dark);
+        ? glass.adaptiveGlassAccent(cs, darkOverride: overDark)
+        : glass.adaptiveGlassForeground(
+            cs,
+            emphasis: false,
+            darkOverride: overDark,
+          );
     final textShadows = glass.adaptiveGlassTextShadows(
       context,
-      darkOverride: dark,
+      darkOverride: overDark,
     );
     return Material(
       color: Colors.transparent,
@@ -558,30 +574,40 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
             scale: active ? 1.0 : 0.94,
             duration: reduceMotion ? Duration.zero : Motion.fast,
             curve: Motion.springCurve,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(
-                  tab.$2,
-                  size: ChromeMetrics.navIconSize,
-                  color: fg,
-                  shadows: textShadows,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  tab.$3,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: ChromeMetrics.navLabelSize,
-                    height: 1.1,
-                    fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                    color: fg,
-                    shadows: textShadows,
-                  ),
-                ),
-              ],
+            child: TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: fg),
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedFg, _) {
+                final color = animatedFg ?? fg;
+                return Column(
+                  mainAxisSize: MainAxisSize.min,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(
+                      tab.$2,
+                      size: ChromeMetrics.navIconSize,
+                      color: color,
+                      shadows: textShadows,
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      tab.$3,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: ChromeMetrics.navLabelSize,
+                        height: 1.1,
+                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                        color: color,
+                        shadows: textShadows,
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
           ),
@@ -1044,7 +1070,24 @@ class WebTopIconButton extends StatelessWidget {
     final colors = ChromeColors.of(theme);
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
-    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final dark = glass.adaptiveIsOverDark(context, forceDark: forceDark);
+    final targetIconColor = onPressed == null
+        ? glass
+            .adaptiveGlassForeground(
+              theme.colorScheme,
+              emphasis: false,
+              darkOverride: dark,
+            )
+            .withValues(alpha: 0.4)
+        : glass.adaptiveGlassForeground(
+            theme.colorScheme,
+            emphasis: false,
+            darkOverride: dark,
+          );
+    final iconShadows = onPressed == null
+        ? null
+        : glass.adaptiveGlassTextShadows(context, darkOverride: dark);
     final circleBtn = Container(
       decoration: BoxDecoration(
         shape: BoxShape.circle,
@@ -1096,19 +1139,18 @@ class WebTopIconButton extends StatelessWidget {
                 },
           customBorder: const CircleBorder(),
           child: Center(
-            child: Icon(
-              icon,
-              size: ChromeMetrics.topBtnIconSize,
-              color: onPressed == null
-                  ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)
-                  : glass.adaptiveGlassForeground(
-                      theme.colorScheme,
-                      emphasis: false,
-                      darkOverride: dark,
-                    ),
-              shadows: onPressed == null
-                  ? null
-                  : glass.adaptiveGlassTextShadows(context, darkOverride: dark),
+            child: TweenAnimationBuilder<Color?>(
+              tween: ColorTween(end: targetIconColor),
+              duration: reduceMotion
+                  ? Duration.zero
+                  : const Duration(milliseconds: 180),
+              curve: Curves.easeOutCubic,
+              builder: (context, animatedColor, _) => Icon(
+                icon,
+                size: ChromeMetrics.topBtnIconSize,
+                color: animatedColor ?? targetIconColor,
+                shadows: iconShadows,
+              ),
             ),
           ),
         ),
@@ -1209,7 +1251,24 @@ class WebCapsuleTextButton extends StatelessWidget {
     final colors = ChromeColors.of(theme);
     final glass = GlassThemeExtension.of(context);
     final reduced = glass.effectiveReduceTransparency(context);
-    final dark = theme.brightness == Brightness.dark;
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final dark = glass.adaptiveIsOverDark(context, forceDark: forceDark);
+    final targetColor = onPressed == null
+        ? glass
+            .adaptiveGlassForeground(
+              theme.colorScheme,
+              emphasis: false,
+              darkOverride: dark,
+            )
+            .withValues(alpha: 0.4)
+        : glass.adaptiveGlassForeground(
+            theme.colorScheme,
+            emphasis: true,
+            darkOverride: dark,
+          );
+    final labelShadows = onPressed == null
+        ? null
+        : glass.adaptiveGlassTextShadows(context, darkOverride: dark);
     return Material(
       color: Colors.transparent,
       child: InkWell(
@@ -1247,24 +1306,22 @@ class WebCapsuleTextButton extends StatelessWidget {
             ),
           ),
           alignment: Alignment.center,
-          child: Text(
-            label,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w600,
-              color: onPressed == null
-                  ? theme.colorScheme.onSurfaceVariant
-                      .withValues(alpha: 0.4)
-                  : glass.adaptiveGlassForeground(
-                      theme.colorScheme,
-                      emphasis: true,
-                      darkOverride: dark,
-                    ),
-              shadows: onPressed == null
-                  ? null
-                  : glass.adaptiveGlassTextShadows(context, darkOverride: dark),
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: targetColor),
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedColor, _) => Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: animatedColor ?? targetColor,
+                shadows: labelShadows,
+              ),
             ),
           ),
         ),

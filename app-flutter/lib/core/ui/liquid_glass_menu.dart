@@ -403,7 +403,7 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
                     item: entry,
                     selected:
                         entry.selected || (initialValue != null && entry.value == initialValue),
-                    dark: dark,
+                    forceDark: forceDark,
                     cs: cs,
                     glass: glass,
                     onTap: entry.enabled ? () => onPick(entry.value) : null,
@@ -491,6 +491,8 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
                 glass: glass,
                 animation: animation,
                 opticsOverride: LiquidGlassOptics.menu,
+                lockTone: forceDark,
+                surfaceOverlayColor: surfaceGrad?.colors[1],
                 child: surface,
               )
             : surface,
@@ -503,7 +505,7 @@ class _MenuRow<T> extends StatelessWidget {
   const _MenuRow({
     required this.item,
     required this.selected,
-    required this.dark,
+    required this.forceDark,
     required this.cs,
     required this.glass,
     required this.onTap,
@@ -511,34 +513,39 @@ class _MenuRow<T> extends StatelessWidget {
 
   final LiquidGlassMenuItem<T> item;
   final bool selected;
-  final bool dark;
+  final bool forceDark;
   final ColorScheme cs;
   final GlassThemeExtension glass;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final overDark = glass.adaptiveIsOverDark(context, forceDark: forceDark);
+    final accent = glass.adaptiveGlassAccent(cs, darkOverride: overDark);
+    final dangerColor = overDark ? const Color(0xFFFF8A80) : cs.error;
     final baseFg = item.destructive
-        ? cs.error
-        : (selected ? cs.primary : cs.onSurface);
+        ? dangerColor
+        : (selected
+            ? accent
+            : glass.adaptiveGlassForeground(cs, darkOverride: overDark));
     final fg = item.enabled ? baseFg : baseFg.withValues(alpha: 0.42);
     final textShadows = item.enabled
-        ? glass.adaptiveGlassTextShadows(context, darkOverride: dark)
+        ? glass.adaptiveGlassTextShadows(context, darkOverride: overDark)
         : const <Shadow>[];
 
     return InkWell(
       onTap: onTap,
       borderRadius: BorderRadius.circular(AppRadius.small),
-      splashColor: (item.destructive ? cs.error : cs.primary)
-          .withValues(alpha: dark ? 0.16 : 0.10),
-      highlightColor: (dark ? Colors.white : Colors.black)
-          .withValues(alpha: dark ? 0.08 : 0.05),
+      splashColor: (item.destructive ? dangerColor : accent)
+          .withValues(alpha: overDark ? 0.16 : 0.10),
+      highlightColor: (overDark ? Colors.white : Colors.black)
+          .withValues(alpha: overDark ? 0.08 : 0.05),
       child: Container(
         constraints: const BoxConstraints(minHeight: AppTouch.minTarget),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
         decoration: selected
             ? BoxDecoration(
-                color: cs.primary.withValues(alpha: dark ? 0.18 : 0.10),
+                color: accent.withValues(alpha: overDark ? 0.18 : 0.10),
                 borderRadius: BorderRadius.circular(AppRadius.small),
               )
             : null,
@@ -567,7 +574,7 @@ class _MenuRow<T> extends StatelessWidget {
               Icon(
                 Icons.check_rounded,
                 size: 17,
-                color: cs.primary,
+                color: accent,
                 shadows: textShadows,
               ),
             ],

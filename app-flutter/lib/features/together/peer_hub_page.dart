@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/liquid_glass_shader.dart';
@@ -127,48 +128,68 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
     final meta = _tabs[_tab];
     final hideChrome = _trackFullscreen && _tab == 1;
 
-    return Scaffold(
-      backgroundColor: appleCanvasColor(theme),
-      extendBodyBehindAppBar: true,
-      appBar: hideChrome
-          ? null
-          : AppleGlassAppBar(
-              collapsedTitle: meta.title,
-              collapseProgress: 1.0,
-              leading: WebBackButton(
-                key: const Key('peer-hub-back'),
-                onPressed: () {
-                  if (context.canPop()) {
-                    context.pop();
-                  } else {
-                    Navigator.of(context).maybePop();
-                  }
-                },
-              ),
-              actions: [
-                Padding(
-                  padding: const EdgeInsets.only(right: Spacing.lg),
-                  child: Center(
-                    child: Text(
-                      meta.sub,
-                      style: theme.textTheme.labelSmall?.copyWith(
-                        color: cs.outline,
+    return GlassBackdropHost(
+      trigger: _tab,
+      fallbackColor: appleCanvasColor(theme),
+      child: Scaffold(
+        backgroundColor: appleCanvasColor(theme),
+        extendBodyBehindAppBar: true,
+        appBar: hideChrome
+            ? null
+            : AppleGlassAppBar(
+                collapsedTitle: meta.title,
+                collapseProgress: 1.0,
+                leading: WebBackButton(
+                  key: const Key('peer-hub-back'),
+                  onPressed: () {
+                    if (context.canPop()) {
+                      context.pop();
+                    } else {
+                      Navigator.of(context).maybePop();
+                    }
+                  },
+                ),
+                actions: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: Spacing.lg),
+                    child: Center(
+                      child: Builder(
+                        builder: (barCtx) {
+                          final g = GlassThemeExtension.of(barCtx);
+                          final overDark = g.adaptiveIsOverDark(barCtx);
+                          return Text(
+                            meta.sub,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              color: g.adaptiveGlassForeground(
+                                cs,
+                                emphasis: false,
+                                darkOverride: overDark,
+                              ),
+                              shadows: g.adaptiveGlassTextShadows(
+                                barCtx,
+                                darkOverride: overDark,
+                              ),
+                            ),
+                          );
+                        },
                       ),
                     ),
                   ),
-                ),
-              ],
-            ),
-      body: ApplePageBackground(
-        child: Stack(
+                ],
+              ),
+        body: Stack(
           children: [
             Positioned.fill(
-              child: ShellChromeScope(
-                topInset: hideChrome ? 0.0 : topInset,
-                child: MotionIndexedStack(
-                  index: _tab,
-                  motion: _tab != 1,
-                  children: [for (var i = 0; i < 4; i++) _buildTab(i)],
+              child: GlassBackdropContent(
+                child: ApplePageBackground(
+                  child: ShellChromeScope(
+                    topInset: hideChrome ? 0.0 : topInset,
+                    child: MotionIndexedStack(
+                      index: _tab,
+                      motion: _tab != 1,
+                      children: [for (var i = 0; i < 4; i++) _buildTab(i)],
+                    ),
+                  ),
                 ),
               ),
             ),
@@ -271,17 +292,20 @@ class _HubTabItem extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
+    final overDark = glass.adaptiveIsOverDark(context);
+    final reduceMotion = glass.effectiveReduceMotion(context);
     final textShadows = glass.adaptiveGlassTextShadows(
       context,
-      darkOverride: dark,
+      darkOverride: overDark,
     );
     final fg = selected
-        ? (dark ? cs.onPrimaryContainer : cs.primary)
-        : (dark
-            ? Colors.white.withValues(alpha: 0.86)
-            : Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.55)!);
+        ? (overDark ? cs.onPrimaryContainer : glass.adaptiveGlassAccent(cs, darkOverride: false))
+        : (overDark
+            ? Colors.white.withValues(alpha: 0.88)
+            : (glass.isDark
+                ? const Color(0xFF14161B).withValues(alpha: 0.78)
+                : Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.55)!));
 
     return Semantics(
       selected: selected,
@@ -291,27 +315,37 @@ class _HubTabItem extends StatelessWidget {
         onTap: onTap,
         child: SizedBox(
           height: ChromeMetrics.navItemHeight,
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(
-                icon,
-                size: ChromeMetrics.navIconSize,
-                color: fg,
-                shadows: textShadows,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                style: theme.textTheme.labelSmall?.copyWith(
-                  fontSize: ChromeMetrics.navLabelSize,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-                  color: fg,
-                  shadows: textShadows,
-                ),
-              ),
-            ],
+          child: TweenAnimationBuilder<Color?>(
+            tween: ColorTween(end: fg),
+            duration: reduceMotion
+                ? Duration.zero
+                : const Duration(milliseconds: 180),
+            curve: Curves.easeOutCubic,
+            builder: (context, animatedFg, _) {
+              final color = animatedFg ?? fg;
+              return Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: ChromeMetrics.navIconSize,
+                    color: color,
+                    shadows: textShadows,
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    label,
+                    maxLines: 1,
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      fontSize: ChromeMetrics.navLabelSize,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+                      color: color,
+                      shadows: textShadows,
+                    ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
