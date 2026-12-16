@@ -240,11 +240,11 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
           SegmentHighlight(
             target: Rect.fromLTWH(
               start + 1.5,
-              3.5,
+              4.5,
               widths[_tab] - 3.0,
-              height - 7.0,
+              height - 9.0,
             ),
-            radius: (height - 7.0) / 2,
+            radius: (height - 9.0) / 2,
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -262,6 +262,10 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
                           type: MaterialType.transparency,
                           child: InkWell(
                             customBorder: const StadiumBorder(),
+                            splashFactory: NoSplash.splashFactory,
+                            overlayColor: const WidgetStatePropertyAll<Color>(
+                              Colors.transparent,
+                            ),
                             onTap: () {
                               HapticFeedback.selectionClick();
                               if (_tab != i) setState(() => _tab = i);

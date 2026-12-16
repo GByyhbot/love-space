@@ -639,30 +639,56 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final animDuration = reduceMotion ? Duration.zero : Motion.fast;
     final pillBr = BorderRadius.circular(999);
 
-    Widget wrapGlassCapsule(Widget child, {EdgeInsetsGeometry? pad}) {
+    Widget wrapGlassCapsule(
+      Widget child, {
+      EdgeInsetsGeometry? pad,
+      double alphaScale = 1.0,
+    }) {
+      LinearGradient scaleGrad(LinearGradient g) => alphaScale >= 0.999
+          ? g
+          : LinearGradient(
+              begin: g.begin,
+              end: g.end,
+              stops: g.stops,
+              colors: [
+                for (final c in g.colors)
+                  c.withValues(alpha: c.a * alphaScale),
+              ],
+            );
       final padded = pad == null ? child : Padding(padding: pad, child: child);
+      final scaledSurfaceGrad =
+          surfaceGrad == null ? null : scaleGrad(surfaceGrad);
       final surface = Container(
         decoration: BoxDecoration(
-          color: surfaceGrad == null ? bgColor : null,
-          gradient: surfaceGrad,
+          color: scaledSurfaceGrad == null
+              ? bgColor.withValues(alpha: bgColor.a * alphaScale)
+              : null,
+          gradient: scaledSurfaceGrad,
           borderRadius: pillBr,
         ),
         foregroundDecoration: reduceTransparency
             ? null
             : BoxDecoration(
                 borderRadius: pillBr,
-                gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+                gradient: scaleGrad(
+                  glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+                ),
               ),
         child: CustomPaint(
           foregroundPainter: LiquidGlassRimPainter(
             borderRadius: pillBr,
             gradient: reduceTransparency
                 ? null
-                : glass.roleRimGradient(cs, GlassRole.chromeTop),
-            solidColor: reduceTransparency ? glass.borderColor(cs) : null,
-            contrastAlpha: dark
-                ? GlassStrokeTokens.outerContrastDarkAlpha
-                : GlassStrokeTokens.outerContrastLightAlpha,
+                : scaleGrad(glass.roleRimGradient(cs, GlassRole.chromeTop)),
+            solidColor: reduceTransparency
+                ? glass.borderColor(cs).withValues(
+                      alpha: glass.borderColor(cs).a * alphaScale,
+                    )
+                : null,
+            contrastAlpha: (dark
+                    ? GlassStrokeTokens.outerContrastDarkAlpha
+                    : GlassStrokeTokens.outerContrastLightAlpha) *
+                alphaScale,
             strokeWidth: GlassStrokeTokens.liquidRimWidth,
           ),
           child: useBackdrop
@@ -678,13 +704,17 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               : <BoxShadow>[
                   BoxShadow(
                     blurStyle: BlurStyle.outer,
-                    color: Colors.black.withValues(alpha: dark ? 0.28 : 0.06),
+                    color: Colors.black.withValues(
+                      alpha: (dark ? 0.28 : 0.06) * alphaScale,
+                    ),
                     blurRadius: 4,
                     offset: const Offset(0, 1.5),
                   ),
                   BoxShadow(
                     blurStyle: BlurStyle.outer,
-                    color: Colors.black.withValues(alpha: dark ? 0.36 : 0.10),
+                    color: Colors.black.withValues(
+                      alpha: (dark ? 0.36 : 0.10) * alphaScale,
+                    ),
                     blurRadius: 18,
                     spreadRadius: -3,
                     offset: const Offset(0, 6),
@@ -782,39 +812,41 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bool actionsCapsuleOnly = actions.isNotEmpty && leading == null;
     final Widget leftScrolledTitle;
     if (actionsCapsuleOnly && title == null && collapsedTitle != null) {
+      // 不在 wrapGlassCapsule 外层包 AnimatedOpacity（防 Impeller OpacityLayer 破坏
+      // LiquidGlassBackdrop 取样），改由 alphaScale 与内侧文字透明度驱动浮现。
       leftScrolledTitle = Align(
         alignment: Alignment.centerLeft,
         child: IgnorePointer(
-          ignoring: t < 0.05,
-          child: AnimatedOpacity(
+          ignoring: t < 0.08,
+          child: AnimatedSlide(
             duration: animDuration,
-            opacity: t,
-            child: AnimatedSlide(
-              duration: animDuration,
-              curve: Motion.springCurve,
-              offset: Offset(0, (1 - t) * 0.22),
-              child: t <= 0.01
-                  ? const SizedBox.shrink()
-                  : wrapGlassCapsule(
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        child: Center(
-                          widthFactor: 1.0,
-                          child: Builder(
-                            builder: (pillCtx) {
-                              final pillDark = glass.adaptiveIsOverDark(
-                                pillCtx,
-                                forceDark: forceDark,
-                              );
-                              final pillColor = glass.adaptiveGlassForeground(
-                                cs,
-                                darkOverride: pillDark,
-                              );
-                              final pillShadows = glass.adaptiveGlassTextShadows(
-                                pillCtx,
-                                darkOverride: pillDark,
-                              );
-                              return Text(
+            curve: Motion.springCurve,
+            offset: Offset(0, (1 - t) * 0.22),
+            child: t <= 0.06
+                ? const SizedBox.shrink()
+                : wrapGlassCapsule(
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      child: Center(
+                        widthFactor: 1.0,
+                        child: Builder(
+                          builder: (pillCtx) {
+                            final pillDark = glass.adaptiveIsOverDark(
+                              pillCtx,
+                              forceDark: forceDark,
+                            );
+                            final pillColor = glass.adaptiveGlassForeground(
+                              cs,
+                              darkOverride: pillDark,
+                            );
+                            final pillShadows = glass.adaptiveGlassTextShadows(
+                              pillCtx,
+                              darkOverride: pillDark,
+                            );
+                            return AnimatedOpacity(
+                              duration: animDuration,
+                              opacity: t,
+                              child: Text(
                                 collapsedTitle!,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
@@ -824,14 +856,15 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                                   color: pillColor,
                                   shadows: pillShadows,
                                 ),
-                              );
-                            },
-                          ),
+                              ),
+                            );
+                          },
                         ),
                       ),
-                      pad: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
                     ),
-            ),
+                    pad: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+                    alphaScale: t,
+                  ),
           ),
         ),
       );

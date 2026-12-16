@@ -12,7 +12,7 @@ class _HighlightTween extends RectTween {
     final b = end!;
     final forward = b.center.dx > a.center.dx;
     final shift = (b.center.dx - a.center.dx).abs();
-    final stretch = (shift * .16).clamp(0.0, 15.0) * 4 * t * (1 - t);
+    final stretch = (shift * .10).clamp(0.0, 10.0) * 4 * t * (1 - t);
     final r = Rect.lerp(a, b, t)!;
     return Rect.fromLTRB(
       r.left - (forward ? 0 : stretch),
@@ -97,19 +97,19 @@ class SegmentHighlight extends StatelessWidget {
                           BoxShadow(
                             blurStyle: BlurStyle.outer,
                             color: Colors.black.withValues(
-                              alpha: dark ? 0.26 : 0.07,
+                              alpha: dark ? 0.22 : 0.06,
                             ),
-                            blurRadius: 8,
-                            offset: const Offset(0, 2),
+                            blurRadius: 5,
+                            offset: const Offset(0, 1),
                           ),
                           BoxShadow(
                             blurStyle: BlurStyle.outer,
                             color: cs.primary.withValues(
-                              alpha: dark ? 0.18 : 0.09,
+                              alpha: dark ? 0.14 : 0.07,
                             ),
-                            blurRadius: 12,
+                            blurRadius: 8,
                             spreadRadius: -2,
-                            offset: const Offset(0, 3),
+                            offset: const Offset(0, 2),
                           ),
                         ],
                 ),

@@ -216,15 +216,17 @@ abstract final class LiquidGlassShader {
         widgetRect.top.isFinite &&
         widgetRect.width >= 8.0 &&
         widgetRect.height >= 8.0;
-    final useShader = program != null &&
+    final wantsShader = program != null &&
         ui.ImageFilter.isShaderFilterSupported &&
-        hasValidRect &&
         optics.refractionAmount > 0 &&
         optics.refractionHeight > 0;
+    final useShader = wantsShader && hasValidRect;
     if (!useShader) {
+      // 首帧尚未量出 widgetRect 但着色器已就绪时，用与着色器同口径的微模糊（~0.85dp）衔接，
+      // 杜绝首帧 sigma=20 重雾→次帧晶透的突变闪烁。
       return buildGlassImageFilter(
-        sigma: sigma,
-        saturation: saturation,
+        sigma: wantsShader ? optics.blurDp.clamp(0.5, 2.5) : sigma,
+        saturation: wantsShader ? optics.saturation : saturation,
         reduceTransparency: false,
       );
     }

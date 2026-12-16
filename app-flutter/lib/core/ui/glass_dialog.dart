@@ -41,6 +41,8 @@ class GlassDialog extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final reduceMotion = glass.effectiveReduceMotion(context);
+    final routeAnim = reduceMotion ? null : ModalRoute.of(context)?.animation;
     final modalDepth = GlassModalDepthScope.depthOf(context);
     final isNested = modalDepth >= 1;
     final br = BorderRadius.circular(AppRadius.xl);
@@ -78,6 +80,7 @@ class GlassDialog extends StatelessWidget {
         reduceTransparency,
         isNested,
         padding,
+        routeAnim,
       ),
     );
     final shadows = glass.menuGlassShadows(
@@ -85,6 +88,50 @@ class GlassDialog extends StatelessWidget {
       reduced: reduceTransparency,
       elevated: isNested,
     );
+
+    Widget buildShell(double shellAlpha) {
+      final effectiveShadows = shellAlpha >= 0.999
+          ? shadows
+          : <BoxShadow>[
+              for (final s in shadows)
+                BoxShadow(
+                  color: s.color.withValues(alpha: s.color.a * shellAlpha),
+                  offset: s.offset,
+                  blurRadius: s.blurRadius,
+                  spreadRadius: s.spreadRadius,
+                  blurStyle: s.blurStyle,
+                ),
+            ];
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          borderRadius: br,
+          boxShadow: effectiveShadows,
+        ),
+        child: ClipRRect(
+          borderRadius: br,
+          child: !useBackdrop
+              ? GlassModalDepthScope(depth: modalDepth + 1, child: body)
+              : LiquidGlassBackdrop(
+                  role: GlassRole.sheet,
+                  radius: AppRadius.xl,
+                  glass: glass,
+                  animation: routeAnim,
+                  opticsOverride: LiquidGlassOptics.menu,
+                  surfaceOverlayColor: Color.alphaBlend(
+                    (surfaceGrad?.colors[1] ?? fill),
+                    glassModalBarrier(theme.brightness),
+                  ),
+                  child: GlassBackdropScope(
+                    sampled: true,
+                    child: GlassModalDepthScope(
+                      depth: modalDepth + 1,
+                      child: body,
+                    ),
+                  ),
+                ),
+        ),
+      );
+    }
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -98,35 +145,34 @@ class GlassDialog extends StatelessWidget {
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
-        child: DecoratedBox(
-          decoration: BoxDecoration(
-            borderRadius: br,
-            boxShadow: shadows,
-          ),
-          child: ClipRRect(
-            borderRadius: br,
-            child: !useBackdrop
-                ? GlassModalDepthScope(depth: modalDepth + 1, child: body)
-                : LiquidGlassBackdrop(
-                    role: GlassRole.sheet,
-                    radius: AppRadius.xl,
-                    glass: glass,
-                    opticsOverride: LiquidGlassOptics.menu,
-                    surfaceOverlayColor: Color.alphaBlend(
-                      (surfaceGrad?.colors[1] ?? fill),
-                      glassModalBarrier(theme.brightness),
-                    ),
-                    child: GlassBackdropScope(
-                      sampled: true,
-                      child: GlassModalDepthScope(
-                        depth: modalDepth + 1,
-                        child: body,
-                      ),
-                    ),
+        child: routeAnim == null
+            ? buildShell(1.0)
+            : AnimatedBuilder(
+                animation: routeAnim,
+                builder: (_, _) => buildShell(
+                  Curves.easeOut.transform(
+                    (routeAnim.value / 0.72).clamp(0.0, 1.0),
                   ),
-          ),
-        ),
+                ),
+              ),
       ),
+    );
+  }
+
+  static LinearGradient _scaleGradientAlpha(
+    LinearGradient gradient,
+    double factor,
+  ) {
+    if (factor >= 0.999) return gradient;
+    return LinearGradient(
+      begin: gradient.begin,
+      end: gradient.end,
+      stops: gradient.stops,
+      tileMode: gradient.tileMode,
+      transform: gradient.transform,
+      colors: <Color>[
+        for (final c in gradient.colors) c.withValues(alpha: c.a * factor),
+      ],
     );
   }
 
@@ -142,6 +188,7 @@ class GlassDialog extends StatelessWidget {
     bool reduceTransparency,
     bool isNested,
     EdgeInsetsGeometry padding,
+    Animation<double>? routeAnim,
   ) {
     final glass = GlassThemeExtension.of(context);
     final dark = theme.brightness == Brightness.dark;
@@ -160,101 +207,136 @@ class GlassDialog extends StatelessWidget {
             darkOverride: overDark,
           )
         : cs.onSurfaceVariant;
+    final shellFactor = routeAnim == null
+        ? 1.0
+        : Curves.easeOut.transform((routeAnim.value / 0.72).clamp(0.0, 1.0));
+    final scaledGrad = surfaceGrad == null
+        ? null
+        : _scaleGradientAlpha(surfaceGrad, shellFactor);
+    final scaledFill = fill.withValues(alpha: fill.a * shellFactor);
+    final scaledSheen = (enableSpecular && !reduceTransparency)
+        ? _scaleGradientAlpha(
+            glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+            shellFactor,
+          )
+        : null;
+    final scaledRimGrad = reduceTransparency
+        ? null
+        : _scaleGradientAlpha(
+            glass.roleRimGradient(cs, GlassRole.chromeTop),
+            shellFactor,
+          );
+
+    final innerContent = Padding(
+      padding: padding,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final details = Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (icon != null) ...[
+                Center(child: icon!),
+                const SizedBox(height: Spacing.md),
+              ],
+              if (title != null)
+                DefaultTextStyle.merge(
+                  style: theme.textTheme.titleMedium?.copyWith(
+                    fontWeight: FontWeight.w700,
+                    color: titleColor,
+                    shadows: titleShadows,
+                  ),
+                  child: title!,
+                ),
+              if (title != null && content != null)
+                const SizedBox(height: Spacing.sm),
+              if (content != null)
+                DefaultTextStyle.merge(
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: bodyColor,
+                    height: 1.45,
+                  ),
+                  child: GlassForm(child: content!),
+                ),
+            ],
+          );
+          final buttons = [
+            if (actions.isNotEmpty) ...[
+              const SizedBox(height: Spacing.lg),
+              OverflowBar(
+                alignment: MainAxisAlignment.end,
+                spacing: Spacing.sm,
+                overflowSpacing: Spacing.sm,
+                children: actions,
+              ),
+            ],
+          ];
+          final cramped =
+              constraints.maxHeight <
+              100 +
+                  actions.length *
+                      (40 + MediaQuery.textScalerOf(context).scale(16));
+          if (cramped) {
+            return SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                mainAxisSize: MainAxisSize.min,
+                children: [details, ...buttons],
+              ),
+            );
+          }
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(child: SingleChildScrollView(child: details)),
+              ...buttons,
+            ],
+          );
+        },
+      ),
+    );
+
+    // 内容淡入放在 LiquidGlassBackdrop 内侧，绝不包裹外层玻璃（防 Impeller OpacityLayer 闪白底）。
+    final revealedInner = routeAnim == null
+        ? innerContent
+        : FadeTransition(
+            opacity: routeAnim.drive(
+              CurveTween(
+                curve: const Interval(0.14, 1.0, curve: Curves.easeOut),
+              ),
+            ),
+            child: innerContent,
+          );
+
     return Container(
       decoration: BoxDecoration(
-        color: surfaceGrad == null ? fill : null,
-        gradient: surfaceGrad,
+        color: scaledGrad == null ? scaledFill : null,
+        gradient: scaledGrad,
         borderRadius: br,
       ),
-      foregroundDecoration: (enableSpecular && !reduceTransparency)
+      foregroundDecoration: scaledSheen != null
           ? BoxDecoration(
               borderRadius: br,
-              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: true),
+              gradient: scaledSheen,
             )
           : null,
       child: CustomPaint(
         foregroundPainter: LiquidGlassRimPainter(
           borderRadius: br,
-          gradient: reduceTransparency
-              ? null
-              : glass.roleRimGradient(cs, GlassRole.chromeTop),
-          solidColor: reduceTransparency ? rimColor : null,
-          contrastAlpha: dark
-              ? GlassStrokeTokens.outerContrastDarkAlpha
-              : GlassStrokeTokens.outerContrastLightAlpha,
+          gradient: scaledRimGrad,
+          solidColor: reduceTransparency
+              ? rimColor.withValues(alpha: rimColor.a * shellFactor)
+              : null,
+          contrastAlpha: (dark
+                  ? GlassStrokeTokens.outerContrastDarkAlpha
+                  : GlassStrokeTokens.outerContrastLightAlpha) *
+              shellFactor,
           strokeWidth: isNested
               ? GlassStrokeTokens.liquidRimWidth + 0.25
               : GlassStrokeTokens.liquidRimWidth,
         ),
-        child: Padding(
-          padding: padding,
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final details = Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (icon != null) ...[
-                    Center(child: icon!),
-                    const SizedBox(height: Spacing.md),
-                  ],
-                  if (title != null)
-                    DefaultTextStyle.merge(
-                      style: theme.textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: titleColor,
-                        shadows: titleShadows,
-                      ),
-                      child: title!,
-                    ),
-                  if (title != null && content != null)
-                    const SizedBox(height: Spacing.sm),
-                  if (content != null)
-                    DefaultTextStyle.merge(
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        color: bodyColor,
-                        height: 1.45,
-                      ),
-                      child: GlassForm(child: content!),
-                    ),
-                ],
-              );
-              final buttons = [
-                if (actions.isNotEmpty) ...[
-                  const SizedBox(height: Spacing.lg),
-                  OverflowBar(
-                    alignment: MainAxisAlignment.end,
-                    spacing: Spacing.sm,
-                    overflowSpacing: Spacing.sm,
-                    children: actions,
-                  ),
-                ],
-              ];
-              final cramped =
-                  constraints.maxHeight <
-                  100 +
-                      actions.length *
-                          (40 + MediaQuery.textScalerOf(context).scale(16));
-              if (cramped) {
-                return SingleChildScrollView(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    mainAxisSize: MainAxisSize.min,
-                    children: [details, ...buttons],
-                  ),
-                );
-              }
-              return Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Flexible(child: SingleChildScrollView(child: details)),
-                  ...buttons,
-                ],
-              );
-            },
-          ),
-        ),
+        child: revealedInner,
       ),
     );
   }
@@ -289,7 +371,13 @@ Future<T?> showGlassDialog<T>({
       depth: parentDepth,
       child: SafeArea(child: Builder(builder: builder)),
     ),
-    transitionBuilder: (dialogContext, animation, _, child) =>
-        GlassTransition(animation: animation, child: child),
+    transitionBuilder: (dialogContext, animation, _, child) => GlassTransition(
+      animation: animation,
+      enableOpacity: false,
+      beginScale: 0.94,
+      beginOffset: const Offset(0, 0.015),
+      scaleCurve: Curves.easeOutCubic,
+      child: child,
+    ),
   );
 }

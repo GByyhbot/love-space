@@ -28,7 +28,7 @@ Future<String?> showMessageActionMenu(
     transitionDuration: motion
         ? const Duration(milliseconds: 220)
         : Duration.zero,
-    pageBuilder: (context, _, _) {
+    pageBuilder: (context, anim, _) {
       final media = MediaQuery.of(context);
       final width = math.min(media.size.width - 16, items.length * 68.0);
       final left = (anchor.center.dx - width / 2).clamp(
@@ -76,7 +76,19 @@ Future<String?> showMessageActionMenu(
                 glassOverride: menuGlass,
                 child: Material(
                   type: MaterialType.transparency,
-                  child: Row(
+                  child: FadeTransition(
+                    opacity: !motion
+                        ? const AlwaysStoppedAnimation<double>(1.0)
+                        : anim.drive(
+                            CurveTween(
+                              curve: const Interval(
+                                0.12,
+                                1.0,
+                                curve: Curves.easeOut,
+                              ),
+                            ),
+                          ),
+                    child: Row(
                     children: [
                       for (final item in items)
                         Expanded(
@@ -122,6 +134,7 @@ Future<String?> showMessageActionMenu(
                     ],
                   ),
                 ),
+                ),
               ),
             ),
           ),
@@ -132,14 +145,11 @@ Future<String?> showMessageActionMenu(
         ? child
         : ScaleTransition(
             scale: animation.drive(
-              Tween<double>(begin: 0.86, end: 1.0).chain(
-                CurveTween(curve: Curves.easeOutBack),
+              Tween<double>(begin: 0.90, end: 1.0).chain(
+                CurveTween(curve: Curves.easeOutCubic),
               ),
             ),
-            child: FadeTransition(
-              opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
-              child: child,
-            ),
+            child: child,
           ),
   );
 }

@@ -75,6 +75,26 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
   late DateTime _month = DateTime(_anchor.year, _anchor.month);
   late DateTime? _selected = _anchor;
   _PickerMode _mode = _PickerMode.day;
+  final ScrollController _yearCtrl = ScrollController();
+
+  @override
+  void dispose() {
+    _yearCtrl.dispose();
+    super.dispose();
+  }
+
+  void _scrollYearIntoView() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !_yearCtrl.hasClients) return;
+      final idx = widget.lastDate.year - _month.year;
+      if (idx < 0) return;
+      final row = idx ~/ kDirectCalendarYearColumns;
+      const rowExtent = 52.0; // 44 tile + 8 gap
+      final maxExtent = _yearCtrl.position.maxScrollExtent;
+      final target = (row * rowExtent - 88.0).clamp(0.0, maxExtent);
+      _yearCtrl.jumpTo(target);
+    });
+  }
 
   DateTime _bounded(DateTime date) {
     if (date.isBefore(widget.firstDate)) return widget.firstDate;
@@ -174,11 +194,15 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                           size: 18,
                         ),
                         iconAlignment: IconAlignment.end,
-                        onPressed: () => setState(() {
-                          _mode = _mode == _PickerMode.year
-                              ? _PickerMode.day
-                              : _PickerMode.year;
-                        }),
+                        onPressed: () {
+                          final enteringYear = _mode != _PickerMode.year;
+                          setState(() {
+                            _mode = enteringYear
+                                ? _PickerMode.year
+                                : _PickerMode.day;
+                          });
+                          if (enteringYear) _scrollYearIntoView();
+                        },
                       ),
                       const SizedBox(width: 2),
                       TextButton.icon(
@@ -224,15 +248,35 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
               ],
             ),
             const SizedBox(height: 6),
-            // 固定 6 行高度的主体槽位：日/年/月三态同高，绝不跳动
-            SizedBox(
-              key: const ValueKey('date-picker-body'),
-              height: kDirectCalendarBodyHeight,
-              child: switch (_mode) {
-                _PickerMode.day => _buildDayGrid(theme, cs),
-                _PickerMode.year => _buildYearGrid(theme, cs),
-                _PickerMode.month => _buildMonthGrid(theme, cs),
-              },
+            // 固定 6 行高度的主体槽位：外包柔和晶面托底（阻隔底层照片数字穿帮），
+            // 内层 date-picker-body 严格维持 kDirectCalendarBodyHeight 零跳动。
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: (theme.brightness == Brightness.dark
+                        ? cs.surfaceContainerHigh
+                        : Colors.white)
+                    .withValues(alpha: theme.brightness == Brightness.dark ? 0.68 : 0.72),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: (theme.brightness == Brightness.dark
+                          ? Colors.white
+                          : Colors.white)
+                      .withValues(alpha: theme.brightness == Brightness.dark ? 0.14 : 0.85),
+                  width: 1.0,
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                child: SizedBox(
+                  key: const ValueKey('date-picker-body'),
+                  height: kDirectCalendarBodyHeight,
+                  child: switch (_mode) {
+                    _PickerMode.day => _buildDayGrid(theme, cs),
+                    _PickerMode.year => _buildYearGrid(theme, cs),
+                    _PickerMode.month => _buildMonthGrid(theme, cs),
+                  },
+                ),
+              ),
             ),
           ],
         ),
@@ -369,8 +413,11 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
     final rowCount =
         (years.length + kDirectCalendarYearColumns - 1) ~/
         kDirectCalendarYearColumns;
+    final dark = theme.brightness == Brightness.dark;
     return SingleChildScrollView(
       key: const ValueKey('date-picker-year-grid'),
+      controller: _yearCtrl,
+      padding: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         children: [
           for (var r = 0; r < rowCount; r++)
@@ -401,9 +448,23 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                                 decoration: BoxDecoration(
                                   color: selected
                                       ? cs.primary
-                                      : cs.surfaceContainerHighest
-                                            .withValues(alpha: 0.55),
+                                      : (dark
+                                          ? Colors.white.withValues(alpha: 0.08)
+                                          : cs.surfaceContainerHighest
+                                              .withValues(alpha: 0.52)),
                                   borderRadius: BorderRadius.circular(9),
+                                  border: selected
+                                      ? null
+                                      : Border.all(
+                                          color: dark
+                                              ? Colors.white.withValues(
+                                                  alpha: 0.14,
+                                                )
+                                              : cs.outlineVariant.withValues(
+                                                  alpha: 0.36,
+                                                ),
+                                          width: 0.9,
+                                        ),
                                 ),
                                 child: Text(
                                   '$y',
@@ -432,6 +493,7 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
 
   /// 月份 3 列 × 4 行式网格，严格按当前年份的 firstDate..lastDate 禁用越界月。
   Widget _buildMonthGrid(ThemeData theme, ColorScheme cs) {
+    final dark = theme.brightness == Brightness.dark;
     final firstMonth =
         _month.year == widget.firstDate.year ? widget.firstDate.month : 1;
     final lastMonth =
@@ -465,9 +527,26 @@ class _DirectDatePickerState extends State<DirectDatePicker> {
                               decoration: BoxDecoration(
                                 color: selected
                                     ? cs.primary
-                                    : cs.surfaceContainerHighest
-                                          .withValues(alpha: allowed ? 0.55 : 0.25),
+                                    : (dark
+                                        ? Colors.white.withValues(
+                                            alpha: allowed ? 0.08 : 0.03,
+                                          )
+                                        : cs.surfaceContainerHighest.withValues(
+                                            alpha: allowed ? 0.52 : 0.22,
+                                          )),
                                 borderRadius: BorderRadius.circular(9),
+                                border: selected
+                                    ? null
+                                    : Border.all(
+                                        color: dark
+                                            ? Colors.white.withValues(
+                                                alpha: allowed ? 0.14 : 0.06,
+                                              )
+                                            : cs.outlineVariant.withValues(
+                                                alpha: allowed ? 0.36 : 0.16,
+                                              ),
+                                        width: 0.9,
+                                      ),
                               ),
                               child: Text(
                                 '$m 月',

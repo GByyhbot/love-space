@@ -288,6 +288,25 @@ class LiquidGlassSurface extends StatelessWidget {
   }
 }
 
+/// 供容器级平移动画（如 [MotionIndexedStack]）向下透传动画帧通知，
+/// 让内部 [LiquidGlassBackdrop] 同步刷新真实屏幕矩形 `uRect`，绝不依赖 `OpacityLayer`。
+class GlassMotionScope extends InheritedWidget {
+  const GlassMotionScope({
+    super.key,
+    required this.animation,
+    required super.child,
+  });
+
+  final Listenable animation;
+
+  static Listenable? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassMotionScope>()?.animation;
+
+  @override
+  bool updateShouldNotify(GlassMotionScope oldWidget) =>
+      animation != oldWidget.animation;
+}
+
 /// 导航栏专用真液态玻璃背景滤镜容器：
 /// 精确追踪组件在屏幕坐标系中的真实边界矩形（`uRect`），供 Impeller 单 Pass 折射着色器
 /// 以组件自身尺寸计算圆角矩形 SDF 与凸面色散，彻底杜绝全屏 `uSize` 导致的斜切白角。
@@ -337,6 +356,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   bool _observingMetrics = false;
   Animation<double>? _routeAnim;
   Animation<double>? _routeSecondaryAnim;
+  Listenable? _motionScopeAnim;
   GlassBackdropSampler? _sampler;
   bool? _isOverDark;
   double? _backdropLuma;
@@ -369,6 +389,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       _sampler?.scheduleSample(immediate: true);
     }
     _syncRouteAnimations();
+    _syncMotionScope();
     _recomputeAdaptiveTone(notify: false);
   }
 
@@ -384,6 +405,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     if (oldWidget.role != widget.role) {
       _syncObservers();
       _syncRouteAnimations();
+      _syncMotionScope();
     }
     if (oldWidget.lockTone != widget.lockTone ||
         oldWidget.surfaceOverlayColor != widget.surfaceOverlayColor ||
@@ -402,6 +424,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     widget.animation?.removeListener(_onExternalTick);
     _routeAnim?.removeListener(_onExternalTick);
     _routeSecondaryAnim?.removeListener(_onExternalTick);
+    _motionScopeAnim?.removeListener(_onExternalTick);
     super.dispose();
   }
 
@@ -438,6 +461,17 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       _routeSecondaryAnim?.removeListener(_onExternalTick);
       _routeSecondaryAnim = nextSecondary;
       _routeSecondaryAnim?.addListener(_onExternalTick);
+    }
+  }
+
+  void _syncMotionScope() {
+    final nextMotion = _needsRectTracking
+        ? GlassMotionScope.maybeOf(context)
+        : null;
+    if (_motionScopeAnim != nextMotion) {
+      _motionScopeAnim?.removeListener(_onExternalTick);
+      _motionScopeAnim = nextMotion;
+      _motionScopeAnim?.addListener(_onExternalTick);
     }
   }
 
@@ -512,12 +546,15 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       _pendingRect = null;
       final ro = context.findRenderObject();
       if (ro is RenderBox && ro.attached && ro.hasSize) {
-        final origin = ro.localToGlobal(Offset.zero);
-        if (origin.dx.isFinite &&
-            origin.dy.isFinite &&
-            ro.size.width >= 8.0 &&
-            ro.size.height >= 8.0) {
-          next = origin & ro.size;
+        final rect = MatrixUtils.transformRect(
+          ro.getTransformTo(null),
+          Offset.zero & ro.size,
+        );
+        if (rect.left.isFinite &&
+            rect.top.isFinite &&
+            rect.width >= 8.0 &&
+            rect.height >= 8.0) {
+          next = rect;
         }
       }
       if (next != null && !_rectAlmostEqual(_rect, next)) {
@@ -609,9 +646,15 @@ class _RenderRectTrackerProxy extends RenderProxyBox {
   void paint(PaintingContext context, Offset offset) {
     super.paint(context, offset);
     if (attached && hasSize && size.width >= 8.0 && size.height >= 8.0) {
-      final origin = localToGlobal(Offset.zero);
-      if (origin.dx.isFinite && origin.dy.isFinite) {
-        onRectObserved(origin & size);
+      final rect = MatrixUtils.transformRect(
+        getTransformTo(null),
+        Offset.zero & size,
+      );
+      if (rect.left.isFinite &&
+          rect.top.isFinite &&
+          rect.width >= 8.0 &&
+          rect.height >= 8.0) {
+        onRectObserved(rect);
       }
     }
   }
