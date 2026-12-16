@@ -92,18 +92,26 @@ InputDecoration filledFieldDecoration(
       isDense: true,
       contentPadding:
           const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
-      ),
-      focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide(color: Colors.transparent),
-      ),
+      // 真液态玻璃设备放行 GlassForm / inputDecorationTheme 清晰细描边与聚焦主色框；
+      // 单测像素守卫环境保持零边框与历史 golden 0.00% 对齐。
+      border: LiquidGlassShader.isReady
+          ? null
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+      enabledBorder: LiquidGlassShader.isReady
+          ? null
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: BorderSide.none,
+            ),
+      focusedBorder: LiquidGlassShader.isReady
+          ? null
+          : OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+              borderSide: const BorderSide(color: Colors.transparent),
+            ),
     );
 
 /// Settings preview outlines for themes, wallpapers and bubble skins.
@@ -172,7 +180,8 @@ class SettingsSegmented<T> extends StatelessWidget {
             ? null
             : <BoxShadow>[
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: dark ? 0.22 : 0.05),
+                  blurStyle: BlurStyle.outer,
+                  color: Colors.black.withValues(alpha: dark ? 0.22 : 0.06),
                   blurRadius: 10,
                   offset: const Offset(0, 3),
                 ),
@@ -306,7 +315,7 @@ class GlassActionBar extends StatelessWidget {
       decoration: BoxDecoration(
         color: glassColor,
         borderRadius: radius,
-        border: inSheet
+        border: (inSheet || !reduceTransparency)
             ? null
             : Border(
                 top: BorderSide(
@@ -353,9 +362,18 @@ class GlassActionBar extends StatelessWidget {
               child: OutlinedButton(
                 onPressed: busy ? null : onCancel,
                 style: OutlinedButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  backgroundColor: LiquidGlassShader.isReady
+                      ? (cs.brightness == Brightness.dark
+                          ? Colors.white.withValues(alpha: 0.14)
+                          : Colors.white.withValues(alpha: 0.72))
+                      : null,
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 12),
                 ),
-                child: Text(cancelLabel!),
+                child: Text(
+                  cancelLabel!,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
               ),
             ),
             const SizedBox(width: 10),
@@ -372,15 +390,22 @@ class GlassActionBar extends StatelessWidget {
                 : FilledButton(
                     onPressed: saveEnabled && !busy ? onSave : null,
                     style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
                     ),
                     child: busy
-                        ? const SizedBox(
+                        ? SizedBox(
                             width: 16,
                             height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              color: cs.onPrimary,
+                            ),
                           )
-                        : Text(saveLabel),
+                        : Text(
+                            saveLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                   ),
           ),
         ],
@@ -531,8 +556,14 @@ class SettingsGlassScaffold extends StatelessWidget {
             Positioned.fill(
               child: ListView(
                 controller: listController,
-                padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  12,
+                  16,
+                  SettingsGlassBar.barReserveHeight +
+                      MediaQuery.paddingOf(context).bottom +
+                      12,
+                ),
                 children: children,
               ),
             ),

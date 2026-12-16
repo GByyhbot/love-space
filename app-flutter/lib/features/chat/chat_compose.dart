@@ -858,6 +858,7 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
       // 深色外壳与面板同源取色；胶囊态不再要顶部分隔线。
       SafeArea(
         top: false,
+        bottom: !slotOccupied && insets == 0,
         child: Container(
           margin: const EdgeInsets.fromLTRB(10, 0, 10, 8),
           decoration: widget.immersive
@@ -1285,27 +1286,39 @@ class _FnCell extends StatelessWidget {
               HapticFeedback.lightImpact();
               onTap();
             },
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                AppleIconBadge(
-                  icon: tile.$2,
-                  tone: _toneFor(tile.$1),
-                  size: 36,
-                ),
-                const SizedBox(height: 5),
-                Text(
-                  tile.$3,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w600,
-                    color: onDark
-                        ? Colors.white.withValues(alpha: 0.92)
-                        : theme.colorScheme.onSurface,
-                  ),
-                ),
-              ],
+            child: LayoutBuilder(
+              builder: (context, cellConstraints) {
+                final h = cellConstraints.maxHeight;
+                final badgeSize = h.isFinite ? (h * 0.52).clamp(26.0, 36.0) : 36.0;
+                final gap = h.isFinite && h < 62 ? 2.0 : 5.0;
+                return Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    AppleIconBadge(
+                      icon: tile.$2,
+                      tone: _toneFor(tile.$1),
+                      size: badgeSize,
+                    ),
+                    SizedBox(height: gap),
+                    Flexible(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Text(
+                          tile.$3,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: onDark
+                                ? Colors.white.withValues(alpha: 0.92)
+                                : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         ),

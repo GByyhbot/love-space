@@ -386,20 +386,19 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     // 2.4.1 第 5 项：身份卡（大头像 + 编辑徽标 + 昵称 + 身份 chip）
     // + 圆角填充输入 + 底部玻璃操作栏（整行保存）。
     final roleLabel = me.user.admin ? '管理员' : '成员';
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '账号资料',
-        body: Stack(
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: '账号资料',
+      body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
-                  16,
-                  glassPageTopInset(context) + 12,
-                  16,
-                  SettingsGlassBar.barReserveHeight + 12),
+                16,
+                glassPageTopInset(context) + 12,
+                16,
+                SettingsGlassBar.barReserveHeight + bottomPad + 12,
+              ),
               children: [
           // ── 身份卡（头像 + 编辑徽标 + 昵称 + 身份 chip） ──
           Card(
@@ -610,7 +609,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
             ),
           ),
         ],
-      ),
       ),
     );
   }

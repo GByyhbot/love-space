@@ -54,14 +54,15 @@ class GlassDialog extends StatelessWidget {
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
-    // 统一采用与菜单完全一致的液态水晶玻璃材质（二级嵌套弹窗微增 0.06 底色拉开层次）。
+    // 统一采用与菜单完全一致的液态水晶玻璃材质，弹窗增加 0.12（二级嵌套 0.16）晶面衬底，
+    // 保留厚边折射的同时彻底避免底层照片/数字穿透影响表单与日历读数。
     final surfaceGrad = !useBackdrop
         ? null
         : (LiquidGlassShader.isReady
             ? glass.menuGlassSurfaceGradient(
                 cs,
                 darkOverride: dark,
-                alphaBoost: isNested ? 0.06 : 0.0,
+                alphaBoost: isNested ? 0.16 : 0.12,
               )
             : glass.roleSurfaceGradient(context, cs, GlassRole.sheet));
     final body = Builder(

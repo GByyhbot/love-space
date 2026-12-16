@@ -56,6 +56,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
   }
 
   Future<void> _load({bool refresh = false}) async {
+    if (!mounted) return;
     setState(() {
       _loading = true;
       _loadError = null;

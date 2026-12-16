@@ -1,5 +1,4 @@
 import '../../../features/shell/glass_page_scaffold.dart';
-import '../shell/web_chrome.dart';
 import 'dart:async';
 import 'dart:io';
 
@@ -13,15 +12,11 @@ import '../../core/album/album_data.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider, mediaUrl;
+import '../../core/theme/glass_tokens.dart' show glassModalBarrier;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
-import '../../core/ui/apple_ui.dart'
-    show
-        AppleGlassAppBar,
-        ApplePageBackground,
-        AppleSheetContainer,
-        ShellChromeScope;
+import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
 import 'album_controller.dart' show albumPhotoRevisionProvider;
 
 /// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
@@ -240,7 +235,9 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
+      showDragHandle: false,
       backgroundColor: Colors.transparent,
+      barrierColor: glassModalBarrier(Theme.of(context).brightness),
       builder: (_) => PhotoClusterSheet(
         photos: photos,
         onTap: (i) => _openViewer(photos, i),
@@ -284,29 +281,17 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final shownTotal = _overviewTotal > 0 ? _overviewTotal : (_data?.totalWithGps ?? 0);
-    return ApplePageBackground(
-      child: Scaffold(
-        backgroundColor: Colors.transparent,
-        extendBodyBehindAppBar: true,
-        appBar: AppleGlassAppBar(
-          collapsedTitle: '照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}',
-          collapseProgress: 1.0,
-          leading: const WebBackButton(),
-        ),
-        body: ShellChromeScope(
-          topInset: MediaQuery.paddingOf(context).top + kToolbarHeight,
-          child: _loading
-              ? Padding(
-                  padding: EdgeInsets.only(
-                      top: glassPageTopInset(context)),
-                  child:
-                      Center(child: CircularProgressIndicator(color: cs.primary)),
-                )
-            : (_error != null && _data == null)
-                ? _errorState(cs, theme)
-                : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
-        ),
-      ),
+    return GlassPageScaffold(
+      title: '照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}',
+      body: _loading
+          ? Padding(
+              padding: EdgeInsets.only(top: glassPageTopInset(context)),
+              child:
+                  Center(child: CircularProgressIndicator(color: cs.primary)),
+            )
+          : (_error != null && _data == null)
+              ? _errorState(cs, theme)
+              : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
     );
   }
 

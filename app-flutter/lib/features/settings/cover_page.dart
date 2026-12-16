@@ -19,7 +19,6 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import '../../core/theme/tokens.dart';
-import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'hero_preview_card.dart';
@@ -69,24 +68,24 @@ class _CoverPageState extends ConsumerState<CoverPage> {
         ? '…'
         : me.users.map((u) => u.name).join(' ♥ ');
     final since = me?.spaceSince ?? '';
-    final days = (me?.spaceSince.isNotEmpty ?? false)
-        ? DateTime.now().difference(DateTime.parse(me!.spaceSince)).inDays + 1
-        : 0;
+    final sinceDt = since.isNotEmpty ? DateTime.tryParse(since) : null;
+    final days = sinceDt == null
+        ? 0
+        : DateTime.now().difference(sinceDt).inDays + 1;
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
 
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '主页背景',
+    return GlassPageScaffold(
+      title: '主页背景',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
-                  16,
-                  glassPageTopInset(context) + 12,
-                  16,
-                  SettingsGlassBar.barReserveHeight + 12),
+                16,
+                glassPageTopInset(context) + 12,
+                16,
+                SettingsGlassBar.barReserveHeight + bottomPad + 12,
+              ),
               children: [
                 // ① 封面预览 + 「当前封面」徽标 + 共用小字。
                 Stack(
@@ -168,7 +167,6 @@ class _CoverPageState extends ConsumerState<CoverPage> {
             ),
           ),
         ],
-      ),
       ),
     );
   }

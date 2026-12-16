@@ -106,9 +106,10 @@ class _LoginPageState extends ConsumerState<LoginPage> {
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: Stack(children: [
-        Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(28),
+        SafeArea(
+          child: Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(28),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
             child: GlassForm(child: Form(
@@ -252,13 +253,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             _error = null;
                           }),
                           style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 10)),
-                          child: const Text('初始化新空间'),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10)),
+                          child: const Text(
+                            '初始化新空间',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                    if (_mode != AuthMode.setup && _mode != AuthMode.join)
-                      const SizedBox(width: 10),
+                    const SizedBox(width: 10),
                     if (_mode != AuthMode.join)
                       Expanded(
                         child: OutlinedButton(
@@ -267,12 +271,16 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             _error = null;
                           }),
                           style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 10)),
-                          child: const Text('我有邀请链接'),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10)),
+                          child: const Text(
+                            '我有邀请链接',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
-                    if (_mode == AuthMode.setup)
+                    if (_mode != AuthMode.login)
                       Expanded(
                         child: OutlinedButton(
                           onPressed: _busy ? null : () => setState(() {
@@ -280,9 +288,13 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                             _error = null;
                           }),
                           style: OutlinedButton.styleFrom(
-                              padding:
-                                  const EdgeInsets.symmetric(vertical: 10)),
-                          child: const Text('已有账号，直接登录'),
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 10)),
+                          child: const Text(
+                            '已有账号，直接登录',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         ),
                       ),
                   ]),
@@ -303,6 +315,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
               ),
             )),
           ),
+        ),
         ),
       ),
       ]),

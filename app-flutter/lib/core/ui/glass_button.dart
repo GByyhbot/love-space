@@ -27,6 +27,7 @@ class GlassButton extends StatelessWidget {
     this.borderRadius,
     this.enableBlur = false,
     this.expanded = false,
+    this.forceDark = false,
   }) : assert(label != null || child != null, 'label 或 child 至少传其一');
 
   final String? label;
@@ -41,13 +42,24 @@ class GlassButton extends StatelessWidget {
   final double? borderRadius;
   final bool enableBlur;
   final bool expanded;
+  final bool forceDark;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final glass = GlassThemeExtension.of(context);
+    final dark = forceDark || theme.brightness == Brightness.dark;
+    final cs = forceDark
+        ? ColorScheme.dark(primary: theme.colorScheme.primary)
+        : theme.colorScheme;
+    final inheritedGlass = GlassThemeExtension.of(context);
+    final glass = forceDark
+        ? GlassThemeExtension.fromBrightness(
+            Brightness.dark,
+            reduceTransparency: inheritedGlass.reduceTransparency,
+            reduceMotion: inheritedGlass.reduceMotion,
+            autoContrast: inheritedGlass.autoContrast,
+          )
+        : inheritedGlass;
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
     final spec = GlassTierSpec.of(tier);

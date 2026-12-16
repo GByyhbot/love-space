@@ -255,6 +255,7 @@ class _ReportCapsuleBarState extends ConsumerState<ReportCapsuleBar> {
       isScrollControlled: true,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
+      barrierColor: glassModalBarrier(Theme.of(context).brightness),
       builder: (_) => _ReportComposeSheet(preset: preset),
     );
     if (draft == null || !mounted) return;
@@ -285,17 +286,19 @@ class _Capsule extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final fg = enabled
-        ? (busy ? cs.onPrimary : cs.onSurface)
-        : cs.onSurface.withValues(alpha: dark ? 0.45 : 0.48);
+    final fg = busy
+        ? cs.onPrimary
+        : (enabled
+            ? cs.onSurface
+            : cs.onSurface.withValues(alpha: dark ? 0.45 : 0.48));
     final disabledTint = dark
         ? cs.surfaceContainerHighest.withValues(alpha: 0.45)
         : cs.surfaceContainerHighest.withValues(alpha: 0.65);
     final br = BorderRadius.circular(AppRadius.pill);
-    final bg = !enabled
-        ? disabledTint
-        : (busy
-            ? cs.primary
+    final bg = busy
+        ? cs.primary
+        : (!enabled
+            ? disabledTint
             : (reduceTransparency
                 ? glass.fallbackColor(cs, GlassTier.thin)
                 : glass.materialFillColor(cs, GlassTier.thin)));

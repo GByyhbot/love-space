@@ -95,8 +95,10 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
       final dio = await ref.read(dioProvider.future);
       final r = await dio.post('/api/records/${cur.id}/like');
       if ((r.statusCode ?? 500) >= 400) throw DioException(requestOptions: r.requestOptions);
+      if (!mounted) return;
       setState(() => _liking = false);
     } catch (_) {
+      if (!mounted) return;
       setState(() {
         cur = _patch(likes: before); // 回滚到点前状态
         _liking = false;
@@ -128,6 +130,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
           'content': text,
           'created': DateTime.now().millisecondsSinceEpoch / 1000,
         });
+      if (!mounted) return true;
       setState(() {
         cur = _patch(comments: comments);
         _sending = false;
@@ -135,6 +138,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
       _input.clear();
       return true;
     } catch (_) {
+      if (!mounted) return false;
       setState(() => _sending = false);
       _toast('评论发送失败，稍后再试', ChatToastTone.error);
       return false;
@@ -157,7 +161,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
         ],
       ),
     );
-    if (ok != true) return;
+    if (ok != true || !mounted) return;
     final before = List<Map<String, dynamic>>.of(cur.comments);
     setState(() => cur = _patch(
         comments: before.where((c) => c['id']?.toString() != cid).toList()));
@@ -166,6 +170,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
       final r = await dio.delete('/api/comments/$cid');
       if ((r.statusCode ?? 500) >= 400) throw DioException(requestOptions: r.requestOptions);
     } catch (_) {
+      if (!mounted) return;
       setState(() => cur = _patch(comments: before)); // 回滚
       _toast('删除失败，已恢复', ChatToastTone.error);
     }

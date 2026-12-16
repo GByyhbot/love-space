@@ -596,6 +596,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                             )
                           : Text('我们的悄悄话 · 仅彼此可见',
                               key: const ValueKey('typing-idle'),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
                               style: Theme.of(context)
                                   .textTheme
                                   .bodySmall
@@ -858,17 +860,26 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         : chat.rows
             .where((row) => row is ChatPendingRow || _matches((row as ChatRecordRow).record, q))
             .toList();
+    final onDarkBg = immersive || darkBackdrop;
     if (rows.isEmpty) {
       // 空态（对齐 Web empty('今天，有什么想对 TA 说？','说说日常，也说说想念。')）
       final theme = Theme.of(context);
+      final muted = onDarkBg
+          ? Colors.white.withValues(alpha: 0.78)
+          : theme.colorScheme.outline;
       return Center(
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(Icons.favorite_border_rounded, size: 44, color: theme.colorScheme.outline),
+          Icon(Icons.favorite_border_rounded, size: 44, color: muted),
           const SizedBox(height: 12),
-          Text('今天，有什么想对 TA 说？', style: theme.textTheme.titleMedium),
+          Text(
+            '今天，有什么想对 TA 说？',
+            style: theme.textTheme.titleMedium?.copyWith(
+              color: onDarkBg ? Colors.white : null,
+            ),
+          ),
           const SizedBox(height: Spacing.gap),
           Text('说说日常，也说说想念。',
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+              style: theme.textTheme.bodySmall?.copyWith(color: muted)),
         ]),
       );
     }
@@ -919,16 +930,16 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
               child: Center(
                 child: DecoratedBox(
                   decoration: BoxDecoration(
-                    color: immersive ? chatMediaSurfaceColor(context) : null,
+                    color: onDarkBg ? chatMediaSurfaceColor(context) : null,
                     borderRadius: BorderRadius.circular(AppRadius.pill),
                   ),
                   child: Padding(
-                    padding: immersive
+                    padding: onDarkBg
                         ? const EdgeInsets.symmetric(horizontal: 8, vertical: 2)
                         : EdgeInsets.zero,
                     child: Text(label,
                         style: theme.textTheme.bodySmall?.copyWith(
-                          color: immersive ? Colors.white : theme.colorScheme.outline,
+                          color: onDarkBg ? Colors.white : theme.colorScheme.outline,
                         )),
                   ),
                 ),
@@ -1169,25 +1180,29 @@ class _BubbleRow extends ConsumerWidget {
             SpaceUser(id: record.author, name: '?', username: ''));
     final base = ref.watch(chatBaseProvider).value;
 
-    // 贴纸：整条无气泡（对齐 Web chat-sticker），按分侧对齐
+    // 贴纸：整条无气泡（对齐 Web chat-sticker），按分侧对齐，支持长按操作菜单
     if (visual.sticker != null) {
-      return Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
-        child: Row(
-          mainAxisAlignment:
-              mine ? MainAxisAlignment.end : MainAxisAlignment.start,
-          crossAxisAlignment: CrossAxisAlignment.end,
-          children: [
-            if (mine) ...[
-              StickerView(sticker: visual.sticker!),
-              const SizedBox(width: 6),
-              _ChatAvatar(user: author, size: 34),
-            ] else ...[
-              _ChatAvatar(user: author, size: 34),
-              const SizedBox(width: 6),
-              StickerView(sticker: visual.sticker!),
+      return GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onLongPress: onLongPress,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 3),
+          child: Row(
+            mainAxisAlignment:
+                mine ? MainAxisAlignment.end : MainAxisAlignment.start,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              if (mine) ...[
+                StickerView(sticker: visual.sticker!),
+                const SizedBox(width: 6),
+                _ChatAvatar(user: author, size: 34),
+              ] else ...[
+                _ChatAvatar(user: author, size: 34),
+                const SizedBox(width: 6),
+                StickerView(sticker: visual.sticker!),
+              ],
             ],
-          ],
+          ),
         ),
       );
     }
@@ -1235,7 +1250,10 @@ class _BubbleRow extends ConsumerWidget {
     } else if (visual.song != null) {
       card = SongCardView(song: visual.song!);
     } else if (visual.location != null) {
-      card = LocationCardView(location: visual.location!);
+      card = LocationCardView(
+        location: visual.location!,
+        foreground: bodyStyle.color,
+      );
     }
 
     // 气泡内容（皮肤态 / 默认态共用同一份 child，保证两者宽度口径一致）
@@ -1337,7 +1355,10 @@ class _BubbleRow extends ConsumerWidget {
             ? Padding(
                 key: const Key('chat-bubble-none'),
                 padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                child: content,
+                child: DefaultTextStyle.merge(
+                  style: bodyStyle,
+                  child: content,
+                ),
               )
             : AnimatedContainer(
                 key: const Key('chat-bubble-native'),
@@ -1358,7 +1379,10 @@ class _BubbleRow extends ConsumerWidget {
                     bottomRight: Radius.circular(mine ? 4 : 16),
                   ),
                 ),
-                child: content,
+                child: DefaultTextStyle.merge(
+                  style: bodyStyle,
+                  child: content,
+                ),
               );
 
     final bubble = _FlashWrapper(
@@ -1972,18 +1996,21 @@ class _AsrTextSheetState extends ConsumerState<_AsrTextSheet> {
       onClose: () => Navigator.of(context).pop(),
       child: Column(
         mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (_loading)
             const Padding(
               padding: EdgeInsets.symmetric(vertical: 28),
-              child: SizedBox(
-                  width: 28,
-                  height: 28,
-                  child: CircularProgressIndicator(strokeWidth: 2.4)),
+              child: Center(
+                child: SizedBox(
+                    width: 28,
+                    height: 28,
+                    child: CircularProgressIndicator(strokeWidth: 2.4)),
+              ),
             )
           else if (_error != null) ...[
-            Text('识别失败，本次录音未发送',
-                style: widget.theme.textTheme.bodyMedium
+            Text('语音转文字失败，请稍后重试',
+                style: Theme.of(context).textTheme.bodyMedium
                     ?.copyWith(color: cs.error)),
             const SizedBox(height: 4),
             Text(_error!,

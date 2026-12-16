@@ -22,8 +22,12 @@ import '../../core/ui/apple_ui.dart';
 import 'web_chrome.dart';
 
 /// 顶栏占位高度（状态栏 + kToolbarHeight），供页面拼滚动容器顶部内边距。
-double glassPageTopInset(BuildContext context) =>
-    MediaQuery.paddingOf(context).top + kToolbarHeight;
+/// 若已在 [GlassPageScaffold] / [ShellChromeScope] 子树内，直接复用已算好的顶距避免双倍叠加。
+double glassPageTopInset(BuildContext context) {
+  final scoped = ShellChromeScope.topInsetOf(context);
+  if (scoped > 0) return scoped;
+  return MediaQuery.paddingOf(context).top + kToolbarHeight;
+}
 
 class GlassPageScaffold extends StatelessWidget {
   const GlassPageScaffold({

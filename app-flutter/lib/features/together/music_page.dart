@@ -173,15 +173,62 @@ class _MusicPageState extends ConsumerState<MusicPage> {
             if (songs.isNotEmpty) ...[
               TextField(
                 key: const Key('music-filter'),
-                decoration: filledFieldDecoration(hint:'在音乐库搜索歌名或歌手'),
-                onChanged:(value)=>setState(()=>_filter=value.trim().toLowerCase()),
+                decoration: filledFieldDecoration(
+                  hint: '在音乐库搜索歌名或歌手',
+                ).copyWith(
+                  prefixIcon: const Icon(AppIcons.search, size: 20),
+                ),
+                onChanged: (value) =>
+                    setState(() => _filter = value.trim().toLowerCase()),
               ),
-              Wrap(alignment:WrapAlignment.spaceBetween, crossAxisAlignment:WrapCrossAlignment.center, children:[
-                TextButton.icon(onPressed:items.isEmpty?null:()=>_play(items,index:0,open:true),
-                  icon:const Icon(Icons.play_circle_fill_rounded),label:Text('播放全部 · ${items.length}')),
-                FilterChip(label:const Text('我喜欢'),selected:_favoritesOnly,
-                  onSelected:(value)=>setState(()=>_favoritesOnly=value)),
-              ]),
+              const SizedBox(height: 10),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  TextButton.icon(
+                    onPressed:
+                        items.isEmpty ? null : () => _play(items, index: 0, open: true),
+                    icon: const Icon(Icons.play_circle_fill_rounded),
+                    label: Text('播放全部 · ${items.length}'),
+                  ),
+                  FilterChip(
+                    avatar: Icon(
+                      _favoritesOnly
+                          ? Icons.favorite_rounded
+                          : Icons.favorite_border_rounded,
+                      size: 16,
+                      color: _favoritesOnly
+                          ? Theme.of(context).colorScheme.primary
+                          : Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    label: const Text('我喜欢'),
+                    selected: _favoritesOnly,
+                    showCheckmark: false,
+                    backgroundColor: Theme.of(context).brightness == Brightness.dark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : Colors.white.withValues(alpha: 0.56),
+                    selectedColor: Theme.of(context)
+                        .colorScheme
+                        .primaryContainer
+                        .withValues(alpha: 0.85),
+                    side: BorderSide(
+                      color: _favoritesOnly
+                          ? Theme.of(context).colorScheme.primary.withValues(alpha: 0.55)
+                          : Colors.white.withValues(
+                              alpha: Theme.of(context).brightness == Brightness.dark
+                                  ? 0.28
+                                  : 0.82,
+                            ),
+                    ),
+                    onSelected: (value) =>
+                        setState(() => _favoritesOnly = value),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
               if (visible.isEmpty) Padding(padding:const EdgeInsets.all(24),child:Center(
                 child:Text(_favoritesOnly && _filter.isEmpty?'点歌曲旁的爱心，收藏到这里':'没有匹配的歌曲'))),
             ],

@@ -37,6 +37,7 @@ class SegmentHighlight extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final dark = cs.brightness == Brightness.dark;
     final reduced = GlassThemeExtension.of(context)
         .effectiveReduceTransparency(context);
     return TweenAnimationBuilder<Rect?>(
@@ -57,22 +58,58 @@ class SegmentHighlight extends StatelessWidget {
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(radius),
-                  color: reduced
-                      ? cs.primaryContainer
-                      : Color.alphaBlend(
-                          cs.primary.withValues(
-                            alpha: cs.brightness == Brightness.dark ? .22 : .12,
-                          ),
-                          cs.surface,
+                  color: reduced ? cs.primaryContainer : null,
+                  gradient: reduced
+                      ? null
+                      : LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: dark
+                              ? <Color>[
+                                  Color.alphaBlend(
+                                    cs.primary.withValues(alpha: 0.28),
+                                    Colors.white.withValues(alpha: 0.22),
+                                  ),
+                                  Color.alphaBlend(
+                                    cs.primary.withValues(alpha: 0.18),
+                                    Colors.white.withValues(alpha: 0.14),
+                                  ),
+                                ]
+                              : <Color>[
+                                  Colors.white.withValues(alpha: 0.96),
+                                  Color.alphaBlend(
+                                    cs.primary.withValues(alpha: 0.08),
+                                    Colors.white.withValues(alpha: 0.88),
+                                  ),
+                                ],
                         ),
-                  border: Border.all(color: cs.primary.withValues(alpha: .18)),
+                  border: Border.all(
+                    color: reduced
+                        ? cs.primary.withValues(alpha: 0.24)
+                        : (dark
+                            ? Colors.white.withValues(alpha: 0.34)
+                            : Colors.white.withValues(alpha: 0.94)),
+                    width: 1.0,
+                  ),
                   boxShadow: reduced
                       ? null
                       : [
                           BoxShadow(
-                            color: cs.shadow.withValues(alpha: .09),
-                            blurRadius: 6,
+                            blurStyle: BlurStyle.outer,
+                            color: Colors.black.withValues(
+                              alpha: dark ? 0.26 : 0.07,
+                            ),
+                            blurRadius: 8,
                             offset: const Offset(0, 2),
+                          ),
+                          BoxShadow(
+                            blurStyle: BlurStyle.outer,
+                            color: cs.primary.withValues(
+                              alpha: dark ? 0.18 : 0.09,
+                            ),
+                            blurRadius: 12,
+                            spreadRadius: -2,
+                            offset: const Offset(0, 3),
                           ),
                         ],
                 ),

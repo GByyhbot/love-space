@@ -15,7 +15,6 @@ import 'package:video_player/video_player.dart';
 import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_state.dart';
 import '../../core/sse/sse_client.dart';
-import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_button.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/liquid_glass_menu.dart';
@@ -147,61 +146,71 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
     final ratio = (vc != null && vc.value.isInitialized && vc.value.aspectRatio > 0.2)
         ? vc.value.aspectRatio
         : 16 / 9;
-    final stageHeight = math.min(mediaSize.width / ratio, mediaSize.height * 0.40);
+    final baseStageHeight = math.min(mediaSize.width / ratio, mediaSize.height * 0.40);
 
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        titleWidget: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('一起看',
-                style: theme.textTheme.titleMedium
-                    ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.2)),
-            Text(
-              ws.remote.hasRemoteSource || ws.isLocal
-                  ? '${(vc?.value.isPlaying ?? ws.remote.playing) ? "一起看着" : "暂停中"} · ${ws.displayTitle}'
-                  : '边看边聊 · 选一部一起看',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline),
-            ),
-          ],
-        ),
-        actions: [
-          WebTopIconButton(
-            tooltip: '邀请TA一起看',
-            icon: Icons.send_to_mobile_rounded,
-            onPressed: _sendingInvite ? null : _sendInvite,
-          ),
-          const SizedBox(width: ChromeMetrics.topBtnGap),
-          WebTopIconButton(
-            tooltip: '选片源',
-            icon: Icons.video_library_rounded,
-            onPressed: () => context.push('/watch/browse'),
-          ),
-          const SizedBox(width: ChromeMetrics.topBtnGap),
-          WebTopIconButton(
-            tooltip: '插件管理',
-            icon: Icons.extension_rounded,
-            onPressed: () => context.push('/watch/plugins'),
-          ),
-        ],
-        body: Column(
-          children: [
-            // ── 上半放映区 ────────────────────────────────────────────
-            Padding(
-              padding:
-                  EdgeInsets.only(top: glassPageTopInset(context)),
-              child: Container(
-                width: double.infinity,
-                height: stageHeight,
-                color: Colors.black,
-                child: _buildStage(context, ws, vc),
+    return GlassPageScaffold(
+      titleWidget: Builder(
+        builder: (barCtx) {
+          final inheritedInk = DefaultTextStyle.of(barCtx).style.color;
+          final subInk = inheritedInk?.withValues(alpha: 0.72) ?? theme.colorScheme.outline;
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('一起看',
+                  style: theme.textTheme.titleMedium
+                      ?.copyWith(fontWeight: FontWeight.w700, letterSpacing: -0.2)),
+              Text(
+                ws.remote.hasRemoteSource || ws.isLocal
+                    ? '${(vc?.value.isPlaying ?? ws.remote.playing) ? "一起看着" : "暂停中"} · ${ws.displayTitle}'
+                    : '边看边聊 · 选一部一起看',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodySmall?.copyWith(color: subInk),
               ),
-            ),
+            ],
+          );
+        },
+      ),
+      actions: [
+        WebTopIconButton(
+          tooltip: '邀请TA一起看',
+          icon: Icons.send_to_mobile_rounded,
+          onPressed: _sendingInvite ? null : _sendInvite,
+        ),
+        const SizedBox(width: ChromeMetrics.topBtnGap),
+        WebTopIconButton(
+          tooltip: '选片源',
+          icon: Icons.video_library_rounded,
+          onPressed: () => context.push('/watch/browse'),
+        ),
+        const SizedBox(width: ChromeMetrics.topBtnGap),
+        WebTopIconButton(
+          tooltip: '插件管理',
+          icon: Icons.extension_rounded,
+          onPressed: () => context.push('/watch/plugins'),
+        ),
+      ],
+      body: LayoutBuilder(
+        builder: (bodyCtx, bodyConstraints) {
+          final topIns = glassPageTopInset(bodyCtx);
+          final availH = math.max(0.0, bodyConstraints.maxHeight - topIns);
+          final keyboardOpen = MediaQuery.viewInsetsOf(bodyCtx).bottom > 0;
+          final stageHeight = keyboardOpen
+              ? math.min(baseStageHeight, math.max(110.0, availH * 0.34))
+              : math.min(baseStageHeight, math.max(120.0, availH * 0.50));
+          return Column(
+            children: [
+              // ── 上半放映区 ────────────────────────────────────────────
+              Padding(
+                padding: EdgeInsets.only(top: topIns),
+                child: Container(
+                  width: double.infinity,
+                  height: stageHeight,
+                  color: Colors.black,
+                  child: _buildStage(bodyCtx, ws, vc),
+                ),
+              ),
             // ── 中间状态与控制带 ──────────────────────────────────────
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
@@ -293,7 +302,8 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
               ),
             ),
           ],
-        ),
+        );
+        },
       ),
     );
   }
@@ -319,6 +329,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                 children: [
                   GlassButton(
                     label: '重新加载',
+                    forceDark: true,
                     onPressed: () =>
                         ref.read(watchControllerProvider.notifier).retryPlayback(),
                   ),
@@ -355,6 +366,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
                 ),
                 GlassButton(
                   label: '插件管理',
+                  forceDark: true,
                   onPressed: () => context.push('/watch/plugins'),
                 ),
               ],
@@ -615,7 +627,7 @@ class _FullscreenWatchPageState extends ConsumerState<_FullscreenWatchPage> {
 
   @override
   void dispose() {
-    SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
+    SystemChrome.setPreferredOrientations(const <DeviceOrientation>[]);
     SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     super.dispose();
   }

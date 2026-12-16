@@ -363,7 +363,10 @@ class _VoiceChipViewState extends ConsumerState<VoiceChipView> {
   @override
   void didUpdateWidget(VoiceChipView old) {
     super.didUpdateWidget(old);
-    if (old.mid != widget.mid) _prefetch();
+    if (old.mid != widget.mid) {
+      _prefetchRequested = false;
+      _prefetch();
+    }
   }
 
   /// 触发控制器时长探测（串行队列，绝不打断当前播放）；
@@ -371,9 +374,10 @@ class _VoiceChipViewState extends ConsumerState<VoiceChipView> {
   void _prefetch() {
     if (_prefetchRequested) return;
     _prefetchRequested = true;
-    Future.microtask(() => ref
-        .read(voicePlaybackProvider.notifier)
-        .prefetchDuration(widget.mid));
+    Future.microtask(() {
+      if (!mounted) return;
+      ref.read(voicePlaybackProvider.notifier).prefetchDuration(widget.mid);
+    });
   }
 
   @override
@@ -385,12 +389,15 @@ class _VoiceChipViewState extends ConsumerState<VoiceChipView> {
     // 秒数来源优先级：探测缓存 > 播放器已加载时长 > 无数据（--，宽 72）
     final sec = ctrl.cachedDuration(widget.mid) ??
         (isPlaying ? st.loadedSec : null);
+    final inheritedColor = DefaultTextStyle.of(context).style.color;
+    final bool lightInk =
+        inheritedColor != null && inheritedColor.computeLuminance() > 0.55;
+    final accent = lightInk ? inheritedColor : theme.colorScheme.primary;
     final children = <Widget>[
       Icon(isPlaying ? Icons.pause_rounded : Icons.volume_up_rounded,
-          size: 18, color: theme.colorScheme.primary),
-      _VoiceWave(playing: isPlaying, color: theme.colorScheme.primary),
-      // 不显式给 style：吃 DefaultTextStyle——皮肤态跟随皮肤字色，
-      // 默认态回落主题 bodyMedium
+          size: 18, color: accent),
+      _VoiceWave(playing: isPlaying, color: accent),
+      // 吃 DefaultTextStyle——皮肤态与默认暗气泡均自动匹配前景色
       Text(voiceDurationText(sec)),
     ];
     return InkWell(
@@ -736,12 +743,15 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
 /// 皮肤化：Web `.chat-loc{background:transparent}`——无卡片底色/圆角/描边，
 /// 内容直接坐进气泡皮肤；仅 40×40 图标容器保留底色；宽度 230 与点击行为不变。
 class LocationCardView extends StatelessWidget {
-  const LocationCardView({super.key, required this.location});
+  const LocationCardView({super.key, required this.location, this.foreground});
   final ChatLocation location;
+  final Color? foreground;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final ink = foreground ?? DefaultTextStyle.of(context).style.color ?? theme.colorScheme.onSurface;
+    final muted = ink.withValues(alpha: 0.72);
     return InkWell(
       onTap: () => openAmap(location.lat, location.lng),
       child: Container(
@@ -758,12 +768,11 @@ class LocationCardView extends StatelessWidget {
           const SizedBox(width: 10),
           Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min, children: [
-            Text('位置', style: theme.textTheme.titleSmall),
+            Text('位置', style: theme.textTheme.titleSmall?.copyWith(color: ink)),
             Text('点开用高德地图看',
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                style: theme.textTheme.bodySmall?.copyWith(color: muted)),
           ])),
-          Icon(Icons.chevron_right_rounded, color: theme.colorScheme.outline),
+          Icon(Icons.chevron_right_rounded, color: muted),
         ]),
       ),
     );

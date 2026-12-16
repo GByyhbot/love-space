@@ -166,8 +166,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final overDark = darkOverride ?? isDark;
     final luma = cs.primary.computeLuminance();
     if (overDark) {
-      return luma < 0.28
-          ? Color.lerp(cs.primary, Colors.white, 0.52)!
+      return luma < 0.38
+          ? Color.lerp(cs.primary, Colors.white, 0.62)!
           : cs.primary;
     }
     return luma > 0.36
@@ -176,7 +176,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   }
 
   /// 菜单 / 弹窗 / 抽屉共用的「液态水晶玻璃」表面渐变（与 [LiquidGlassPopupMenuButton] 完全同口径）：
-  /// 浅色 0.48→0.34→0.42 晶透白光，深色 0.56→0.46→0.54 烟熏晶面，兼顾折射通透与高可读性。
+  /// 浅色 0.62→0.50→0.58 晶透白光，深色 0.66→0.56→0.64 烟熏晶面，兼顾厚边折射通透与高可读性；
+  /// 弹窗与底抽屉可通过 [alphaBoost] 微提 0.12–0.16，压住底层密集图文干扰。
   LinearGradient menuGlassSurfaceGradient(
     ColorScheme cs, {
     bool? darkOverride,
@@ -191,14 +192,14 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       stops: const <double>[0.0, 0.5, 1.0],
       colors: dark
           ? <Color>[
-              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.56 : 0.80)),
-              cs.surfaceContainerLow.withValues(alpha: a(live ? 0.46 : 0.74)),
-              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.54 : 0.78)),
+              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.66 : 0.80)),
+              cs.surfaceContainerLow.withValues(alpha: a(live ? 0.56 : 0.74)),
+              cs.surfaceContainerHigh.withValues(alpha: a(live ? 0.64 : 0.78)),
             ]
           : <Color>[
-              Colors.white.withValues(alpha: a(live ? 0.48 : 0.76)),
-              Colors.white.withValues(alpha: a(live ? 0.34 : 0.68)),
-              Colors.white.withValues(alpha: a(live ? 0.42 : 0.72)),
+              Colors.white.withValues(alpha: a(live ? 0.62 : 0.76)),
+              Colors.white.withValues(alpha: a(live ? 0.50 : 0.68)),
+              Colors.white.withValues(alpha: a(live ? 0.58 : 0.72)),
             ],
     );
   }

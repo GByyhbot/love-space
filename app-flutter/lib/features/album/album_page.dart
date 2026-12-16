@@ -45,7 +45,7 @@ import 'album_cover_tile.dart';
 import 'album_lock_sheets.dart';
 
 const String _kLongPressHintPrefKey = 'album_longpress_hint_dismissed';
-const double _kControlsHeaderHeight = 52;
+const double _kControlsHeaderHeight = 56;
 const double _kMonthHeaderHeight = 38;
 const double _kHintBarHeight = 36;
 const double _kPickBannerHeight = 48;
@@ -801,29 +801,31 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
         break;
       }
     }
-    return SizedBox(
-      height: 28,
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 36),
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 16),
         child: Row(children: [
-          Text(title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelMedium
-                  ?.copyWith(fontWeight: FontWeight.w600)),
+          Flexible(
+            child: Text(title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.labelMedium
+                    ?.copyWith(fontWeight: FontWeight.w600)),
+          ),
           const SizedBox(width: 6),
           Text('$count 项',
               style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
           const Spacer(),
           if (current != null)
             InkWell(
-              borderRadius: BorderRadius.circular(6),
+              borderRadius: BorderRadius.circular(8),
               onTap: () => _openAlbumMenu(context, current!),
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
                 child: Text('管理',
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: cs.primary)),
+                        ?.copyWith(color: cs.primary, fontWeight: FontWeight.w600)),
               ),
             ),
         ]),

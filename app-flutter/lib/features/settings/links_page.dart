@@ -210,18 +210,23 @@ class _LinksPageState extends ConsumerState<LinksPage> {
               validateStatus: (s) => s != null && s < 500,
             ),
           )..httpClientAdapter = api.directAdapter();
-          return d.get(
-            url,
-            options: Options(
-              headers: <String, String>{
-                'User-Agent': ua,
-                'Cache-Control': 'no-store',
-              },
-            ),
-          );
+          try {
+            return await d.get(
+              url,
+              options: Options(
+                headers: <String, String>{
+                  'User-Agent': ua,
+                  'Cache-Control': 'no-store',
+                },
+              ),
+            );
+          } finally {
+            d.close(force: true);
+          }
         },
       );
-      if (mounted) setState(() => _probes = rows);
+      if (!mounted) return;
+      setState(() => _probes = rows);
       final alive = rows.where((r) => r.ms >= 0).length;
       ref.read(chatToastProvider.notifier).show(
             alive > 0

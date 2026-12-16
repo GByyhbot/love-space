@@ -478,7 +478,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         );
         surfaceGrad = LinearGradient.lerp(
           collapsedGrad,
-          glass.menuGlassSurfaceGradient(cs),
+          glass.menuGlassSurfaceGradient(cs, alphaBoost: 0.12),
           t,
         );
       }
@@ -630,47 +630,50 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         onTap: () => widget.onTab(tab.$1),
         child: SizedBox(
           height: ChromeMetrics.navItemHeight,
-          child: Center(
-          child: AnimatedScale(
-            scale: active ? 1.0 : 0.94,
-            duration: reduceMotion ? Duration.zero : Motion.fast,
-            curve: Motion.springCurve,
-            child: TweenAnimationBuilder<Color?>(
-              tween: ColorTween(end: fg),
-              duration: reduceMotion
-                  ? Duration.zero
-                  : const Duration(milliseconds: 180),
-              curve: Curves.easeOutCubic,
-              builder: (context, animatedFg, _) {
-                final color = animatedFg ?? fg;
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: <Widget>[
-                    Icon(
-                      tab.$2,
-                      size: ChromeMetrics.navIconSize,
-                      color: color,
-                      shadows: textShadows,
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      tab.$3,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: ChromeMetrics.navLabelSize,
-                        height: 1.1,
-                        fontWeight: active ? FontWeight.w700 : FontWeight.w600,
-                        color: color,
-                        shadows: textShadows,
-                      ),
-                    ),
-                  ],
-                );
-              },
+          child: MediaQuery.withClampedTextScaling(
+            maxScaleFactor: 1.25,
+            child: Center(
+              child: AnimatedScale(
+                scale: active ? 1.0 : 0.94,
+                duration: reduceMotion ? Duration.zero : Motion.fast,
+                curve: Motion.springCurve,
+                child: TweenAnimationBuilder<Color?>(
+                  tween: ColorTween(end: fg),
+                  duration: reduceMotion
+                      ? Duration.zero
+                      : const Duration(milliseconds: 180),
+                  curve: Curves.easeOutCubic,
+                  builder: (context, animatedFg, _) {
+                    final color = animatedFg ?? fg;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: <Widget>[
+                        Icon(
+                          tab.$2,
+                          size: ChromeMetrics.navIconSize,
+                          color: color,
+                          shadows: textShadows,
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          tab.$3,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: ChromeMetrics.navLabelSize,
+                            height: 1.1,
+                            fontWeight: active ? FontWeight.w700 : FontWeight.w600,
+                            color: color,
+                            shadows: textShadows,
+                          ),
+                        ),
+                      ],
+                    );
+                  },
+                ),
+              ),
             ),
-          ),
           ),
         ),
       ),
@@ -982,8 +985,8 @@ class _DockSelectionTrackState extends State<DockSelectionTrack>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
+    final dark = glass.adaptiveIsOverDark(context);
     final reduced = glass.effectiveReduceTransparency(context);
     final cs = theme.colorScheme;
 
@@ -1061,6 +1064,7 @@ class _DockSelectionTrackState extends State<DockSelectionTrack>
                         ? null
                         : <BoxShadow>[
                             BoxShadow(
+                              blurStyle: BlurStyle.outer,
                               color: Colors.black.withValues(
                                 alpha: (dark ? 0.24 : 0.08) * (1.0 + a * 0.5),
                               ),
@@ -1181,6 +1185,7 @@ class WebTopIconButton extends StatelessWidget {
             ? null
             : <BoxShadow>[
                 BoxShadow(
+                  blurStyle: BlurStyle.outer,
                   color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
                   offset: const Offset(0, 1.5),
                   blurRadius: 5,

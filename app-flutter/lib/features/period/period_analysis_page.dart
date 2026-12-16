@@ -126,7 +126,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
               FilledButton(
                 style: FilledButton.styleFrom(
                   backgroundColor: periodStageColor(context),
-                  foregroundColor: Colors.white,
+                  foregroundColor: periodOnStageColor(context),
                   shape: RoundedRectangleBorder(
                     borderRadius: BorderRadius.circular(AppRadius.small),
                   ),
@@ -356,7 +356,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                     style: tabularStyle(theme.textTheme.bodyLarge?.copyWith(
                       fontWeight: FontWeight.bold,
                       color: c.cls == 'on'
-                          ? Colors.white
+                          ? periodOnStageColor(context)
                           : c.cls == 'soft'
                               ? ink
                               : cs.onSurface,
@@ -365,7 +365,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                 Text(c.wd,
                     style: theme.textTheme.labelSmall?.copyWith(
                       color: c.cls == 'on'
-                          ? Colors.white.withValues(alpha: 0.9)
+                          ? periodOnStageColor(context).withValues(alpha: 0.9)
                           : c.cls == 'soft'
                               ? ink.withValues(alpha: 0.85)
                               : cs.outline,

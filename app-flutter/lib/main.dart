@@ -570,19 +570,27 @@ ThemeData buildAppTheme(
     inputDecorationTheme: InputDecorationTheme(
       filled: true,
       fillColor: dark
-          ? cs.surfaceContainerHighest.withValues(alpha: 0.42)
-          : cs.surfaceContainerHighest.withValues(alpha: 0.55),
+          ? cs.surfaceContainerHighest.withValues(alpha: 0.48)
+          : Colors.white.withValues(alpha: 0.72),
       border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        borderSide: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.18)
+              : cs.outlineVariant.withValues(alpha: 0.65),
+        ),
       ),
       enabledBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        borderSide: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(
+          color: dark
+              ? Colors.white.withValues(alpha: 0.18)
+              : cs.outlineVariant.withValues(alpha: 0.65),
+        ),
       ),
       focusedBorder: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(AppRadius.small),
-        borderSide: BorderSide(color: cs.primary, width: 1.4),
+        borderRadius: BorderRadius.circular(12),
+        borderSide: BorderSide(color: cs.primary, width: 1.5),
       ),
     ),
     bottomSheetTheme: BottomSheetThemeData(

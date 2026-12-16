@@ -189,6 +189,17 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           decoration: InputDecoration(
             hintText: '搜索我们的故事…',
             prefixIcon: const Icon(AppIcons.search),
+            suffixIcon: _qController.text.isNotEmpty
+                ? IconButton(
+                    tooltip: '清空搜索',
+                    onPressed: () {
+                      _qController.clear();
+                      _onQueryChanged('');
+                      setState(() {});
+                    },
+                    icon: const Icon(Icons.close_rounded, size: 18),
+                  )
+                : null,
             isDense: true,
             filled: true,
             fillColor: GlassThemeExtension.of(context)
@@ -198,22 +209,28 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                     : cs.surface)
                 : (theme.brightness == Brightness.dark
                     ? Colors.white.withValues(alpha: 0.14)
-                    : Colors.white.withValues(alpha: 0.50)),
+                    : Colors.white.withValues(alpha: 0.56)),
             border: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: Colors.white.withValues(
-                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
-                ),
+                color: GlassThemeExtension.of(context)
+                        .effectiveReduceTransparency(context)
+                    ? cs.outlineVariant
+                    : Colors.white.withValues(
+                        alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
+                      ),
                 width: GlassStrokeTokens.cardRimWidth,
               ),
             ),
             enabledBorder: OutlineInputBorder(
               borderRadius: BorderRadius.circular(14),
               borderSide: BorderSide(
-                color: Colors.white.withValues(
-                  alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
-                ),
+                color: GlassThemeExtension.of(context)
+                        .effectiveReduceTransparency(context)
+                    ? cs.outlineVariant
+                    : Colors.white.withValues(
+                        alpha: theme.brightness == Brightness.dark ? 0.28 : 0.78,
+                      ),
                 width: GlassStrokeTokens.cardRimWidth,
               ),
             ),
@@ -409,13 +426,16 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               ? null
               : <BoxShadow>[
                   BoxShadow(
-                    color: Colors.black.withValues(alpha: dark ? 0.20 : 0.05),
+                    blurStyle: BlurStyle.outer,
+                    color: Colors.black.withValues(alpha: dark ? 0.20 : 0.055),
                     blurRadius: 8,
                     offset: const Offset(0, 2),
                   ),
                 ],
         ),
-        child: Row(mainAxisSize: MainAxisSize.min, children: [
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(
             child: Text(label,
                 maxLines: 1,
@@ -430,6 +450,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               size: 16,
               color: active ? cs.primary : cs.onSurfaceVariant),
         ]),
+        ),
       ),
     );
   }
@@ -500,7 +521,9 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         // 3.1 第一轮 P0：搜索态 Dock 收起时占位同步回收（88 → 常规呼吸留白），
         // 结果区充分利用屏幕；键盘收起恢复 Dock 后留白回到 88，列表位置不跳。
         padding: EdgeInsets.only(
-            bottom: dockHidden ? Spacing.xxl : Spacing.pageBottom),
+          bottom: (dockHidden ? Spacing.xxl : Spacing.pageBottom) +
+              MediaQuery.paddingOf(context).bottom,
+        ),
         // 🔴 G19 附带修复（原逻辑缺陷）：原 itemCount 只在 hasMore 或
         // loading&&!hasMore 时留尾槽，而「没有更多了」页脚要求
         // !hasMore && posts.isNotEmpty —— 恰好不占任何槽位 → 页脚在
@@ -613,6 +636,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
           ]),
         );
     return ListView(
+      padding: EdgeInsets.zero,
       physics: const NeverScrollableScrollPhysics(),
       children: [card(), card(), card()],
     );

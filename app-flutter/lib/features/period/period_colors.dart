@@ -52,6 +52,22 @@ Color fertileInkColor(BuildContext c) =>
 Color follicularStageColor(BuildContext c) =>
     _dark(c) ? const Color(0xFFA3D191) : const Color(0xFF84B96E);
 
+/// 卵泡期 ink（浅底上的字，保证 WCAG AA 对比度）。
+Color follicularInkColor(BuildContext c) =>
+    _dark(c) ? const Color(0xFFC9E8BD) : const Color(0xFF3F722B);
+
 /// 黄体期主色（阶段条 / 日历格）。
 Color lutealStageColor(BuildContext c) =>
     _dark(c) ? const Color(0xFFEFBE6E) : const Color(0xFFE3AC55);
+
+/// 黄体期 ink（浅底上的字，保证 WCAG AA 对比度）。
+Color lutealInkColor(BuildContext c) =>
+    _dark(c) ? const Color(0xFFF7D79C) : const Color(0xFF8C5E12);
+
+/// 经期主色块之上的文字/图标色（浅色白字；深色浅粉底配深墨字，对比度 > 9:1）。
+Color periodOnStageColor(BuildContext c) =>
+    _dark(c) ? const Color(0xFF2B1119) : Colors.white;
+
+/// 排卵期主色块之上的文字/图标色（浅色白字；深色浅紫底配深墨字，对比度 > 9:1）。
+Color fertileOnStageColor(BuildContext c) =>
+    _dark(c) ? const Color(0xFF1F162B) : Colors.white;

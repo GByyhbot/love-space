@@ -46,12 +46,9 @@ class YearbookPage extends ConsumerWidget {
           ),
         );
 
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '今年的我们',
-        body: yb.when(
+    return GlassPageScaffold(
+      title: '今年的我们',
+      body: yb.when(
           loading: () => Padding(
             padding: EdgeInsets.only(top: glassPageTopInset(context)),
             child: const AppProgress(),
@@ -309,7 +306,6 @@ class YearbookPage extends ConsumerWidget {
             );
           },
         ),
-      ),
     );
   }
 
@@ -533,19 +529,25 @@ class YearbookPage extends ConsumerWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(
-              num,
-              style: webSerifStyle(
-                26,
-                color: cs.primary,
-                fontWeight: FontWeight.w700,
-                height: 1.1,
-              ).copyWith(fontFeatures: AppType.tabularFeatures),
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                num,
+                maxLines: 1,
+                style: webSerifStyle(
+                  26,
+                  color: cs.primary,
+                  fontWeight: FontWeight.w700,
+                  height: 1.1,
+                ).copyWith(fontFeatures: AppType.tabularFeatures),
+              ),
             ),
             const SizedBox(height: 4),
             Text(
               label,
               textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
               style: theme.textTheme.labelSmall?.copyWith(
                 color: cs.onSurfaceVariant,
               ),

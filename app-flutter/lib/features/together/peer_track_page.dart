@@ -1295,7 +1295,9 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                   '$index',
                   style: tabularStyle(
                     theme.textTheme.labelSmall?.copyWith(
-                      color: s.ongoing ? cs.onPrimary : cs.onSecondaryContainer,
+                      color: selected
+                          ? cs.onPrimaryContainer
+                          : (s.ongoing ? cs.onPrimary : cs.onSecondaryContainer),
                       fontWeight: FontWeight.w700,
                     ),
                   ),

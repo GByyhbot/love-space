@@ -79,11 +79,12 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
   ButtonStyle _periodPrimaryButtonStyle(BuildContext context,
       {EdgeInsetsGeometry? padding, double minHeight = 46}) {
     final pc = periodStageColor(context);
+    final fg = periodOnStageColor(context);
     return FilledButton.styleFrom(
       backgroundColor: pc,
-      foregroundColor: Colors.white,
+      foregroundColor: fg,
       disabledBackgroundColor: pc.withValues(alpha: 0.45),
-      disabledForegroundColor: Colors.white.withValues(alpha: 0.8),
+      disabledForegroundColor: fg.withValues(alpha: 0.8),
       minimumSize: Size(0, minHeight),
       padding: padding ?? const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       shape: RoundedRectangleBorder(
@@ -1187,12 +1188,14 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
   }
 
   Color _cellText(PeriodDayCell cell, ColorScheme cs) {
-    if (cell.ovu) return Colors.white;
+    if (cell.ovu) return fertileOnStageColor(context);
     if (cell.phase == 'period') {
       if (cell.pending || cell.predicted) return periodInkColor(context);
-      return Colors.white;
+      return periodOnStageColor(context);
     }
     if (cell.phase == 'fertile') return fertileInkColor(context);
+    if (cell.phase == 'follicular') return follicularInkColor(context);
+    if (cell.phase == 'luteal') return lutealInkColor(context);
     return cs.onSurface;
   }
 

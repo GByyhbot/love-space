@@ -456,9 +456,10 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
                 lockTone: forceDark,
                 surfaceOverlayColor: reduced
                     ? null
-                    : (dark
-                        ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
-                        : Colors.white.withValues(alpha: 0.42)),
+                    : (surfaceGrad?.colors[1] ??
+                        (dark
+                            ? cs.surfaceContainerHigh.withValues(alpha: 0.56)
+                            : Colors.white.withValues(alpha: 0.50))),
                 child: surface,
               )
             : surface,

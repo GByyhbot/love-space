@@ -14,7 +14,6 @@ import '../../core/api/api_client.dart' show Record;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/tokens.dart';
 import '../../core/timeline/timeline_data.dart';
-import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/empty_view.dart';
 import '../../core/ui/error_view.dart';
@@ -58,12 +57,9 @@ class OnThisDayPage extends ConsumerWidget {
           ),
         );
 
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
-        title: '历史上的今天',
+    return GlassPageScaffold(
+      // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
+      title: '历史上的今天',
       body: groups.when(
         loading: () => Padding(
           padding: EdgeInsets.only(top: topInset),
@@ -107,7 +103,6 @@ class OnThisDayPage extends ConsumerWidget {
             ],
           );
         },
-      ),
       ),
     );
   }

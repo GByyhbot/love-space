@@ -528,12 +528,15 @@ class _ChannelFormState extends State<_ChannelForm> {
         channelConfigs[_kind] ?? const <ChannelConfigField>[];
     return SingleChildScrollView(
       physics: const AlwaysScrollableScrollPhysics(),
-      padding: const EdgeInsets.fromLTRB(16, 12, 16, Spacing.pageBottom),
+      padding: EdgeInsets.fromLTRB(
+        16,
+        glassPageTopInset(context) + 12,
+        16,
+        Spacing.pageBottom + MediaQuery.paddingOf(context).bottom,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: <Widget>[
-          Text('添加一个通知渠道', style: theme.textTheme.titleMedium),
-          const SizedBox(height: Spacing.gap),
           Text(
             '渠道配置由服务端加密保存，不支持修改；需要调整请删除后重新添加。',
             style: theme.textTheme.bodySmall,

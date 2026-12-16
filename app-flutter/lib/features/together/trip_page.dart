@@ -454,32 +454,39 @@ class _TripPageState extends ConsumerState<TripPage> {
           onPressed: () => ref.invalidate(tripsProvider),
         ),
       ],
-      body: SafeArea(
-        child: RefreshIndicator(
-          onRefresh: () async {
-            try {
-              ref.invalidate(tripsProvider);
-              await ref.read(tripsProvider.future);
-            } catch (_) {}
-          },
-          child: ListView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 12, 16, 36),
-            children: [
-              if (_busy || result.isLoading) const LinearProgressIndicator(),
-              if (result.hasError)
-                AppErrorView(
-                  detail: api.errorDetail(result.error!),
-                  onRetry: () => ref.invalidate(tripsProvider),
-                )
-              else if (widget.id == null) ...[
-                _cover(context, null),
-                if (list.isNotEmpty)
-                  OutlinedButton.icon(
-                    onPressed: () => _footprints(list),
-                    icon: const Icon(Icons.public),
-                    label: const Text('共同旅行足迹'),
-                  ),
+      body: RefreshIndicator(
+        edgeOffset: glassPageTopInset(context),
+        onRefresh: () async {
+          try {
+            ref.invalidate(tripsProvider);
+            await ref.read(tripsProvider.future);
+          } catch (_) {}
+        },
+        child: ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            glassPageTopInset(context) + 12,
+            16,
+            36 + MediaQuery.paddingOf(context).bottom,
+          ),
+          children: [
+            if (_busy || result.isLoading) const LinearProgressIndicator(),
+            if (result.hasError)
+              AppErrorView(
+                detail: api.errorDetail(result.error!),
+                onRetry: () => ref.invalidate(tripsProvider),
+              )
+            else if (widget.id == null) ...[
+              _cover(context, null),
+              if (list.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: () => _footprints(list),
+                  icon: const Icon(Icons.public),
+                  label: const Text('共同旅行足迹'),
+                ),
+              ],
                 const SizedBox(height: 12),
                 FilledButton.icon(
                   onPressed: _busy ? null : () => _editTrip(),
@@ -620,7 +627,6 @@ class _TripPageState extends ConsumerState<TripPage> {
             ],
           ),
         ),
-      ),
     );
   }
 
@@ -712,8 +718,8 @@ class _TripPageState extends ConsumerState<TripPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if (entry['photo'] != '')
-            SizedBox(height: 164, child: _photo(entry['photo'])),
+          if ((entry['photo'] ?? '').toString().isNotEmpty)
+            SizedBox(height: 164, child: _photo((entry['photo'] ?? '').toString())),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
             child: Row(
@@ -742,9 +748,9 @@ class _TripPageState extends ConsumerState<TripPage> {
                           Text(
                             cost
                                 ? '第 ${entry['day']} 天 · ¥${tripMoney(entry['cents'])}'
-                                : entry['time'] == ''
+                                : (entry['time'] ?? '').toString().isEmpty
                                 ? '时间待定'
-                                : entry['time'],
+                                : (entry['time'] ?? '').toString(),
                             style: theme.textTheme.labelLarge?.copyWith(
                               color: theme.colorScheme.primary,
                             ),
@@ -757,7 +763,8 @@ class _TripPageState extends ConsumerState<TripPage> {
                                 : null,
                           ),
                         ),
-                        if (entry['note'] != '') Text(entry['note']),
+                        if ((entry['note'] ?? '').toString().isNotEmpty)
+                          Text((entry['note'] ?? '').toString()),
                       ],
                     ),
                   ),

@@ -724,6 +724,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
     final err = await ref.read(timelineControllerProvider.notifier).editRecord(
         widget.editRecord!.id, changes,
         originalBody: _originalBody, kindOverride: widget.editKind);
+    if (!mounted) return false;
     if (err != null) {
       setState(() { _error = err; _submitting = false; });
       _toast(err, tone: ChatToastTone.error);
@@ -987,9 +988,10 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                     ),
                     child: Row(children: [
                       Text('相册', style: theme.textTheme.labelSmall),
-                      const Spacer(),
-                      Flexible(
+                      const SizedBox(width: 12),
+                      Expanded(
                         child: Text(_albumLabel(),
+                            textAlign: TextAlign.end,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyMedium),

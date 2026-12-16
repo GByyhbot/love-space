@@ -211,21 +211,27 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
     final cs = theme.colorScheme;
     return Card(
       margin: EdgeInsets.zero,
-      color: cs.primaryContainer,
+      color: cs.primaryContainer.withValues(
+        alpha: theme.brightness == Brightness.dark ? 0.56 : 0.72,
+      ),
       child: Padding(
         padding: const EdgeInsets.all(Spacing.cardPad),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text(w.message, style: theme.textTheme.titleMedium),
+          Text(
+            w.message,
+            style: theme.textTheme.titleMedium
+                ?.copyWith(color: cs.onPrimaryContainer),
+          ),
           const SizedBox(height: Spacing.gap),
           Text(
               w.deltaText +
                   (w.topMood != null ? ' · 这周最常见的心情是 ${w.topMood}' : ''),
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: cs.onPrimaryContainer)),
+                  ?.copyWith(color: cs.onPrimaryContainer.withValues(alpha: 0.86))),
           const SizedBox(height: 4),
           Text(w.streakLine,
               style: theme.textTheme.bodyMedium?.copyWith(
-                  fontWeight: FontWeight.bold, color: cs.primary)),
+                  fontWeight: FontWeight.bold, color: cs.onPrimaryContainer)),
         ]),
       ),
     );
@@ -267,41 +273,57 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
   // ── 与 dashboard_page 同款小件（两页只读，不共享私有件，各自持有） ──
 
   Widget _statGrid(ThemeData theme, List<(String, String, String)> items) {
-    return Row(children: [
-      for (final (label, value, unit) in items)
-        Expanded(
-          child: Card(
-            margin: EdgeInsetsDirectional.only(
-                end: items.last == (label, value, unit) ? 0 : 8),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
-              child: Column(children: [
-                Text(label,
-                    textAlign: TextAlign.center,
-                    style: theme.textTheme.labelSmall
-                        ?.copyWith(color: theme.colorScheme.outline)),
-                const SizedBox(height: 4),
-                Row(mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  // 数字美化（2.4.7 乙组）：headlineSmall + 主题色 + 加粗，
-                  // 文本内容/统计口径不变。
-                  Text(value,
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: theme.colorScheme.primary)),
-                  const SizedBox(width: 2),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(unit,
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: theme.colorScheme.outline)),
+    return IntrinsicHeight(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (label, value, unit) in items)
+            Expanded(
+              child: Card(
+                margin: EdgeInsetsDirectional.only(
+                    end: items.last == (label, value, unit) ? 0 : 8),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(label,
+                          textAlign: TextAlign.center,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.labelSmall
+                              ?.copyWith(color: theme.colorScheme.outline)),
+                      const SizedBox(height: 4),
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.end,
+                          children: [
+                            // 数字美化（2.4.7 乙组）：headlineSmall + 主题色 + 加粗，
+                            // 文本内容/统计口径不变。
+                            Text(value,
+                                style: theme.textTheme.headlineSmall?.copyWith(
+                                    fontWeight: FontWeight.w700,
+                                    color: theme.colorScheme.primary)),
+                            const SizedBox(width: 2),
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 2),
+                              child: Text(unit,
+                                  style: theme.textTheme.labelSmall
+                                      ?.copyWith(color: theme.colorScheme.outline)),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
                   ),
-                ]),
-              ]),
+                ),
+              ),
             ),
-          ),
-        ),
-    ]);
+        ],
+      ),
+    );
   }
 
   Widget _card(ThemeData theme, String title, List<Widget> children) {

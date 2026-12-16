@@ -11,8 +11,11 @@
 /// · 草稿「继续编辑 / 写一份草稿」直接对接正式 composer（不另造编辑器）。
 library;
 
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
+import 'package:flutter/services.dart' show HapticFeedback;
 
 import '../../core/ui/direct_date_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -37,8 +40,11 @@ import '../shell/shell_nav_state.dart' show ShellTabRequest, shellTabRequestProv
 import 'personal_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart';
+import '../../core/theme/glass_tokens.dart' show GlassRole;
+import '../../core/ui/liquid_glass.dart' show LiquidGlassSurface;
+import '../../core/ui/pressable_scale.dart' show GlassTapScale;
 import '../../core/ui/segment_highlight.dart';
-import '../../core/theme/glass_tokens.dart' show GlassStrokeTokens;
+import '../shell/web_chrome.dart' show ChromeMetrics;
 import '../../core/theme/motion.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
@@ -177,6 +183,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
 
   Widget _tabs(ThemeData theme, double available) {
     final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
     final style = theme.textTheme.labelLarge!.copyWith(
       fontSize: available < 354 ? 12 : 13,
       letterSpacing: 0,
@@ -192,123 +199,158 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
         textScaler: scaler,
       )..layout();
       widths.add(painter.width.ceilToDouble());
-      if (painter.height + 20 > height) height = painter.height + 20;
+      if (painter.height + 22 > height) height = painter.height + 22;
       painter.dispose();
     }
-    // 正常字号让五项一次排完。大字号空间不足时保留横滑与选中项自动露出。
-    final spare = (available - 60 - widths.reduce((a, b) => a + b)) / widths.length;
-    final fits = spare >= 8;
+    // 常规屏宽（≥350dp）居中排满五项液态玻璃胶囊（360dp 严格对齐页头 16dp 网格，
+    // 零两侧大死区，选块留白充裕）；超窄屏（320dp）仍贴合排满五项且不超右缘安全区；
+    // 超大字号空间不足时自动切横滑 + 自动露出。
+    const double innerPad = 3.0;
+    final double textTotal = widths.reduce((a, b) => a + b);
+    final double fitOuterInset = available < 350
+        ? 27.0
+        : math.max(16.0, (available - 332.0) / 2.0);
+    final double fitInnerWidth = available - fitOuterInset * 2 - innerPad * 2;
+    final double spare = (fitInnerWidth - textTotal) / widths.length;
+    final bool fits = spare >= 8;
     for (var i = 0; i < widths.length; i++) {
-      widths[i] += fits ? spare : 40;
+      widths[i] += fits ? spare : 40.0;
     }
+    final double trackInset = fits ? fitOuterInset : 12.0;
     final start = widths.take(_tab).fold<double>(0, (sum, w) => sum + w);
-    final reduced = GlassThemeExtension.of(context)
-        .effectiveReduceTransparency(context);
-    final track = reduced
-        ? cs.surfaceContainerHigh
-        : cs.surface.withValues(alpha: .58);
-    return Padding(
-      padding: const EdgeInsets.only(top: 12, bottom: 4),
-      child: SizedBox(
-        height: height,
-        child: Stack(
-          children: [
-            Positioned.fill(
-              left: 4,
-              right: 4,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: track,
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: cs.outlineVariant.withValues(alpha: .54),
-                    width: GlassStrokeTokens.cardRimWidth,
-                  ),
-                ),
-              ),
+    final glass = GlassThemeExtension.of(context);
+    final reduced = glass.effectiveReduceTransparency(context);
+    final double pillRadius = height / 2;
+
+    final listContent = NotificationListener<ScrollMetricsNotification>(
+      onNotification: (_) {
+        _metrics.value++;
+        return false;
+      },
+      child: ListView(
+        controller: _tabsCtrl,
+        scrollDirection: Axis.horizontal,
+        physics: fits
+            ? const NeverScrollableScrollPhysics()
+            : const BouncingScrollPhysics(),
+        padding: fits
+            ? const EdgeInsets.symmetric(horizontal: innerPad)
+            : const EdgeInsets.fromLTRB(12, 0, 40, 0),
+        children: [
+          SegmentHighlight(
+            target: Rect.fromLTWH(
+              start + 1.5,
+              3.5,
+              widths[_tab] - 3.0,
+              height - 7.0,
             ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14),
-              child: NotificationListener<ScrollMetricsNotification>(
-                onNotification: (_) {
-                  _metrics.value++;
-                  return false;
-                },
-                child: ListView(
-                  controller: _tabsCtrl,
-                  scrollDirection: Axis.horizontal,
-                  padding: fits
-                      ? const EdgeInsets.symmetric(horizontal: 16)
-                      : const EdgeInsets.fromLTRB(12, 0, 40, 0),
-                  children: [
-                    SegmentHighlight(
-                      target: Rect.fromLTWH(
-                        start + 4,
-                        4,
-                        widths[_tab] - 8,
-                        height - 8,
-                      ),
-                      radius: 19,
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          for (var i = 0; i < personalTabs.length; i++)
-                            SizedBox(
-                              key: _tabKeys[i],
-                              width: widths[i],
-                              child: Semantics(
-                                key: Key('personal-tab-${personalTabs[i].id}'),
-                                button: true,
-                                selected: _tab == i,
-                                child: InkWell(
-                                  customBorder: const StadiumBorder(),
-                                  onTap: () {
-                                    if (_tab != i) setState(() => _tab = i);
-                                    _revealTab(i);
-                                  },
-                                  child: Center(
-                                    child: AnimatedDefaultTextStyle(
-                                      duration: context.motionOn
-                                          ? Motion.fast
-                                          : Duration.zero,
-                                      style: style.copyWith(
-                                        color: _tab == i
-                                            ? (reduced
-                                                  ? cs.onPrimaryContainer
-                                                  : cs.primary)
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                      child: Text(
-                                        personalTabs[i].label,
-                                        maxLines: 1,
-                                      ),
-                                    ),
-                                  ),
+            radius: (height - 7.0) / 2,
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (var i = 0; i < personalTabs.length; i++)
+                  SizedBox(
+                    key: _tabKeys[i],
+                    width: widths[i],
+                    child: Semantics(
+                      key: Key('personal-tab-${personalTabs[i].id}'),
+                      button: true,
+                      selected: _tab == i,
+                      child: GlassTapScale(
+                        pressedScale: 0.96,
+                        child: Material(
+                          type: MaterialType.transparency,
+                          child: InkWell(
+                            customBorder: const StadiumBorder(),
+                            onTap: () {
+                              HapticFeedback.selectionClick();
+                              if (_tab != i) setState(() => _tab = i);
+                              _revealTab(i);
+                            },
+                            child: Center(
+                              child: AnimatedDefaultTextStyle(
+                                duration: context.motionOn
+                                    ? Motion.fast
+                                    : Duration.zero,
+                                style: style.copyWith(
+                                  fontWeight: _tab == i
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
+                                  color: _tab == i
+                                      ? (reduced
+                                          ? cs.onPrimaryContainer
+                                          : (dark
+                                              ? Color.lerp(
+                                                  cs.primary,
+                                                  Colors.white,
+                                                  0.55,
+                                                )
+                                              : cs.primary))
+                                      : cs.onSurface.withValues(
+                                          alpha: dark ? 0.76 : 0.72,
+                                        ),
+                                ),
+                                child: Text(
+                                  personalTabs[i].label,
+                                  maxLines: 1,
+                                  softWrap: false,
                                 ),
                               ),
                             ),
-                        ],
+                          ),
+                        ),
                       ),
                     ),
-                  ],
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(trackInset, 12, trackInset, 6),
+      child: SizedBox(
+        height: height,
+        child: LiquidGlassSurface(
+          role: GlassRole.chromeTop,
+          borderRadius: BorderRadius.circular(pillRadius),
+          child: Stack(
+            children: [
+              Positioned.fill(child: listContent),
+              Positioned(
+                right: 0,
+                top: 0,
+                bottom: 0,
+                width: 24,
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: _edgeHint(cs, true),
+                    ),
+                  ),
                 ),
               ),
-            ),
-            Positioned(
-              right: 0,
-              top: 0,
-              bottom: 0,
-              width: 16,
-              child: IgnorePointer(child: _edgeHint(cs, true)),
-            ),
-            Positioned(
-              left: 0,
-              top: 0,
-              bottom: 0,
-              width: 16,
-              child: IgnorePointer(child: _edgeHint(cs, false)),
-            ),
-          ],
+              Positioned(
+                left: 0,
+                top: 0,
+                bottom: 0,
+                width: 24,
+                child: IgnorePointer(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: _edgeHint(cs, false),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -378,6 +420,7 @@ class _TabFrame extends ConsumerWidget {
     this.emptyEntryLabel,
     required this.emptyTitle,
     this.emptyHint = '慢慢写，不着急。',
+    this.emptyIcon = Icons.lock_outline_rounded,
     required this.items,
     required this.tileBuilder,
     this.loading = false,
@@ -391,6 +434,7 @@ class _TabFrame extends ConsumerWidget {
   final String? emptyEntryLabel;
   final String emptyTitle;
   final String emptyHint;
+  final IconData emptyIcon;
   final List<TogetherRecord> items;
   final Widget Function(TogetherRecord record) tileBuilder;
 
@@ -411,7 +455,12 @@ class _TabFrame extends ConsumerWidget {
         await ref.read(personalControllerProvider.notifier).loadWishes();
       },
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, Spacing.pageBottom),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          8,
+          16,
+          ChromeMetrics.contentBottom + MediaQuery.paddingOf(context).bottom,
+        ),
         children: [
           if (subtitle != null) ...[
             Text(subtitle!,
@@ -465,13 +514,14 @@ class _TabFrame extends ConsumerWidget {
                             .withValues(alpha: 0.9)),
                     boxShadow: [
                       BoxShadow(
-                        color: theme.colorScheme.primary.withValues(alpha: 0.10),
+                        blurStyle: BlurStyle.outer,
+                        color: theme.colorScheme.primary.withValues(alpha: 0.12),
                         blurRadius: 18,
                         spreadRadius: 2,
                       ),
                     ],
                   ),
-                  child: Icon(Icons.lock_outline_rounded,
+                  child: Icon(emptyIcon,
                       size: 30, color: theme.colorScheme.outline),
                 ),
                 const SizedBox(height: 14),
@@ -649,17 +699,19 @@ class _DiaryFormPageState extends ConsumerState<DiaryFormPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: widget.record == null ? '写日记' : '编辑日记',
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: widget.record == null ? '写日记' : '编辑日记',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
-                  16, glassPageTopInset(context) + 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                16,
+                glassPageTopInset(context) + 12,
+                16,
+                SettingsGlassBar.barReserveHeight + bottomPad + 12,
+              ),
               children: [
                 // 2.4.1 第 11 项②：说明降注脚样式。
                 const SettingsFootnote('只有你能看见，放心写吧'),
@@ -706,7 +758,6 @@ class _DiaryFormPageState extends ConsumerState<DiaryFormPage> {
             ),
           ),
         ],
-      ),
       ),
     );
   }
@@ -889,13 +940,16 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '发布这份草稿',
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: '发布这份草稿',
       body: ListView(
-        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          glassPageTopInset(context) + 16,
+          16,
+          16 + bottomPad,
+        ),
         children: [
           Text('发布后这份草稿会从草稿箱移除。',
               style: theme.textTheme.bodySmall
@@ -946,7 +1000,6 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
-      ),
       ),
     );
   }
@@ -1144,17 +1197,19 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: widget.record == null ? '准备惊喜' : '编辑惊喜',
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: widget.record == null ? '准备惊喜' : '编辑惊喜',
       body: Stack(
         children: [
           Positioned.fill(
             child: ListView(
               padding: EdgeInsets.fromLTRB(
-                  16, glassPageTopInset(context) + 12, 16, SettingsGlassBar.barReserveHeight + 12),
+                16,
+                glassPageTopInset(context) + 12,
+                16,
+                SettingsGlassBar.barReserveHeight + bottomPad + 12,
+              ),
               children: [
                 // 2.4.1 第 14 项③文案去重：页首副标题改为不重复短句
                 // （原与时间行下方说明同一句）。
@@ -1194,14 +1249,15 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
                     ),
                     child: Row(children: [
                       Text('公开时间', style: theme.textTheme.labelSmall),
-                      const Spacer(),
-                      Flexible(
+                      const SizedBox(width: 12),
+                      Expanded(
                         child: Text(
                             _publishAt == null
                                 ? '选择未来的公开时间'
                                 : _fmtStamp(_publishAt!
                                     .millisecondsSinceEpoch /
                                     1000),
+                            textAlign: TextAlign.end,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodyMedium),
@@ -1239,7 +1295,6 @@ class _SurpriseFormPageState extends ConsumerState<SurpriseFormPage> {
           ),
         ],
       ),
-      ),
     );
   }
 }
@@ -1272,6 +1327,7 @@ class _TrashTabState extends ConsumerState<_TrashTab> {
       // 按记录 kind 由服务端统一分发 records / period purge）。
       emptyTitle: '回收站是空的',
       emptyHint: '你的回忆都在好好保存。',
+      emptyIcon: Icons.delete_outline_rounded,
       items: items,
       tileBuilder: (r) => _TrashTile(record: r),
       loading: st.loading || st.trashLoading,
@@ -1303,7 +1359,11 @@ class _TrashTile extends ConsumerWidget {
           const SizedBox(height: Spacing.gap),
           Align(
             alignment: Alignment.centerLeft,
-            child: Wrap(spacing: Spacing.gap, crossAxisAlignment: WrapCrossAlignment.center, children: [
+            child: Wrap(
+                spacing: Spacing.gap,
+                runSpacing: Spacing.gap,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
               OutlinedButton.icon(
                 // Web app.js:1488 按钮文案「恢复这份回忆」逐字
                 onPressed: () async {
@@ -1406,7 +1466,7 @@ class _WishTile extends ConsumerWidget {
     final bool open = record.body['locked'] == false;
     final String content =
         open ? (record.body['content'] ?? '').toString() : '';
-    final String uid = ref.read(personalCurrentUserProvider);
+    final String uid = ref.watch(personalCurrentUserProvider);
     final bool own = record.author == uid;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
@@ -1505,6 +1565,7 @@ class _PersonalWishFormPageState
   late final String _clientId;
   String? _error;
   bool _saving = false;
+  bool _showPw = false;
 
   @override
   void initState() {
@@ -1553,13 +1614,16 @@ class _PersonalWishFormPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '许下一份个人心愿',
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: '许下一份个人心愿',
       body: ListView(
-        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          glassPageTopInset(context) + 16,
+          16,
+          16 + bottomPad,
+        ),
         children: [
           Text(personalTabs[4].hint,
               style: theme.textTheme.bodySmall
@@ -1572,7 +1636,6 @@ class _PersonalWishFormPageState
             decoration: const InputDecoration(
               labelText: '心愿名称（对方可见）',
               hintText: '例如：有一天想和你去看海',
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),
@@ -1585,19 +1648,26 @@ class _PersonalWishFormPageState
               labelText: '具体心愿内容（需要密码才能查看）',
               hintText: '写下想留给自己的心愿…',
               alignLabelWithHint: true,
-              border: OutlineInputBorder(),
             ),
           ),
           const SizedBox(height: 12),
           TextField(
             controller: _password,
-            obscureText: true,
+            obscureText: !_showPw,
             maxLength: 128,
-            keyboardType: TextInputType.number,
-            decoration: const InputDecoration(
+            keyboardType: TextInputType.visiblePassword,
+            decoration: InputDecoration(
               labelText: '这条心愿的独立密码',
               hintText: '至少 6 位，建议纯数字',
-              border: OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: _showPw ? '隐藏密码' : '显示密码',
+                onPressed: () => setState(() => _showPw = !_showPw),
+                icon: Icon(
+                  _showPw
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              ),
             ),
           ),
           const SizedBox(height: Spacing.gap),
@@ -1621,7 +1691,6 @@ class _PersonalWishFormPageState
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
-      ),
       ),
     );
   }
@@ -1652,6 +1721,7 @@ class _PersonalWishUnlockPageState
   final TextEditingController _password = TextEditingController();
   String? _error;
   bool _unlocking = false;
+  bool _showPw = false;
 
   @override
   void dispose() {
@@ -1699,13 +1769,16 @@ class _PersonalWishUnlockPageState
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '打开这份个人心愿',
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: '打开这份个人心愿',
       body: ListView(
-        padding: EdgeInsets.fromLTRB(16, glassPageTopInset(context) + 16, 16, 16),
+        padding: EdgeInsets.fromLTRB(
+          16,
+          glassPageTopInset(context) + 16,
+          16,
+          16 + bottomPad,
+        ),
         children: [
           Text('「${widget.title}」的内容已加密，请输入心愿本人交给你的密码。',
               style: theme.textTheme.bodySmall
@@ -1713,13 +1786,21 @@ class _PersonalWishUnlockPageState
           const SizedBox(height: 12),
           TextField(
             controller: _password,
-            obscureText: true,
+            obscureText: !_showPw,
             maxLength: 128,
             autofocus: true,
-            decoration: const InputDecoration(
+            decoration: InputDecoration(
               labelText: '心愿密码',
               hintText: '向心愿本人获取这条心愿的密码',
-              border: OutlineInputBorder(),
+              suffixIcon: IconButton(
+                tooltip: _showPw ? '隐藏密码' : '显示密码',
+                onPressed: () => setState(() => _showPw = !_showPw),
+                icon: Icon(
+                  _showPw
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                ),
+              ),
             ),
           ),
           if (_error != null)
@@ -1737,7 +1818,6 @@ class _PersonalWishUnlockPageState
             onSuccess: () => Navigator.of(context).pop(),
           ),
         ],
-      ),
       ),
     );
   }

@@ -774,29 +774,87 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
 
     final Widget titleWidget = Builder(builder: buildTitle);
 
-    // 主壳五页（actions 非空且无 leading）：只用一块液态透明玻璃胶囊紧凑包裹右侧四个按钮，
-    // 左侧标题按滚动自然浮现并独立探测背后亮度，中间完全通透；无 actions 的独立顶栏退回单胶囊承载。
+    // 主壳五页（actions 非空且无 leading）：右侧用液态透明玻璃胶囊包裹四个按钮；
+    // 左侧标题随滚动在独立液态玻璃小胶囊内平滑浮现（彻底避免标题文字与下方滚动照片/图标撞车），
+    // 页面顶部（t==0）时左侧完全清透留白。
     final safe = MediaQuery.paddingOf(context);
     final compact = MediaQuery.sizeOf(context).width - safe.horizontal < 360;
     final bool actionsCapsuleOnly = actions.isNotEmpty && leading == null;
+    final Widget leftScrolledTitle;
+    if (actionsCapsuleOnly && title == null && collapsedTitle != null) {
+      leftScrolledTitle = Align(
+        alignment: Alignment.centerLeft,
+        child: IgnorePointer(
+          ignoring: t < 0.05,
+          child: AnimatedOpacity(
+            duration: animDuration,
+            opacity: t,
+            child: AnimatedSlide(
+              duration: animDuration,
+              curve: Motion.springCurve,
+              offset: Offset(0, (1 - t) * 0.22),
+              child: t <= 0.01
+                  ? const SizedBox.shrink()
+                  : wrapGlassCapsule(
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        child: Center(
+                          widthFactor: 1.0,
+                          child: Builder(
+                            builder: (pillCtx) {
+                              final pillDark = glass.adaptiveIsOverDark(
+                                pillCtx,
+                                forceDark: forceDark,
+                              );
+                              final pillColor = glass.adaptiveGlassForeground(
+                                cs,
+                                darkOverride: pillDark,
+                              );
+                              final pillShadows = glass.adaptiveGlassTextShadows(
+                                pillCtx,
+                                darkOverride: pillDark,
+                              );
+                              return Text(
+                                collapsedTitle!,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: baseTheme.textTheme.titleMedium?.copyWith(
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: -0.2,
+                                  color: pillColor,
+                                  shadows: pillShadows,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ),
+                      pad: const EdgeInsets.symmetric(horizontal: 2, vertical: 3),
+                    ),
+            ),
+          ),
+        ),
+      );
+    } else {
+      leftScrolledTitle = GlassAdaptiveToneProbe(
+        defaultDark: dark,
+        disabled: forceDark || reduceTransparency || !glass.autoContrast,
+        child: titleWidget,
+      );
+    }
     final Widget barBody = actionsCapsuleOnly
         ? Padding(
-            padding: EdgeInsets.fromLTRB(safe.left + Spacing.lg, topPad + 2, safe.right + 10, 2),
+            padding: EdgeInsets.fromLTRB(safe.left + 12, topPad + 2, safe.right + 10, 2),
             child: Row(
               children: <Widget>[
-                Expanded(
-                  child: GlassAdaptiveToneProbe(
-                    defaultDark: dark,
-                    disabled: forceDark || reduceTransparency || !glass.autoContrast,
-                    child: titleWidget,
-                  ),
-                ),
+                Expanded(child: leftScrolledTitle),
+                const SizedBox(width: 8),
                 wrapGlassCapsule(
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: actions,
                   ),
-                  pad: const EdgeInsets.fromLTRB(5, 3, 2, 3),
+                  pad: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
                 ),
               ],
             ),
@@ -842,17 +900,17 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: Align(
                 alignment: Alignment.topCenter,
                 child: SizedBox(
-                  height: topPad + 6,
+                  height: topPad + 8,
                   width: double.infinity,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.72, 1.0],
+                        stops: const <double>[0.0, 0.75, 1.0],
                         colors: <Color>[
-                          canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
-                          canvasBg.withValues(alpha: dark ? 0.68 : 0.72),
+                          canvasBg.withValues(alpha: dark ? 0.96 : 0.98),
+                          canvasBg.withValues(alpha: dark ? 0.80 : 0.84),
                           canvasBg.withValues(alpha: 0.0),
                         ],
                       ),
@@ -1030,11 +1088,16 @@ class AppleSheetContainer extends StatelessWidget {
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
     final modalDepth = GlassModalDepthScope.depthOf(context);
     final liveMenuGlass = LiquidGlassShader.isReady && !reduceTransparency;
-    // 真液态着色器就绪时统一采用与菜单完全一致的水晶液态玻璃材质；单测环境回落原像素守卫 golden 0.00% diff。
+    // 真液态着色器就绪时统一采用与菜单完全一致的水晶液态玻璃材质（抽屉微提 0.12 / 嵌套 0.16 衬底，
+    // 确保下方图文与底栏不穿透干扰表单输入）；单测环境回落原像素守卫 golden 0.00% diff。
     final sheetGrad = GlassBackdropScope.isSampledOf(context)
         ? null
         : (liveMenuGlass
-            ? glass.menuGlassSurfaceGradient(cs, darkOverride: dark)
+            ? glass.menuGlassSurfaceGradient(
+                cs,
+                darkOverride: dark,
+                alphaBoost: modalDepth > 0 ? 0.16 : 0.12,
+              )
             : glass.roleSurfaceGradient(context, cs, GlassRole.sheet));
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
     final sheetBody = Container(

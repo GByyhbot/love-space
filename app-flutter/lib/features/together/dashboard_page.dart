@@ -176,28 +176,36 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             margin: EdgeInsetsDirectional.only(
                 end: items.last == (label, value, unit) ? 0 : 8),
             child: Padding(
-              padding: const EdgeInsets.symmetric(vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 12),
               child: Column(children: [
                 Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall
                         ?.copyWith(color: theme.colorScheme.outline)),
                 const SizedBox(height: 4),
-                Row(mainAxisAlignment: MainAxisAlignment.center,
-                    crossAxisAlignment: CrossAxisAlignment.end, children: [
-                  // 数字美化（2.4.7 乙组）：headlineSmall + 主题色 + 加粗，
-                  // 文本内容/统计口径不变。
-                  Text(value,
-                      style: theme.textTheme.headlineSmall?.copyWith(
-                          fontWeight: FontWeight.w700,
-                          color: theme.colorScheme.primary)),
-                  const SizedBox(width: 2),
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 2),
-                    child: Text(unit,
-                        style: theme.textTheme.labelSmall
-                            ?.copyWith(color: theme.colorScheme.outline)),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      // 数字美化（2.4.7 乙组）：headlineSmall + 主题色 + 加粗，
+                      // 文本内容/统计口径不变。
+                      Text(value,
+                          style: theme.textTheme.headlineSmall?.copyWith(
+                              fontWeight: FontWeight.w700,
+                              color: theme.colorScheme.primary)),
+                      const SizedBox(width: 2),
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 2),
+                        child: Text(unit,
+                            style: theme.textTheme.labelSmall
+                                ?.copyWith(color: theme.colorScheme.outline)),
+                      ),
+                    ],
                   ),
-                ]),
+                ),
               ]),
             ),
           ),
@@ -206,12 +214,11 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
   }
 
   Widget _card(ThemeData theme, String title, List<Widget> children) {
-    return Card.filled(
-      elevation: 0,
+    return Card(
+      margin: EdgeInsets.zero,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(AppRadius.large),
       ),
-      margin: EdgeInsets.zero,
       child: Padding(
         padding: const EdgeInsets.all(Spacing.cardPad),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -255,18 +262,21 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
             child: Chip(label: Text('${selected.month} · ${selected.count} 条记录')),
           ),
         SizedBox(
-          height: 120,
+          height: 132,
           child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
             for (final (i, m) in months.indexed)
               Expanded(
                 child: PressableScale(
                   onTap: () => setState(() => _selectedMonth = m.month),
                   child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                    GrowingBarCount(m.count, style: theme.textTheme.labelSmall),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: GrowingBarCount(m.count, style: theme.textTheme.labelSmall),
+                    ),
                     GrowingBar(
                       index: i,
                       child: Container(
-                        height: 82.0 * (m.count / peak).clamp(0.04, 1.0),
+                        height: 76.0 * (m.count / peak).clamp(0.04, 1.0),
                         width: 14,
                         decoration: BoxDecoration(
                           color: m.count == peak ? cs.primary : cs.secondaryContainer,
@@ -275,8 +285,14 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text('${int.tryParse(m.month.substring(5, 7)) ?? ''}月',
-                        style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(
+                        '${int.tryParse(m.month.substring(5, 7)) ?? ''}月',
+                        maxLines: 1,
+                        style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                      ),
+                    ),
                   ]),
                 ),
               ),

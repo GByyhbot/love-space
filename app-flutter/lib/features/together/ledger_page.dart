@@ -25,7 +25,7 @@ import '../../core/theme/tokens.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
-    show GlassActionBar, filledFieldDecoration;
+    show GlassActionBar, SettingsSegmented, filledFieldDecoration;
 import 'auto_ledger_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
@@ -140,15 +140,15 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                     : '一起花的钱，也是共同生活的一部分。',
                 style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
             const SizedBox(height: Spacing.gap),
-            // 账本切换：共同账单 / 我的账单（两人个人账单分开记录）
-            SegmentedButton<String>(
+            // 账本切换：共同账单 / 我的账单（与全站统一液态玻璃分段器）
+            SettingsSegmented<String>(
               key: const Key('ledger-scope-switch'),
               segments: const [
-                ButtonSegment(value: 'shared', label: Text('共同账单')),
-                ButtonSegment(value: 'personal', label: Text('我的账单')),
+                ('shared', '共同账单'),
+                ('personal', '我的账单'),
               ],
-              selected: {_scope},
-              onSelectionChanged: (s) => setState(() => _scope = s.first),
+              selected: _scope,
+              onChanged: (v) => setState(() => _scope = v),
             ),
             const SizedBox(height: Spacing.gap),
             // 月份切换（下月封顶）
@@ -323,10 +323,11 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(children: [
         SizedBox(
-            width: 56,
+            width: 74,
             child: Text(label,
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelSmall)),
+        const SizedBox(width: 6),
         Expanded(
           child: ClipRRect(
             borderRadius: BorderRadius.circular(4),

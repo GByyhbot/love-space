@@ -163,6 +163,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
 
   /// [silent] = SSE peer 段触发的静默刷新：不切 loading、不清旧值。
   Future<void> _load({bool silent = false}) async {
+    if (!mounted) return;
     if (!silent) setState(() => _loading = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
@@ -230,6 +231,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
 
   /// 今日事件流：打开拉一次 + SSE peer 静默重拉（沿本页现行刷新通道）。
   Future<void> _loadEvents({bool silent = false}) async {
+    if (!mounted) return;
     if (!silent) setState(() => _dayLoading = true);
     try {
       final dio = await ref.read(api.dioProvider.future);
@@ -652,14 +654,14 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
                       cs,
                       r,
                       maxWidth: box.maxWidth,
-                      peerNet: st.peer?.net,
+                      peerNet: latest?.net,
                       lowBattery: r.id == 'battery' && lowBattery,
                     ),
                 ],
               );
             }),
           ],
-          if (st.peerClosedOff)
+          if (!mine && st.peerClosedOff)
             Padding(
               padding: const EdgeInsets.only(top: 8),
               child: Text('TA 已关闭位置共享（以下为最后一次报备）',

@@ -412,7 +412,12 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
         ),
         // 底部统一操作栏（App 统一玻璃操作栏口径）
         Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
+          padding: EdgeInsets.fromLTRB(
+            16,
+            6,
+            16,
+            widget.embedded ? 10 + MediaQuery.paddingOf(context).bottom : 10,
+          ),
           child: GlassActionBar(
             staticOnly: true,
             safeAreaBottom: false,
@@ -426,6 +431,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                       popOnSuccess: !widget.embedded,
                     ),
             saveLabel: '使用这个',
+            saveEnabled: _pick.isNotEmpty && !_saving,
             onSave: () {},
             morphOnSave: _pick.isEmpty
                 ? () async => false
@@ -444,7 +450,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
       subtitle: '只换你发出的气泡，对方的由对方设置',
       onClose: () => Navigator.of(context).pop(),
       maxHeightFactor: 0.84,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 0),
       child: SizedBox(
         height: MediaQuery.of(context).size.height * 0.72,
         child: body,

@@ -1007,12 +1007,24 @@ class _RealWave extends ConsumerStatefulWidget {
 
 class _RealWaveState extends ConsumerState<_RealWave> {
   Timer? _ticker;
-  late final List<double> _display;
+  late List<double> _display;
 
   @override
   void initState() {
     super.initState();
     _display = List.filled(widget.bars, 0.12);
+  }
+
+  @override
+  void didUpdateWidget(covariant _RealWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.bars != widget.bars) {
+      final prev = _display;
+      _display = List<double>.generate(
+        widget.bars,
+        (i) => i < prev.length ? prev[i] : 0.12,
+      );
+    }
   }
 
   @override

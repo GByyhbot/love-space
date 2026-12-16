@@ -466,89 +466,123 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
             ),
           ),
         ),
-        // 顶部计数条
+        // 顶部计数条：叠加柔暗渐变衬底，确保白色/亮色天空照片上返回钮、页码与操作图标清晰可见。
         Positioned(
           top: 0,
           left: 0,
           right: 0,
-          child: SafeArea(
-            child: Opacity(
-              opacity: _dragging ? 1 - dragProgress : 1,
-              child: Row(children: [
-                IconButton(
-                  tooltip: '返回',
-                  icon: const Icon(AppIcons.back, color: Colors.white),
-                  onPressed: () => Navigator.of(context).pop(_index),
+          child: Opacity(
+            opacity: _dragging ? 1 - dragProgress : 1,
+            child: DecoratedBox(
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: <Color>[
+                    Color(0x9E000000),
+                    Color(0x45000000),
+                    Color(0x00000000),
+                  ],
                 ),
-                // 段 C 字阶收编：页码 15px → bodyLarge（±1px 收敛固有）；
-                // Colors.white 为图上覆盖层白名单口径，不动。
-                Text('${_index + 1} / ${_photos.length}',
-                    style: AppType.numeric(
-                      Theme.of(context),
-                      base: Theme.of(context).textTheme.bodyLarge,
-                      color: Colors.white,
-                    )),
-                const Spacer(),
-                if (canDelete)
-                  IconButton(
-                    key: const Key('album-viewer-delete'),
-                    tooltip: '删除照片',
-                    onPressed: _saving ? null : () => _deleteCurrent(meta!),
-                    icon: _saving
-                        ? const SizedBox(
-                            width: 16, height: 16,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.delete_outline_rounded, color: Colors.white),
-                  ),
-                if (widget.albumId.isNotEmpty)
-                  IconButton(
-                    tooltip: '设为封面',
-                    onPressed: _saving ? null : _setCover,
-                    icon: _saving
-                        ? const SizedBox(
-                            width: 16, height: 16,
-                            child: CircularProgressIndicator(
-                                strokeWidth: 2, color: Colors.white))
-                        : const Icon(Icons.photo_album_rounded, color: Colors.white),
-                  ),
-                IconButton(
-                  tooltip: '下载原文件',
-                  onPressed: _saving ? null : _download,
-                  icon: _saving
-                      ? const SizedBox(
-                          width: 16, height: 16,
-                          child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white))
-                      : const Icon(Icons.download_rounded, color: Colors.white),
+              ),
+              child: SafeArea(
+                bottom: false,
+                child: Padding(
+                  padding: const EdgeInsets.only(bottom: 10),
+                  child: Row(children: [
+                    IconButton(
+                      tooltip: '返回',
+                      icon: const Icon(AppIcons.back, color: Colors.white),
+                      onPressed: () => Navigator.of(context).pop(_index),
+                    ),
+                    // 段 C 字阶收编：页码 15px → bodyLarge（±1px 收敛固有）；
+                    // Colors.white 为图上覆盖层白名单口径，不动。
+                    Text('${_index + 1} / ${_photos.length}',
+                        style: AppType.numeric(
+                          Theme.of(context),
+                          base: Theme.of(context).textTheme.bodyLarge,
+                          color: Colors.white,
+                        ).copyWith(
+                          shadows: const <Shadow>[
+                            Shadow(color: Color(0x88000000), blurRadius: 6),
+                          ],
+                        )),
+                    const Spacer(),
+                    if (canDelete)
+                      IconButton(
+                        key: const Key('album-viewer-delete'),
+                        tooltip: '删除照片',
+                        onPressed: _saving ? null : () => _deleteCurrent(meta!),
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.delete_outline_rounded, color: Colors.white),
+                      ),
+                    if (widget.albumId.isNotEmpty)
+                      IconButton(
+                        tooltip: '设为封面',
+                        onPressed: _saving ? null : _setCover,
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 16, height: 16,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white))
+                            : const Icon(Icons.photo_album_rounded, color: Colors.white),
+                      ),
+                    IconButton(
+                      tooltip: '下载原文件',
+                      onPressed: _saving ? null : _download,
+                      icon: _saving
+                          ? const SizedBox(
+                              width: 16, height: 16,
+                              child: CircularProgressIndicator(
+                                  strokeWidth: 2, color: Colors.white))
+                          : const Icon(Icons.download_rounded, color: Colors.white),
+                    ),
+                  ]),
                 ),
-              ]),
+              ),
             ),
           ),
         ),
-        // 底部 caption / date
+        // 底部 caption / date：渐变延展至屏底覆盖手势区，消除黑底断层
         if (!_dragging)
           Positioned(
             bottom: 0,
             left: 0,
             right: 0,
-            child: SafeArea(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-                color: Colors.black.withValues(alpha: 0.45),
-                child: Text(
-                  _current.caption.isNotEmpty
-                      ? _current.caption
-                      : (_current.date.isNotEmpty
-                          ? _current.date
-                          : '属于我们的瞬间'),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: Theme.of(context)
-                      .textTheme
-                      .bodySmall
-                      ?.copyWith(color: Colors.white),
+            child: Container(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                20,
+                16,
+                12 + MediaQuery.paddingOf(context).bottom,
+              ),
+              decoration: const BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.bottomCenter,
+                  end: Alignment.topCenter,
+                  colors: <Color>[
+                    Color(0xA6000000),
+                    Color(0x52000000),
+                    Color(0x00000000),
+                  ],
                 ),
+              ),
+              child: Text(
+                _current.caption.isNotEmpty
+                    ? _current.caption
+                    : (_current.date.isNotEmpty
+                        ? _current.date
+                        : '属于我们的瞬间'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context)
+                    .textTheme
+                    .bodySmall
+                    ?.copyWith(color: Colors.white),
               ),
             ),
           ),

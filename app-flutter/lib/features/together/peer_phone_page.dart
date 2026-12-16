@@ -558,30 +558,34 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.end,
                           children: [
-                            GrowingBarCount(hourly[h] ~/ 60,
-                              style: theme.textTheme.labelSmall?.copyWith(fontSize: 8)),
-                          GrowingBar(
-                            index: h,
-                            child: AnimatedContainer(
-                              duration: context.motionOn ? Motion.fast : Duration.zero,
-                              curve: Motion.springCurve,
-                              height: hourly[h] <= 0 || maxV == 0
-                                  ? 3
-                                  : (6 + 80 * hourly[h] / maxV),
-                              decoration: BoxDecoration(
-                                color: hourly[h] <= 0
-                                    ? cs.outlineVariant.withValues(alpha: 0.35)
-                                    : (hourly[h] == maxV ? cs.primary : cs.secondaryContainer),
-                                borderRadius: BorderRadius.circular(3),
-                                border: h == sel
-                                    ? Border.all(
-                                        color: cs.onSurface.withValues(alpha: 0.45),
-                                        width: 1,
-                                      )
-                                    : null,
+                            GrowingBar(
+                              index: h,
+                              child: AnimatedContainer(
+                                duration: context.motionOn ? Motion.fast : Duration.zero,
+                                curve: Motion.springCurve,
+                                height: hourly[h] <= 0 || maxV == 0
+                                    ? 3
+                                    : (6 + 86 * hourly[h] / maxV),
+                                decoration: BoxDecoration(
+                                  color: hourly[h] <= 0
+                                      ? cs.outlineVariant.withValues(alpha: 0.35)
+                                      : (h < 6
+                                          ? cs.error.withValues(
+                                              alpha: h == sel ? 0.92 : 0.72,
+                                            )
+                                          : (hourly[h] == maxV
+                                              ? cs.primary
+                                              : cs.secondaryContainer)),
+                                  borderRadius: BorderRadius.circular(3),
+                                  border: h == sel
+                                      ? Border.all(
+                                          color: cs.onSurface.withValues(alpha: 0.45),
+                                          width: 1,
+                                        )
+                                      : null,
+                                ),
                               ),
                             ),
-                          ),
                           ],
                         ),
                       ),

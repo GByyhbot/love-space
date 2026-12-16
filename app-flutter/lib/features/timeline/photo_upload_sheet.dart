@@ -395,9 +395,10 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 ),
                 child: Row(children: [
                   Text('相册', style: theme.textTheme.labelSmall),
-                  const Spacer(),
-                  Flexible(
+                  const SizedBox(width: 12),
+                  Expanded(
                     child: Text(_albumLabel(),
+                        textAlign: TextAlign.end,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyMedium),

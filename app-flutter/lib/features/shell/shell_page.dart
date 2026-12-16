@@ -25,7 +25,6 @@ import '../../core/sse/sse_client.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/motion.dart';
-import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
 import '../album/album_page.dart';
@@ -97,7 +96,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
       _tab = pendingTab.tab;
     }
     // 2.5.9 条目二时机①：回前台必刷回调注入（NotifyCoordinator 生命周期上报处调用）
-    onAppResumedReload = () => ref.read(authProvider.notifier).reload();
+    onAppResumedReload = () {
+      if (mounted) ref.read(authProvider.notifier).reload();
+    };
     super.initState();
     // 认证后启动 SSE（脚手架打底；聊天页阶段直接复用 events 流）
     Future.microtask(() => ref.read(sseProvider.notifier).start());
@@ -210,6 +211,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   @override
   void dispose() {
+    onAppResumedReload = null;
     _activeCollapse.dispose();
     // 2.4.5 甲组：退出主框架（登出/会话失效被 redirect 走）→ 停服务（未登录不空跑）
     NotifyCoordinator.instance.leaveShell();
@@ -260,7 +262,8 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     // 🔴 段 A：铃铛用「系统未读」/api/me 的 unread（main.py:723），私聊用
     // chatUnreadProvider 的 chat_unread；两个字段严格区分，别写反。
     final systemUnread = ref.watch(systemUnreadProvider);
-    final me = ref.watch(authProvider.notifier).me;
+    ref.watch(authProvider);
+    final me = ref.read(authProvider.notifier).me;
     final theme = Theme.of(context);
     final topInset = MediaQuery.paddingOf(context).top + kToolbarHeight;
     // IndexedStack 常驻五个 tab：时光列表/筛选状态切页不丢（时光页状态
@@ -339,7 +342,6 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             // 2.3.7：照片头像（media id 来自 users.avatar）
             avatarId: me?.user.avatar ?? '',
           ),
-          const SizedBox(width: Spacing.xs),
         ],
       ),
       body: Stack(
@@ -381,10 +383,10 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             // 3.1 第一轮 P0：搜索态收起 Dock（淡出 + 不可点，不收进路由栈、
             // 不动 IndexedStack；列表占位回收由时光页自行处理）。
             Positioned(
-              left: ChromeMetrics.dockInset,
-              right: ChromeMetrics.dockInset,
+              left: ChromeMetrics.dockInset + MediaQuery.paddingOf(context).left,
+              right: ChromeMetrics.dockInset + MediaQuery.paddingOf(context).right,
               bottom:
-                  ChromeMetrics.dockInset + MediaQuery.of(context).padding.bottom,
+                  ChromeMetrics.dockInset + MediaQuery.paddingOf(context).bottom,
               child: IgnorePointer(
                 ignoring: dockHidden,
                 child: AnimatedOpacity(

@@ -247,8 +247,8 @@ class _PeriodEntryCard extends StatelessWidget {
           : periodColor.withValues(alpha: 0.34),
       cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
     );
-    return PressableScale(
-      onTap: () => context.push('/period'),
+    return GlassTapScale(
+      pressedScale: 0.97,
       child: Container(
         margin: EdgeInsets.zero,
         decoration: BoxDecoration(
@@ -486,8 +486,8 @@ class _PeerReportCardState extends ConsumerState<_PeerReportCard> {
           : emerald.withValues(alpha: 0.28),
       cs.outlineVariant.withValues(alpha: dark ? 0.45 : 0.60),
     );
-    return PressableScale(
-      onTap: () => context.push('/together/peer-report'),
+    return GlassTapScale(
+      pressedScale: 0.97,
       child: Container(
         margin: EdgeInsets.zero,
         decoration: BoxDecoration(

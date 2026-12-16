@@ -699,8 +699,8 @@ class _Hero extends ConsumerWidget {
                 // 2.3.7（主人构图拍板）：名字行固定顶部；天数大数字与日期行
                 // 整体下移锚到封面卡下边缘上方（底部可读性靠 hero-shade 遮罩）。
                 Padding(
-                  // 手机档 hero padding 18px 16px（style.css:1405）
-                  padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
+                  // 手机档 hero padding 18px 16px，右侧预留 56dp 给换封面铅笔钮防撞车
+                  padding: const EdgeInsets.fromLTRB(16, 18, 56, 18),
                   child: Align(
                     alignment: Alignment.topLeft,
                     child: Column(
@@ -846,8 +846,11 @@ class _Hero extends ConsumerWidget {
                                 if (me.spaceSince.isEmpty)
                                   Text(
                                     '点这里设置相恋日期 →',
-                                    style: theme.textTheme.bodySmall
-                                        ?.copyWith(color: cs.primary),
+                                    style: theme.textTheme.bodySmall?.copyWith(
+                                      color: hasCover
+                                          ? Colors.white.withValues(alpha: 0.94)
+                                          : cs.primary,
+                                    ),
                                   )
                                 else
                                   Text(
@@ -960,13 +963,15 @@ class _HeroGradientPainter extends CustomPainter {
       ),
     );
 
-    // ③ 左上白光晕（白 .55 → 透明 52%）
+    // ③ 左上白光晕（浅色 .55，暗色降权至 .10 避免发灰压白字）
     paintShader(
       ui.Gradient.radial(
         Offset.zero,
         size.width * 1.3,
         <Color>[
-          Colors.white.withValues(alpha: 0.55),
+          Colors.white.withValues(
+            alpha: brightness == Brightness.dark ? 0.10 : 0.55,
+          ),
           Colors.white.withValues(alpha: 0),
         ],
         <double>[0, 0.52],
@@ -1384,8 +1389,8 @@ class _MoodRow extends ConsumerWidget {
             child: InkWell(
               key: Key('mood-pill-${user.id}'),
               borderRadius: BorderRadius.circular(999),
-              onTap: (m != null && !mine)
-                  ? null // 对方的心情手记回顾在「我们」页（条目 6）
+              onTap: !mine
+                  ? null // 对方今日心情只读，避免误写入自己心情
                   : () => _openMoodSheet(context, ref),
               child: Container(
                 padding: const EdgeInsets.symmetric(
@@ -1424,16 +1429,14 @@ class _MoodRow extends ConsumerWidget {
     final contentCtrl = TextEditingController(
       text: record?.body['content']?.toString() ?? '',
     );
-    // 2.4.1 第 13 项：心情弹窗改底部 sheet（抓手 + 标题 + 关闭圆钮）、
-    // 表情格子等大 tile（4 列网格，选中淡紫底 + 描边 + 勾徽）、日期选择框、
-    // 「再说一句（可选）」圆角填充、取消/记下来玻璃操作栏。保存逻辑/与
-    // 首页今日心情格的数据联动全不变。
-    final saved = await showModalBottomSheet<bool>(
-      context: context,
-      isScrollControlled: true,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => StatefulBuilder(
+    try {
+      final saved = await showModalBottomSheet<bool>(
+        context: context,
+        isScrollControlled: true,
+        showDragHandle: false,
+        backgroundColor: Colors.transparent,
+        barrierColor: glassModalBarrier(Theme.of(context).brightness),
+        builder: (ctx) => StatefulBuilder(
         builder: (ctx, setState) => AppleSheetContainer(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
           title: '今天的心情',
@@ -1500,30 +1503,22 @@ class _MoodRow extends ConsumerWidget {
                         ],
                       ),
                       const SizedBox(height: 12),
-                      // 心情日期选择框（样式同第 12 项；today 由首页今日心情格注入，
-                      // 数据口径不变）。
-                      InkWell(
-                        borderRadius: BorderRadius.circular(12),
-                        onTap: () {}, // 日期由「今天的心情」格固定 today，占位选择框
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 12, vertical: 10),
-                          decoration: BoxDecoration(
-                            color: Theme.of(ctx)
-                                .colorScheme
-                                .surfaceContainerHighest
-                                .withValues(alpha: 0.5),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Row(children: [
-                            Text('心情日期', style: Theme.of(ctx).textTheme.labelSmall),
-                            const Spacer(),
-                            Text(today, style: Theme.of(ctx).textTheme.bodyMedium),
-                            const SizedBox(width: 6),
-                            Icon(Icons.chevron_right_rounded,
-                                size: 18, color: Theme.of(ctx).colorScheme.outline),
-                          ]),
+                      // 心情日期只读展示（today 由首页今日心情格固定，移除假箭头避免误导可点）
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: Theme.of(ctx)
+                              .colorScheme
+                              .surfaceContainerHighest
+                              .withValues(alpha: 0.5),
+                          borderRadius: BorderRadius.circular(12),
                         ),
+                        child: Row(children: [
+                          Text('心情日期', style: Theme.of(ctx).textTheme.labelSmall),
+                          const Spacer(),
+                          Text(today, style: Theme.of(ctx).textTheme.bodyMedium),
+                        ]),
                       ),
                       const SizedBox(height: 10),
                       Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1595,6 +1590,9 @@ class _MoodRow extends ConsumerWidget {
             .show(errorDetail(e), tone: ChatToastTone.error);
       }
     }
+    } finally {
+      contentCtrl.dispose();
+    }
   }
 }
 
@@ -1656,6 +1654,7 @@ class _DailyQuote extends StatelessWidget {
                       ?.copyWith(color: cs.onPrimaryContainer),
                 ),
               ),
+              const SizedBox(width: 8),
               Text(
                 '今天的一句',
                 style: theme.textTheme.labelSmall

@@ -187,28 +187,29 @@ class _ActionCard extends StatelessWidget {
                       stops: const <double>[0.0, 0.5, 1.0],
                       colors: dark
                           ? <Color>[
-                              Colors.white.withValues(alpha: 0.18),
-                              Colors.white.withValues(alpha: 0.08),
-                              Colors.white.withValues(alpha: 0.13),
+                              Colors.white.withValues(alpha: 0.24),
+                              Colors.white.withValues(alpha: 0.14),
+                              Colors.white.withValues(alpha: 0.20),
                             ]
                           : <Color>[
-                              Colors.white.withValues(alpha: 0.44),
-                              Colors.white.withValues(alpha: 0.20),
-                              Colors.white.withValues(alpha: 0.30),
+                              Colors.white.withValues(alpha: 0.68),
+                              Colors.white.withValues(alpha: 0.48),
+                              Colors.white.withValues(alpha: 0.58),
                             ],
                     ),
               borderRadius: BorderRadius.circular(AppRadius.medium),
               border: Border.all(
                 color: reduced
                     ? cs.outlineVariant
-                    : Colors.white.withValues(alpha: dark ? 0.26 : 0.78),
+                    : Colors.white.withValues(alpha: dark ? 0.30 : 0.84),
                 width: GlassStrokeTokens.cardRimWidth,
               ),
               boxShadow: reduced
                   ? null
                   : <BoxShadow>[
                       BoxShadow(
-                        color: Colors.black.withValues(alpha: dark ? 0.18 : 0.045),
+                        blurStyle: BlurStyle.outer,
+                        color: Colors.black.withValues(alpha: dark ? 0.20 : 0.055),
                         blurRadius: 8,
                         offset: const Offset(0, 2),
                       ),

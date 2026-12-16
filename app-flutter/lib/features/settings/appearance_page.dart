@@ -13,7 +13,6 @@
 /// （themeSpaceChanges + saveSpaceChanges）；dark/font 只写本机。
 library;
 
-import '../../core/ui/apple_ui.dart' show ApplePageBackground;
 import '../shell/glass_page_scaffold.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -77,47 +76,48 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
     });
     // 第 7 项：顶部当前主题色极淡渐变罩（自顶部向下渐隐）。
     final halo = themeSeedColor(_theme, _customColor);
-    return ApplePageBackground(
-      child: GlassPageScaffold(
-        wrapBackground: false,
-        backgroundColor: Colors.transparent,
-        title: '主题与外观',
-        body: Stack(
-          children: [
-            Positioned.fill(
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topCenter,
-                    end: Alignment.bottomCenter,
-                    colors: [
-                      halo.withValues(alpha: 0.14),
-                      Colors.transparent,
-                    ],
-                    stops: const [0, 0.32],
-                  ),
-                ),
-                child: const SizedBox.expand(),
-              ),
-            ),
-          SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(
-                  16, 12, 16, SettingsGlassBar.barReserveHeight + 12),
-              children: [
-                _themeSwatches(context),
-                const SizedBox(height: 14),
-                _previewCard(context),
-                const SizedBox(height: 14),
-                Text('夜间模式', style: Theme.of(context).textTheme.labelSmall),
-                const SizedBox(height: 6),
-                SettingsSegmented<String>(
-                  key: const Key('settings-dark'),
-                  segments: const [
-                    ('auto', '跟随系统'),
-                    ('on', '浅色'),
-                    ('off', '深色'),
+    final bottomPad = MediaQuery.paddingOf(context).bottom;
+    return GlassPageScaffold(
+      title: '主题与外观',
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    halo.withValues(alpha: 0.14),
+                    Colors.transparent,
                   ],
+                  stops: const [0, 0.32],
+                ),
+              ),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          ListView(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              glassPageTopInset(context) + 12,
+              16,
+              SettingsGlassBar.barReserveHeight + bottomPad + 12,
+            ),
+            children: [
+              _themeSwatches(context),
+              const SizedBox(height: 14),
+              _previewCard(context),
+              const SizedBox(height: 14),
+              Text('夜间模式', style: Theme.of(context).textTheme.labelSmall),
+              const SizedBox(height: 6),
+              SettingsSegmented<String>(
+                key: const Key('settings-dark'),
+                segments: const [
+                  ('auto', '跟随系统'),
+                  ('off', '浅色'),
+                  ('on', '深色'),
+                ],
                   selected: _dark,
                   onChanged: (v) {
                     setState(() => _dark = v);
@@ -177,8 +177,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
                         ?.copyWith(color: cs.error),
                   ),
                 ],
-              ],
-            ),
+            ],
           ),
           // 第 6 项：取消/保存固定底部玻璃操作栏（共享组件 1/3 + 2/3）。
           Positioned(
@@ -198,15 +197,18 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
           ),
         ],
       ),
-      ),
     );
   }
 
   // ── 主题色卡（第 2 项①：渐变卡面 + 大圆点投影 + 描边勾徽选中态） ──
   Widget _themeSwatches(BuildContext context) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
+    return GridView.count(
+      crossAxisCount: 3,
+      mainAxisSpacing: 10,
+      crossAxisSpacing: 10,
+      childAspectRatio: 1.18,
+      shrinkWrap: true,
+      physics: const NeverScrollableScrollPhysics(),
       children: [for (final id in themeIds) _swatch(context, id)],
     );
   }
@@ -370,16 +372,18 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
                     ),
                   ]),
                   const SizedBox(height: 12),
-                  FilledButton(
-                    key: const Key('settings-theme-preview-button'),
-                    onPressed: null,
-                    style: FilledButton.styleFrom(
-                      // 主按钮柔光（Web btn-primary 同款口径）。
-                      elevation: 3,
-                      shadowColor:
-                          candidateScheme.primary.withValues(alpha: 0.35),
+                  IgnorePointer(
+                    child: FilledButton(
+                      key: const Key('settings-theme-preview-button'),
+                      onPressed: () {},
+                      style: FilledButton.styleFrom(
+                        // 主按钮柔光（Web btn-primary 同款口径）。
+                        elevation: 3,
+                        shadowColor:
+                            candidateScheme.primary.withValues(alpha: 0.35),
+                      ),
+                      child: const Text('回到我们的世界'),
                     ),
-                    child: const Text('回到我们的世界'),
                   ),
                 ],
               ),

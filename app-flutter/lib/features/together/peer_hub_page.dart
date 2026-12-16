@@ -152,26 +152,31 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                 actions: [
                   Padding(
                     padding: const EdgeInsets.only(right: Spacing.lg),
-                    child: Center(
-                      child: Builder(
-                        builder: (barCtx) {
-                          final g = GlassThemeExtension.of(barCtx);
-                          final overDark = g.adaptiveIsOverDark(barCtx);
-                          return Text(
-                            meta.sub,
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: g.adaptiveGlassForeground(
-                                cs,
-                                emphasis: false,
-                                darkOverride: overDark,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 164),
+                      child: Center(
+                        child: Builder(
+                          builder: (barCtx) {
+                            final g = GlassThemeExtension.of(barCtx);
+                            final overDark = g.adaptiveIsOverDark(barCtx);
+                            return Text(
+                              meta.sub,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: g.adaptiveGlassForeground(
+                                  cs,
+                                  emphasis: false,
+                                  darkOverride: overDark,
+                                ),
+                                shadows: g.adaptiveGlassTextShadows(
+                                  barCtx,
+                                  darkOverride: overDark,
+                                ),
                               ),
-                              shadows: g.adaptiveGlassTextShadows(
-                                barCtx,
-                                darkOverride: overDark,
-                              ),
-                            ),
-                          );
-                        },
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ),
@@ -198,8 +203,8 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
               Positioned(
                 right: 18,
                 bottom: bottomPad + 92,
-                child: PressableScale(
-                  onTap: () => showPeerPokeSheet(context, ref),
+                child: GlassTapScale(
+                  pressedScale: 0.92,
                   child: Container(
                     key: const Key('peer-hub-fab'),
                     width: 50,

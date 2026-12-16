@@ -319,7 +319,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               ),
             // 2.5.9 裁定⑥：通知服务状态行（服务运行/SSE 最近事件/最近判定/错误）
             Builder(builder: (context) {
-              final NotifyDiag d = ref.read(notifyStatusProvider);
+              final NotifyDiag d = ref.watch(notifyStatusProvider);
               final ok = d.running && d.connected;
               final ts = d.lastEventAtMs > 0
                   ? DateTime.fromMillisecondsSinceEpoch(d.lastEventAtMs)
@@ -350,7 +350,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
             // 2.4.15：系统媒体播放器（通知栏/锁屏）init 结果可见——
             // 失败时带错误摘要，供真机验收截图与定位。
             Builder(builder: (context) {
-              final st = ref.read(audioInitStatusProvider);
+              final st = ref.watch(audioInitStatusProvider);
               final ok = st.ready;
               return Padding(
                 padding: const EdgeInsets.only(bottom: 8),
@@ -370,11 +370,11 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                 ]),
               );
             }),
-            if (s != null)
+            if (s != null && _pkgVersion.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(bottom: 8),
                 child: Text(
-                  '已是最新版本 v$_pkgVersion',
+                  '当前版本 v$_pkgVersion',
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
