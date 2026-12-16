@@ -15,6 +15,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
+import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/liquid_glass_shader.dart';
 import '../../core/theme/tokens.dart';
@@ -271,9 +272,16 @@ class _HubTabItem extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final textShadows = glass.adaptiveGlassTextShadows(
+      context,
+      darkOverride: dark,
+    );
     final fg = selected
         ? (dark ? cs.onPrimaryContainer : cs.primary)
-        : (dark ? cs.outline : cs.onSurfaceVariant);
+        : (dark
+            ? Colors.white.withValues(alpha: 0.86)
+            : Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.55)!);
 
     return Semantics(
       selected: selected,
@@ -286,15 +294,21 @@ class _HubTabItem extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, size: ChromeMetrics.navIconSize, color: fg),
+              Icon(
+                icon,
+                size: ChromeMetrics.navIconSize,
+                color: fg,
+                shadows: textShadows,
+              ),
               const SizedBox(height: 2),
               Text(
                 label,
                 maxLines: 1,
                 style: theme.textTheme.labelSmall?.copyWith(
                   fontSize: ChromeMetrics.navLabelSize,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
                   color: fg,
+                  shadows: textShadows,
                 ),
               ),
             ],

@@ -207,6 +207,7 @@ abstract final class LiquidGlassShader {
     required LiquidGlassOptics optics,
     ui.Rect? widgetRect,
     LiquidGlassLensState? lens,
+    double autoContrast = 1.0,
     bool reduceTransparency = false,
   }) {
     if (reduceTransparency) return null;
@@ -265,6 +266,8 @@ abstract final class LiquidGlassShader {
         shader.setFloat(20, 0.0);
         shader.setFloat(21, 0.0);
       }
+      // 索引 22 为 uAutoContrast（背景自适应文字可见性保护强度 0.0..1.0）
+      shader.setFloat(22, autoContrast.clamp(0.0, 1.0));
       return ui.ImageFilter.shader(shader);
     } catch (e) {
       debugPrint('[liquid-glass] shader filter fallback: $e');

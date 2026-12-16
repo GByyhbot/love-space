@@ -148,6 +148,13 @@ class GlassDialog extends StatelessWidget {
   ) {
     final glass = GlassThemeExtension.of(context);
     final dark = theme.brightness == Brightness.dark;
+    final liveGlass = LiquidGlassShader.isReady && !reduceTransparency;
+    final titleShadows = liveGlass
+        ? glass.adaptiveGlassTextShadows(context, darkOverride: dark)
+        : null;
+    final bodyColor = liveGlass
+        ? Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.32)!
+        : cs.onSurfaceVariant;
     return Container(
       decoration: BoxDecoration(
         color: surfaceGrad == null ? fill : null,
@@ -194,6 +201,7 @@ class GlassDialog extends StatelessWidget {
                       style: theme.textTheme.titleMedium?.copyWith(
                         fontWeight: FontWeight.w700,
                         color: cs.onSurface,
+                        shadows: titleShadows,
                       ),
                       child: title!,
                     ),
@@ -202,7 +210,7 @@ class GlassDialog extends StatelessWidget {
                   if (content != null)
                     DefaultTextStyle.merge(
                       style: theme.textTheme.bodyMedium?.copyWith(
-                        color: cs.onSurfaceVariant,
+                        color: bodyColor,
                         height: 1.45,
                       ),
                       child: GlassForm(child: content!),

@@ -62,6 +62,8 @@ class ComposerDrawerContent extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final colors = ChromeColors.of(theme);
+    final glass = GlassThemeExtension.of(context);
+    final textShadows = glass.adaptiveGlassTextShadows(context);
     final actions = ComposerDrawerAction.values;
     // 3 列 × 2 行：前 3 一行、后 3 一行。
     final rows = <List<ComposerDrawerAction>>[
@@ -81,13 +83,25 @@ class ComposerDrawerContent extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text('记录此刻',
-                        style: theme.textTheme.titleMedium
-                            ?.copyWith(fontWeight: FontWeight.w700)),
+                    Text(
+                      '记录此刻',
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w700,
+                        color: glass.adaptiveGlassForeground(cs),
+                        shadows: textShadows,
+                      ),
+                    ),
                     const SizedBox(height: 2),
-                    Text('选一种方式，把它留下来。',
-                        style: theme.textTheme.bodySmall
-                            ?.copyWith(color: cs.onSurfaceVariant)),
+                    Text(
+                      '选一种方式，把它留下来。',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: glass.adaptiveGlassForeground(
+                          cs,
+                          emphasis: false,
+                        ),
+                        shadows: textShadows,
+                      ),
+                    ),
                   ],
                 ),
               ),
@@ -191,13 +205,19 @@ class _ActionCard extends StatelessWidget {
               children: [
                 AppleIconBadge(icon: action.icon, tone: action.tone, size: 38),
                 const SizedBox(height: 8),
-                Text(action.label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: cs.onSurface,
-                      fontWeight: FontWeight.w600,
-                    )),
+                Text(
+                  action.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelLarge?.copyWith(
+                    color: glass.adaptiveGlassForeground(cs, darkOverride: dark),
+                    fontWeight: FontWeight.w600,
+                    shadows: glass.adaptiveGlassTextShadows(
+                      context,
+                      darkOverride: dark,
+                    ),
+                  ),
+                ),
               ],
             ),
           ),

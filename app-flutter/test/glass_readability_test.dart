@@ -7,6 +7,7 @@ import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/core/ui/glass_dialog.dart';
+import 'package:love_space/features/shell/web_chrome.dart';
 
 void main() {
   test('顶栏及弹层采用半值，滚动不改变弹层底色', () {
@@ -238,4 +239,80 @@ void main() {
     await tester.tap(find.text('完成'));
     expect(done, isTrue);
   });
+
+  test('GlassThemeExtension autoContrast 默认开启且支持 copyWith / lerp', () {
+    final light = GlassThemeExtension.fromBrightness(Brightness.light);
+    final darkOff = GlassThemeExtension.fromBrightness(
+      Brightness.dark,
+      autoContrast: false,
+    );
+    expect(light.autoContrast, isTrue);
+    expect(light.copyWith(autoContrast: false).autoContrast, isFalse);
+    expect(light.lerp(darkOff, 0.2).autoContrast, isTrue);
+    expect(light.lerp(darkOff, 0.8).autoContrast, isFalse);
+  });
+
+  for (final brightness in Brightness.values) {
+    testWidgets('自适应液态玻璃文字光晕与顶栏自定义标题对比度 $brightness', (tester) async {
+      late List<Shadow> activeShadows;
+      late List<Shadow> reducedShadows;
+      late List<Shadow> disabledShadows;
+      late Color emphasisFg;
+      late Color secondaryFg;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(
+            brightness: brightness,
+            extensions: <ThemeExtension<dynamic>>[
+              GlassThemeExtension.fromBrightness(brightness),
+            ],
+          ),
+          home: Scaffold(
+            appBar: const AppleGlassAppBar(
+              leading: WebBackButton(),
+              title: Text('设置'),
+            ),
+            body: Builder(
+              builder: (context) {
+                final cs = Theme.of(context).colorScheme;
+                final g = GlassThemeExtension.of(context);
+                activeShadows = g.adaptiveGlassTextShadows(context);
+                reducedShadows = g
+                    .copyWith(reduceTransparency: true)
+                    .adaptiveGlassTextShadows(context);
+                disabledShadows = g
+                    .copyWith(autoContrast: false)
+                    .adaptiveGlassTextShadows(context);
+                emphasisFg = g.adaptiveGlassForeground(cs, emphasis: true);
+                secondaryFg = g.adaptiveGlassForeground(cs, emphasis: false);
+                return WebDock(
+                  currentIndex: 0,
+                  onTab: (_) {},
+                  onOpenDrawer: () {},
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(activeShadows, isNotEmpty);
+      expect(reducedShadows, isEmpty);
+      expect(disabledShadows, isEmpty);
+      if (brightness == Brightness.dark) {
+        expect(emphasisFg.computeLuminance(), greaterThan(0.8));
+        expect(secondaryFg.computeLuminance(), greaterThan(0.6));
+      } else {
+        expect(emphasisFg.computeLuminance(), lessThan(0.1));
+        expect(secondaryFg.computeLuminance(), lessThan(0.2));
+      }
+
+      final titleContext = tester.element(find.text('设置'));
+      final titleStyle = DefaultTextStyle.of(titleContext).style;
+      expect(titleStyle.shadows, isNotNull);
+      expect(titleStyle.shadows, isNotEmpty);
+    });
+  }
 }

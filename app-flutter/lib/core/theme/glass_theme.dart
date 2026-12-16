@@ -65,6 +65,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     required this.brightness,
     this.reduceTransparency = false,
     this.reduceMotion = false,
+    this.autoContrast = true,
     this.toastFallbackAlpha = GlassStrokeTokens.toastFallbackAlpha,
   });
 
@@ -72,16 +73,19 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     Brightness brightness, {
     bool reduceTransparency = false,
     bool reduceMotion = false,
+    bool autoContrast = true,
   }) =>
       GlassThemeExtension(
         brightness: brightness,
         reduceTransparency: reduceTransparency,
         reduceMotion: reduceMotion,
+        autoContrast: autoContrast,
       );
 
   final Brightness brightness;
   final bool reduceTransparency;
   final bool reduceMotion;
+  final bool autoContrast;
   final double toastFallbackAlpha;
 
   bool get isDark => brightness == Brightness.dark;
@@ -100,6 +104,41 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   /// 是否启用动效减弱（应用内开关或系统 Reduce Motion）。
   bool effectiveReduceMotion(BuildContext context) =>
       reduceMotion || MediaQuery.disableAnimationsOf(context);
+
+  /// 液态玻璃前景文字/图标的自适应柔和对比光晕：
+  /// 降低极亮/极暗照片或滚动细字透底时造成的笔画粘连，降透明/关闭自适应时自动清空。
+  List<Shadow> adaptiveGlassTextShadows(
+    BuildContext context, {
+    bool? darkOverride,
+  }) {
+    if (!autoContrast || effectiveReduceTransparency(context)) {
+      return const <Shadow>[];
+    }
+    final dark = darkOverride ?? isDark;
+    return <Shadow>[
+      Shadow(
+        color: dark
+            ? Colors.black.withValues(alpha: 0.56)
+            : Colors.white.withValues(alpha: 0.86),
+        blurRadius: 6,
+      ),
+    ];
+  }
+
+  /// 液态玻璃表面上的高可读前景色（主/次文字与未选图标），避免低对比灰字透底消失。
+  Color adaptiveGlassForeground(
+    ColorScheme cs, {
+    bool emphasis = true,
+    bool? darkOverride,
+  }) {
+    final dark = darkOverride ?? isDark;
+    if (emphasis) {
+      return dark ? Colors.white.withValues(alpha: 0.96) : cs.onSurface;
+    }
+    return dark
+        ? Colors.white.withValues(alpha: 0.86)
+        : Color.lerp(cs.onSurfaceVariant, cs.onSurface, 0.55)!;
+  }
 
   /// 按用途角色解析填充底色（自动遵守降透明、高对比与滚动插值）。
   Color roleFillColor(
@@ -284,6 +323,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       optics: optics,
       widgetRect: widgetRect,
       lens: lens,
+      autoContrast: autoContrast ? 1.0 : 0.0,
       reduceTransparency: false,
     );
     final shaderActive = LiquidGlassShader.isReady &&
@@ -292,10 +332,11 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         widgetRect != null &&
         widgetRect.width >= 8.0 &&
         widgetRect.height >= 8.0;
-    if (role != GlassRole.chromeTop || filter == null || shaderActive) {
+    final isNavRole = role == GlassRole.chromeTop || role == GlassRole.dock;
+    if (!autoContrast || !isNavRole || filter == null || shaderActive) {
       return filter;
     }
-    // 非着色器回退路径：限制背后照片的极暗或极亮通道，中灰保持原样。
+    // 非着色器回退路径：限制导航栏背后照片的极暗或极亮通道，中灰保持原样。
     return ui.ImageFilter.compose(
       outer: isDark
           ? const ColorFilter.mode(Color(0xff808080), BlendMode.darken)
@@ -568,12 +609,14 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     Brightness? brightness,
     bool? reduceTransparency,
     bool? reduceMotion,
+    bool? autoContrast,
     double? toastFallbackAlpha,
   }) {
     return GlassThemeExtension(
       brightness: brightness ?? this.brightness,
       reduceTransparency: reduceTransparency ?? this.reduceTransparency,
       reduceMotion: reduceMotion ?? this.reduceMotion,
+      autoContrast: autoContrast ?? this.autoContrast,
       toastFallbackAlpha: toastFallbackAlpha ?? this.toastFallbackAlpha,
     );
   }
@@ -588,6 +631,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       brightness: t < 0.5 ? brightness : other.brightness,
       reduceTransparency: t < 0.5 ? reduceTransparency : other.reduceTransparency,
       reduceMotion: t < 0.5 ? reduceMotion : other.reduceMotion,
+      autoContrast: t < 0.5 ? autoContrast : other.autoContrast,
       toastFallbackAlpha:
           lerpDouble(toastFallbackAlpha, other.toastFallbackAlpha, t) ??
               toastFallbackAlpha,

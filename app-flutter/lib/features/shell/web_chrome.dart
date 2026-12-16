@@ -536,17 +536,14 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
     final active = tab.$1 == widget.currentIndex;
     final fg = active
         ? cs.primary
-        : (dark
-            ? Colors.white.withValues(alpha: 0.78)
-            : cs.onSurface.withValues(alpha: 0.78));
-    final halo = Shadow(
-      color: dark
-          ? Colors.black.withValues(alpha: 0.45)
-          : Colors.white.withValues(alpha: 0.72),
-      blurRadius: 6,
+        : glass.adaptiveGlassForeground(cs, emphasis: false, darkOverride: dark);
+    final textShadows = glass.adaptiveGlassTextShadows(
+      context,
+      darkOverride: dark,
     );
     return Material(
       color: Colors.transparent,
@@ -569,7 +566,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                   tab.$2,
                   size: ChromeMetrics.navIconSize,
                   color: fg,
-                  shadows: <Shadow>[halo],
+                  shadows: textShadows,
                 ),
                 const SizedBox(height: 2),
                 Text(
@@ -581,7 +578,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                     height: 1.1,
                     fontWeight: active ? FontWeight.w700 : FontWeight.w600,
                     color: fg,
-                    shadows: <Shadow>[halo],
+                    shadows: textShadows,
                   ),
                 ),
               ],
@@ -1104,7 +1101,14 @@ class WebTopIconButton extends StatelessWidget {
               size: ChromeMetrics.topBtnIconSize,
               color: onPressed == null
                   ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.4)
-                  : theme.colorScheme.onSurfaceVariant,
+                  : glass.adaptiveGlassForeground(
+                      theme.colorScheme,
+                      emphasis: false,
+                      darkOverride: dark,
+                    ),
+              shadows: onPressed == null
+                  ? null
+                  : glass.adaptiveGlassTextShadows(context, darkOverride: dark),
             ),
           ),
         ),
@@ -1253,7 +1257,14 @@ class WebCapsuleTextButton extends StatelessWidget {
               color: onPressed == null
                   ? theme.colorScheme.onSurfaceVariant
                       .withValues(alpha: 0.4)
-                  : theme.colorScheme.onSurface,
+                  : glass.adaptiveGlassForeground(
+                      theme.colorScheme,
+                      emphasis: true,
+                      darkOverride: dark,
+                    ),
+              shadows: onPressed == null
+                  ? null
+                  : glass.adaptiveGlassTextShadows(context, darkOverride: dark),
             ),
           ),
         ),

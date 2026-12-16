@@ -335,6 +335,7 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
             Brightness.dark,
             reduceTransparency: inherited.reduceTransparency,
             reduceMotion: inherited.reduceMotion,
+            autoContrast: inherited.autoContrast,
           )
         : inherited;
     final reduced = glass.effectiveReduceTransparency(context);
@@ -404,6 +405,7 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
                         entry.selected || (initialValue != null && entry.value == initialValue),
                     dark: dark,
                     cs: cs,
+                    glass: glass,
                     onTap: entry.enabled ? () => onPick(entry.value) : null,
                   ),
               },
@@ -503,6 +505,7 @@ class _MenuRow<T> extends StatelessWidget {
     required this.selected,
     required this.dark,
     required this.cs,
+    required this.glass,
     required this.onTap,
   });
 
@@ -510,6 +513,7 @@ class _MenuRow<T> extends StatelessWidget {
   final bool selected;
   final bool dark;
   final ColorScheme cs;
+  final GlassThemeExtension glass;
   final VoidCallback? onTap;
 
   @override
@@ -518,6 +522,9 @@ class _MenuRow<T> extends StatelessWidget {
         ? cs.error
         : (selected ? cs.primary : cs.onSurface);
     final fg = item.enabled ? baseFg : baseFg.withValues(alpha: 0.42);
+    final textShadows = item.enabled
+        ? glass.adaptiveGlassTextShadows(context, darkOverride: dark)
+        : const <Shadow>[];
 
     return InkWell(
       onTap: onTap,
@@ -539,7 +546,7 @@ class _MenuRow<T> extends StatelessWidget {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (item.icon != null) ...[
-              Icon(item.icon, size: 18, color: fg),
+              Icon(item.icon, size: 18, color: fg, shadows: textShadows),
               const SizedBox(width: 10),
             ],
             Flexible(
@@ -551,12 +558,18 @@ class _MenuRow<T> extends StatelessWidget {
                   fontSize: 14.5,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: fg,
+                  shadows: textShadows,
                 ),
               ),
             ),
             if (selected) ...[
               const SizedBox(width: 12),
-              Icon(Icons.check_rounded, size: 17, color: cs.primary),
+              Icon(
+                Icons.check_rounded,
+                size: 17,
+                color: cs.primary,
+                shadows: textShadows,
+              ),
             ],
           ],
         ),

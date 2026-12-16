@@ -149,6 +149,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.showTopSheen = true,
     this.lensListenable,
     this.opticsOverride,
+    this.glassOverride,
   });
 
   final Widget child;
@@ -163,13 +164,14 @@ class LiquidGlassSurface extends StatelessWidget {
   final bool showTopSheen;
   final ValueListenable<LiquidGlassLensState>? lensListenable;
   final LiquidGlassOptics? opticsOverride;
+  final GlassThemeExtension? glassOverride;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final glass = GlassThemeExtension.of(context);
+    final glass = glassOverride ?? GlassThemeExtension.of(context);
+    final dark = glassOverride?.isDark ?? (theme.brightness == Brightness.dark);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final parentSampled = GlassBackdropScope.isSampledOf(context);
     final spec = GlassTierSpec.of(tier);

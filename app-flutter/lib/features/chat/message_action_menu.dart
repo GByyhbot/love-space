@@ -3,7 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-import '../../core/theme/glass_theme.dart' show MotionPolicyX;
+import '../../core/theme/glass_theme.dart'
+    show GlassThemeExtension, MotionPolicyX;
 import '../../core/theme/glass_tokens.dart' show GlassRole;
 import '../../core/theme/liquid_glass_shader.dart' show LiquidGlassOptics;
 import '../../core/ui/liquid_glass.dart';
@@ -46,6 +47,20 @@ Future<String?> showMessageActionMenu(
         minTop,
         maxTop,
       );
+      final inheritedGlass = GlassThemeExtension.of(context);
+      final menuIsDark = background.computeLuminance() < 0.45;
+      final menuGlass = menuIsDark != inheritedGlass.isDark
+          ? GlassThemeExtension.fromBrightness(
+              menuIsDark ? Brightness.dark : Brightness.light,
+              reduceTransparency: inheritedGlass.reduceTransparency,
+              reduceMotion: inheritedGlass.reduceMotion,
+              autoContrast: inheritedGlass.autoContrast,
+            )
+          : inheritedGlass;
+      final textShadows = menuGlass.adaptiveGlassTextShadows(
+        context,
+        darkOverride: menuIsDark,
+      );
       return Stack(
         children: [
           Positioned(
@@ -58,6 +73,7 @@ Future<String?> showMessageActionMenu(
                 borderRadius: BorderRadius.circular(18),
                 accentTint: background,
                 opticsOverride: LiquidGlassOptics.menu,
+                glassOverride: menuGlass,
                 child: Material(
                   type: MaterialType.transparency,
                   child: Row(
@@ -79,7 +95,12 @@ Future<String?> showMessageActionMenu(
                                 child: Column(
                                   mainAxisAlignment: MainAxisAlignment.center,
                                   children: [
-                                    Icon(item.icon, color: item.color, size: 20),
+                                    Icon(
+                                      item.icon,
+                                      color: item.color,
+                                      size: 20,
+                                      shadows: textShadows,
+                                    ),
                                     const SizedBox(height: 4),
                                     Text(
                                       item.label,
@@ -89,6 +110,7 @@ Future<String?> showMessageActionMenu(
                                         color: item.color,
                                         fontSize: 12,
                                         fontWeight: FontWeight.w500,
+                                        shadows: textShadows,
                                       ),
                                     ),
                                   ],

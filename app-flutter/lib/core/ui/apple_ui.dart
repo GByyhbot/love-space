@@ -613,6 +613,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
             Brightness.dark,
             reduceTransparency: inherited.reduceTransparency,
             reduceMotion: inherited.reduceMotion,
+            autoContrast: inherited.autoContrast,
           )
         : inherited;
     final reduceTransparency = glass.effectiveReduceTransparency(context);
@@ -704,15 +705,14 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
       );
     }
 
-    final titleHalo = Shadow(
-      color: dark
-          ? Colors.black.withValues(alpha: 0.45)
-          : Colors.white.withValues(alpha: 0.85),
-      blurRadius: 8,
+    final textShadows = glass.adaptiveGlassTextShadows(
+      context,
+      darkOverride: dark,
     );
+    final titleColor = glass.adaptiveGlassForeground(cs, darkOverride: dark);
 
     final titleWidget = title != null
-        // 自定义标题：常显（不受 collapseProgress 透明度驱动）。
+        // 自定义标题：常显（不受 collapseProgress 透明度驱动），统一附加高可读前景色与柔光晕。
         ? Align(
             alignment: Alignment.centerLeft,
             child: MediaQuery.withClampedTextScaling(
@@ -720,6 +720,10 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               child: DefaultTextStyle.merge(
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: titleColor,
+                  shadows: textShadows,
+                ),
                 child: title!,
               ),
             ),
@@ -740,8 +744,8 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
                     style: baseTheme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w700,
                       letterSpacing: -0.2,
-                      color: cs.onSurface,
-                      shadows: <Shadow>[titleHalo],
+                      color: titleColor,
+                      shadows: textShadows,
                     ),
                   ),
                 ),
