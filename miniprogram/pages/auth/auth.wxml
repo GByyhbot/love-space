@@ -1,0 +1,57 @@
+<view class="auth-page">
+  <view class="auth-hero">
+    <view class="brand-ring">♡</view>
+    <view class="brand-name">恋爱空间</view>
+    <view class="brand-sub">LOVE, EVERY DAY</view>
+    <view class="hero-slogan">把平凡的小日子，\n收藏成我们的故事。</view>
+  </view>
+
+  <view class="auth-card">
+    <view class="auth-title">{{title}}</view>
+    <view class="auth-desc">{{subtitle}}</view>
+
+    <view class="field">
+      <text class="label">服务器地址</text>
+      <input class="input" placeholder="https://love.example.com" value="{{base}}" bindinput="onBaseInput" confirm-type="done" />
+      <text class="hint">填部署恋爱空间的 HTTPS 域名（不带末尾斜杠）</text>
+    </view>
+
+    <block wx:if="{{mode !== 'login'}}">
+      <view class="field">
+        <text class="label">你的昵称</text>
+        <input class="input" placeholder="希望 TA 怎么称呼你" value="{{name}}" bindinput="onNameInput" maxlength="30" />
+      </view>
+    </block>
+
+    <view class="field">
+      <text class="label">登录账号</text>
+      <input class="input" placeholder="英文、数字，至少 3 位" value="{{username}}" bindinput="onUsernameInput" maxlength="40" />
+    </view>
+
+    <view class="field">
+      <text class="label">密码</text>
+      <input class="input" password="{{true}}" placeholder="至少 10 个字符" value="{{password}}" bindinput="onPasswordInput" maxlength="128" />
+    </view>
+
+    <view class="field" wx:if="{{mode === 'setup' && tokenRequired}}">
+      <text class="label">初始化口令</text>
+      <input class="input" password="{{true}}" placeholder="部署时设置的 SETUP_TOKEN" value="{{token}}" bindinput="onTokenInput" />
+    </view>
+
+    <view class="field" wx:if="{{mode === 'join'}}">
+      <text class="label">邀请码 / 邀请链接</text>
+      <input class="input" placeholder="粘贴 TA 发给你的邀请链接或邀请码" value="{{token}}" bindinput="onTokenInput" />
+    </view>
+
+    <view class="error" wx:if="{{error}}">{{error}}</view>
+
+    <button class="btn submit" loading="{{busy}}" disabled="{{busy}}" bindtap="submit">{{submitText}}</button>
+
+    <view class="auth-foot">
+      <text wx:if="{{mode !== 'login'}}" class="link" bindtap="switchToLogin">已有账号？去登录</text>
+      <text wx:if="{{mode === 'login' && canSwitch}}" class="link" bindtap="switchToSetup">首次使用？初始化空间</text>
+    </view>
+  </view>
+
+  <view class="auth-safe">私密记录 · 只属于彼此</view>
+</view>

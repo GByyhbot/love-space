@@ -55,7 +55,7 @@ from .config import APK_VERSION, BUILD_ID, WEB_VERSION, SPACE_ROUTES, route_orig
 from .serializers import serialize, serialize_many
 from . import webpush as webpush_service
 from .db import connect, dumps, now, uid
-from .security import PURPOSE_CHANNEL_CONFIG, PURPOSE_POSE_AI, cipher, current_user, digest_token, login_session, open_sealed, password_hash, password_ok, personal_wish_decrypt, personal_wish_encrypt, rate_limit, seal_for_owner
+from .security import PURPOSE_CHANNEL_CONFIG, PURPOSE_POSE_AI, cipher, current_user, digest_token, has_valid_bearer, login_session, mp_session_token, open_sealed, password_hash, password_ok, personal_wish_decrypt, personal_wish_encrypt, rate_limit, request_bearer_token, seal_for_owner
 
 
 @asynccontextmanager
@@ -216,6 +216,10 @@ def _trusted_hosts() -> set:
 
 
 def origin_allowed(origin: str, request: Request) -> bool:
+    if not origin:
+        # 小程序 wx.request / 原生客户端不发 Origin。写接口另有 X-Love-Space 头把门
+        # （跨站页面带不上自定义头），所以无 Origin 直接放行——否则微信侧所有写请求被 403。
+        return True
     trusted = _trusted_hosts()
     forwarded = request.headers.get('x-forwarded-host') or request.headers.get('host', '')
     req_host = urlparse('//' + forwarded.split(',')[0].strip()).hostname
@@ -300,10 +304,21 @@ async def protection(request, call_next):
                 return RedirectResponse(public_url + request.url.path + (('?' + request.url.query) if request.url.query else ''), status_code=308)
             return JSONResponse({'detail': '请通过 HTTPS 域名访问恋爱空间'}, status_code=403)
     if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
+        # 写接口必须带 X-Love-Space: 1。例外两类：
+        # ① /api/mp/* —— 小程序/跨站客户端登录换令牌与注销，本来就是用来替代 Cookie
+        #   的入口，不可能先拿着令牌再来换令牌；两者都是公开端点的同一套限流。
+        # ② 已带「有效」Bearer 会话令牌的请求 —— 令牌是跨 origin 请求带不上的凭据
+        #   （浏览器不会自动附加 Authorization，跨站页面也读不到令牌），Bearer 路径
+        #   不再强求这个自定义头；Cookie 路径原样保留。只认 sessions 表里查得到的
+        #   令牌：/api/proxy 会透传上游 API Key（Authorization: Bearer ark-...），
+        #   那种头不是会话令牌，不能凭它免校验。
         # /api/proxy 由内置图库的「AI 合成台」调用，那份第三方前端不认识我们自加的
         # X-Love-Space 头；该端点自身要求登录 + 公网目标校验（跨站 JSON POST 会先被
-        # CORS 预检拦下，拿不到响应），所以这里不靠这个头给它做防护。
-        if request.headers.get('X-Love-Space') != '1' and request.url.path != '/api/proxy':
+        # CORS 预检拦下，拿不到响应），所以这里也不靠这个头给它做防护。
+        is_bearer = bool(request_bearer_token(request)) and has_valid_bearer(request)
+        if (request.headers.get('X-Love-Space') != '1'
+                and request.url.path != '/api/proxy' and not request.url.path.startswith('/api/mp/')
+                and not is_bearer):
             return JSONResponse({'detail': '请求校验失败，请刷新页面'}, status_code=403)
         origin = request.headers.get('origin')
         if origin and not origin_allowed(origin, request):
@@ -787,6 +802,36 @@ def logout(request: Request, response: Response, user=Depends(current_user)):
     with connect() as c:
         c.execute('DELETE FROM sessions WHERE token=?', (digest_token(request.cookies.get('love_session', '')),))
     response.delete_cookie('love_session')
+    return {'ok': True}
+
+
+@app.post('/api/mp/session')
+def mp_session(body: Credentials, request: Request):
+    """小程序 / 跨站客户端的登录换令牌入口（无 Cookie，返回 Bearer 令牌）。
+
+    为什么另开一个端点而不是复用 /api/login：/api/login 会下发 SameSite=Strict 的
+    love_session Cookie，小程序 wx.request 既不保存 Cookie 也读不到响应头，等于白下发。
+    这里只回 JSON `{token, expires_in}`；令牌与 Cookie 会话共用 sessions 表，所以
+    登出、改密、会话过期对两条路径同时生效。
+
+    鉴权与限流口径与 /api/login 一致（防爆破）：同一套 rate_limit 桶键（动作名分开计数）。
+    """
+    rate_limit(request, 'mp-login')
+    with connect() as c:
+        row = c.execute('SELECT * FROM users WHERE username=?', (body.username.lower(),)).fetchone()
+        if not row or not password_ok(body.password, row['password']):
+            raise HTTPException(401, '账号或密码不正确')
+        token = mp_session_token(c, row['id'])
+    return {'ok': True, 'token': token, 'expires_in': 30 * 86400}
+
+
+@app.post('/api/mp/logout')
+def mp_logout(request: Request, user=Depends(current_user)):
+    """注销当前 Bearer 令牌（小程序退出登录）。Cookie 路径请用 /api/logout。"""
+    token = request_bearer_token(request)
+    if token:
+        with connect() as c:
+            c.execute('DELETE FROM sessions WHERE token=?', (digest_token(token),))
     return {'ok': True}
 
 

@@ -1,0 +1,6 @@
+{
+  "desc": "恋爱空间小程序（私密双人空间）",
+  "rules": [
+    { "action": "allow", "page": "pages/home/home" }
+  ]
+}

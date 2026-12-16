@@ -104,6 +104,15 @@ flutter test
 
 > CI 与本机必须共用 pubspec.lock 的托管源（`PUB_HOSTED_URL=https://pub.flutter-io.cn`）。曾因 CI 未设该变量导致依赖被静默重解析、装机包登录链断裂——lockfile 对不上时应硬失败，不要放行。
 
+## 微信小程序（原生工程 `miniprogram/`）
+
+`miniprogram/` 是恋爱空间的微信小程序版本，原生 WXML/WXSS/JS，零第三方框架、不依赖云开发，直接用 `wx.request` 连你自建的后端（同一套 Docker 镜像，不需要额外服务）。
+
+- **鉴权**：小程序 `wx.request` 存不住跨站 Cookie，且 `love_session` 是 SameSite=Strict，所以小程序走 **Authorization: Bearer**。登录端点 `POST /api/mp/session` 用账号密码换取令牌（与 Cookie 会话共用 `sessions` 表，30 天有效，登出/改密同时失效）；写接口带 Bearer 时不再强求 `X-Love-Space` 头；无 `Origin` 的请求不再被来源校验 403
+- **页面**：首页（恋爱天数 / 下个纪念日 / 今日心情 / 最新时光）、时光（列表 + 发图文动态 + 点赞评论，发布支持选图）、消息（文字/图片/语音，4 秒轮询）、我们（纪念日/愿望/心情/打卡/问答）、我的（资料、通知、邀请、切换服务器、退出）；相册、音乐（搜歌试听 + 收藏入库）为二级页
+- **配置**：用微信开发者工具导入 `miniprogram/` 目录即可；`project.config.json` 里的 `appid` 是占位符 `wx0000000000000000`，换成你的小程序 AppID。服务器地址在登录页填写（如 `https://love.example.com`），小程序后台需把该域名加到 **request 合法域名**（`downloadFile` 用同一域名，也需配 **uploadFile / downloadFile 合法域名**）
+- **注意**：小程序对外发布需过微信审核；自用可在开发者工具里「预览」扫码到手机使用，不必发布
+
 ## 配置项（环境变量）
 
 | 变量 | 默认 | 说明 |

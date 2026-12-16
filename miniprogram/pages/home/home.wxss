@@ -1,0 +1,168 @@
+.home-page {
+  padding-bottom: 80rpx;
+}
+
+.hero {
+  padding: 0;
+  overflow: hidden;
+  background: linear-gradient(160deg, #fff1f5 0%, #ffffff 60%);
+}
+
+.hero-cover {
+  height: 320rpx;
+  overflow: hidden;
+}
+
+.hero-cover-img {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+.hero-body {
+  padding: 32rpx 28rpx 28rpx;
+  text-align: center;
+}
+
+.hero-label {
+  font-size: 24rpx;
+  color: #826b72;
+  letter-spacing: 2rpx;
+}
+
+.hero-days {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  margin: 8rpx 0 4rpx;
+}
+
+.hero-num {
+  font-size: 96rpx;
+  font-weight: 700;
+  color: #953753;
+  line-height: 1.1;
+}
+
+.hero-unit {
+  font-size: 30rpx;
+  color: #953753;
+  margin-left: 8rpx;
+}
+
+.hero-since {
+  font-size: 24rpx;
+  color: #a0838c;
+  margin-top: 6rpx;
+}
+
+.hero-people {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16rpx;
+  margin-top: 28rpx;
+}
+
+.person {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8rpx;
+}
+
+.person-name {
+  font-size: 24rpx;
+  color: #5e484f;
+}
+
+.heart-mid {
+  color: #e2628a;
+  font-size: 30rpx;
+  margin-top: -28rpx;
+}
+
+.next-anniversary .countdown {
+  text-align: center;
+  flex-shrink: 0;
+  padding-left: 16rpx;
+}
+
+.countdown-num {
+  font-size: 56rpx;
+  font-weight: 700;
+  color: #953753;
+}
+
+.countdown-unit {
+  display: block;
+  font-size: 22rpx;
+  color: #826b72;
+}
+
+.mood-row {
+  display: flex;
+  gap: 32rpx;
+  margin-top: 20rpx;
+  padding-left: 4rpx;
+}
+
+.mood-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6rpx;
+}
+
+.mood-emoji {
+  font-size: 56rpx;
+}
+
+.empty-mood {
+  margin-top: 18rpx;
+}
+
+.post-item {
+  padding: 20rpx 0 6rpx;
+  border-bottom: 1rpx solid #f0e7ea;
+}
+
+.post-item:last-child {
+  border-bottom: none;
+}
+
+.post-author {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #3d2f33;
+}
+
+.post-content {
+  margin: 16rpx 0 4rpx;
+  font-size: 28rpx;
+  color: #4a3a3f;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.post-media {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10rpx;
+  margin-top: 16rpx;
+}
+
+.post-img {
+  width: 100%;
+  height: 200rpx;
+  border-radius: 12rpx;
+  background: #f4edf0;
+}
+
+.footer-note {
+  text-align: center;
+  font-size: 22rpx;
+  color: #b7a7ad;
+  padding: 12rpx 0 20rpx;
+}

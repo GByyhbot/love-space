@@ -1,0 +1,94 @@
+<view class="page timeline-page">
+  <!-- 筛选 -->
+  <view class="filters row">
+    <input class="input flex1" placeholder="搜索时光…" value="{{q}}" bindinput="onSearchInput" confirm-type="search" bindconfirm="onSearch" />
+    <view class="avatar sm filter-avatar" wx:for="{{users}}" wx:key="id" bindtap="toggleAuthor" data-id="{{item.id}}">
+      <image wx:if="{{avatars[item.id]}}" src="{{avatars[item.id]}}" mode="aspectFill" />
+      <text wx:else>{{item.name[0]}}</text>
+    </view>
+  </view>
+
+  <!-- 发布入口 -->
+  <view class="publish-card card" wx:if="{{!composing}}" bindtap="openComposer">
+    <text class="muted">这一刻，想说些什么…</text>
+    <text class="publish-plus">＋</text>
+  </view>
+
+  <!-- 发布表单 -->
+  <view class="composer card" wx:if="{{composing}}">
+    <textarea class="textarea" placeholder="记录此刻的小美好…" value="{{draftContent}}" bindinput="onDraftInput" maxlength="20000" auto-height="{{false}}" />
+    <view class="draft-images row" wx:if="{{draftImages.length}}">
+      <view class="draft-img-wrap" wx:for="{{draftImages}}" wx:key="mid">
+        <image class="draft-img" src="{{item.url}}" mode="aspectFill" />
+        <view class="draft-del" bindtap="removeDraftImage" data-mid="{{item.mid}}">×</view>
+      </view>
+    </view>
+    <view class="composer-actions row">
+      <button class="btn ghost small-btn" bindtap="chooseImages" disabled="{{uploading}}">＋ 图片</button>
+      <view class="flex1"></view>
+      <button class="btn plain small-btn" bindtap="closeComposer" disabled="{{uploading}}">取消</button>
+      <button class="btn small-btn publish-btn" bindtap="publish" disabled="{{uploading || publishing || (!draftContent && !draftImages.length)}}">
+        {{publishing ? '发布中…' : uploading ? '上传中…' : '发布到时光'}}
+      </button>
+    </view>
+  </view>
+
+  <!-- 列表 -->
+  <view class="record card" wx:for="{{items}}" wx:key="id">
+    <view class="row">
+      <view class="avatar sm">
+        <image wx:if="{{item.avatar}}" src="{{item.avatar}}" mode="aspectFill" />
+        <text wx:else>{{item.authorName[0]}}</text>
+      </view>
+      <view class="flex1">
+        <view class="record-author">{{item.authorName}}</view>
+        <view class="muted">{{item.timeText}}</view>
+      </view>
+      <text class="like-btn {{item.liked ? 'liked' : ''}}" bindtap="toggleLike" data-id="{{item.id}}">
+        {{item.liked ? '♥' : '♡'}} {{item.likeCount || ''}}
+      </text>
+    </view>
+
+    <view class="record-title" wx:if="{{item.title}}">{{item.title}}</view>
+    <view class="record-content" wx:if="{{item.content}}">{{item.content}}</view>
+
+    <view class="record-media" wx:if="{{item.images.length}}">
+      <image class="record-img" wx:for="{{item.images}}" wx:for-item="img" wx:key="*this" src="{{img}}" mode="aspectFill" bindtap="previewImage" data-src="{{img}}" data-id="{{item.id}}" />
+    </view>
+
+    <view class="record-footer row">
+      <text class="muted" bindtap="openComments" data-id="{{item.id}}">💬 {{item.commentCount ? item.commentCount + ' 条评论' : '评论'}}</text>
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!items.length && !loading}}">
+    <text class="heart">♡</text>
+    <view class="muted">还没有动态，记录第一个瞬间吧</view>
+  </view>
+  <view class="loading-more muted" wx:if="{{loading}}">加载中…</view>
+  <view class="loading-more muted" wx:if="{{!loading && !hasMore && items.length}}">没有更多了</view>
+
+  <!-- 评论弹层 -->
+  <view class="sheet-mask" wx:if="{{commentTarget}}" bindtap="closeComments">
+    <view class="sheet" catchtap="noop">
+      <view class="row-between sheet-head">
+        <text class="card-title">评论</text>
+        <text class="muted" bindtap="closeComments">关闭</text>
+      </view>
+      <view class="comment-list">
+        <view class="comment-item" wx:for="{{comments}}" wx:key="id">
+          <text class="comment-author">{{item.authorName}}：</text>
+          <text>{{item.content}}</text>
+          <text class="comment-del" wx:if="{{item.mine}}" bindtap="deleteComment" data-cid="{{item.id}}">删除</text>
+        </view>
+        <view class="muted" wx:if="{{!comments.length}}">还没有评论，说点什么吧</view>
+      </view>
+      <view class="row comment-input-row">
+        <input class="input flex1" placeholder="写下你的回应…" value="{{commentText}}" bindinput="onCommentInput" maxlength="1000" />
+        <button class="btn small-btn send-comment" bindtap="sendComment">发送</button>
+      </view>
+    </view>
+  </view>
+
+  <view class="fab" wx:if="{{!composing}}" bindtap="openComposer">＋</view>
+</view>

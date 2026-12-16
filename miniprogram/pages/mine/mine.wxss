@@ -1,0 +1,99 @@
+.mine-page {
+  padding-bottom: 100rpx;
+}
+
+.profile-card {
+  display: flex;
+  align-items: center;
+  gap: 20rpx;
+}
+
+.big-avatar {
+  width: 104rpx;
+  height: 104rpx;
+  font-size: 44rpx;
+}
+
+.arrow {
+  font-size: 36rpx;
+}
+
+.quick-grid {
+  display: flex;
+  padding: 28rpx 0;
+}
+
+.quick-item {
+  flex: 1;
+  text-align: center;
+  border-right: 1rpx solid #f0e7ea;
+}
+
+.quick-item:last-child {
+  border-right: none;
+}
+
+.quick-emoji {
+  font-size: 44rpx;
+}
+
+.quick-label {
+  font-size: 28rpx;
+  font-weight: 600;
+  color: #3d2f33;
+  margin: 6rpx 0 2rpx;
+}
+
+.notice-item {
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f5eef1;
+}
+
+.notice-item:last-child {
+  border-bottom: none;
+}
+
+.dot {
+  width: 14rpx;
+  height: 14rpx;
+  border-radius: 50%;
+  background: #e2628a;
+  margin-right: 16rpx;
+  flex-shrink: 0;
+}
+
+.dot.read {
+  background: #e5d9dd;
+}
+
+.notice-title {
+  font-size: 27rpx;
+  color: #4a3a3f;
+  line-height: 1.5;
+}
+
+.notice-empty {
+  padding-top: 16rpx;
+}
+
+.menu-item {
+  padding: 26rpx 0;
+  border-bottom: 1rpx solid #f5eef1;
+  font-size: 28rpx;
+  color: #3d2f33;
+}
+
+.menu-item:last-child {
+  border-bottom: none;
+}
+
+.server-text {
+  max-width: 55%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.logout-btn {
+  margin-top: 24rpx;
+}

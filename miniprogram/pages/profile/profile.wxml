@@ -1,0 +1,34 @@
+<view class="page profile-page">
+  <view class="card">
+    <view class="avatar-row">
+      <view class="avatar big-avatar" bindtap="chooseAvatar">
+        <image wx:if="{{avatarUrl}}" src="{{avatarUrl}}" mode="aspectFill" />
+        <text wx:else>{{name[0]}}</text>
+      </view>
+      <view class="flex1">
+        <view class="card-title">头像</view>
+        <view class="muted">点击头像更换</view>
+      </view>
+    </view>
+  </view>
+
+  <view class="card">
+    <view class="field">
+      <text class="label">昵称</text>
+      <input class="input" placeholder="希望 TA 怎么称呼你" value="{{name}}" bindinput="onNameInput" maxlength="30" />
+    </view>
+
+    <view class="field">
+      <text class="label">原密码（修改密码时填写）</text>
+      <input class="input" password="{{true}}" value="{{oldPassword}}" bindinput="onOldPasswordInput" maxlength="128" />
+    </view>
+
+    <view class="field">
+      <text class="label">新密码（不修改请留空）</text>
+      <input class="input" password="{{true}}" placeholder="至少 10 个字符" value="{{newPassword}}" bindinput="onNewPasswordInput" maxlength="128" />
+    </view>
+
+    <view class="error" wx:if="{{error}}">{{error}}</view>
+    <button class="btn save-btn" bindtap="save" disabled="{{saving}}">{{saving ? '保存中…' : '保存资料'}}</button>
+  </view>
+</view>

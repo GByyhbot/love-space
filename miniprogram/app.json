@@ -1,0 +1,35 @@
+{
+  "pages": [
+    "pages/home/home",
+    "pages/timeline/timeline",
+    "pages/chat/chat",
+    "pages/together/together",
+    "pages/mine/mine",
+    "pages/auth/auth",
+    "pages/album/album",
+    "pages/music/music",
+    "pages/profile/profile"
+  ],
+  "window": {
+    "navigationBarTitleText": "恋爱空间",
+    "navigationBarBackgroundColor": "#f3a6bb",
+    "navigationBarTextStyle": "black",
+    "backgroundColor": "#fbf1f5",
+    "backgroundTextStyle": "light"
+  },
+  "tabBar": {
+    "color": "#9a7f88",
+    "selectedColor": "#953753",
+    "backgroundColor": "#ffffff",
+    "borderStyle": "white",
+    "list": [
+      { "pagePath": "pages/home/home", "text": "首页" },
+      { "pagePath": "pages/timeline/timeline", "text": "时光" },
+      { "pagePath": "pages/chat/chat", "text": "消息" },
+      { "pagePath": "pages/together/together", "text": "我们" },
+      { "pagePath": "pages/mine/mine", "text": "我的" }
+    ]
+  },
+  "sitemapLocation": "sitemap.json",
+  "lazyCodeLoading": "requiredComponents"
+}

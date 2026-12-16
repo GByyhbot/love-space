@@ -189,14 +189,65 @@ def login_session(c, user_id, response, request=None):
                         secure=cookie_secure(request), max_age=30 * 86400)
 
 
-def current_user(request: Request):
-    token = request.cookies.get('love_session', '')
+def mp_session_token(c, user_id):
+    """小程序 / 跨站客户端用的 Bearer 令牌（与 Cookie 会话共用 sessions 表）。
+
+    返回明文令牌（库里只存 sha256 摘要，与 Cookie 会话同口径）；过期规则、登出、
+    改密清会话完全复用既有逻辑，不新增表。为什么不能直接带 Cookie：
+    wx.request 不保存跨站 Cookie，且 love_session 是 SameSite=Strict，跨 origin 也不会被回传。
+    """
+    token = secrets.token_urlsafe(32)
+    c.execute('INSERT INTO sessions VALUES (?,?,?)', (digest_token(token), user_id, now() + 30 * 86400))
+    return token
+
+
+def request_bearer_token(request: Request) -> str:
+    """取 Authorization: Bearer 后的明文令牌；没有/格式不对返回空串。"""
+    raw = (request.headers.get('authorization') or '').strip()
+    if not raw:
+        return ''
+    parts = raw.split(' ', 1)
+    if len(parts) != 2 or parts[0].lower() != 'bearer':
+        return ''
+    token = parts[1].strip()
+    # wx.request 的令牌长度与 token_urlsafe(32) 一致（43 字符）；放宽上限只为容错，不放宽格式。
+    return token if 0 < len(token) <= 200 else ''
+
+
+def session_user_for_token(c, token: str):
+    """按令牌查会话对应的用户；令牌无效/过期返回 None。"""
+    if not token:
+        return None
+    row = c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>?',
+                    (digest_token(token), now())).fetchone()
+    return dict(row) if row else None
+
+
+def has_valid_bearer(request: Request) -> bool:
+    """请求是否带了「有效」的 Bearer 会话令牌。
+
+    为什么不只看头存在性：第三方接口调用（AI 合成台 /api/proxy）会把上游 API Key
+    放在 Authorization: Bearer 里透传，那种头不是我们的会话令牌，不能凭它免掉
+    X-Love-Space 写校验。这里查一次 sessions 表确认。
+    """
+    token = request_bearer_token(request)
+    if not token:
+        return False
     with connect() as c:
-        row = c.execute('SELECT u.* FROM users u JOIN sessions s ON s.user_id=u.id WHERE s.token=? AND s.expires>?',
-                        (digest_token(token), now())).fetchone()
-    if not row:
+        return bool(session_user_for_token(c, token))
+
+
+def current_user(request: Request):
+    # Cookie 会话优先（老路径零变化：/api/proxy 这类把上游 Bearer 放在 Authorization
+    # 里的请求不会被误判成会话令牌）；没有有效 Cookie 会话再回落到 Bearer（小程序路径）。
+    # 两条都命中同一张 sessions 表，所以登出/改密对双方同时生效。
+    with connect() as c:
+        user = session_user_for_token(c, request.cookies.get('love_session', ''))
+        if user is None:
+            user = session_user_for_token(c, request_bearer_token(request))
+    if user is None:
         raise HTTPException(401, '请先登录')
-    return dict(row)
+    return user
 
 
 def client_ip(request):

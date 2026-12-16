@@ -1,0 +1,35 @@
+.big-avatar {
+  width: 128rpx;
+  height: 128rpx;
+  font-size: 52rpx;
+}
+
+.avatar-row {
+  display: flex;
+  align-items: center;
+  gap: 24rpx;
+}
+
+.field {
+  margin-bottom: 24rpx;
+}
+
+.label {
+  display: block;
+  font-size: 24rpx;
+  color: #5e484f;
+  margin-bottom: 10rpx;
+}
+
+.error {
+  margin: 8rpx 0 20rpx;
+  padding: 16rpx 20rpx;
+  border-radius: 12rpx;
+  background: #fdecec;
+  color: #b3413f;
+  font-size: 24rpx;
+}
+
+.save-btn {
+  height: 84rpx;
+}

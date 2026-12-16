@@ -1,0 +1,88 @@
+.music-page {
+  padding-bottom: 120rpx;
+}
+
+.search-card {
+  margin-bottom: 24rpx;
+}
+
+.search-row {
+  gap: 12rpx;
+}
+
+.search-btn {
+  background: #953753;
+  color: #fff;
+  flex-shrink: 0;
+}
+
+.provider {
+  margin-top: 12rpx;
+  font-size: 22rpx;
+}
+
+.section-title {
+  font-size: 26rpx;
+  font-weight: 600;
+  color: #5e484f;
+  margin: 24rpx 8rpx 14rpx;
+}
+
+.song-item {
+  display: flex;
+  align-items: center;
+  padding: 20rpx 24rpx;
+  margin-bottom: 14rpx;
+}
+
+.song-title {
+  font-size: 28rpx;
+  font-weight: 500;
+  color: #3d2f33;
+  line-height: 1.4;
+}
+
+.song-actions {
+  gap: 12rpx;
+  flex-shrink: 0;
+}
+
+.song-try, .song-import {
+  height: 56rpx;
+  line-height: 56rpx;
+  padding: 0 20rpx;
+  border-radius: 999rpx;
+  font-size: 24rpx;
+  background: #f7ebef;
+  color: #953753;
+}
+
+.song-try.on {
+  background: #953753;
+  color: #fff;
+}
+
+.song-import {
+  background: #953753;
+  color: #fff;
+}
+
+.song-play {
+  width: 68rpx;
+  height: 68rpx;
+  border-radius: 50%;
+  background: #953753;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 28rpx;
+  flex-shrink: 0;
+}
+
+.loading-more {
+  text-align: center;
+  padding: 24rpx 0;
+  font-size: 24rpx;
+  color: #a8989e;
+}

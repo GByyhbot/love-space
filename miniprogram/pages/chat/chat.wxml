@@ -1,0 +1,52 @@
+<view class="chat-page">
+  <scroll-view class="chat-scroll" scroll-y="{{true}}" scroll-into-view="{{scrollInto}}" scroll-with-animation="{{true}}" bindscrolltoupper="loadOlder">
+    <view class="chat-top-hint muted" wx:if="{{loadingOlder}}">加载更早的消息…</view>
+    <view class="chat-top-hint muted" wx:elif="{{!hasMore && messages.length}}">— 这是你们故事的开头 —</view>
+
+    <view class="chat-empty" wx:if="{{!messages.length && loaded}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有消息，说句话打个招呼吧</view>
+    </view>
+
+    <view class="msg-wrap {{item.mine ? 'mine' : 'theirs'}}" wx:for="{{messages}}" wx:key="id" id="m-{{item.id}}">
+      <view class="msg-avatar avatar sm" wx:if="{{!item.mine}}">
+        <image wx:if="{{item.avatar}}" src="{{item.avatar}}" mode="aspectFill" />
+        <text wx:else>{{item.authorName[0]}}</text>
+      </view>
+      <view class="msg-body">
+        <view class="msg-author muted" wx:if="{{!item.mine}}">{{item.authorName}}</view>
+        <view class="msg-bubble {{item.mine ? 'bubble-mine' : 'bubble-theirs'}}">
+          <text wx:if="{{item.content}}" user-select="{{true}}">{{item.content}}</text>
+          <image wx:if="{{item.imageUrl}}" class="msg-image" src="{{item.imageUrl}}" mode="widthFix" bindtap="previewImage" data-src="{{item.imageUrl}}" />
+          <view wx:if="{{item.audioUrl}}" class="voice-msg row" bindtap="playVoice" data-src="{{item.audioUrl}}" data-id="{{item.id}}">
+            <text class="voice-play">{{playingId === item.id ? '❚❚' : '▶'}}</text>
+            <text>语音 {{item.duration ? item.duration + '"' : ''}}</text>
+          </view>
+        </view>
+        <view class="msg-time muted">{{item.timeText}}</view>
+      </view>
+    </view>
+    <view id="chat-bottom" style="height: 12rpx;"></view>
+  </scroll-view>
+
+  <view class="chat-input-bar">
+    <view class="input-tools">
+      <view class="tool-btn" bindtap="chooseImage">🖼</view>
+      <view class="tool-btn" bindtap="toggleVoice">🎙</view>
+    </view>
+    <input class="chat-input flex1" placeholder="说点什么…" value="{{text}}" bindinput="onTextInput" confirm-type="send" bindconfirm="send" maxlength="5000" />
+    <button class="btn small-btn send-btn" bindtap="send" disabled="{{sending || !text}}">发送</button>
+  </view>
+
+  <!-- 语音录制浮层 -->
+  <view class="voice-mask" wx:if="{{recording}}">
+    <view class="voice-panel">
+      <view class="voice-state">{{recordingState === 'recording' ? '正在录音…' : recordingState === 'uploading' ? '上传中…' : '准备中…'}}</view>
+      <view class="voice-time">{{recordSeconds}}″</view>
+      <view class="row voice-actions">
+        <button class="btn plain small-btn" bindtap="cancelRecord" disabled="{{recordingState === 'uploading'}}">取消</button>
+        <button class="btn small-btn" bindtap="stopRecord" disabled="{{recordingState !== 'recording'}}">完成</button>
+      </view>
+    </view>
+  </view>
+</view>

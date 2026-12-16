@@ -1,0 +1,73 @@
+<view class="page mine-page">
+  <!-- 我的资料卡 -->
+  <view class="card profile-card" bindtap="goProfile">
+    <view class="avatar big-avatar">
+      <image wx:if="{{myAvatar}}" src="{{myAvatar}}" mode="aspectFill" />
+      <text wx:else>{{myName[0]}}</text>
+    </view>
+    <view class="flex1">
+      <view class="card-title">{{myName}}</view>
+      <view class="muted">@{{myUsername}} · 点击编辑资料</view>
+    </view>
+    <text class="arrow muted">›</text>
+  </view>
+
+  <!-- 纪念日 / 相册 / 音乐 快捷 -->
+  <view class="card quick-grid">
+    <view class="quick-item" bindtap="goAlbum">
+      <view class="quick-emoji">📷</view>
+      <view class="quick-label">相册</view>
+      <view class="muted">{{photoCount}} 张</view>
+    </view>
+    <view class="quick-item" bindtap="goMusic">
+      <view class="quick-emoji">🎵</view>
+      <view class="quick-label">音乐</view>
+      <view class="muted">搜歌 · 收藏</view>
+    </view>
+    <view class="quick-item" bindtap="goTogether">
+      <view class="quick-emoji">💞</view>
+      <view class="quick-label">我们</view>
+      <view class="muted">纪念日 · 愿望</view>
+    </view>
+  </view>
+
+  <!-- 通知 -->
+  <view class="card">
+    <view class="row-between">
+      <view class="card-title">通知</view>
+      <text class="muted" bindtap="markAllRead">全部已读</text>
+    </view>
+    <view class="notice-item" wx:for="{{notices}}" wx:key="id">
+      <view class="row">
+        <view class="dot {{item.seen ? 'read' : ''}}"></view>
+        <view class="flex1">
+          <view class="notice-title">{{item.title}}</view>
+          <view class="muted">{{item.timeText}}</view>
+        </view>
+      </view>
+    </view>
+    <view class="muted notice-empty" wx:if="{{!notices.length}}">还没有通知</view>
+  </view>
+
+  <!-- 其它入口 -->
+  <view class="card menu">
+    <view class="menu-item row-between" bindtap="goInvite" wx:if="{{canInvite}}">
+      <text>生成邀请链接给另一半</text>
+      <text class="muted">›</text>
+    </view>
+    <view class="menu-item row-between" bindtap="showAbout">
+      <text>关于恋爱空间</text>
+      <text class="muted">{{version}} ›</text>
+    </view>
+    <view class="menu-item row-between" bindtap="showServer">
+      <text>当前服务器</text>
+      <text class="muted server-text">{{baseUrl}}</text>
+    </view>
+    <view class="menu-item row-between" bindtap="changeServer">
+      <text>切换服务器</text>
+      <text class="muted">›</text>
+    </view>
+  </view>
+
+  <button class="btn ghost logout-btn" bindtap="logout">退出登录</button>
+</view>

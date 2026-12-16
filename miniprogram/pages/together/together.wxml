@@ -1,0 +1,157 @@
+<view class="page together-page">
+  <!-- 分段切换 -->
+  <view class="seg row">
+    <view class="seg-item {{tab === 'anniversary' ? 'active' : ''}}" bindtap="switchTab" data-tab="anniversary">纪念日</view>
+    <view class="seg-item {{tab === 'wish' ? 'active' : ''}}" bindtap="switchTab" data-tab="wish">愿望</view>
+    <view class="seg-item {{tab === 'mood' ? 'active' : ''}}" bindtap="switchTab" data-tab="mood">心情</view>
+    <view class="seg-item {{tab === 'habit' ? 'active' : ''}}" bindtap="switchTab" data-tab="habit">打卡</view>
+    <view class="seg-item {{tab === 'question' ? 'active' : ''}}" bindtap="switchTab" data-tab="question">问答</view>
+  </view>
+
+  <!-- 纪念日 -->
+  <view wx:if="{{tab === 'anniversary'}}">
+    <view class="card" wx:for="{{anniversaries}}" wx:key="id">
+      <view class="row-between">
+        <view>
+          <view class="card-title">{{item.title}}</view>
+          <view class="muted">{{item.date}} · {{item.annualText}}</view>
+        </view>
+        <view class="anniv-badge">
+          <text class="anniv-num">{{item.next.days}}</text>
+          <text class="anniv-unit">{{item.next.days === 0 ? '今天' : '天后'}}</text>
+        </view>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!anniversaries.length}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有纪念日，点右下角添加</view>
+    </view>
+  </view>
+
+  <!-- 愿望 -->
+  <view wx:if="{{tab === 'wish'}}">
+    <view class="card wish-card {{item.done ? 'done' : ''}}" wx:for="{{wishes}}" wx:key="id">
+      <view class="row-between">
+        <view class="flex1">
+          <view class="card-title">{{item.title}}</view>
+          <view class="muted" wx:if="{{item.target}}">约定 {{item.target}}</view>
+        </view>
+        <view class="check-pill {{item.done ? 'on' : ''}}" bindtap="toggleWishDone" data-id="{{item.id}}">
+          {{item.done ? '✓ 已完成' : '点亮'}}
+        </view>
+      </view>
+      <view class="wish-content" wx:if="{{item.content}}">{{item.content}}</view>
+    </view>
+    <view class="empty" wx:if="{{!wishes.length}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有愿望，写下想一起完成的小事</view>
+    </view>
+  </view>
+
+  <!-- 心情 -->
+  <view wx:if="{{tab === 'mood'}}">
+    <view class="card">
+      <view class="card-title">今天的心情</view>
+      <view class="mood-picker row">
+        <view class="mood-opt {{selectedEmoji === item ? 'active' : ''}}" wx:for="{{moodEmojis}}" wx:key="*this" bindtap="pickMood" data-emoji="{{item}}">{{item}}</view>
+      </view>
+      <input class="input" placeholder="想说点什么（可选）" value="{{moodNote}}" bindinput="onMoodInput" maxlength="200" />
+      <button class="btn mood-save" bindtap="saveMood" disabled="{{!selectedEmoji || saving}}">记录今日心情</button>
+    </view>
+    <view class="card" wx:for="{{moods}}" wx:key="id">
+      <view class="row">
+        <view class="avatar sm">
+          <image wx:if="{{item.avatar}}" src="{{item.avatar}}" mode="aspectFill" />
+          <text wx:else>{{item.authorName[0]}}</text>
+        </view>
+        <view class="flex1">
+          <view class="mood-line"><text class="mood-emoji-sm">{{item.emoji}}</text>{{item.authorName}}</view>
+          <view class="muted">{{item.date}}</view>
+        </view>
+        <text class="mood-note" wx:if="{{item.note}}">{{item.note}}</text>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!moods.length}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有心情记录</view>
+    </view>
+  </view>
+
+  <!-- 打卡 -->
+  <view wx:if="{{tab === 'habit'}}">
+    <view class="card" wx:for="{{habits}}" wx:key="id">
+      <view class="row-between">
+        <view class="flex1">
+          <view class="card-title">{{item.title}}</view>
+          <view class="muted">累计 {{item.checkCount}} 次 · 今天 {{item.todayCount}}/2 人</view>
+        </view>
+        <view class="check-pill {{item.mineToday ? 'on' : ''}}" bindtap="checkHabit" data-id="{{item.id}}">
+          {{item.mineToday ? '今天已打卡' : '一起坚持'}}
+        </view>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!habits.length}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有共同打卡目标</view>
+    </view>
+  </view>
+
+  <!-- 问答 -->
+  <view wx:if="{{tab === 'question'}}">
+    <view class="card" wx:for="{{questions}}" wx:key="id">
+      <view class="card-title">{{item.title}}</view>
+      <view class="muted">{{item.answered ? '两个人的答案都到齐啦' : '双方回答后，才会揭晓彼此的答案'}}</view>
+      <view class="answer-box" wx:for="{{item.answers}}" wx:for-item="ans" wx:key="author">
+        <text class="answer-author">{{ans.authorName}}：</text>{{ans.content}}
+      </view>
+      <view class="row answer-row" wx:if="{{!item.mineAnswered || !item.answered}}">
+        <input class="input flex1" placeholder="写下我的答案…" value="{{item.draft}}" bindinput="onAnswerInput" data-id="{{item.id}}" />
+        <button class="btn small-btn" bindtap="answerQuestion" data-id="{{item.id}}">回答</button>
+      </view>
+    </view>
+    <view class="empty" wx:if="{{!questions.length}}">
+      <text class="heart">♡</text>
+      <view class="muted">还没有问题</view>
+    </view>
+  </view>
+
+  <!-- 新增浮点 -->
+  <view class="fab" bindtap="openCreate">{{tab === 'anniversary' ? '＋' : tab === 'wish' ? '＋' : tab === 'question' ? '＋' : '＋'}}</view>
+
+  <!-- 新建表单 -->
+  <view class="sheet-mask" wx:if="{{creating}}" bindtap="closeCreate">
+    <view class="sheet" catchtap="noop">
+      <view class="row-between sheet-head">
+        <text class="card-title">{{createTitle}}</text>
+        <text class="muted" bindtap="closeCreate">取消</text>
+      </view>
+
+      <input class="input" placeholder="{{createTitle === '添加纪念日' ? '纪念日名称，如：在一起的开始' : createTitle === '许一个愿望' ? '愿望名称' : '想问 TA 的问题'}}" value="{{form.title}}" bindinput="onFormTitle" maxlength="60" />
+
+      <block wx:if="{{tab === 'anniversary'}}">
+        <picker mode="date" value="{{form.date}}" bindchange="onFormDate">
+          <view class="input picker-field">{{form.date || '选择日期'}}</view>
+        </picker>
+        <view class="row switch-row">
+          <text>每年提醒</text>
+          <switch checked="{{form.annual}}" color="#953753" bindchange="onFormAnnual" />
+        </view>
+      </block>
+
+      <block wx:if="{{tab === 'wish'}}">
+        <input class="input" placeholder="约定完成的时间（可选），如 2027-05-20" value="{{form.target}}" bindinput="onFormTarget" />
+        <textarea class="textarea" placeholder="想一起完成的小事…（可选）" value="{{form.content}}" bindinput="onFormContent" maxlength="1000" />
+      </block>
+
+      <block wx:if="{{tab === 'habit'}}">
+        <textarea class="textarea" placeholder="描述一下要坚持的事（可选）" value="{{form.content}}" bindinput="onFormContent" maxlength="1000" />
+      </block>
+
+      <block wx:if="{{tab === 'question'}}">
+        <textarea class="textarea" placeholder="想问的问题…（可选）" value="{{form.content}}" bindinput="onFormContent" maxlength="1000" />
+      </block>
+
+      <button class="btn sheet-save" bindtap="submitCreate" disabled="{{saving}}">{{saving ? '保存中…' : '保存'}}</button>
+    </view>
+  </view>
+</view>

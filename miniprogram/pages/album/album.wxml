@@ -1,0 +1,18 @@
+<view class="page album-page">
+  <view class="album-head row">
+    <view class="card-title">我们的相册</view>
+    <text class="muted">{{total}} 张照片</text>
+  </view>
+
+  <view class="photo-grid" wx:if="{{items.length}}">
+    <view class="photo-cell" wx:for="{{items}}" wx:key="id" bindtap="openPhoto" data-mid="{{item.id}}" data-index="{{index}}">
+      <image class="photo-img" src="{{item.url}}" mode="aspectFill" lazy-load="{{true}}" />
+    </view>
+  </view>
+
+  <view class="empty" wx:if="{{!items.length && !loading}}">
+    <text class="heart">♡</text>
+    <view class="muted">还没有照片，去「时光」发一组吧</view>
+  </view>
+  <view class="loading-more muted" wx:if="{{loading}}">加载中…</view>
+</view>

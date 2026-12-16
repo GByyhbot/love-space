@@ -1,0 +1,40 @@
+<view class="page music-page">
+  <view class="card search-card">
+    <view class="row search-row">
+      <input class="input flex1" placeholder="搜一首歌，比如：晴天" value="{{q}}" bindinput="onSearchInput" confirm-type="search" bindconfirm="search" />
+      <button class="btn small-btn search-btn" bindtap="search" disabled="{{searching || !q}}">{{searching ? '搜索中…' : '搜索'}}</button>
+    </view>
+    <view class="muted" wx:if="{{searchError}}">{{searchError}}</view>
+    <view class="provider muted" wx:if="{{provider}}">当前音源：{{provider}}</view>
+  </view>
+
+  <!-- 在线搜索结果 -->
+  <view wx:if="{{results.length}}">
+    <view class="section-title">搜索「{{lastQuery}}」的结果</view>
+    <view class="card song-item" wx:for="{{results}}" wx:key="index">
+      <view class="flex1">
+        <view class="song-title">{{item.title}}</view>
+        <view class="muted">{{item.artist || '未知歌手'}}{{item.album ? ' · ' + item.album : ''}}</view>
+      </view>
+      <view class="row song-actions">
+        <view class="song-try {{tryingIdx === index ? 'on' : ''}}" bindtap="trySong" data-idx="{{index}}">{{tryingIdx === index ? '停止' : '试听'}}</view>
+        <view class="song-import" bindtap="importSong" data-idx="{{index}}">收藏</view>
+      </view>
+    </view>
+  </view>
+
+  <!-- 音乐库 -->
+  <view class="section-title">我们的音乐库</view>
+  <view class="card song-item" wx:for="{{library}}" wx:key="id">
+    <view class="flex1">
+      <view class="song-title">{{item.title || '未命名歌曲'}}</view>
+      <view class="muted">{{item.artist || '未知歌手'}}</view>
+    </view>
+    <view class="song-play" bindtap="playLibrary" data-id="{{item.id}}">{{playingId === item.id ? '❚❚' : '▶'}}</view>
+  </view>
+  <view class="empty" wx:if="{{!library.length && !loadingLibrary}}">
+    <text class="heart">♡</text>
+    <view class="muted">音乐库还没有歌，搜一首收藏进来吧</view>
+  </view>
+  <view class="loading-more muted" wx:if="{{loadingLibrary}}">加载中…</view>
+</view>
