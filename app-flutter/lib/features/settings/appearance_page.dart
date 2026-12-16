@@ -203,6 +203,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
   // ── 主题色卡（第 2 项①：渐变卡面 + 大圆点投影 + 描边勾徽选中态） ──
   Widget _themeSwatches(BuildContext context) {
     return GridView.count(
+      padding: EdgeInsets.zero,
       crossAxisCount: 3,
       mainAxisSpacing: 10,
       crossAxisSpacing: 10,
