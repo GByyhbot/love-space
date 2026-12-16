@@ -5,9 +5,11 @@
 library;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/tokens.dart';
 import 'apple_ui.dart';
+import 'pressable_scale.dart';
 
 /// 单个选项。[leading] 可选（封面缩略图/彩色字徽等自定义头部）。
 class SelectionOption<T> {
@@ -53,55 +55,64 @@ Future<T?> showSelectionSheet<T>({
           children: [
             for (final opt in options)
               Padding(
-                padding: const EdgeInsets.symmetric(vertical: 2),
-                child: Material(
-                  color: opt.value == selected
-                      ? cs.primaryContainer.withValues(alpha: dark ? 0.58 : 0.72)
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(AppRadius.small),
-                  child: InkWell(
-                    key: Key('selection-${opt.value}'),
-                    borderRadius: BorderRadius.circular(AppRadius.small),
-                    onTap: () => Navigator.pop(ctx, opt.value),
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 14, vertical: 12),
-                      decoration: opt.value == selected
-                          ? BoxDecoration(
-                              borderRadius:
-                                  BorderRadius.circular(AppRadius.small),
-                              border: Border.all(
-                                color: cs.primary.withValues(alpha: 0.28),
-                                width: 0.8,
-                              ),
-                            )
-                          : null,
-                      child: Row(
-                        children: [
-                          if (opt.leading != null) ...[
-                            opt.leading!,
-                            const SizedBox(width: Spacing.md),
-                          ],
-                          Expanded(
-                            child: Text(
-                              opt.label,
-                              style: theme.textTheme.bodyLarge?.copyWith(
-                                fontWeight: opt.value == selected
-                                    ? FontWeight.w600
-                                    : FontWeight.w400,
-                                color: opt.value == selected
-                                    ? (dark
-                                        ? cs.onPrimaryContainer
-                                        : cs.onSurface)
-                                    : cs.onSurface,
+                padding: const EdgeInsets.symmetric(vertical: 2.5),
+                child: GlassTapScale(
+                  pressedScale: 0.98,
+                  child: Material(
+                    color: opt.value == selected
+                        ? cs.primaryContainer.withValues(alpha: dark ? 0.58 : 0.72)
+                        : (dark
+                            ? Colors.white.withValues(alpha: 0.04)
+                            : Colors.white.withValues(alpha: 0.22)),
+                    borderRadius: BorderRadius.circular(AppRadius.medium),
+                    child: InkWell(
+                      key: Key('selection-${opt.value}'),
+                      borderRadius: BorderRadius.circular(AppRadius.medium),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        Navigator.pop(ctx, opt.value);
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 14, vertical: 12),
+                        decoration: BoxDecoration(
+                          borderRadius:
+                              BorderRadius.circular(AppRadius.medium),
+                          border: Border.all(
+                            color: opt.value == selected
+                                ? cs.primary.withValues(alpha: 0.34)
+                                : Colors.white
+                                    .withValues(alpha: dark ? 0.08 : 0.36),
+                            width: 0.8,
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            if (opt.leading != null) ...[
+                              opt.leading!,
+                              const SizedBox(width: Spacing.md),
+                            ],
+                            Expanded(
+                              child: Text(
+                                opt.label,
+                                style: theme.textTheme.bodyLarge?.copyWith(
+                                  fontWeight: opt.value == selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w400,
+                                  color: opt.value == selected
+                                      ? (dark
+                                          ? cs.onPrimaryContainer
+                                          : cs.onSurface)
+                                      : cs.onSurface,
+                                ),
                               ),
                             ),
-                          ),
-                          if (opt.value == selected)
-                            Icon(Icons.check_rounded, color: cs.primary)
-                          else if (opt.trailing != null)
-                            opt.trailing!,
-                        ],
+                            if (opt.value == selected)
+                              Icon(Icons.check_rounded, color: cs.primary)
+                            else if (opt.trailing != null)
+                              opt.trailing!,
+                          ],
+                        ),
                       ),
                     ),
                   ),

@@ -39,6 +39,26 @@ class GlassBackdropScope extends InheritedWidget {
       sampled != oldWidget.sampled;
 }
 
+/// 标记当前弹窗/抽屉嵌套层级（0=主页面，1=一级弹窗/抽屉，2+=二级及以上嵌套弹窗）。
+/// 用于让二级弹窗在一级抽屉/弹窗之上呈现更清晰的悬浮纵深、高光描边与可读对比度。
+class GlassModalDepthScope extends InheritedWidget {
+  const GlassModalDepthScope({
+    super.key,
+    required this.depth,
+    required super.child,
+  });
+
+  final int depth;
+
+  static int depthOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<GlassModalDepthScope>()?.depth ??
+      0;
+
+  @override
+  bool updateShouldNotify(GlassModalDepthScope oldWidget) =>
+      depth != oldWidget.depth;
+}
+
 @immutable
 class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
   const GlassThemeExtension({
@@ -150,6 +170,10 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       )!;
       if (LiquidGlassShader.isReady && role == GlassRole.chromeTop) {
         opacity *= isDark ? 0.42 : 0.24;
+      } else if (LiquidGlassShader.isReady && role == GlassRole.sheet) {
+        // 真液态着色器就绪时适度降低白雾遮盖，让弹窗/抽屉透出真实折射纹理；
+        // 单测环境 isReady=false 保持原像素零变化（守卫 golden 0.00% diff）。
+        opacity *= isDark ? 0.82 : 0.74;
       }
       final base = isDark ? cs.surfaceContainerLow : Colors.white;
       final tint = Color.alphaBlend(cs.primary.withValues(alpha: spec.tintStrength), base);

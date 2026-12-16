@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
+import 'package:love_space/core/theme/liquid_glass_shader.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/glass_transition.dart';
@@ -40,6 +41,8 @@ class GlassDialog extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
+    final modalDepth = GlassModalDepthScope.depthOf(context);
+    final isNested = modalDepth >= 1;
     final br = BorderRadius.circular(AppRadius.xl);
     final fill = reduceTransparency
         ? glass.fallbackColor(cs, tier)
@@ -50,10 +53,21 @@ class GlassDialog extends StatelessWidget {
     final rimColor = reduceTransparency
         ? glass.borderColor(cs)
         : Colors.white.withValues(alpha: dark ? 0.36 : 0.82);
-    final dialogFilter = glass.roleImageFilter(context, GlassRole.sheet);
-    final surfaceGrad = dialogFilter == null
+    final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
+    final baseGrad = !useBackdrop
         ? null
         : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
+    // 二级嵌套弹窗在一级抽屉/弹窗之上适度增强可读底色与立体纵深，层次分明不糊成一片。
+    final surfaceGrad = (baseGrad != null && isNested && LiquidGlassShader.isReady)
+        ? LinearGradient(
+            begin: baseGrad.begin,
+            end: baseGrad.end,
+            stops: baseGrad.stops,
+            colors: baseGrad.colors
+                .map((c) => c.withValues(alpha: (c.a + 0.10).clamp(0.0, 0.92)))
+                .toList(growable: false),
+          )
+        : baseGrad;
     final body = _dialogBody(
       context,
       theme,
@@ -64,8 +78,20 @@ class GlassDialog extends StatelessWidget {
       rimColor,
       enableSpecular,
       reduceTransparency,
+      isNested,
       padding,
     );
+    final shadows = isNested
+        ? <BoxShadow>[
+            ...glass.glassShadows(tier, elevated: true),
+            BoxShadow(
+              color: Colors.black.withValues(alpha: dark ? 0.42 : 0.14),
+              blurRadius: 34,
+              spreadRadius: -2,
+              offset: const Offset(0, 14),
+            ),
+          ]
+        : glass.glassShadows(tier, elevated: true);
 
     return Dialog(
       backgroundColor: Colors.transparent,
@@ -82,15 +108,24 @@ class GlassDialog extends StatelessWidget {
         child: DecoratedBox(
           decoration: BoxDecoration(
             borderRadius: br,
-            boxShadow: glass.glassShadows(tier, elevated: true),
+            boxShadow: shadows,
           ),
           child: ClipRRect(
             borderRadius: br,
-            child: dialogFilter == null
-                ? body
-                : BackdropFilter(
-                    filter: dialogFilter,
-                    child: GlassBackdropScope(sampled: true, child: body),
+            child: !useBackdrop
+                ? GlassModalDepthScope(depth: modalDepth + 1, child: body)
+                : LiquidGlassBackdrop(
+                    role: GlassRole.sheet,
+                    radius: AppRadius.xl,
+                    glass: glass,
+                    opticsOverride: LiquidGlassOptics.dialog,
+                    child: GlassBackdropScope(
+                      sampled: true,
+                      child: GlassModalDepthScope(
+                        depth: modalDepth + 1,
+                        child: body,
+                      ),
+                    ),
                   ),
           ),
         ),
@@ -108,6 +143,7 @@ class GlassDialog extends StatelessWidget {
     Color rimColor,
     bool enableSpecular,
     bool reduceTransparency,
+    bool isNested,
     EdgeInsetsGeometry padding,
   ) {
     final glass = GlassThemeExtension.of(context);
@@ -121,7 +157,7 @@ class GlassDialog extends StatelessWidget {
       foregroundDecoration: (enableSpecular && !reduceTransparency)
           ? BoxDecoration(
               borderRadius: br,
-              gradient: glass.topSpecularSheen(tier, isLiquid: false),
+              gradient: glass.topSpecularSheen(tier, isLiquid: isNested),
             )
           : null,
       child: CustomPaint(
@@ -129,12 +165,17 @@ class GlassDialog extends StatelessWidget {
           borderRadius: br,
           gradient: reduceTransparency
               ? null
-              : glass.roleRimGradient(cs, GlassRole.sheet),
+              : glass.roleRimGradient(
+                  cs,
+                  isNested ? GlassRole.chromeTop : GlassRole.sheet,
+                ),
           solidColor: reduceTransparency ? rimColor : null,
           contrastAlpha: dark
               ? GlassStrokeTokens.outerContrastDarkAlpha
               : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.liquidRimWidth,
+          strokeWidth: isNested
+              ? GlassStrokeTokens.liquidRimWidth + 0.25
+              : GlassStrokeTokens.liquidRimWidth,
         ),
         child: Padding(
           padding: padding,
@@ -219,16 +260,25 @@ Future<T?> showGlassDialog<T>({
 }) {
   final reduceMotion = GlassThemeExtension.of(context)
       .effectiveReduceMotion(context);
+  final parentDepth = GlassModalDepthScope.depthOf(context);
+  final brightness = Theme.of(context).brightness;
+  final baseBarrier = barrierColor ?? glassModalBarrier(brightness);
+  // 二级弹窗压暗稍深，让一级抽屉/弹窗自然退后一层。
+  final effectiveBarrier = (barrierColor == null && parentDepth >= 1)
+      ? baseBarrier.withValues(alpha: (baseBarrier.a + 0.10).clamp(0.0, 0.72))
+      : baseBarrier;
   return showGeneralDialog<T>(
     context: context,
     barrierDismissible: barrierDismissible,
     barrierLabel:
         barrierLabel ??
         MaterialLocalizations.of(context).modalBarrierDismissLabel,
-    barrierColor: barrierColor ?? glassModalBarrier(Theme.of(context).brightness),
+    barrierColor: effectiveBarrier,
     transitionDuration: reduceMotion ? Duration.zero : Motion.medium,
-    pageBuilder: (dialogContext, _, _) =>
-        SafeArea(child: Builder(builder: builder)),
+    pageBuilder: (dialogContext, _, _) => GlassModalDepthScope(
+      depth: parentDepth,
+      child: SafeArea(child: Builder(builder: builder)),
+    ),
     transitionBuilder: (dialogContext, animation, _, child) =>
         GlassTransition(animation: animation, child: child),
   );

@@ -116,6 +116,26 @@ class LiquidGlassOptics {
     saturation: 1.48,
   );
 
+  /// 一级/二级居中弹窗专用光学参数（柔和厚边折射 + 高可读清晰微模糊）。
+  static const LiquidGlassOptics dialog = LiquidGlassOptics(
+    refractionHeight: 16.0,
+    refractionAmount: 20.0,
+    depthEffect: 0.72,
+    chromaticAberration: 0.78,
+    blurDp: 1.05,
+    saturation: 1.46,
+  );
+
+  /// 底部抽屉/弹层专用光学参数（顶缘厚玻璃倒角折射 + 清透可读微模糊）。
+  static const LiquidGlassOptics sheet = LiquidGlassOptics(
+    refractionHeight: 18.0,
+    refractionAmount: 22.0,
+    depthEffect: 0.70,
+    chromaticAberration: 0.76,
+    blurDp: 1.15,
+    saturation: 1.45,
+  );
+
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
             refractionHeight: 22.0,

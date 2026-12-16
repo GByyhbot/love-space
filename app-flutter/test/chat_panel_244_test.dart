@@ -375,4 +375,29 @@ void main() {
     expect(find.text('字色'), findsOneWidget,
         reason: 'BubbleSkinSheet 已弹出（与原顶栏气泡图标同一组件）');
   });
+
+  testWidgets('④ 表情面板排版与多码元 emoji 字素退格键正常删除', (tester) async {
+    await _pumpChat(tester);
+    await _switchToSticker(tester);
+    expect(find.byKey(const Key('sticker-backspace')), findsOneWidget);
+
+    await tester.tap(find.text('🥰'));
+    await tester.pump();
+    await tester.tap(find.text('❤️'));
+    await tester.pump();
+    final tf1 = tester.widget<TextField>(find.byType(TextField));
+    expect(tf1.controller!.text, '🥰❤️');
+
+    // 点一次退格应完整删除多码元 ❤️，保留 🥰
+    await tester.tap(find.byKey(const Key('sticker-backspace')));
+    await tester.pump();
+    final tf2 = tester.widget<TextField>(find.byType(TextField));
+    expect(tf2.controller!.text, '🥰');
+
+    // 再点一次清空
+    await tester.tap(find.byKey(const Key('sticker-backspace')));
+    await tester.pump();
+    final tf3 = tester.widget<TextField>(find.byType(TextField));
+    expect(tf3.controller!.text, isEmpty);
+  });
 }

@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
+import 'package:love_space/core/ui/apple_ui.dart';
+import 'package:love_space/core/ui/glass_dialog.dart';
 import 'package:love_space/core/ui/liquid_glass_menu.dart';
 import 'package:love_space/main.dart' show buildAppTheme;
 
@@ -102,5 +104,65 @@ void main() {
     await tester.tap(find.text('倍速 1.5x'));
     await tester.pump();
     expect(picked, '1.5x');
+  });
+
+  testWidgets('一级抽屉弹二级弹窗：GlassModalDepthScope 正确递增层级', (tester) async {
+    int? sheetDepth;
+    int? dialogDepth;
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(Colors.pink, Brightness.light),
+        home: Scaffold(
+          body: Builder(
+            builder: (rootCtx) => Center(
+              child: TextButton(
+                onPressed: () {
+                  showModalBottomSheet<void>(
+                    context: rootCtx,
+                    backgroundColor: Colors.transparent,
+                    builder: (_) => AppleSheetContainer(
+                      title: '一级抽屉',
+                      child: Builder(
+                        builder: (sheetCtx) {
+                          sheetDepth = GlassModalDepthScope.depthOf(sheetCtx);
+                          return TextButton(
+                            onPressed: () {
+                              showGlassDialog<void>(
+                                context: sheetCtx,
+                                builder: (_) => GlassDialog(
+                                  title: const Text('二级弹窗'),
+                                  content: Builder(
+                                    builder: (dlgCtx) {
+                                      dialogDepth =
+                                          GlassModalDepthScope.depthOf(dlgCtx);
+                                      return const Text('嵌套确认');
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
+                            child: const Text('开二级弹窗'),
+                          );
+                        },
+                      ),
+                    ),
+                  );
+                },
+                child: const Text('开一级抽屉'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    await tester.tap(find.text('开一级抽屉'));
+    await tester.pumpAndSettle();
+    expect(sheetDepth, 1, reason: '一级抽屉内部深度应为 1');
+
+    await tester.tap(find.text('开二级弹窗'));
+    await tester.pumpAndSettle();
+    expect(find.text('二级弹窗'), findsOneWidget);
+    expect(dialogDepth, 2, reason: '二级弹窗内部深度应为 2');
   });
 }

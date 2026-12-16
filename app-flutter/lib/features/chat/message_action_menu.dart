@@ -1,10 +1,13 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/glass_tokens.dart' show GlassRole;
+import '../../core/theme/liquid_glass_shader.dart' show LiquidGlassOptics;
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/pressable_scale.dart';
 
 Future<String?> showMessageActionMenu(
   BuildContext context, {
@@ -22,11 +25,11 @@ Future<String?> showMessageActionMenu(
     barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
     barrierColor: Colors.transparent,
     transitionDuration: motion
-        ? const Duration(milliseconds: 180)
+        ? const Duration(milliseconds: 220)
         : Duration.zero,
     pageBuilder: (context, _, _) {
       final media = MediaQuery.of(context);
-      final width = math.min(media.size.width - 16, items.length * 66.0);
+      final width = math.min(media.size.width - 16, items.length * 68.0);
       final left = (anchor.center.dx - width / 2).clamp(
         8.0,
         media.size.width - width - 8,
@@ -36,9 +39,9 @@ Future<String?> showMessageActionMenu(
         minTop,
         media.size.height -
             math.max(media.viewInsets.bottom, media.padding.bottom) -
-            64,
+            66,
       );
-      final above = anchor.top - 64;
+      final above = anchor.top - 66;
       final top = (above >= minTop ? above : anchor.bottom + 8).clamp(
         minTop,
         maxTop,
@@ -52,35 +55,44 @@ Future<String?> showMessageActionMenu(
             child: TextFieldTapRegion(
               child: LiquidGlassSurface(
                 role: GlassRole.floatingGroup,
-                borderRadius: BorderRadius.circular(16),
+                borderRadius: BorderRadius.circular(18),
                 accentTint: background,
+                opticsOverride: LiquidGlassOptics.menu,
                 child: Material(
                   type: MaterialType.transparency,
                   child: Row(
                     children: [
                       for (final item in items)
                         Expanded(
-                          child: InkWell(
-                            key: ValueKey('message-action-${item.value}'),
-                            canRequestFocus: false,
-                            onTap: () => Navigator.pop(context, item.value),
-                            child: SizedBox(
-                              height: 56,
-                              child: Column(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  Icon(item.icon, color: item.color, size: 20),
-                                  const SizedBox(height: 4),
-                                  Text(
-                                    item.label,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      color: item.color,
-                                      fontSize: 12,
+                          child: GlassTapScale(
+                            pressedScale: 0.90,
+                            child: InkWell(
+                              key: ValueKey('message-action-${item.value}'),
+                              borderRadius: BorderRadius.circular(14),
+                              canRequestFocus: false,
+                              onTap: () {
+                                HapticFeedback.selectionClick();
+                                Navigator.pop(context, item.value);
+                              },
+                              child: SizedBox(
+                                height: 58,
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Icon(item.icon, color: item.color, size: 20),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      item.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: item.color,
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w500,
+                                      ),
                                     ),
-                                  ),
-                                ],
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -94,17 +106,18 @@ Future<String?> showMessageActionMenu(
         ],
       );
     },
-    transitionBuilder: (_, animation, _, child) => FadeTransition(
-      opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
-      child: SlideTransition(
-        position: animation.drive(
-          Tween(
-            begin: const Offset(0, 0.008),
-            end: Offset.zero,
-          ).chain(CurveTween(curve: Curves.easeOutCubic)),
-        ),
-        child: child,
-      ),
-    ),
+    transitionBuilder: (_, animation, _, child) => !motion
+        ? child
+        : ScaleTransition(
+            scale: animation.drive(
+              Tween<double>(begin: 0.86, end: 1.0).chain(
+                CurveTween(curve: Curves.easeOutBack),
+              ),
+            ),
+            child: FadeTransition(
+              opacity: animation.drive(CurveTween(curve: Curves.easeOutCubic)),
+              child: child,
+            ),
+          ),
   );
 }

@@ -148,6 +148,7 @@ class LiquidGlassSurface extends StatelessWidget {
     this.enableSpecular = true,
     this.showTopSheen = true,
     this.lensListenable,
+    this.opticsOverride,
   });
 
   final Widget child;
@@ -161,6 +162,7 @@ class LiquidGlassSurface extends StatelessWidget {
   final bool enableSpecular;
   final bool showTopSheen;
   final ValueListenable<LiquidGlassLensState>? lensListenable;
+  final LiquidGlassOptics? opticsOverride;
 
   @override
   Widget build(BuildContext context) {
@@ -182,7 +184,11 @@ class LiquidGlassSurface extends StatelessWidget {
                 ? glass.roleFillColor(context, cs, role!, accentTint: accentTint)
                 : glass.liquidTintColor(cs, tier, accentTint: accentTint)));
 
-    final useNavBackdrop = role != null && LiquidGlassShader.supportsRole(role!);
+    final hasCustomOptics = opticsOverride != null &&
+        opticsOverride!.refractionAmount > 0 &&
+        opticsOverride!.refractionHeight > 0;
+    final useNavBackdrop = role != null &&
+        (LiquidGlassShader.supportsRole(role!) || hasCustomOptics);
     final canSample = !parentSampled &&
         (role != null
             ? glass.shouldUseBackdrop(context, role!)
@@ -258,6 +264,7 @@ class LiquidGlassSurface extends StatelessWidget {
                 sigmaOverride: sigma,
                 glass: glass,
                 lensListenable: lensListenable,
+                opticsOverride: opticsOverride,
                 child: inner,
               )
             : (filter == null

@@ -31,6 +31,7 @@ import '../../core/chat/keyboard_metrics.dart';
 import '../../core/chat/chat_models.dart';
 import '../../core/chat/chat_state.dart';
 import '../../core/ui/apple_ui.dart';
+import '../../core/ui/pressable_scale.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
@@ -648,6 +649,32 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
     );
   }
 
+  /// 表情面板内按字素退格删除（安全处理 ❤️/🌧️/🫶 等多码元 emoji，避免拆断代理对）。
+  void _backspaceEmoji() {
+    final value = _input.value;
+    if (value.text.isEmpty) return;
+    final sel = _input.selection;
+    final valid = sel.isValid && sel.baseOffset >= 0;
+    final start = valid ? sel.start : value.text.length;
+    final end = valid && sel.extentOffset >= sel.start ? sel.end : start;
+    if (end > start) {
+      final newText = value.text.replaceRange(start, end, '');
+      _input.value = TextEditingValue(
+        text: newText,
+        selection: TextSelection.collapsed(offset: start),
+      );
+      return;
+    }
+    if (start <= 0) return;
+    final before = value.text.substring(0, start);
+    final trimmed = before.characters.skipLast(1).toString();
+    final after = value.text.substring(start);
+    _input.value = TextEditingValue(
+      text: '$trimmed$after',
+      selection: TextSelection.collapsed(offset: trimmed.length),
+    );
+  }
+
   // ── ⊕面板动作（对齐 Web fnPanel 16 格）────────────────────────────
 
   void _onFnAction(String id) {
@@ -760,28 +787,69 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
         slotOccupied: slotOccupied, keyboardActive: _keyboardTransition);
     final reply = widget.replyNotifier?.value;
     return Column(mainAxisSize: MainAxisSize.min, children: [
-      // 引用底栏（对齐 Web replyBar：「引用：xxx」+ 取消）
+      // 引用悬浮胶囊（与下方输入栏同边距同圆角语言，左端主题色竖标 + 柔和取消胶囊）
       if (reply != null)
         Container(
           width: double.infinity,
-          color: chatChromeColor(theme,
-              immersive: widget.immersive, dark: widget.dark),
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          margin: const EdgeInsets.fromLTRB(10, 0, 10, 6),
+          decoration: widget.immersive
+              ? chatMediaSurfaceDecoration(context, radius: 16)
+              : BoxDecoration(
+                  color: chatChromeColor(theme,
+                      immersive: widget.immersive, dark: widget.dark),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: onDark
+                        ? Colors.white.withValues(alpha: 0.14)
+                        : theme.colorScheme.outlineVariant.withValues(alpha: 0.50),
+                    width: 0.8,
+                  ),
+                ),
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
           child: Row(children: [
+            Container(
+              width: 3,
+              height: 16,
+              decoration: BoxDecoration(
+                color: onDark ? Colors.white70 : theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(99),
+              ),
+            ),
+            const SizedBox(width: 8),
             Icon(Icons.reply_rounded,
-                size: 16, color: onDark ? Colors.white70 : theme.colorScheme.primary),
+                size: 15, color: onDark ? Colors.white70 : theme.colorScheme.primary),
             const SizedBox(width: 6),
             Expanded(
               child: Text('引用：${quoteSnippet(reply.$2)}',
                   maxLines: 1, overflow: TextOverflow.ellipsis,
                   style: theme.textTheme.bodySmall?.copyWith(
-                      color: onDark ? Colors.white70 : null)),
+                      color: onDark ? Colors.white.withValues(alpha: 0.88) : null)),
             ),
-            GestureDetector(
-              onTap: () => widget.replyNotifier?.value = null,
-              child: Text('取消',
-                  style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.primary)),
+            const SizedBox(width: 8),
+            GlassTapScale(
+              pressedScale: 0.92,
+              child: GestureDetector(
+                onTap: () {
+                  HapticFeedback.selectionClick();
+                  widget.replyNotifier?.value = null;
+                },
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: onDark
+                        ? Colors.white.withValues(alpha: 0.12)
+                        : theme.colorScheme.primaryContainer.withValues(alpha: 0.55),
+                    borderRadius: BorderRadius.circular(999),
+                  ),
+                  child: Text('取消',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: onDark
+                            ? Colors.white.withValues(alpha: 0.92)
+                            : theme.colorScheme.primary,
+                      )),
+                ),
+              ),
             ),
           ]),
         ),
@@ -864,80 +932,148 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                 ),
               ),
               const SizedBox(width: 6),
-              // 有文字时语音位换发送钮（对齐 Web form.has-text）。
-              // 无文字时长按麦克风录音：松开发送 / 滑到左上取消 / 滑到右上转文字。
-              // 不再有「再点一次结束」，底部提示也不会挡住这个按钮。
+              // 有文字时语音位换发送钮（对齐 Web form.has-text）；三钮统一 32×32 圆胶囊 + 激活态高亮 + 轻弹反馈。
               if (!_hasText)
-                GestureDetector(
-                  behavior: HitTestBehavior.opaque,
-                  onLongPressStart: (d) {
-                    voiceDbg('compose gesture longPressStart',
-                        'x=${d.globalPosition.dx} y=${d.globalPosition.dy}');
-                    _pressActive = true; // ①-4：同步置位，先于一切异步
-                    _startRecording(d.globalPosition);
-                  },
-                  onLongPressMoveUpdate: (d) =>
-                      _onRecordMove(d.globalPosition),
-                  onLongPressEnd: (_) {
-                    voiceDbg('compose gesture longPressEnd');
-                    _pressActive = false; // ①-4：同步清零
-                    _finishRecording();
-                  },
-                  onLongPressCancel: () {
-                    voiceDbg('compose gesture longPressCancel');
-                    _pressActive = false; // ①-4：同步清零
-                    _finishRecording();
-                  },
-                  onTap: () {
-                    // 2.7.0 第①项①-1：权限预请求挂在这类 tap 上（未在手势中，
-                    // 弹窗合规）；结果缓存为会话级标志，长按内只读。
-                    _preflightPermission();
-                    _snack('长按录音，松开发送；滑到左上取消、右上转文字');
-                  },
-                  child: Semantics(
-                    button: true,
-                    label: '长按录音',
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4),
-                      child: Icon(Icons.mic_rounded,
-                          size: 20, color: onDark ? Colors.white : null),
+                GlassTapScale(
+                  pressedScale: 0.88,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onLongPressStart: (d) {
+                      voiceDbg('compose gesture longPressStart',
+                          'x=${d.globalPosition.dx} y=${d.globalPosition.dy}');
+                      _pressActive = true; // ①-4：同步置位，先于一切异步
+                      _startRecording(d.globalPosition);
+                    },
+                    onLongPressMoveUpdate: (d) =>
+                        _onRecordMove(d.globalPosition),
+                    onLongPressEnd: (_) {
+                      voiceDbg('compose gesture longPressEnd');
+                      _pressActive = false; // ①-4：同步清零
+                      _finishRecording();
+                    },
+                    onLongPressCancel: () {
+                      voiceDbg('compose gesture longPressCancel');
+                      _pressActive = false; // ①-4：同步清零
+                      _finishRecording();
+                    },
+                    onTap: () {
+                      // 2.7.0 第①项①-1：权限预请求挂在这类 tap 上（未在手势中，
+                      // 弹窗合规）；结果缓存为会话级标志，长按内只读。
+                      _preflightPermission();
+                      _snack('长按录音，松开发送；滑到左上取消、右上转文字');
+                    },
+                    child: Semantics(
+                      button: true,
+                      label: '长按录音',
+                      child: Container(
+                        width: 30,
+                        height: 30,
+                        decoration: BoxDecoration(
+                          shape: BoxShape.circle,
+                          color: onDark
+                              ? Colors.white.withValues(alpha: 0.10)
+                              : theme.colorScheme.surfaceContainerHighest
+                                  .withValues(alpha: 0.58),
+                        ),
+                        alignment: Alignment.center,
+                        child: Icon(Icons.mic_rounded,
+                            size: 18,
+                            color: onDark
+                                ? Colors.white
+                                : theme.colorScheme.onSurfaceVariant),
+                      ),
                     ),
                   ),
                 )
               else
-                IconButton.filled(
-                  tooltip: '发送',
-                  onPressed: _sendText,
+                GlassTapScale(
+                  pressedScale: 0.88,
+                  child: IconButton.filled(
+                    tooltip: '发送',
+                    onPressed: _sendText,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 30, minHeight: 30),
+                    style: IconButton.styleFrom(
+                      fixedSize: const Size(30, 30),
+                      minimumSize: const Size(30, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.send_rounded, size: 17),
+                  ),
+                ),
+              const SizedBox(width: 3),
+              GlassTapScale(
+                pressedScale: 0.88,
+                child: IconButton(
+                  tooltip: '表情',
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    _toggleSticker();
+                  },
                   padding: EdgeInsets.zero,
                   constraints:
                       const BoxConstraints(minWidth: 30, minHeight: 30),
                   style: IconButton.styleFrom(
-                      tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                  icon: const Icon(Icons.send_rounded, size: 18),
+                    fixedSize: const Size(30, 30),
+                    minimumSize: const Size(30, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: _slots.slot == InputSlot.sticker
+                        ? (onDark
+                            ? Colors.white.withValues(alpha: 0.22)
+                            : theme.colorScheme.primaryContainer
+                                .withValues(alpha: 0.88))
+                        : (onDark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : theme.colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.58)),
+                  ),
+                  color: _slots.slot == InputSlot.sticker
+                      ? (onDark ? Colors.white : theme.colorScheme.primary)
+                      : (onDark
+                          ? Colors.white
+                          : theme.colorScheme.onSurfaceVariant),
+                  icon: const Icon(Icons.emoji_emotions_rounded, size: 18),
                 ),
-              IconButton(
-                tooltip: '表情',
-                onPressed: _toggleSticker,
-                padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints(minWidth: 30, minHeight: 30),
-                style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                color: onDark ? Colors.white : null,
-                icon: const Icon(Icons.emoji_emotions_rounded, size: 18),
               ),
-              IconButton(
-                tooltip: '更多',
-                onPressed: _toggleFn,
-                padding: EdgeInsets.zero,
-                constraints:
-                    const BoxConstraints(minWidth: 30, minHeight: 30),
-                style: IconButton.styleFrom(
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap),
-                color: onDark ? Colors.white : null,
-                icon: Icon(_slots.slot == InputSlot.fn
-                    ? Icons.close_rounded
-                    : Icons.add_circle_outline_rounded),
+              const SizedBox(width: 3),
+              GlassTapScale(
+                pressedScale: 0.88,
+                child: IconButton(
+                  tooltip: '更多',
+                  onPressed: () {
+                    HapticFeedback.selectionClick();
+                    _toggleFn();
+                  },
+                  padding: EdgeInsets.zero,
+                  constraints:
+                      const BoxConstraints(minWidth: 30, minHeight: 30),
+                  style: IconButton.styleFrom(
+                    fixedSize: const Size(30, 30),
+                    minimumSize: const Size(30, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    backgroundColor: _slots.slot == InputSlot.fn
+                        ? (onDark
+                            ? Colors.white.withValues(alpha: 0.22)
+                            : theme.colorScheme.primaryContainer
+                                .withValues(alpha: 0.88))
+                        : (onDark
+                            ? Colors.white.withValues(alpha: 0.10)
+                            : theme.colorScheme.surfaceContainerHighest
+                                .withValues(alpha: 0.58)),
+                  ),
+                  color: _slots.slot == InputSlot.fn
+                      ? (onDark ? Colors.white : theme.colorScheme.primary)
+                      : (onDark
+                          ? Colors.white
+                          : theme.colorScheme.onSurfaceVariant),
+                  icon: Icon(
+                    _slots.slot == InputSlot.fn
+                        ? Icons.close_rounded
+                        : Icons.add_circle_outline_rounded,
+                    size: 18,
+                  ),
+                ),
               ),
             ]),
           ),
@@ -971,6 +1107,7 @@ class _ChatComposeState extends ConsumerState<ChatCompose>
                       tab: _stickerTab,
                       onTab: (t) => setState(() => _stickerTab = t),
                       onEmoji: _insertEmoji,
+                      onBackspace: _hasText ? _backspaceEmoji : null,
                       onPickFunction: _pickFunction,
                       onAddSticker: _addMySticker,
                     )
@@ -1132,27 +1269,47 @@ class _FnCell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return InkWell(
-      borderRadius: BorderRadius.circular(14),
-      onTap: onTap,
-      child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            AppleIconBadge(
-              icon: tile.$2,
-              tone: _toneFor(tile.$1),
-              size: 34,
-            ),
-            const SizedBox(height: 4),
-            Text(tile.$3,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.labelSmall?.copyWith(
-                    fontWeight: FontWeight.w500,
+    return Padding(
+      padding: const EdgeInsets.all(2.5),
+      child: GlassTapScale(
+        pressedScale: 0.90,
+        child: Material(
+          color: onDark
+              ? Colors.white.withValues(alpha: 0.055)
+              : theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.34),
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              HapticFeedback.lightImpact();
+              onTap();
+            },
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                AppleIconBadge(
+                  icon: tile.$2,
+                  tone: _toneFor(tile.$1),
+                  size: 36,
+                ),
+                const SizedBox(height: 5),
+                Text(
+                  tile.$3,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    fontWeight: FontWeight.w600,
                     color: onDark
-                        ? Colors.white.withValues(alpha: 0.90)
-                        : theme.colorScheme.onSurface)),
-          ]),
+                        ? Colors.white.withValues(alpha: 0.92)
+                        : theme.colorScheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }
@@ -1167,6 +1324,7 @@ class _StickerDock extends ConsumerWidget {
     required this.tab,
     required this.onTab,
     required this.onEmoji,
+    required this.onBackspace,
     required this.onPickFunction,
     required this.onAddSticker,
   });
@@ -1176,6 +1334,7 @@ class _StickerDock extends ConsumerWidget {
   final String tab;
   final void Function(String tab) onTab;
   final void Function(String emoji) onEmoji;
+  final VoidCallback? onBackspace;
   final VoidCallback onPickFunction;
   final VoidCallback onAddSticker;
 
@@ -1193,9 +1352,12 @@ class _StickerDock extends ConsumerWidget {
     return '点一下，就能打进输入框';
   }
 
+  bool get _isEmojiTab => tab == 'cute' || tab == 'spicy';
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final onDark = chromeIsDark(dark, immersive);
     return _PanelSurface(
       height: height,
@@ -1203,142 +1365,257 @@ class _StickerDock extends ConsumerWidget {
       dark: dark,
       surfaceKey: const Key('sticker-panel-surface'),
       child: Column(children: [
-        // tabs（对齐 Web renderStickerTabs 顺序与文案）
+        // 顶部胶囊页签条（对齐 Web renderStickerTabs 顺序与文案）
         SizedBox(
           height: 44,
           child: ListView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
             children: [
               for (final (id, label) in stickerTabs)
                 Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 2),
-                  child: TextButton(
-                    onPressed: () => onTab(id),
-                    style: TextButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      minimumSize: const Size(0, 34),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(999),
+                  padding: const EdgeInsets.only(right: 4),
+                  child: GlassTapScale(
+                    pressedScale: 0.94,
+                    child: TextButton(
+                      onPressed: () {
+                        HapticFeedback.selectionClick();
+                        onTab(id);
+                      },
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        minimumSize: const Size(0, 34),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(999),
+                          side: tab == id
+                              ? BorderSide(
+                                  color: onDark
+                                      ? Colors.white.withValues(alpha: 0.24)
+                                      : cs.primary.withValues(alpha: 0.26),
+                                  width: 0.8,
+                                )
+                              : BorderSide.none,
+                        ),
+                        backgroundColor: tab == id
+                            ? (onDark
+                                ? Colors.white.withValues(alpha: 0.18)
+                                : cs.primaryContainer.withValues(alpha: 0.84))
+                            : Colors.transparent,
+                        foregroundColor: tab == id
+                            ? (onDark ? Colors.white : cs.onPrimaryContainer)
+                            : (onDark ? Colors.white70 : cs.onSurfaceVariant),
+                        textStyle: theme.textTheme.labelMedium?.copyWith(
+                          fontWeight:
+                              tab == id ? FontWeight.w700 : FontWeight.w500,
+                        ),
                       ),
-                      backgroundColor: tab == id
-                          ? (onDark
-                              ? Colors.white.withValues(alpha: 0.16)
-                              : theme.colorScheme.primaryContainer
-                                  .withValues(alpha: 0.78))
-                          : Colors.transparent,
-                      foregroundColor: tab == id
-                          ? (onDark
-                              ? Colors.white
-                              : theme.colorScheme.onPrimaryContainer)
-                          : (onDark
-                              ? Colors.white60
-                              : theme.colorScheme.onSurfaceVariant),
-                      textStyle: theme.textTheme.labelMedium?.copyWith(
-                        fontWeight:
-                            tab == id ? FontWeight.w700 : FontWeight.w500,
-                      ),
+                      child: Text(label),
                     ),
-                    child: Text(label),
                   ),
                 ),
             ],
           ),
         ),
         Divider(
-            height: 1,
-            color: onDark
-                ? Colors.white24
-                : theme.colorScheme.outlineVariant),
-        Expanded(child: _body(context, ref)),
+          height: 1,
+          indent: 12,
+          endIndent: 12,
+          color: onDark
+              ? Colors.white.withValues(alpha: 0.14)
+              : cs.outlineVariant.withValues(alpha: 0.55),
+        ),
+        Expanded(child: _body(context, ref, onDark)),
+        // 底部提示 + emoji 页签自带退格键，不用关掉表情盘也能删表情
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Text(_noteFor(tab),
-              style:
-                  theme.textTheme.bodySmall
-                      ?.copyWith(color: onDark ? Colors.white60 : theme.colorScheme.outline)),
+          padding: const EdgeInsets.fromLTRB(12, 4, 10, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  _noteFor(tab),
+                  textAlign: _isEmojiTab ? TextAlign.left : TextAlign.center,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    fontSize: 11.5,
+                    color: onDark ? Colors.white60 : cs.outline,
+                  ),
+                ),
+              ),
+              if (_isEmojiTab) ...[
+                const SizedBox(width: 8),
+                GlassTapScale(
+                  enabled: onBackspace != null,
+                  pressedScale: 0.90,
+                  child: Material(
+                    color: onDark
+                        ? Colors.white
+                            .withValues(alpha: onBackspace != null ? 0.14 : 0.06)
+                        : cs.surfaceContainerHighest.withValues(
+                            alpha: onBackspace != null ? 0.72 : 0.35),
+                    borderRadius: BorderRadius.circular(10),
+                    child: InkWell(
+                      key: const Key('sticker-backspace'),
+                      borderRadius: BorderRadius.circular(10),
+                      onTap: onBackspace == null
+                          ? null
+                          : () {
+                              HapticFeedback.selectionClick();
+                              onBackspace!();
+                            },
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        child: Icon(
+                          Icons.backspace_outlined,
+                          size: 16,
+                          color: onBackspace == null
+                              ? (onDark
+                                  ? Colors.white24
+                                  : cs.onSurfaceVariant.withValues(alpha: 0.35))
+                              : (onDark ? Colors.white : cs.onSurfaceVariant),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ],
+          ),
         ),
       ]),
     );
   }
 
-  Widget _body(BuildContext context, WidgetRef ref) {
+  Widget _body(BuildContext context, WidgetRef ref, bool onDark) {
     final pack = _packOf(tab);
-    if (tab == 'mine') return _mineGrid(context, ref);
-    if (pack != null) return _packGrid(context, ref, pack);
-    return _emojiGrid(tab == 'spicy' ? spicyEmoji : cuteEmoji);
+    if (tab == 'mine') return _mineGrid(context, ref, onDark);
+    if (pack != null) return _packGrid(context, ref, pack, onDark);
+    return _emojiGrid(context, tab == 'spicy' ? spicyEmoji : cuteEmoji, onDark);
   }
 
-  Widget _emojiGrid(List<String> list) {
-    return GridView.count(
-      crossAxisCount: 8,
-      padding: const EdgeInsets.all(8),
-      children: [
-        for (final em in list)
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () => onEmoji(em),
-            child: Center(
-                child: Text(em,
-                    style: const TextStyle(fontSize: 26))),
-          ),
-      ],
-    );
-  }
-
-  Widget _packGrid(BuildContext context, WidgetRef ref, StickerPack pack) {
-    // 2.4.4 本地包（大表情/梗图）：资产打包进 App，面板离线秒开，无需 base
-    if (pack.local) {
+  Widget _emojiGrid(BuildContext context, List<String> list, bool onDark) {
+    return LayoutBuilder(builder: (context, constraints) {
+      // 按面板净宽自适应 6–7 列（393dp 下 7 列每格约 48×48dp），告别 8 列拥挤裁切
+      final usable = (constraints.maxWidth - 24).clamp(240.0, 900.0);
+      final cols = (usable / 48).floor().clamp(6, 7);
       return GridView.builder(
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-            crossAxisCount: 5),
-        padding: const EdgeInsets.all(8),
-        itemCount: pack.count,
+        padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          mainAxisSpacing: 6,
+          crossAxisSpacing: 4,
+          childAspectRatio: 1.05,
+        ),
+        itemCount: list.length,
         itemBuilder: (context, i) {
-          final path = '/static/stickers/${pack.dir}/$i.${pack.ext}';
-          return InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () {
-              onPickFunction(); // 发送即收起贴纸坞（对齐 Web dock.hidden=true）
-              ref
-                  .read(chatControllerProvider.notifier)
-                  .sendSticker(path); // 服务端相对路径（资产双落位）
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(3),
-              child: Image.asset(
-                'assets/stickers/${pack.dir}/$i.${pack.ext}',
-                fit: BoxFit.contain,
-                errorBuilder: (_, _, _) => const SizedBox(),
+          final em = list[i];
+          return GlassTapScale(
+            pressedScale: 0.84,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              splashColor: Theme.of(context)
+                  .colorScheme
+                  .primary
+                  .withValues(alpha: onDark ? 0.22 : 0.14),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                onEmoji(em);
+              },
+              child: Center(
+                child: Text(
+                  em,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 28, height: 1.15),
+                ),
               ),
             ),
           );
         },
       );
+    });
+  }
+
+  Widget _packGrid(
+      BuildContext context, WidgetRef ref, StickerPack pack, bool onDark) {
+    final tileFill = onDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : Theme.of(context)
+            .colorScheme
+            .surfaceContainerHighest
+            .withValues(alpha: 0.36);
+
+    Widget buildTile(Widget art, VoidCallback onTap) {
+      return GlassTapScale(
+        pressedScale: 0.90,
+        child: Material(
+          color: tileFill,
+          borderRadius: BorderRadius.circular(14),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () {
+              HapticFeedback.lightImpact();
+              onTap();
+            },
+            child: Padding(
+              padding: const EdgeInsets.all(5),
+              child: art,
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 2.4.4 本地包（大表情/梗图）：资产打包进 App，面板离线秒开，无需 base
+    if (pack.local) {
+      return LayoutBuilder(builder: (context, constraints) {
+        final cols = constraints.maxWidth < 340 ? 4 : 5;
+        return GridView.builder(
+          gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+            crossAxisCount: cols,
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+          ),
+          padding: const EdgeInsets.all(10),
+          itemCount: pack.count,
+          itemBuilder: (context, i) {
+            final path = '/static/stickers/${pack.dir}/$i.${pack.ext}';
+            return buildTile(
+              Image.asset(
+                'assets/stickers/${pack.dir}/$i.${pack.ext}',
+                fit: BoxFit.contain,
+                errorBuilder: (_, _, _) => const SizedBox(),
+              ),
+              () {
+                onPickFunction(); // 发送即收起贴纸坞（对齐 Web dock.hidden=true）
+                ref
+                    .read(chatControllerProvider.notifier)
+                    .sendSticker(path); // 服务端相对路径（资产双落位）
+              },
+            );
+          },
+        );
+      });
     }
     final base = ref.watch(chatBaseProvider).value;
     if (base == null) {
       return const Center(child: CircularProgressIndicator());
     }
-    return GridView.builder(
-      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 5),
-      padding: const EdgeInsets.all(8),
-      itemCount: pack.count,
-      itemBuilder: (context, i) {
-        final path = '/static/stickers/${pack.dir}/$i.${pack.ext}';
-        final url = '$base$path';
-        return InkWell(
-          borderRadius: BorderRadius.circular(10),
-          onTap: () {
-            onPickFunction(); // 发送即收起贴纸坞（对齐 Web dock.hidden=true）
-            ref
-                .read(chatControllerProvider.notifier)
-                .sendSticker(path);
-          },
-          child: Padding(
-            padding: const EdgeInsets.all(3),
-            child: pack.ext == 'webm'
+    return LayoutBuilder(builder: (context, constraints) {
+      final cols = constraints.maxWidth < 340 ? 4 : 5;
+      return GridView.builder(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: cols,
+          mainAxisSpacing: 8,
+          crossAxisSpacing: 8,
+        ),
+        padding: const EdgeInsets.all(10),
+        itemCount: pack.count,
+        itemBuilder: (context, i) {
+          final path = '/static/stickers/${pack.dir}/$i.${pack.ext}';
+          final url = '$base$path';
+          return buildTile(
+            pack.ext == 'webm'
                 ? StickerVideoView(url: url)
                 : CachedNetworkImage(
                     imageUrl: url,
@@ -1346,87 +1623,156 @@ class _StickerDock extends ConsumerWidget {
                     placeholder: (_, _) => const SizedBox(),
                     errorWidget: (_, _, _) => const SizedBox(),
                   ),
-          ),
-        );
-      },
-    );
+            () {
+              onPickFunction(); // 发送即收起贴纸坞（对齐 Web dock.hidden=true）
+              ref.read(chatControllerProvider.notifier).sendSticker(path);
+            },
+          );
+        },
+      );
+    });
   }
 
-  Widget _mineGrid(BuildContext context, WidgetRef ref) {
+  Widget _mineGrid(BuildContext context, WidgetRef ref, bool onDark) {
     final stickers = ref.watch(myStickersProvider);
     final base = ref.watch(chatBaseProvider).value;
     final me = ref.watch(authProvider.notifier).me;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     if (stickers.isEmpty) {
       // 空态逐字对齐 Web stickerTabHTML('mine')
       return Center(
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
           Text('还没有专属表情包\n点下面收第一张，一点就能发给 TA',
               textAlign: TextAlign.center,
-              style: Theme.of(context)
-                  .textTheme
-                  .bodyMedium
-                  ?.copyWith(color: Theme.of(context).colorScheme.outline)),
+              style: theme.textTheme.bodyMedium?.copyWith(
+                  color: onDark ? Colors.white60 : cs.outline, height: 1.45)),
           const SizedBox(height: 12),
           FilledButton.tonal(
               onPressed: onAddSticker, child: const Text('＋ 添加表情包')),
         ]),
       );
     }
+    final tileFill = onDark
+        ? Colors.white.withValues(alpha: 0.06)
+        : cs.surfaceContainerHighest.withValues(alpha: 0.36);
     return GridView.builder(
       gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4),
-      padding: const EdgeInsets.all(8),
+        crossAxisCount: 4,
+        mainAxisSpacing: 8,
+        crossAxisSpacing: 8,
+      ),
+      padding: const EdgeInsets.all(10),
       itemCount: stickers.length + 1,
       itemBuilder: (context, i) {
         // 末尾固定「＋ 添加表情包」格（对齐 Web sticker-add）
         if (i == stickers.length) {
-          return InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: onAddSticker,
-            child: Center(
-                child: Text('＋ 添加表情包',
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.labelMedium)),
+          return GlassTapScale(
+            pressedScale: 0.92,
+            child: Material(
+              color: onDark
+                  ? Colors.white.withValues(alpha: 0.08)
+                  : cs.primaryContainer.withValues(alpha: 0.38),
+              borderRadius: BorderRadius.circular(14),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: onAddSticker,
+                child: Container(
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: onDark
+                          ? Colors.white.withValues(alpha: 0.18)
+                          : cs.primary.withValues(alpha: 0.25),
+                      width: 0.8,
+                    ),
+                  ),
+                  padding: const EdgeInsets.all(6),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.add_photo_alternate_outlined,
+                        size: 22,
+                        color: onDark ? Colors.white70 : cs.primary,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        '＋ 添加表情包',
+                        textAlign: TextAlign.center,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: onDark ? Colors.white70 : cs.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
           );
         }
         final s = stickers[i];
         final url = base == null ? '' : mediaUrl(base, s.mid);
         return Stack(children: [
-          InkWell(
-            borderRadius: BorderRadius.circular(10),
-            onTap: () {
-              onPickFunction();
-              ref
-                  .read(chatControllerProvider.notifier)
-                  .sendCustomSticker(s.mid);
-            },
-            child: Padding(
-              padding: const EdgeInsets.all(3),
-              child: url.isEmpty
-                  ? const SizedBox()
-                  : CachedNetworkImage(
-                      imageUrl: url,
-                      httpHeaders: ref
-                          .watch(mediaCookieHeadersProvider)
-                          .value,
-                      fit: BoxFit.contain,
-                      placeholder: (_, _) => const SizedBox(),
-                      errorWidget: (_, _, _) => const SizedBox(),
-                    ),
+          Positioned.fill(
+            child: GlassTapScale(
+              pressedScale: 0.92,
+              child: Material(
+                color: tileFill,
+                borderRadius: BorderRadius.circular(14),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(14),
+                  onTap: () {
+                    HapticFeedback.lightImpact();
+                    onPickFunction();
+                    ref
+                        .read(chatControllerProvider.notifier)
+                        .sendCustomSticker(s.mid);
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.all(5),
+                    child: url.isEmpty
+                        ? const SizedBox()
+                        : CachedNetworkImage(
+                            imageUrl: url,
+                            httpHeaders: ref
+                                .watch(mediaCookieHeadersProvider)
+                                .value,
+                            fit: BoxFit.contain,
+                            placeholder: (_, _) => const SizedBox(),
+                            errorWidget: (_, _, _) => const SizedBox(),
+                          ),
+                  ),
+                ),
+              ),
             ),
           ),
-          // 删除角标（对齐 Web sticker-del）
+          // 删除角标（带细白边隔离贴纸本体，对齐 Web sticker-del）
           Positioned(
-            right: 0, top: 0,
+            right: 2,
+            top: 2,
             child: InkWell(
-              onTap: () => ref
-                  .read(myStickersProvider.notifier)
-                  .remove(me?.user.id ?? '', s.mid),
+              onTap: () {
+                HapticFeedback.selectionClick();
+                ref
+                    .read(myStickersProvider.notifier)
+                    .remove(me?.user.id ?? '', s.mid);
+              },
               child: Container(
-                padding: const EdgeInsets.all(2),
+                width: 18,
+                height: 18,
                 decoration: BoxDecoration(
-                    color: Theme.of(context).colorScheme.error,
-                    shape: BoxShape.circle),
+                  color: cs.error,
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: onDark ? Colors.black54 : Colors.white,
+                    width: 1.2,
+                  ),
+                ),
+                alignment: Alignment.center,
                 child: const Icon(Icons.close, size: 11, color: Colors.white),
               ),
             ),

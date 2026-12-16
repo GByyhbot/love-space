@@ -22,9 +22,11 @@ import 'package:flutter/services.dart';
 
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
+import 'package:love_space/core/theme/liquid_glass_shader.dart';
 import 'package:love_space/core/theme/motion.dart';
 import 'package:love_space/core/theme/tokens.dart';
 import 'package:love_space/core/ui/liquid_glass.dart';
+import 'package:love_space/core/ui/pressable_scale.dart';
 import 'glass_form.dart';
 
 /// 双层柔和卡片阴影（近处清晰托底 + 远处环境浮起感）。
@@ -961,10 +963,11 @@ class AppleSheetContainer extends StatelessWidget {
     }
 
     const sheetBr = BorderRadius.vertical(top: Radius.circular(AppRadius.xl));
+    final modalDepth = GlassModalDepthScope.depthOf(context);
     final sheetGrad = GlassBackdropScope.isSampledOf(context)
         ? null
         : glass.roleSurfaceGradient(context, cs, GlassRole.sheet);
-    final sheetFilter = glass.roleImageFilter(context, GlassRole.sheet);
+    final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.sheet);
     final sheetBody = Container(
       decoration: BoxDecoration(
         color: sheetGrad == null ? surface : null,
@@ -1011,11 +1014,20 @@ class AppleSheetContainer extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: sheetBr,
-        child: sheetFilter == null
-            ? sheetBody
-            : BackdropFilter(
-                filter: sheetFilter,
-                child: GlassBackdropScope(sampled: true, child: sheetBody),
+        child: !useBackdrop
+            ? GlassModalDepthScope(depth: modalDepth + 1, child: sheetBody)
+            : LiquidGlassBackdrop(
+                role: GlassRole.sheet,
+                radius: AppRadius.xl,
+                glass: glass,
+                opticsOverride: LiquidGlassOptics.sheet,
+                child: GlassBackdropScope(
+                  sampled: true,
+                  child: GlassModalDepthScope(
+                    depth: modalDepth + 1,
+                    child: sheetBody,
+                  ),
+                ),
               ),
       ),
     );
@@ -1040,42 +1052,48 @@ class AppleSheetCloseButton extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     return Tooltip(
       message: tooltip,
-      child: Material(
-        color: Colors.transparent,
-        shape: const CircleBorder(),
-        child: InkWell(
-          customBorder: const CircleBorder(),
-          onTap: onPressed,
-          child: SizedBox(
-            width: 36,
-            height: 36,
-            child: Center(
-              child: Container(
-                width: 32,
-                height: 32,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: dark
-                      ? Colors.white.withValues(alpha: 0.16)
-                      : Colors.white.withValues(alpha: 0.58),
-                  border: Border.all(
+      child: GlassTapScale(
+        pressedScale: 0.90,
+        child: Material(
+          color: Colors.transparent,
+          shape: const CircleBorder(),
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: () {
+              HapticFeedback.selectionClick();
+              onPressed();
+            },
+            child: SizedBox(
+              width: 36,
+              height: 36,
+              child: Center(
+                child: Container(
+                  width: 32,
+                  height: 32,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
                     color: dark
-                        ? Colors.white.withValues(alpha: 0.28)
-                        : Colors.white.withValues(alpha: 0.78),
-                    width: GlassStrokeTokens.cardRimWidth,
-                  ),
-                  boxShadow: <BoxShadow>[
-                    BoxShadow(
-                      color: Colors.black.withValues(alpha: dark ? 0.24 : 0.06),
-                      blurRadius: 6,
-                      offset: const Offset(0, 2),
+                        ? Colors.white.withValues(alpha: 0.16)
+                        : Colors.white.withValues(alpha: 0.58),
+                    border: Border.all(
+                      color: dark
+                          ? Colors.white.withValues(alpha: 0.28)
+                          : Colors.white.withValues(alpha: 0.78),
+                      width: GlassStrokeTokens.cardRimWidth,
                     ),
-                  ],
-                ),
-                child: Icon(
-                  Icons.close_rounded,
-                  size: 18,
-                  color: cs.onSurfaceVariant,
+                    boxShadow: <BoxShadow>[
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: dark ? 0.24 : 0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ],
+                  ),
+                  child: Icon(
+                    Icons.close_rounded,
+                    size: 18,
+                    color: cs.onSurfaceVariant,
+                  ),
                 ),
               ),
             ),
