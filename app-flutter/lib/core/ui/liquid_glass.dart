@@ -250,13 +250,17 @@ class LiquidGlassSurface extends StatelessWidget {
     return Container(
       decoration: BoxDecoration(
         borderRadius: br,
-        boxShadow: role != null
-            ? glass.roleShadows(role!, glowColor: accentTint)
-            : glass.glassShadows(
-                tier,
-                elevated: true,
-                glowColor: accentTint,
-              ),
+        boxShadow: (useNavBackdrop &&
+                LiquidGlassShader.isReady &&
+                !reduceTransparency)
+            ? glass.menuGlassShadows(darkOverride: dark, reduced: false)
+            : (role != null
+                ? glass.roleShadows(role!, glowColor: accentTint)
+                : glass.glassShadows(
+                    tier,
+                    elevated: true,
+                    glowColor: accentTint,
+                  )),
       ),
       child: ClipRRect(
         borderRadius: br,

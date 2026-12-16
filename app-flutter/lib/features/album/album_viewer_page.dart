@@ -29,6 +29,7 @@ import 'dart:io';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart' show Options, ResponseType;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 
@@ -415,7 +416,9 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     // 下拉过程中禁用 Hero 参与：返回时由 HeroMode 统一控制，
     // 下拉关闭走禁用态（不飞回），按钮/手势返回走启用态（飞回当前缩略图）
     final heroEnabled = !_dragDismiss && context.motionOn;
-    return Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Scaffold(
       backgroundColor: Colors.black.withValues(alpha: 1 - dragProgress),
       body: Stack(children: [
         // 全屏图片区（下拉位移跟手）。Listener 非竞技场：跟踪指针实现
@@ -552,6 +555,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
         // 顶部通知：App 根部全局 ChatToastHost 承载（builder 在 Navigator
         // 之上，覆盖全屏查看器），本页不再单独挂宿主，避免一条通知渲染两遍。
       ]),
+      ),
     );
   }
 }

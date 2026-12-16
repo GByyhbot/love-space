@@ -254,12 +254,18 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                       children: [
                         for (var i = 0; i < _tabs.length; i++)
                           Expanded(
-                            child: _HubTabItem(
-                              key: Key('peer-hub-tab-$i'),
-                              icon: _tabs[i].icon,
-                              label: _tabs[i].label,
-                              selected: _tab == i,
-                              onTap: () => _setTab(i),
+                            child: GlassAdaptiveToneProbe(
+                              defaultDark: dark,
+                              disabled: GlassThemeExtension.of(context)
+                                      .effectiveReduceTransparency(context) ||
+                                  !GlassThemeExtension.of(context).autoContrast,
+                              child: _HubTabItem(
+                                key: Key('peer-hub-tab-$i'),
+                                icon: _tabs[i].icon,
+                                label: _tabs[i].label,
+                                selected: _tab == i,
+                                onTap: () => _setTab(i),
+                              ),
                             ),
                           ),
                       ],
@@ -300,7 +306,7 @@ class _HubTabItem extends StatelessWidget {
       darkOverride: overDark,
     );
     final fg = selected
-        ? (overDark ? cs.onPrimaryContainer : glass.adaptiveGlassAccent(cs, darkOverride: false))
+        ? glass.adaptiveGlassAccent(cs, darkOverride: overDark)
         : (overDark
             ? Colors.white.withValues(alpha: 0.88)
             : (glass.isDark

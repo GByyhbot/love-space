@@ -310,6 +310,13 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     );
   }
 
+  @override
+  void dispose() {
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    super.dispose();
+  }
+
   Widget _mapBody(ColorScheme cs) {
     if (_nativeError != null || !Platform.isAndroid) {
       return _fallbackNote(cs);
@@ -322,6 +329,7 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
         onPlatformViewCreated: (id) {
           final ch = MethodChannel('${kPhotoMapViewType}_$id');
           ch.setMethodCallHandler((call) async {
+            if (!mounted) return null;
             if (call.method == 'onMapReady') {
               setState(() => _nativeReady = true);
               final d = _data;
@@ -346,7 +354,7 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
       ),
       Positioned(
         right: 12,
-        bottom: 12,
+        bottom: 12 + MediaQuery.paddingOf(context).bottom,
         child: FloatingActionButton.small(
           heroTag: 'photo-map-reload',
           tooltip: '全景并刷新',

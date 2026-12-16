@@ -22,6 +22,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/legacy.dart';
 
 import '../../core/api/api_client.dart';
+import '../../core/theme/glass_luminance.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/glass_search_bar.dart';
 import '../../core/cache/low_freq_cache.dart';
@@ -133,6 +134,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   @override
   void dispose() {
     _pageActive?.state = false;
+    _peerTypingFallback?.cancel();
+    _peerTypingFallback = null;
     _removeRecallDissolve();
     _lifecycle?.dispose();
     _replyNotifier.dispose();
@@ -478,106 +481,144 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     // 背景层固定用完整视口高度：Scaffold 在键盘弹出时会压缩 body，
     // 若背景用 Positioned.fill 会跟着收缩并被 BoxFit.cover 重新裁剪，
     // 视觉上就是「点输入框背景往上跑、点工具栏又落回来」。
+    final darkChrome = immersive || wp.bg == 'stars' || wp.bg == 'night';
     final fullHeight = MediaQuery.sizeOf(context).height;
     final glass = GlassThemeExtension.of(context);
     final animDuration =
         glass.effectiveReduceMotion(context) ? Duration.zero : Motion.base;
-    return Scaffold(
+    return GlassBackdropHost(
+      trigger: '${wp.bg}|${wp.media}|${wp.dim}',
+      fallbackColor: darkChrome
+          ? (immersive ? Colors.black : const Color(0xFF1D2036))
+          : appleCanvasColor(theme),
+      child: Scaffold(
       backgroundColor: immersive ? Colors.black : appleCanvasColor(theme),
       extendBodyBehindAppBar: true,
       appBar: AppleGlassAppBar(
-        forceDark: immersive,
-        scrimColor: immersive ? Colors.black : null,
-        leading: WebBackButton(forceDark: immersive),
-        title: Row(children: [
-          const SizedBox(width: 4),
-          partner == null
-              ? CircleAvatar(
-                  radius: 18,
-                  backgroundColor: Theme.of(context).colorScheme.primaryContainer,
-                  child: Text('♡',
-                      style: TextStyle(
-                          fontSize: 16,
-                          color: Theme.of(context).colorScheme.onPrimaryContainer)))
-              : _PulsingAvatar(
-                  key: _partnerAvatarKey,
-                  pulse: _avatarPulse,
-                  child: _ChatAvatar(user: partner, size: 36),
+        forceDark: darkChrome,
+        scrimColor: darkChrome
+            ? (immersive ? Colors.black : const Color(0xFF1D2036))
+            : null,
+        leading: WebBackButton(forceDark: darkChrome),
+        title: Builder(
+          builder: (barCtx) {
+            final barGlass = GlassThemeExtension.of(barCtx);
+            final overDark =
+                barGlass.adaptiveIsOverDark(barCtx, forceDark: darkChrome);
+            final nameColor = darkChrome
+                ? Colors.white
+                : barGlass.adaptiveGlassForeground(
+                    theme.colorScheme,
+                    darkOverride: overDark,
+                  );
+            final subColor = darkChrome
+                ? Colors.white.withValues(alpha: 0.84)
+                : barGlass.adaptiveGlassForeground(
+                    theme.colorScheme,
+                    emphasis: false,
+                    darkOverride: overDark,
+                  );
+            final titleShadows = darkChrome
+                ? const [
+                    Shadow(
+                      blurRadius: 4,
+                      color: Colors.black54,
+                    ),
+                  ]
+                : barGlass.adaptiveGlassTextShadows(
+                    barCtx,
+                    darkOverride: overDark,
+                  );
+            return Row(children: [
+              const SizedBox(width: 4),
+              partner == null
+                  ? CircleAvatar(
+                      radius: 18,
+                      backgroundColor:
+                          Theme.of(context).colorScheme.primaryContainer,
+                      child: Text('♡',
+                          style: TextStyle(
+                              fontSize: 16,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onPrimaryContainer)))
+                  : _PulsingAvatar(
+                      key: _partnerAvatarKey,
+                      pulse: _avatarPulse,
+                      child: _ChatAvatar(user: partner, size: 36),
+                    ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(partner?.name ?? '等待另一半加入',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleSmall?.copyWith(
+                              color: nameColor,
+                              fontWeight: FontWeight.w600,
+                              shadows: titleShadows,
+                            )),
+                    // 2.4.10 第 08 项：正在输入胶囊滑入覆盖副标题区（标题行
+                    // 完整露出，裁定口径）；三点依次错峰跳动，滑入/带回弹滑出。
+                    AnimatedSwitcher(
+                      duration: context.motionOn
+                          ? const Duration(milliseconds: 260)
+                          : Duration.zero,
+                      reverseDuration: context.motionOn
+                          ? const Duration(milliseconds: 220)
+                          : Duration.zero,
+                      switchInCurve: Curves.easeOutCubic,
+                      switchOutCurve: Curves.easeInCubic,
+                      layoutBuilder: (current, previous) => Stack(
+                        clipBehavior: Clip.hardEdge,
+                        alignment: Alignment.centerLeft,
+                        children: [...previous, ?current],
+                      ),
+                      transitionBuilder: (child, anim) {
+                        if (child.key != const ValueKey('typing-pill')) {
+                          return FadeTransition(opacity: anim, child: child);
+                        }
+                        return SlideTransition(
+                          position: anim.drive(Tween(
+                            begin: const Offset(0.45, 0),
+                            end: Offset.zero,
+                          )),
+                          child: FadeTransition(opacity: anim, child: child),
+                        );
+                      },
+                      child: _peerTyping
+                          ? _TypingPill(
+                              key: const ValueKey('typing-pill'),
+                              immersive: darkChrome,
+                            )
+                          : Text('我们的悄悄话 · 仅彼此可见',
+                              key: const ValueKey('typing-idle'),
+                              style: Theme.of(context)
+                                  .textTheme
+                                  .bodySmall
+                                  ?.copyWith(
+                                    color: subColor,
+                                    shadows: titleShadows,
+                                  )),
+                    ),
+                  ],
                 ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(partner?.name ?? '等待另一半加入',
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                          color: immersive ? Colors.white : null,
-                          fontWeight: FontWeight.w600,
-                          shadows: immersive
-                              ? const [
-                                  Shadow(
-                                    blurRadius: 4,
-                                    color: Colors.black54,
-                                  )
-                                ]
-                              : null,
-                        )),
-                // 2.4.10 第 08 项：正在输入胶囊滑入覆盖副标题区（标题行
-                // 完整露出，裁定口径）；三点依次错峰跳动，滑入/带回弹滑出。
-                AnimatedSwitcher(
-                  duration: context.motionOn
-                      ? const Duration(milliseconds: 260)
-                      : Duration.zero,
-                  reverseDuration: context.motionOn
-                      ? const Duration(milliseconds: 220)
-                      : Duration.zero,
-                  switchInCurve: Curves.easeOutCubic,
-                  switchOutCurve: Curves.easeInCubic,
-                  layoutBuilder: (current, previous) => Stack(
-                    clipBehavior: Clip.hardEdge,
-                    alignment: Alignment.centerLeft,
-                    children: [...previous, ?current],
-                  ),
-                  transitionBuilder: (child, anim) {
-                    if (child.key != const ValueKey('typing-pill')) {
-                      return FadeTransition(opacity: anim, child: child);
-                    }
-                    return SlideTransition(
-                      position: anim.drive(Tween(
-                        begin: const Offset(0.45, 0),
-                        end: Offset.zero,
-                      )),
-                      child: FadeTransition(opacity: anim, child: child),
-                    );
-                  },
-                  child: _peerTyping
-                      ? _TypingPill(
-                          key: const ValueKey('typing-pill'),
-                          immersive: immersive,
-                        )
-                      : Text('我们的悄悄话 · 仅彼此可见',
-                          key: const ValueKey('typing-idle'),
-                          style: Theme.of(context)
-                              .textTheme
-                              .bodySmall
-                              ?.copyWith(
-                                  color: immersive
-                                      ? Colors.white.withValues(alpha: 0.84)
-                                      : Theme.of(context).colorScheme.outline)),
-                ),
-              ],
-            ),
-          ),
-          // 2.4.4 第 5 项：顶栏精简——删除「聊天气泡/聊天背景/搜索」三图标，
-          // 只保留返回键 + 对方头像与名字/副标题；入口收进 ⊕工具面板
-          // （聊天气泡=原语音位，聊天背景/搜消息面板内本就有）。
-          const SizedBox(width: 4),
-        ]),
+              ),
+              // 2.4.4 第 5 项：顶栏精简——删除「聊天气泡/聊天背景/搜索」三图标，
+              // 只保留返回键 + 对方头像与名字/副标题；入口收进 ⊕工具面板
+              // （聊天气泡=原语音位，聊天背景/搜消息面板内本就有）。
+              const SizedBox(width: 4),
+            ]);
+          },
+        ),
       ),
       body: Stack(children: [
+        Positioned.fill(
+          child: GlassBackdropContent(
+            child: Stack(children: [
         // 默认无自定义壁纸时铺满全 App 统一流彩渐变页底。
         if (!wp.isPhoto && !wp.hasWallpaper)
           const Positioned.fill(
@@ -622,8 +663,8 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         Padding(
           padding: EdgeInsets.only(top: glassPageTopInset(context)),
           child: Column(children: [
-            if (_searchOpen) _buildSearchBar(immersive),
-            _buildPinnedBar(chat, immersive),
+            if (_searchOpen) _buildSearchBar(darkChrome),
+            _buildPinnedBar(chat, darkChrome),
             Expanded(
             child: _buildList(
               context,
@@ -664,6 +705,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           ),
         ]),
         ),
+            ]),
+          ),
+        ),
         // 顶部通知由 App 根部全局 ChatToastHost 承载（覆盖弹层/全屏遮罩），
         // 微信式语音输入全屏遮罩（录音态显示，盖住输入栏与消息列表）：
         // topInset = 状态栏 + AppBar 高，供屏高 58.5% 锚点换算到 body 坐标。
@@ -679,6 +723,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           ]),
         ),
       ]),
+      ),
     );
   }
 

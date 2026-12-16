@@ -836,23 +836,23 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
         child: Stack(
           fit: StackFit.expand,
           children: <Widget>[
-            // 顶部状态栏柔光渐变遮罩：防止滚动正文冲入状态栏时钟/信号区域撞字；
-            // 全宽顶栏胶囊从 topPad + 2 起绘，遮罩在 topPad + 2 处自然归零，避免切过透明玻璃顶部形成横条。
+            // 顶部状态栏柔光渐变遮罩：仅护住状态栏时钟/信号区域（topPad + 6），绝不盖住工具栏透明玻璃，
+            // 保证液态玻璃真实折射与 GlassBackdropSampler 背景亮度读数一致。
             IgnorePointer(
               child: Align(
                 alignment: Alignment.topCenter,
                 child: SizedBox(
-                  height: topPad + (actionsCapsuleOnly ? toolbarHeight + 8 : 2),
+                  height: topPad + 6,
                   width: double.infinity,
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       gradient: LinearGradient(
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
-                        stops: const <double>[0.0, 0.70, 1.0],
+                        stops: const <double>[0.0, 0.72, 1.0],
                         colors: <Color>[
                           canvasBg.withValues(alpha: dark ? 0.92 : 0.94),
-                          canvasBg.withValues(alpha: actionsCapsuleOnly ? 0.78 : (dark ? 0.62 : 0.66)),
+                          canvasBg.withValues(alpha: dark ? 0.68 : 0.72),
                           canvasBg.withValues(alpha: 0.0),
                         ],
                       ),
@@ -1130,7 +1130,12 @@ class AppleSheetCloseButton extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
+    final glass = GlassThemeExtension.of(context);
+    final liveAdaptive =
+        LiquidGlassShader.isReady && !glass.effectiveReduceTransparency(context);
+    final dark = liveAdaptive
+        ? glass.adaptiveIsOverDark(context)
+        : theme.brightness == Brightness.dark;
     return Tooltip(
       message: tooltip,
       child: GlassTapScale(
@@ -1173,7 +1178,13 @@ class AppleSheetCloseButton extends StatelessWidget {
                   child: Icon(
                     Icons.close_rounded,
                     size: 18,
-                    color: cs.onSurfaceVariant,
+                    color: liveAdaptive
+                        ? glass.adaptiveGlassForeground(
+                            cs,
+                            emphasis: false,
+                            darkOverride: dark,
+                          )
+                        : cs.onSurfaceVariant,
                   ),
                 ),
               ),

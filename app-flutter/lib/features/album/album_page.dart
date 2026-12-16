@@ -850,7 +850,12 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       SliverToBoxAdapter(child: _albumCoverRow(context, st)),
       if (st.selectedAlbum.isNotEmpty)
         SliverToBoxAdapter(child: _selectedAlbumBar(context, st)),
-      if (items.isEmpty)
+      if (items.isEmpty && st.loading)
+        const SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (items.isEmpty)
         SliverFillRemaining(
           hasScrollBody: false,
           child: _empty(
@@ -961,7 +966,12 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
     }
 
     return [
-      if (items.isEmpty)
+      if (items.isEmpty && st.loading)
+        const SliverFillRemaining(
+          hasScrollBody: false,
+          child: Center(child: CircularProgressIndicator()),
+        )
+      else if (items.isEmpty)
         SliverFillRemaining(
           hasScrollBody: false,
           child: _empty(
@@ -1561,12 +1571,23 @@ class _PinnedControlsDelegate extends SliverPersistentHeaderDelegate {
       BuildContext context, double shrinkOffset, bool overlapsContent) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    final pinnedBg = overlapsContent
+        ? appleCanvasColor(theme).withValues(alpha: dark ? 0.86 : 0.88)
+        : surfaceColor;
     return Container(
       height: _kControlsHeaderHeight,
       decoration: BoxDecoration(
-        color: surfaceColor,
+        color: pinnedBg,
         border: overlapsContent
-            ? Border(bottom: BorderSide(color: dividerColor, width: 0.5))
+            ? Border(
+                bottom: BorderSide(
+                  color: dividerColor == Colors.transparent
+                      ? cs.outlineVariant.withValues(alpha: 0.35)
+                      : dividerColor,
+                  width: 0.5,
+                ),
+              )
             : null,
       ),
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),

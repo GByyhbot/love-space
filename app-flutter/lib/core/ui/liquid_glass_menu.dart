@@ -360,17 +360,25 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
           children: [
             for (final entry in items)
               switch (entry) {
-                LiquidGlassMenuDivider<T>() => Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 10,
-                      vertical: 4,
-                    ),
-                    child: Divider(
-                      height: 1,
-                      thickness: 0.7,
-                      color: (dark ? Colors.white : Colors.black)
-                          .withValues(alpha: dark ? 0.14 : 0.09),
-                    ),
+                LiquidGlassMenuDivider<T>() => Builder(
+                    builder: (divCtx) {
+                      final overDark = glass.adaptiveIsOverDark(
+                        divCtx,
+                        forceDark: forceDark,
+                      );
+                      return Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 4,
+                        ),
+                        child: Divider(
+                          height: 1,
+                          thickness: 0.7,
+                          color: (overDark ? Colors.white : Colors.black)
+                              .withValues(alpha: overDark ? 0.16 : 0.09),
+                        ),
+                      );
+                    },
                   ),
                 LiquidGlassMenuItem<T>() => _MenuRow<T>(
                     item: entry,
@@ -446,7 +454,11 @@ class _LiquidGlassMenuPanel<T> extends StatelessWidget {
                 animation: animation,
                 opticsOverride: LiquidGlassOptics.menu,
                 lockTone: forceDark,
-                surfaceOverlayColor: surfaceGrad?.colors[1],
+                surfaceOverlayColor: reduced
+                    ? null
+                    : (dark
+                        ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
+                        : Colors.white.withValues(alpha: 0.42)),
                 child: surface,
               )
             : surface,

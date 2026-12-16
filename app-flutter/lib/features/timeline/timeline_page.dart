@@ -149,6 +149,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     final topInset = ShellChromeScope.topInsetOf(context);
     return SafeArea(
       top: topInset == 0,
+      bottom: false,
       child: Padding(
         padding: EdgeInsets.only(top: topInset),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

@@ -6,6 +6,7 @@
 /// 驱动玻璃表面上的文字与图标自动在深墨色与亮白色之间平滑切换。
 library;
 
+import 'dart:async';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui' as ui;
@@ -139,6 +140,7 @@ class GlassBackdropSampler extends ChangeNotifier {
   GlassLuminanceMap? _map;
   bool _capturing = false;
   bool _sampleQueued = false;
+  bool _pendingResample = false;
   bool _disposed = false;
   DateTime _lastCaptureAt = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -172,6 +174,10 @@ class GlassBackdropSampler extends ChangeNotifier {
   /// 请求一次帧末降采样抓图；[immediate] 用于首次挂载、停滚、切 tab 或弹层展开。
   void scheduleSample({bool immediate = false}) {
     if (_disposed || debugDisableLiveSampling || _isTestBinding) return;
+    if (_capturing) {
+      if (immediate) _pendingResample = true;
+      return;
+    }
     if (!immediate) {
       final elapsed = DateTime.now().difference(_lastCaptureAt).inMilliseconds;
       if (elapsed < _throttleMs) return;
@@ -191,13 +197,24 @@ class GlassBackdropSampler extends ChangeNotifier {
     final ctx = boundaryKey.currentContext;
     final ro = ctx?.findRenderObject();
     if (ro is! RenderRepaintBoundary || !ro.attached || !ro.hasSize) return;
-    if (ro.debugNeedsPaint) return;
+    if (ro.debugNeedsPaint) {
+      // 下一帧重绘完成后自动补采，避免切 tab 首帧永久丢采样。
+      _pendingResample = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_disposed && _pendingResample) {
+          _pendingResample = false;
+          scheduleSample(immediate: true);
+        }
+      });
+      return;
+    }
     final size = ro.size;
     if (size.width < 8.0 || size.height < 8.0) return;
     final origin = ro.localToGlobal(Offset.zero);
     if (!origin.dx.isFinite || !origin.dy.isFinite) return;
 
     _capturing = true;
+    _pendingResample = false;
     _lastCaptureAt = DateTime.now();
     ui.Image? image;
     try {
@@ -223,6 +240,10 @@ class GlassBackdropSampler extends ChangeNotifier {
     } finally {
       image?.dispose();
       _capturing = false;
+      if (_pendingResample && !_disposed) {
+        _pendingResample = false;
+        scheduleSample(immediate: true);
+      }
     }
   }
 
@@ -285,15 +306,29 @@ class GlassBackdropHost extends StatefulWidget {
 
 class _GlassBackdropHostState extends State<GlassBackdropHost> {
   GlassBackdropSampler? _ownedSampler;
+  Timer? _postTransitionTimer;
 
   GlassBackdropSampler get _sampler =>
       widget.samplerOverride ?? (_ownedSampler ??= GlassBackdropSampler());
+
+  void _scheduleWithSettle() {
+    _sampler.scheduleSample(immediate: true);
+    if (GlassBackdropSampler.debugDisableLiveSampling ||
+        WidgetsBinding.instance.runtimeType.toString().contains('Test')) {
+      return;
+    }
+    _postTransitionTimer?.cancel();
+    // 等待 Tab 切换渐显（240ms）与图片缓存解码落帧后补采一次，避免停在旧帧亮度。
+    _postTransitionTimer = Timer(const Duration(milliseconds: 280), () {
+      if (mounted) _sampler.scheduleSample(immediate: true);
+    });
+  }
 
   @override
   void initState() {
     super.initState();
     GlassBackdropHost._activeStack.add(_sampler);
-    _sampler.scheduleSample(immediate: true);
+    _scheduleWithSettle();
   }
 
   @override
@@ -307,12 +342,14 @@ class _GlassBackdropHostState extends State<GlassBackdropHost> {
       GlassBackdropHost._activeStack.add(_sampler);
     }
     if (oldWidget.trigger != widget.trigger) {
-      _sampler.scheduleSample(immediate: true);
+      _scheduleWithSettle();
     }
   }
 
   @override
   void dispose() {
+    _postTransitionTimer?.cancel();
+    _postTransitionTimer = null;
     GlassBackdropHost._activeStack.remove(_sampler);
     _ownedSampler?.dispose();
     super.dispose();
@@ -341,7 +378,10 @@ class GlassBackdropContent extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final sampler = GlassBackdropHost.maybeOf(context);
+    // 严格仅读取当前路由祖先宿主，绝不回落 _activeStack.last 防止跨路由 GlobalKey 冲突。
+    final sampler = context
+        .dependOnInheritedWidgetOfExactType<_GlassBackdropHostScope>()
+        ?.sampler;
     if (sampler == null) return child;
     return NotificationListener<ScrollNotification>(
       onNotification: (notification) {
@@ -397,10 +437,12 @@ class GlassAdaptiveToneProbe extends StatefulWidget {
     required this.defaultDark,
     required this.child,
     this.disabled = false,
+    this.surfaceOverlayColor,
   });
 
   final bool defaultDark;
   final bool disabled;
+  final Color? surfaceOverlayColor;
   final Widget child;
 
   @override
@@ -421,6 +463,9 @@ class _GlassAdaptiveToneProbeState extends State<GlassAdaptiveToneProbe> {
       _sampler = next;
       _sampler?.addListener(_recompute);
       _recompute();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _recompute();
+      });
     }
   }
 
@@ -428,7 +473,8 @@ class _GlassAdaptiveToneProbeState extends State<GlassAdaptiveToneProbe> {
   void didUpdateWidget(covariant GlassAdaptiveToneProbe oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.disabled != widget.disabled ||
-        oldWidget.defaultDark != widget.defaultDark) {
+        oldWidget.defaultDark != widget.defaultDark ||
+        oldWidget.surfaceOverlayColor != widget.surfaceOverlayColor) {
       if (widget.disabled || _luma == null) {
         _isOverDark = widget.defaultDark;
       }
@@ -456,15 +502,19 @@ class _GlassAdaptiveToneProbeState extends State<GlassAdaptiveToneProbe> {
     if (ro is! RenderBox || !ro.attached || !ro.hasSize) return;
     final origin = ro.localToGlobal(Offset.zero);
     if (!origin.dx.isFinite || !origin.dy.isFinite) return;
-    final luma = sampler.sampleLuminance(origin & ro.size);
-    if (luma == null) return;
+    final rawLuma = sampler.sampleLuminance(origin & ro.size);
+    if (rawLuma == null) return;
+    final effectiveLuma = blendOverlayLuminance(
+      rawLuma,
+      widget.surfaceOverlayColor,
+    );
     final nextDark = resolveAdaptiveIsOverDark(
-      luminance: luma,
+      luminance: effectiveLuma,
       previousIsOverDark: _isOverDark,
     );
-    if (nextDark != _isOverDark || _luma != luma) {
+    if (nextDark != _isOverDark || _luma != effectiveLuma) {
       setState(() {
-        _luma = luma;
+        _luma = effectiveLuma;
         _isOverDark = nextDark;
       });
     }

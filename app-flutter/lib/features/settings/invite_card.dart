@@ -27,6 +27,14 @@ class _InviteCardState extends ConsumerState<InviteCard> {
   String? _inviteUrl;
   String? _error;
 
+  final TextEditingController _inviteCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _inviteCtrl.dispose();
+    super.dispose();
+  }
+
   Future<void> _createInvite() async {
     setState(() {
       _inviting = true;
@@ -41,8 +49,10 @@ class _InviteCardState extends ConsumerState<InviteCard> {
       return;
     }
     final base = await ref.read(baseProvider.future);
-    setState(() =>
-        _inviteUrl = '$base/?invite=${Uri.encodeComponent(token ?? '')}');
+    if (!mounted) return;
+    final url = '$base/?invite=${Uri.encodeComponent(token ?? '')}';
+    _inviteCtrl.text = url;
+    setState(() => _inviteUrl = url);
   }
 
   Future<void> _copyInvite() async {
@@ -80,7 +90,7 @@ class _InviteCardState extends ConsumerState<InviteCard> {
             const SizedBox(height: 12),
             TextField(
               readOnly: true,
-              controller: TextEditingController(text: _inviteUrl),
+              controller: _inviteCtrl,
               decoration: const InputDecoration(labelText: '专属邀请链接'),
             ),
             const SizedBox(height: 10),

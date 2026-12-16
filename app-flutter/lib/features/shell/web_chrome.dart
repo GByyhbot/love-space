@@ -18,6 +18,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/liquid_glass_shader.dart';
@@ -530,7 +531,9 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
             lensListenable: _lensNotifier,
             opticsOverride: t > 0.35 ? LiquidGlassOptics.menu : null,
             surfaceOverlayColor: t > 0.35
-                ? glass.menuGlassSurfaceGradient(cs).colors[1]
+                ? (glass.isDark
+                    ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
+                    : Colors.white.withValues(alpha: 0.42))
                 : null,
             child: buildDockSurface(t),
           );
@@ -583,7 +586,17 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       lensNotifier: _lensNotifier,
       child: Row(children: [
         for (final tab in tabs)
-          Expanded(child: _navItem(context, tab, reduceMotion)),
+          Expanded(
+            child: GlassAdaptiveToneProbe(
+              defaultDark: GlassThemeExtension.of(context).isDark,
+              disabled: GlassThemeExtension.of(context)
+                      .effectiveReduceTransparency(context) ||
+                  !GlassThemeExtension.of(context).autoContrast,
+              child: Builder(
+                builder: (tabCtx) => _navItem(tabCtx, tab, reduceMotion),
+              ),
+            ),
+          ),
       ]),
     );
   }

@@ -52,7 +52,14 @@ class ImageViewerPage extends ConsumerStatefulWidget {
 
 class _ImageViewerPageState extends ConsumerState<ImageViewerPage> {
   late int _index = widget.initialIndex.clamp(0, widget.images.length - 1);
+  late final PageController _pageCtrl = PageController(initialPage: _index);
   bool _saving = false;
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
 
   String get _base => ref.watch(chatBaseProvider).value ?? '';
   Map<String, String>? get _headers => ref.watch(mediaCookieHeadersProvider).value;
@@ -119,7 +126,7 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage> {
           ? const SizedBox()
           : PageView.builder(
               itemCount: widget.images.length,
-              controller: PageController(initialPage: _index),
+              controller: _pageCtrl,
               onPageChanged: (i) => setState(() => _index = i),
               itemBuilder: (context, i) {
                 final m = widget.images[i];
@@ -170,6 +177,13 @@ class LocalImageViewerPage extends StatefulWidget {
 
 class _LocalImageViewerPageState extends State<LocalImageViewerPage> {
   late int _index = widget.initialIndex.clamp(0, widget.paths.length - 1);
+  late final PageController _pageCtrl = PageController(initialPage: _index);
+
+  @override
+  void dispose() {
+    _pageCtrl.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -187,7 +201,7 @@ class _LocalImageViewerPageState extends State<LocalImageViewerPage> {
           ? const SizedBox()
           : PageView.builder(
               itemCount: widget.paths.length,
-              controller: PageController(initialPage: _index),
+              controller: _pageCtrl,
               onPageChanged: (i) => setState(() => _index = i),
               itemBuilder: (context, i) => InteractiveViewer(
                 maxScale: 5,

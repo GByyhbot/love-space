@@ -335,6 +335,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
       backgroundColor: topInset > 0 ? Colors.transparent : appleCanvasColor(theme),
       body: SafeArea(
         top: topInset == 0,
+        bottom: false,
         child: Padding(
           padding: EdgeInsets.only(top: topInset),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -10,12 +10,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/glass_tokens.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/together/together_data.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../auth/auth_state.dart';
+import '../shell/web_chrome.dart' show WebBackButton;
 
 class CalendarPage extends ConsumerStatefulWidget {
   const CalendarPage({super.key});
@@ -106,26 +108,21 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       ('checks', '打卡'),
     ];
 
-    return Scaffold(
-      backgroundColor: appleCanvasColor(theme),
-      extendBodyBehindAppBar: true,
-      appBar: AppleGlassAppBar(
-        collapsedTitle: '共同年历',
-        collapseProgress: 1.0,
-        leading: Navigator.of(context).canPop()
-            ? IconButton(
-                tooltip: '返回',
-                onPressed: () => Navigator.of(context).pop(),
-                icon: Icon(
-                  Icons.arrow_back_ios_new_rounded,
-                  size: 18,
-                  color: cs.onSurface,
-                ),
-              )
-            : null,
-      ),
-      body: ApplePageBackground(
-        child: ShellChromeScope(
+    return GlassBackdropHost(
+      fallbackColor: appleCanvasColor(theme),
+      child: Scaffold(
+        backgroundColor: appleCanvasColor(theme),
+        extendBodyBehindAppBar: true,
+        appBar: AppleGlassAppBar(
+          collapsedTitle: '共同年历',
+          collapseProgress: 1.0,
+          leading: Navigator.of(context).canPop()
+              ? const WebBackButton()
+              : null,
+        ),
+        body: GlassBackdropContent(
+          child: ApplePageBackground(
+            child: ShellChromeScope(
           topInset: topInset,
           child: RefreshIndicator(
             edgeOffset: topInset,
@@ -221,6 +218,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
             ),
           ),
         ),
+      ),
+      ),
       ),
     );
   }

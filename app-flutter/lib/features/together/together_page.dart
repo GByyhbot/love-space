@@ -56,9 +56,11 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
     final theme = Theme.of(context);
     final ann = nextAnniversary(st.records, todayDateStr());
     final topInset = ShellChromeScope.topInsetOf(context);
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return SafeArea(
       top: topInset == 0,
+      bottom: false,
       child: Scaffold(
         backgroundColor: Colors.transparent,
         body: RefreshIndicator(
@@ -72,7 +74,7 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: EdgeInsets.only(
               top: topInset,
-              bottom: Spacing.pageBottom + 24,
+              bottom: Spacing.pageBottom + 24 + bottomInset,
             ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -593,7 +595,12 @@ class _PeerReportCardState extends ConsumerState<_PeerReportCard> {
                               ),
                               const SizedBox(height: 4),
                               Text(
-                                _summary,
+                                (hasLive && battery != null)
+                                    ? _summary.replaceFirst(
+                                        RegExp(r'\s*·\s*电量\s*\d+%$'),
+                                        '',
+                                      )
+                                    : _summary,
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.bodySmall?.copyWith(

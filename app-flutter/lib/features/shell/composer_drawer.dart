@@ -134,7 +134,13 @@ class ComposerDrawerContent extends StatelessWidget {
           ],
           // 与 Dock 把手行之间的分隔（展开体与 Dock 本体同属一个表面，
           // 仅以细线分区，不另起容器）。
-          Divider(height: 1, thickness: 0.8, color: colors.dockLine),
+          Divider(
+            height: 1,
+            thickness: 0.8,
+            color: overDark
+                ? Colors.white.withValues(alpha: 0.18)
+                : colors.dockLine,
+          ),
           const SizedBox(height: 6),
         ],
       ),
