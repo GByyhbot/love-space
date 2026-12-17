@@ -111,6 +111,34 @@ Page({
     });
   },
 
+  // 云开发联调入口：调用云函数 hello，验证 小程序 → 云函数 链路（wx.cloud.init 已在 app.js onLaunch 完成）
+  callCloudHello() {
+    if (!wx.cloud) {
+      wx.showModal({ title: '云开发未初始化', content: '当前基础库不支持 wx.cloud', showCancel: false });
+      return;
+    }
+    wx.showLoading({ title: '调用云函数…' });
+    wx.cloud.callFunction({
+      name: 'hello',
+      data: { name: '主人' }
+    }).then(res => {
+      wx.hideLoading();
+      const r = (res && res.result) || {};
+      wx.showModal({
+        title: r.ok ? '云函数调用成功' : '云函数返回异常',
+        content: 'openid: ' + (r.openid || '(空)') + '\nenv: ' + (r.env || '(空)') + '\nmessage: ' + (r.message || '') + '\nrequestId: ' + ((res && res.requestId) || ''),
+        showCancel: false
+      });
+    }).catch(err => {
+      wx.hideLoading();
+      wx.showModal({
+        title: '云函数调用失败',
+        content: (err && err.errMsg) || (err && err.message) || JSON.stringify(err),
+        showCancel: false
+      });
+    });
+  },
+
   logout() {
     wx.showModal({
       title: '退出登录',

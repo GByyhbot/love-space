@@ -67,6 +67,11 @@
       <text>切换服务器</text>
       <text class="muted">›</text>
     </view>
+    <!-- 云开发联调入口（验证通过后可删） -->
+    <view class="menu-item row-between" bindtap="callCloudHello">
+      <text>云函数联调（开发）</text>
+      <text class="muted">hello ›</text>
+    </view>
   </view>
 
   <button class="btn ghost logout-btn" bindtap="logout">退出登录</button>
