@@ -196,7 +196,7 @@ def ntfy_server_url():
 # 以 Host / X-Forwarded-Host 命中的「已知线路域名」判定来源即可。写操作另有 X-Love-Space
 # 头把关（跨站表单/请求无法携带自定义头），故这里放宽到一组可信域名是安全的。
 _BUILTIN_TRUSTED_HOSTS = {
-    'love.yangyuhui.xyz', 'love-space.iepose.cn', 'love.350921.xyz',
+    'love.yangyuhui.xyz', 'love-space.iepose.cn',
     'love-space.yangyuhui.xyz', 'fn.350921.xyz', 'yangyuhui86.top',
 }
 

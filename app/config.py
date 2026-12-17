@@ -72,7 +72,6 @@ APK_VERSION = _apk_version()
 SPACE_ROUTES = (
     ('Cloudflare 隧道', 'https://love.yangyuhui.xyz/'),
     ('节点小宝', 'https://love-space.iepose.cn/'),
-    ('腾讯云 CloudBase', 'https://love.350921.xyz/'),
     ('Lucky 直连', 'https://love-space.yangyuhui.xyz:4019/'),
     ('内网直连', 'http://192.168.31.95:1314/'),
 )
