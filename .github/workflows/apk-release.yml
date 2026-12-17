@@ -76,10 +76,6 @@ jobs:
           flutter analyze
           flutter test
 
-      - name: 原生 JVM 单测门禁
-        working-directory: app-flutter/android
-        run: ./gradlew :app:testDebugUnitTest --console=plain
-
       # 正式钥匙还原：解码到 runner 临时目录（禁止进工作区/artifact）。
       # 缺失/损坏 → 硬失败（熔断特例，禁止 debug 签名兜底）。
       - name: Restore release keystore
@@ -108,6 +104,12 @@ jobs:
         env:
           LOVE_KEY_PROPERTIES: ${{ runner.temp }}/key.properties
           AMAP_API_KEY: ${{ secrets.AMAP_API_KEY }}
+
+      # 放在 build apk 之后：复用 flutter 生成的 gradlew、local.properties 与已解析依赖；
+      # 失败仍硬阻断上传与发布。
+      - name: 原生 JVM 单测门禁
+        working-directory: app-flutter/android
+        run: ./gradlew :app:testDebugUnitTest --console=plain
 
       # 签名对账（硬性 SHA-256）：产物签名者指纹必须非空且等于钥匙证书指纹
       - name: Verify signature (SHA-256 must match keystore)
