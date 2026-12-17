@@ -79,6 +79,7 @@ def _format_report_notice_title(event: dict) -> str:
 def create_report(body: ReportIn, u=Depends(security.current_user)):
     user_id = u['id']
     with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
         # 对齐现行 peer 套件口径：events 共享关闭时 422 拒绝
         if not peer.load_settings(c, user_id)['events']:
             raise HTTPException(status_code=422, detail='报备事件共享已关闭')

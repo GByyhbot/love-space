@@ -1,20 +1,41 @@
+# 运行数据与敏感凭证（绝不进入 Docker 构建上下文）
 data/
+secrets/
+.env
+.env.*
+备份密码-请妥善保存.txt
+*.jks
+*.keystore
+*.p12
+*.pem
+
+# 版本控制、虚拟环境、测试与临时目录
 .git/
 .gitignore
+.github/
 .venv/
 .pytest_cache/
 __pycache__/
 *.pyc
+*.pyo
 test-results/
-.env
-secrets/firebase-admin.json
-README.md
-# 开发机上的辅助脚本与素材，跟运行镜像无关，别塞进构建上下文
+tests/
+docs/
+scripts/
+.tmp/
+.agents/
 .workbuddy/
+output/
 tz/
+
+# 非服务端客户端工程与构建产物（避免将 2.4GB+ Flutter 缓存送入 Docker Daemon）
+app-flutter/
+miniprogram/
+
+# 本地杂项与安装包/归档/日志
+*.apk
+*.aab
 *.zip
-# 根目录的 APK 只是交付副本；真正对外下载的是 static/lovespace.apk，那个要留着
-恋爱空间.apk
+*.log
 *.md
 新界面设计方案.html
-.workbuddy/deploy.env

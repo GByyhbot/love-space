@@ -378,6 +378,7 @@ Future<void> _showMoodForm(
     title: editing ? '编辑心情' : '今天的心情',
     saveLabel: editing ? '保存' : '记下今天',
     cancelLabel: '取消',
+    disposables: [dateCtrl, contentCtrl],
     builder: (setSheetState) => Form(
       key: formKey,
       child: Column(mainAxisSize: MainAxisSize.min,
@@ -533,6 +534,7 @@ Future<void> _showNoteForm(
     title: editing ? '编辑留言' : '悄悄留言',
     saveLabel: editing ? '保存' : '写下来',
     cancelLabel: '取消',
+    disposables: [contentCtrl],
     builder: (_) => Form(
       key: formKey,
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -688,6 +690,7 @@ Future<void> _showWishForm(
     title: editing ? '编辑愿望' : '许个心愿',
     saveLabel: editing ? '保存' : '许下心愿',
     cancelLabel: '取消',
+    disposables: [titleCtrl, targetCtrl, contentCtrl],
     builder: (setSheetState) => Form(
       key: formKey,
       child: Column(mainAxisSize: MainAxisSize.min,

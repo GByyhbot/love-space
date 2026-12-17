@@ -6,9 +6,6 @@
 <meta name="color-scheme" content="light dark" />
 <link rel="icon" href="data:," />
 <title>恋爱空间 Love Space</title>
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@400;500;700;900&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
 <style>
 :root{
   --bg:#FFF8F5; --bg2:#FFF1EC; --surface:#FFFFFF; --surface2:#FFF6F2;
@@ -237,17 +234,17 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 <div class="hero">
   <div class="wrap hero-grid">
     <div>
-      <span class="eyebrow"><i>🔒</i> 自部署 · 数据完全自己掌握 · 当前 v2.9.9</span>
+      <span class="eyebrow"><i>🔒</i> 自部署 · 数据完全自己掌握 · 当前 v3.3.4</span>
       <h1>只属于<em>两个人</em>的<br>私密恋爱空间</h1>
-      <div class="en">FastAPI + SQLite + Flutter · Docker · NAS 部署</div>
-      <p class="lead">发动态、存照片、聊天、写日记、记纪念日、听歌、一起看——<strong>手机体验优先</strong>，后端 Docker 部署在 NAS 上，手机端已迁移到 <strong>Flutter（v2.9.9 / VC299）</strong>。没有第三方平台，没有信息流，打开就是你们两个人的世界。<strong>App 2.9.9（VC299）已发布且机主真机验收全过，生产后端为 2.9.4 口径。本轮（2026-12-01～12-02）落地：2.9.2 图片地图与相册按拍摄时间排序；2.9.4 原图定位 MediaStore 路线（选图查坐标随传、EXIF 优先、gps_source 标记）；2.9.5 图片 / 视频分开、图片默认带位置原图；2.9.6 相册直传照片可删（软删进回收站）；2.9.7 相册「按时间」去掉排序开关；2.9.8 相册页布局重构（吸顶月份、3 / 4 列切换、超 60 张分页修复）；2.9.9「音频」tile 下线、音乐支持本地上传自动进库。此前 2.9.1 的定位被杀自恢复（L1）与频率自适应三档、2.9.0、2.8.9 热修（L2 期望态上报补 <code>X-Love-Space: 1</code>）、2.8.8 道路吸附与 L2 激活等均已上线并验收关闭。下一里程碑为 3.0.0 整体升级（方案已合并定案，见下方）。今晚 2026-12-03 00:00 有一次性定时动作：清空全部历史定位数据并准点重启容器，作为点位采样的清零起点。</strong></p>
+      <div class="en">FastAPI + SQLite + Flutter · Docker · 自托管部署</div>
+      <p class="lead">发动态、存照片、聊天、写日记、记纪念日、听歌、规划双人旅记、一起看——<strong>手机体验优先</strong>，后端 Docker 自行部署在 NAS 或云服务器，手机端使用 <strong>Flutter（v3.3.4 / VC334）</strong>。没有第三方平台，没有信息流，打开就是你们两个人的世界。3.x 系列已完成<strong>真液态折射玻璃视觉（Impeller GLSL 着色器 + 动态明暗文字）</strong>、<strong>双人旅记（AI 行程与高德地点）</strong>、<strong>多源在线音乐（LX 无权限 Deno 沙箱 + 平台扫码/短信登录）</strong>、<strong>加密相册与自动记账</strong>，以及定位守护与自动报备全链路落地。</p>
       <div class="hero-cta">
-        <a class="btn btn-rose" href="#android">看 2.9.9 本版内容</a>
+        <a class="btn btn-rose" href="#android">看 3.3.4 本版内容</a>
         <a class="btn btn-ghost" href="#features">看看都有什么功能</a>
       </div>
       <div class="hero-stats">
-        <div class="hstat"><b>2.9.9</b><span>当前正式版 · VC 299 · 真机验收全过</span></div>
-        <div class="hstat"><b>2.9.4</b><span>生产后端口径</span></div>
+        <div class="hstat"><b>3.3.4</b><span>当前 Flutter 正式版 · VC 334</span></div>
+        <div class="hstat"><b>v3.3.x</b><span>自托管 Docker 后端</span></div>
         <div class="hstat"><b>2 人</b><span>绑定后注册自动关闭</span></div>
         <div class="hstat"><b>11+</b><span>种通知渠道</span></div>
       </div>
@@ -284,7 +281,7 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
     <div class="sec-head">
       <div class="k">Features</div>
       <h2>功能一览：点开每个模块看看</h2>
-      <p>覆盖一对情侣日常记录的全部场景，含 2.7.x 新增的音乐、一起看、2.8.0 的定位守护与情侣报备、2.8.1 的通知明文与点击直达、2.8.2 的生理期「待确认模型」与自动备份门控治本、2.8.3 的应用内更新器加固、2.8.4 的真机报障两条修复（编辑媒体预览、列表底距），2.8.5 的可观测性收尾（维护活性字段 + SSE 双端契约护栏），以及 2.8.6 的依赖升级专题收官（go_router / riverpod / file_picker 三大版本升级 + auth 潜伏缺陷修复 + 依赖源切官方 pub.dev），2.8.7 的汇总发版（自动报备全量上线、生理期动态加权预测算法、全应用真改版式、定位展示二修、隐私协议页上线），以及 2.8.8（道路吸附前端、定位断联检测 L2 激活、五项反馈修复、通知延迟修复、生理期涂色修复、轨迹底图异常修复、轨迹日历选日、全库汉化清理），2.8.9 热修（L2 期望态上报补写操作头 X-Love-Space: 1，修上报全被 403、落库恒 0 行的缺陷）与同日后端通知标题收口（悄悄留言 / 问答回答的通知标题不再拼正文），2.9.0（2026-12-01 发版，后端零改动、NAS 未重部署），2.9.1（2026-12-01 发版，tag v2.9.1，CI 全绿：定位被杀自恢复 L1 + 定位频率自适应三档），以及本轮 2026-12-01～12-02 落地的 2.9.2（图片地图与相册按拍摄时间排序）、2.9.4（原图定位 MediaStore 路线：选图查坐标随传、EXIF 优先、gps_source 标记，生产后端即此口径）、2.9.5（图片 / 视频分开、图片默认带位置原图）、2.9.6（相册直传照片可删，软删进回收站）、2.9.7（相册「按时间」去掉排序开关）、2.9.8（相册页布局重构：吸顶月份、3 / 4 列切换、超 60 张分页修复）、2.9.9（「音频」tile 下线、音乐支持本地上传自动进库；App 已发布且真机验收全过）。点击左侧卡片，右侧会展开该模块的完整能力清单——内容以项目档案为准，截至 2026-12-02 2.9.9 发版状态。</p>
+      <p>覆盖一对情侣日常记录的全部场景：时光动态、主题与加密相册、照片地图、双人聊天与语音转文字、多源音乐库、双人旅记（AI 行程与高德地点）、一起看、生理期独立加密库、共同账本与自动记账、个人私密角落，以及定位守护与自动报备。点击左侧卡片，右侧展开该模块的能力清单（截至 v3.3.4）。</p>
     </div>
     <div class="feat-layout">
       <div class="feat-grid" id="featGrid"></div>
@@ -319,23 +316,22 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
         <h3>Web 原生 JS + Flutter App</h3>
         <p>Web 无框架拆分 bundle；App 已全面迁移 Flutter，后端接口零改动复用。</p>
         <ul>
-          <li><code>watch.js</code> 一起看 · <code>chat.js</code> 私聊 · <code>music.js</code> 歌单 · <code>period.js</code> 生理期 · <code>app.js</code> 核心</li>
-          <li>Flutter：五 Tab + Dock 上滑「记录此刻」抽屉，二级页统一 <code>context.push</code></li>
+          <li><code>chat.js</code> 私聊 · <code>music.js</code> 歌单 · <code>period.js</code> 生理期 · <code>photo-map.js</code> 照片地图 · <code>app.js</code> 核心</li>
+          <li>Flutter：真液态折射玻璃顶栏/Dock/弹层、五 Tab + 上滑「记录此刻」抽屉，二级页统一 <code>context.push</code></li>
           <li>鉴权纯 Cookie <code>love_session</code>（30 天），写接口需 <code>X-Love-Space: 1</code></li>
           <li>实时走 SSE <code>/api/events</code>，聊天以 <code>client_id</code> 去重</li>
-          <li>媒体按区隔离：<code>chat/ timeline/ music/ private/ space/ inbox/</code> 分月存放</li>
+          <li>媒体按区隔离：<code>chat/ timeline/ album/ music/ private/ space/ inbox/</code> 分区存放</li>
         </ul>
       </div>
       <div class="arch-col">
         <span class="tag" style="background:#FFF1D6;color:#9A6B12">交付 DELIVERY</span>
         <h3>Docker + Flutter APK</h3>
-        <p>GitHub Actions 构建镜像与 APK；版本名由 versionCode 推导，镜像执行二标制。</p>
+        <p>GitHub Actions 构建镜像与正式签名 APK；容器只读降权运行，不在线编译。</p>
         <ul>
-          <li>镜像二标制：每源仅 <code>latest</code> + 当前版本（GHCR 与 Docker Hub 各一份）</li>
-          <li>NAS 拉取：GHCR 直连首选，不可达时 Hub 按 <code>digest</code> 强拉同一产物；禁用 Hub <code>latest</code></li>
-          <li>版本镜像规则：当前 VC 299 ↔ 2.9.9（App 已发布、真机验收全过），生产后端为 2.9.4 口径；版本名恒由 versionCode 推导</li>
-          <li>标签治本（2.8.2 起）：main 构建只推 <code>edge</code>，版本标签只由 tag 构建推送——2.8.1 时代「main 构建覆盖版本标签」不会再发生；历史遗留：<code>2.8.0</code> 标签曾被覆盖，回滚 2.8.0 仍只许按 digest <code>sha256:6392022a…</code> 拉取</li>
-          <li>验真以 <code>/api/status</code> 的 build 号为准，不以本机 image ID 为准</li>
+          <li>镜像发布：<code>v*</code> tag 推送 <code>latest</code> + 版本号，<code>main</code> 构建推送 <code>edge</code>（GHCR 与 Docker Hub 双源）</li>
+          <li>拉取建议：首选 GHCR 直连，备用从 Docker Hub 按 <code>digest</code> 拉取同一产物</li>
+          <li>版本状态：Flutter App <code>3.3.4+334</code>，自托管后端 <code>v3.3.x</code></li>
+          <li>验真以 <code>/api/status</code> 返回的 <code>version</code> 与 <code>build</code> 为准</li>
         </ul>
       </div>
     </div>
@@ -360,10 +356,12 @@ footer .wrap{display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap}
 
     <div class="tab-panel active" data-panel="docker">
       <div class="codebox"><div class="cb-head"><span>Terminal</span><button class="copy-btn" data-copy="c1">复制</button></div><pre id="c1"># 1. 建目录，放上仓库根目录的 docker-compose.yml
-mkdir -p /vol1/1000/LARJ && cd /vol1/1000/LARJ
+mkdir -p /path/to/love-space && cd /path/to/love-space
 
-# 2. 首次初始化设置一次性随机口令
+# 2. 首次初始化设置一次性随机口令与备份加密密码
+echo "LOVE_IMAGE=ghcr.io/gbyyhbot/love-space:v3.3.2" >> .env
 echo "SETUP_TOKEN=&lt;随机口令&gt;" >> .env
+echo "BACKUP_PASSWORD=&lt;强备份密码&gt;" >> .env
 
 # 3. 拉镜像并启动（数据目录 ./data 自动创建）
 docker compose pull
@@ -376,7 +374,7 @@ curl http://127.0.0.1:1314/health</pre></div>
         <li>第一个账号在页面完成初始化（需输入 <code>SETUP_TOKEN</code>）</li>
         <li>初始化完成后从 <code>.env</code> 删除 <code>SETUP_TOKEN</code> 并重启容器</li>
         <li>首页点「发送邀请」生成链接给另一半注册；<strong>双方绑定后注册自动关闭</strong></li></ul>
-        <div class="warn">⚠️ 镜像口径已定（2026-11-19 / 11-23 补充）：NAS 首选 GHCR 直连 <code>ghcr.io/gbyyhbot/love-space</code>；GHCR 不可达时，从 Docker Hub 按 <code>digest</code> 强拉同一 CI 产物并本地 retag。禁用 Hub <code>latest</code>，不用南大代理（缓存旧 manifest）。回执 digest 必须以注册表回读为准。</div>
+        <div class="warn">⚠️ 首选 GHCR 直连 <code>ghcr.io/gbyyhbot/love-space</code>；直连不可达时可从 Docker Hub 按 <code>digest</code> 拉取同一产物并本地 retag，不要直接依赖 Hub 的 <code>latest</code>。</div>
       </div>
     </div>
 
@@ -400,11 +398,11 @@ curl http://127.0.0.1:1314/health</pre></div>
 docker exec love-space python -m app.manage backup
 
 # 导出备份包（含 love.db 与 period.db）
-docker cp love-space:/data/backups/backup-XXXX.zip .
+docker cp love-space:/data/backups/backup-XXXX.zip.enc .
 
 # 恢复到新目录（目标必须是新的空目录）
-docker run --rm -v /vol1/1000:/target -v $PWD:/src 镜像名 \
-  python -m app.manage restore /src/backup-XXXX.zip /target/LARJ-new</pre></div>
+docker run --rm -v /path/to/target:/target -v $PWD:/src 镜像名 \
+  python -m app.manage restore /src/backup-XXXX.zip.enc /target/love-space-new</pre></div>
       <div class="note-card"><h4>NAS 部署注意</h4><ul>
         <li>会话 Cookie 默认要求 HTTPS；用 NAS IP 访问会跳转到 <code>PUBLIC_URL</code> 域名</li>
         <li>数据目录放 NAS 共享卷，随快照 / RAID 一起保护</li>
@@ -417,11 +415,11 @@ docker run --rm -v /vol1/1000:/target -v $PWD:/src 镜像名 \
       <div class="codebox"><div class="cb-head"><span>本地开发</span><button class="copy-btn" data-copy="c4">复制</button></div><pre id="c4">python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
 uvicorn app.main:app --reload --port 8000
-pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
+python -m pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
       <div class="note-card"><h4>两条铁律</h4><ul>
         <li><strong>改前端必须同时改两个版本号</strong>：<code>static/sw.js</code> 的 <code>VERSION</code> 与 <code>static/index.html</code> 全部 <code>?v=</code> 必须同号，否则用户会拿到「新 JS + 旧 CSS」</li>
-        <li><strong>网页版本号从 git tag 来</strong>：发版只需 <code>git tag v1.2.5 && git push --tags</code>，镜像版本号自动生成，不要手改代码</li>
-        <li>发版前照 <code>docs/真机验收.md</code> 在真机走一遍——干净库的冒烟测试覆盖不到历史数据渲染等分支</li></ul></div>
+        <li><strong>网页版本号从 git tag 来</strong>：发版只需 <code>git tag v3.3.x && git push --tags</code>，镜像版本号自动生成，不要手改代码</li>
+        <li>发版前按 <code>docs/watch-rollout.md</code>、<code>docs/trip-rollout.md</code> 与 <code>docs/music-sources.md</code> 完成对应模块实机核验</li></ul></div>
     </div>
 
     <h3 style="font-family:'Noto Serif SC',serif;font-size:20px;margin:34px 0 6px">关键环境变量</h3>
@@ -444,14 +442,14 @@ pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
   <div class="wrap">
     <div class="two-col">
       <div class="panel">
-        <h3>📱 Flutter App：当前 v2.9.9（299）</h3>
-        <p class="sub">已从 Capacitor 迁移到 Flutter，一套代码覆盖 Android + iOS，后端不变。当前正式版 2.9.9+299 已发布且机主真机验收全过，生产后端为 2.9.4 口径。本轮（2026-12-01～12-02）落地清单：2.9.2 图片地图与相册按拍摄时间排序；2.9.4 原图定位 MediaStore 路线——选图查坐标随传、EXIF 优先、gps_source 标记（生产后端即此口径）；2.9.5 图片 / 视频分开、图片默认带位置原图；2.9.6 相册直传照片可删（软删进回收站）；2.9.7 相册「按时间」去掉排序开关；2.9.8 相册页布局重构——吸顶月份、3 / 4 列切换、超 60 张分页修复；2.9.9「音频」tile 下线、音乐支持本地上传自动进库。此前版本要点：2.9.1 定位被杀自恢复（L1）——消息服务协同复活 + WorkManager 周期看门狗 + 最近任务加锁指引，恢复所需的开关状态、登录凭证、线路地址经 AndroidKeyStore 加密存于原生侧；定位频率自适应三档（步行 60 秒 / 骑行·慢速车 30 秒 / 开车 15 秒，连续两点落入新速度带才切档，静止维持 15 分钟心跳）。2.9.0 已发版（后端零改动，NAS 未重部署，双机已安装）。2.8.9 热修只含一处修复——L2 期望态上报补写操作头 <code>X-Love-Space: 1</code>（提交 <code>9867347</code>）；2.8.8 含道路吸附前端、L2 激活、五项反馈修复、通知延迟修复、生理期涂色修复、轨迹底图异常修复、轨迹日历选日与全库汉化清理，真机验收已全部走完关闭，L2 落行项关闭，通知标题收口已复验通过。</p>
+        <h3>📱 Flutter App：当前 v3.3.4（334）</h3>
+        <p class="sub">Android 为主（iOS 暂搁置），一套代码深度整合原生能力。3.x 系列全面升级至真液态折射玻璃（Impeller GLSL 着色器 + 7 波段色散 + 动态背景明暗文字）、双人旅记（AI 行程与高德地图标点）、多源在线音乐（网易云 / 酷狗 / 酷我 / LX 无权限 Deno 沙箱 / 平台扫码与短信登录 / 256k 试听与本地缓存）、共享与个人私密加密相册、自动记账，以及高德/原生双源定位守护与自动报备。</p>
         <ul style="margin:0;padding-left:18px;color:var(--ink2);font-size:14.5px">
-          <li style="margin:7px 0"><strong style="color:var(--ink)">版本名由 versionCode 推导</strong>——minor = (VC−200) div 10、patch = (VC−200) mod 10 恒一位，如 271 ↔ 2.7.1、281 ↔ 2.8.1、282 ↔ 2.8.2、283 ↔ 2.8.3、284 ↔ 2.8.4、285 ↔ 2.8.5、286 ↔ 2.8.6、287 ↔ 2.8.7、288 ↔ 2.8.8、289 ↔ 2.8.9、290 ↔ 2.9.0、291 ↔ 2.9.1、292 ↔ 2.9.2、294 ↔ 2.9.4、295 ↔ 2.9.5、296 ↔ 2.9.6、297 ↔ 2.9.7、298 ↔ 2.9.8、299 ↔ 2.9.9</li>
-          <li style="margin:7px 0">导航：二级页一律 <code>context.push</code>，系统返回回上一页、仅首页根部退出；Dock 去掉中间 + 按钮，五 Tab 均分，发布走 Dock 上滑「记录此刻」抽屉</li>
-          <li style="margin:7px 0">首页定版：标题 + 封面 hero + 今日双格（心情 + 纪念日）+ 每日一句 + 年报四格（条记录 / 张照片 / 天心情 / 个心愿）</li>
-          <li style="margin:7px 0">播放：全局单引擎（音乐 / 动态歌曲卡 / 聊天歌曲卡互斥于语音），通知栏播放器与 SSE 前台服务并存不合并</li>
-          <li style="margin:7px 0">设置已独立成组：顶栏齿轮进入设置首页（外观 / 连接与提醒 / 数据与账号），主题、主页背景、聊天背景、气泡均为独立页；2.8.0 已发布伴侣共享开关页（连接与提醒组，<code>/settings/peer-share</code>）</li>
+          <li style="margin:7px 0"><strong style="color:var(--ink)">版本与发版</strong>：统一维护于 <code>app-flutter/pubspec.yaml</code>（当前 <code>3.3.4+334</code>），由手动触发的 APK Release 工作流以正式密钥签名并发布到 GitHub Releases（<code>app-v3.3.4</code>），内置更新器支持流式 SHA-256 校验与原子落盘</li>
+          <li style="margin:7px 0">视觉：真液态折射玻璃覆盖顶栏、悬浮 Dock、弹窗、抽屉与弹出菜单，支持降低透明度 / 高对比度无障碍回退</li>
+          <li style="margin:7px 0">导航：二级页一律 <code>context.push</code>，五 Tab 均分，发布走 Dock 上滑「记录此刻」抽屉</li>
+          <li style="margin:7px 0">播放：全局单引擎（音乐 / 动态歌曲卡 / 聊天歌曲卡互斥于语音），通知栏播放器与 SSE 前台服务并存</li>
+          <li style="margin:7px 0">隐私与隔离：多账号缓存按用户哈希分表隔离，私密相册与私密日记全链端到端隔离</li>
         </ul>
       </div>
       <div class="panel">
@@ -475,34 +473,21 @@ pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
   </div>
 </section>
 
-<!-- LOCATION 2.8.0 -->
+<!-- LOCATION -->
 <section id="location">
   <div class="wrap">
     <div class="sec-head">
-      <div class="k">2.8.0 · Location Guardian</div>
-      <h2>定位守护与情侣报备：已随 2.8.0 正式发布</h2>
-      <p>第 0 步已通关；24 小时双机验证已于 2026-11-24 上午提前复盘并裁定<strong>未通过</strong>，根因定位后 fix7 / fix8 接连交付收单。报备后端已提前部署 NAS，报备全链路已于 2026-11-24 晚真机验收通过、报备线收口。随后 2.8.0 已正式发版并收单：experiment 合并进 main（<code>c8b3dcf</code>）+ 进位 <code>f9f32e5</code>（2.8.0+280）；NAS 已换 v2.8.0 正式镜像（<code>/api/status</code> version=2.8.0、build=<code>f9f32e5-20261124</code>，双注册表现役 digest <code>sha256:6392022a…</code>）；GitHub Release <code>app-v2.8.0</code> 已建并设为 Latest。门禁取 CI（本地 flutter test 被机器 I/O 卡死，CI 1007 过 + 1 跳过与基线对齐）。<strong>发版构建过夜复验已跑数并裁定未通过（2026-11-25 09:02，窗口 11-24 23:07 起）</strong>：yang 机干净过关（141 点、&gt;60 分钟断档 0 段、最大间隔 10.5 分钟）；对象机前半夜正常，但 01:14 落完最后一点后整段静默至跑数时（尾段断档 469 分钟、心跳点 0 个）。<strong>死因已定案（2026-11-25）：那台设备电池硬件问题</strong>——机主本机整夜零断档、采集本身没有问题，定位线就此收口、不修（fix9 补丁令作废、A2 维持冻结）。这一节状态截至 2026-11-25。<strong>2.8.7（2026-11-29）起，自动报备已全量上线</strong>：报备页四页签（今日 / 轨迹 / 手机 / 设置）一屏呈现，轨迹页接可拖动高德真地图并支持全屏，今日页双人视角隔离（默认看 TA、左上角可切我 / TA），手机页使用数据改为一套账对账（总量 / 最长连续 / 正在使用 / Top5 同源派生）；同版还有定位展示二修——停留点折叠展示线（静止日已移动≈0）与自适应锚点锁。<strong>2.8.8（2026-11-30）起</strong>：道路吸附前端上线（轨迹按步行 / 骑行 / 驾车分段着色、图例、全屏 HUD），定位断联检测（L2）端侧同步上线、功能自本版激活（日间 45 分钟 / 夜间 90 分钟无定位更新经企业微信提醒机主），轨迹页新增日历选日（可看近 15 天任意一天），轨迹底图异常已修复（高德未开通计费能力的提示不再误杀真地图）。2.8.8 真机验收中查出 L2 的期望态上报全被服务器 403 拒绝——上报走的专用通道只带 Cookie、漏带写操作头 <code>X-Love-Space: 1</code>（<code>main.py:283</code> 闸门），<code>peer_collector_expected</code> 落库恒 0 行；已随 <strong>2.8.9 热修</strong>修复（提交 <code>9867347</code>）；双机已更新到 2.8.9，执行方回读确认两台手机该键均落 true（yang 本机 16:28、对象机 16:25），同一上报端点日志由 403 五次变为 200 五次，L2 断联巡检对双机已正式武装，L2 落行项关闭。高德定位换源的影子评估裁定未下，定位源保持手机原生；进程被杀后定位自动恢复（L1）已随 2.9.1（2026-12-01 发版，tag v2.9.1，CI 全绿）上线，同版定位频率改为自适应三档（见下方 2.9.1 卡片）。</p>
+      <div class="k">Location Guardian &amp; Auto Report</div>
+      <h2>定位守护与情侣报备：全链路在线</h2>
+      <p>零 GMS 依赖、端侧可控、双方透明：高德连续定位为主源、原生 LocationManager 为回退，支持端上 GCJ-02 转换、高德真地图轨迹回放、步行/骑行/驾车道路吸附着色、15 天滚动清理，以及 L1 被杀自恢复与 L2 服务端断联企微告警。</p>
     </div>
     <div class="sec-grid">
-      <div class="sec-card"><div class="si">📍</div><h3>第 0 步已通关 · fix5 / fix6</h3><p>四轮开关失败的根因不在采集核：2.4.5 起 manifest 的 activity 被 audio_service 顶掉，自家 MainActivity 成死代码，<code>peer_loc/native</code> 通道从未注册。fix5 恢复 MainActivity（继承 AudioServiceActivity）并注册通道；fix6 补 FOREGROUND_SERVICE_LOCATION 声明、电池豁免入口，以及「期望开但服务没在跑」时的琥珀色提示 + 一键恢复（只提示、不自动拉起）。真机复验通过。</p></div>
-      <div class="sec-card"><div class="si">⏱️</div><h3>24h 验证未通过 · 根因已定位</h3><p>提前复盘（窗口 17 小时 28 分）跑数实证：双机 &gt;60 分钟断档共 5 段（yang 机 02:09→08:45 共 396 分；对方 166 / 257 / 100 / 188 分），全部 backfill=0——不是上传失败，是采集侧压根没产点。根因：静止 5 分钟心跳写在 <code>onLocation()</code> 内部，是<strong>门控而非定时器</strong>，静止无回调就永不触发；且心跳放行后 &lt;10m 去重未给心跳点豁免、<code>heartbeat</code> 标志置后未被消费。先前按 App 计数器（回调 / 已报）读出的「整夜没断」已被点表实数推翻、作废。A2 自动恢复 / B2 独立定位 FGS 继续冻结（断档非进程死亡所致，与解冻条件无关）；夜间耗电证据不足（8.5 小时掉 34% 含晨间使用、无同机基线），不裁、挂起。</p></div>
-      <div class="sec-card"><div class="si">🛠</div><h3>fix7 + fix8 已随 2.8.0 发布</h3><p>fix7（9fe4a85）：静止心跳改 AlarmManager 真定时器（<code>setAndAllowWhileIdle</code> + <code>ELAPSED_REALTIME_WAKEUP</code>），心跳点豁免去重，无 acc ≤ 50 的历史点时只保鲜 latest、不冒充轨迹点。fix8（五提交至 c91e755）：闹钟改为与采集会话同寿的看门狗（出点只看距上次上报是否满 5 分钟，与静止模式是否置位解耦）、flush 加单飞锁、「已报」计数改按后端返回的 <code>accepted</code> 累加——根治计数虚高（曾出现卡面 +85 vs 服务端落点 17）。fix8 验收包曾经 CI 以 <code>publish_release=false</code> 出包（当时线上 v2.7.1 Release 未被覆盖），正式签名，sha256 <code>fe9e3f07…</code>。现已合并发版：main 合并 <code>c8b3dcf</code> + 进位 <code>f9f32e5</code>（2.8.0+280），门禁取 CI run 45397963930（本地 flutter test 被机器 I/O 卡死；CI analyze 0 问题、flutter test 1007 过 + 1 跳过与基线对齐、JVM 单测 12 条、产物守卫全过）；正式包见 Release <code>app-v2.8.0</code>（Latest，APK sha256 <code>fe8b7886…</code>）。过夜复验改以发版构建重新计时，见下方待办。</p></div>
-      <div class="sec-card"><div class="si">💌</div><h3>报备信息已发布 · 随 2.8.0 上线</h3><p>「我们」页宽卡（纪念日与工具格之间）一行摘要：TA · N 分钟前报备 · 电量 X%；详情页 <code>/together/peer-report</code> 看 TA 最新报备与我的状态。后端 P0 已由 Muse 直接施工推送 experiment 分支（e29f5a1：db 幂等加列、手动报备 / ack、cleanup 仅删 auto，8 条新测试 + 既有 12 条全绿），并已提前部署 NAS（2026-11-24 13:25，补丁镜像 love-space:report-e29f5a1，/api/status build 为 289e0ca+e29f5a1.report.20261124；自验全过：未登录 presets / report 返回 401 而非 404、登录态 presets 200 六条预设、events 形状逐键不变、部署后定位落点 260→261）。Flutter 报备入口 P0 已交付并代码级收单（2026-11-24，两提交 44b515a + 76f1efa）：API 层复用现有 Dio 客户端（422 单独映射「已关闭报备事件共享」）、client_id 转发聊天同款 UUID + 文件持久化离线队列（单飞锁补发、毒丸出队不卡后续）、首页横向快捷报备胶囊条（布局流内，单击发预设 / 长按补备注）与详情页今日事件流（一键 ack ❤️ / 🫂 / 👍，「已收到」只认 ack）。Flutter 伴侣共享开关页 P1 亦已交付并代码级收单（同日，三提交 cdb3562 + f47df40 + e886347）：设置首页「连接与提醒」组新增入口，二级页 <code>/settings/peer-share</code> 四项共享开关（location / track / events / usage）读写 <code>/api/peer/settings</code> 顶层四键，PUT 恒传全量四键防后端覆盖写把漏传键重置回 true；422 时 toast 带「去开启」直达开关页（ChatToastHost 新增 showAction，带动作提示 6 秒）。测试累计 1012 项 = 1008 过 + 4 项既有 period golden 漂移（P0 +28、P1 +13 条新护栏），CI run 45231232421 与 45237729376 均全绿。真机全链路验收已通过（2026-11-24 18:24，机主报）：胶囊发送 → 对象收到 → ack 回执 → 关 events 后 422 +「去开启」→ 开关页重开 → 重发成功，整链无异常，报备 P0 / P1 真机收口；现已随 2.8.0 合并发版正式上线（main <code>f9f32e5</code>，NAS 已换 v2.8.0 正式镜像，部署后 presets 与定位落点自验全过）；events 开关缺省全开，其中 usage 开关后端暂未消费（页内已明示「后续版本接入」）。报备 P2（预设编辑 UI、首页关闭态明示）仍为发版后再议，不进关键路径。</p></div>
-      <div class="sec-card"><div class="si">🧭</div><h3>定位展示二修 · 随 2.8.7</h3><p>停留点折叠展示线：停留期间的抖动点折叠成停留点展示，静止日「已移动」≈0，不再把原地抖动算成路程（承接 2.8.6 的二修展示线裁定：120m 是真移动、合并停留令已撤回）。另加自适应锚点锁，停留锚点更稳。轨迹页同时接上可拖动的高德真地图并支持全屏。高德影子定位鉴权问题未在本版修复——定位源保持手机原生，是否切换高德定位待影子重跑数据裁定。后续进展见 2.8.8：道路吸附前端与定位断联检测（L2）已上线，影子评估裁定仍未下、定位源保持原生。2.8.9 热修补上 L2 期望态上报漏带的写操作头 <code>X-Love-Space: 1</code>（提交 <code>9867347</code>），修掉上报全被 403、落库恒 0 行的缺陷；双机已更新到 2.8.9，执行方回读确认 <code>peer_collector_expected</code> 双机均落 true（yang 本机 16:28、对象机 16:25），L2 断联巡检对双机已正式武装，L2 落行项关闭。</p></div>
-      <div class="sec-card"><div class="si">🛟</div><h3>2.9.1 · 被杀自恢复（L1）+ 频率自适应</h3><p>2.9.1 已于 2026-12-01 发版（tag v2.9.1，CI 全绿）。定位被杀自恢复（L1）三路并行：消息服务协同复活、WorkManager 周期看门狗、最近任务加锁指引；恢复所需的开关状态、登录凭证、线路地址经 AndroidKeyStore 加密存于原生侧，进程被杀后凭此自恢复，不必重开 App。定位频率改自适应三档：步行 60 秒、骑行 / 慢速车 30 秒、开车 15 秒——连续两点落入新速度带才切档，避免临界速度来回跳档；静止维持 15 分钟心跳。</p></div>
+      <div class="sec-card"><div class="si">📍</div><h3>双源采集与自适应频率</h3><p>高德连续定位为主源、原生 LocationManager 兜底，支持步行 60 秒 / 中速 30 秒 / 车速 15 秒三档自适应采样（迟滞防抖），静止维持 15 分钟心跳补点与停留点折叠，不把原地抖动算成里程。</p></div>
+      <div class="sec-card"><div class="si">🗺️</div><h3>高德真地图与道路吸附</h3><p>报备页四页签（今日 / 轨迹 / 手机 / 设置）一屏呈现，轨迹页接入可拖动的高德真地图与全屏 HUD，支持按日历查看近 15 天轨迹并按交通方式分段着色。</p></div>
+      <div class="sec-card"><div class="si">💌</div><h3>快捷报备与伴侣开关</h3><p>首页内置横向快捷报备胶囊条（单击发预设 / 长按补备注），带本地持久化离线队列与 <code>client_id</code> 幂等去重；详情页支持一键回执（❤️ / 🫂 / 👍），四项共享开关可随时独立关闭。</p></div>
+      <div class="sec-card"><div class="si">🛟</div><h3>L1 自恢复与 L2 断联兜底</h3><p>L1 通过前台服务协同复活 + WorkManager 周期看门狗自恢复，恢复所需凭证经 AndroidKeyStore 加密存于原生侧；系统强行停止时由 L2 服务端断联巡检（日间 45 分钟 / 夜间 90 分钟）经企业微信提醒机主。</p></div>
     </div>
-    <div class="panel" style="margin-top:16px">
-      <h3 style="margin:0 0 4px;font-family:'Noto Serif SC',serif;font-size:20px">当前待办 · 下一里程碑 3.0.0</h3>
-      <p class="sub" style="color:var(--ink2);font-size:14px;margin:0 0 14px">App 2.9.9（VC299）已发布且机主真机验收全过，生产后端为 2.9.4 口径；本轮 2.9.2～2.9.9 清单已全部落地（见上方 App 面板）。下一里程碑改为 3.0.0 整体升级（方案已合并定案），分三线推进：</p>
-      <ul style="list-style:none;margin:0;padding:0">
-        <li style="padding:10px 0;border-top:1px solid var(--line);display:flex;gap:10px"><span aria-hidden="true">▸</span><span><strong>A 线 · 视觉</strong>——Liquid Glass 在现有体系上升级，不另起一套设计系统。</span></li>
-        <li style="padding:10px 0;border-top:1px solid var(--line);display:flex;gap:10px"><span aria-hidden="true">▸</span><span><strong>B 线 · 功能</strong>——照片地图优化、权限优化、死代码清理，分析在途。</span></li>
-        <li style="padding:10px 0;border-top:1px solid var(--line);display:flex;gap:10px"><span aria-hidden="true">▸</span><span><strong>C 线 · 数据</strong>——使用数据修复、定位改点位采样，均已解冻并入 3.0.0。</span></li>
-        <li style="padding:10px 0;border-top:1px solid var(--line);display:flex;gap:10px"><span aria-hidden="true">▸</span><span><strong>今晚一次性定时动作（2026-12-03 00:00）</strong>——清空全部历史定位数据并准点重启容器，作为点位采样的清零起点。</span></li>
-      </ul>
-    </div>
-    <div class="flow"><span>定位口径：</span><b>原生 LocationManager</b><span class="arr">→</span><b>端上 GCJ-02 转换 · 零 GMS 依赖</b><span class="arr">→</span><b>轨迹保留 15 天滚动删除</b><span class="arr">→</span><b>入口在「我们」页卡片 + 首页状态条（布局流内）</b></div>
-    <p style="color:var(--ink2);font-size:14px;margin:14px 0 0">自动备份门控已诊断并随 2.8.2 治本：真缺失只有 11-23 一次——根因是 <code>maintenance()</code> 串行无隔离，peer NameError 让备份块根本执行不到且告警同路被堵、全程静默；11-24 / 11-25 无文件则不是故障，是手动部署备份反复推后了滚动 24 小时的自动锚。2.8.2 落地四项：maintenance 每步独立隔离留痕、自动 / 手动锚点分离（手动备份不再顺延自动门控）、<code>/api/status</code> 新增备份四字段（<code>last_backup</code> / <code>last_backup_manual</code> / <code>next_due</code> / <code>backup_age_hours</code>）、连续 48 小时无任何成功备份自动发通知告警。通知 bad response 已排查收单：属中间层抖动、仅延迟不丢达，NAS 日志零 5xx。</p>
+    <div class="flow"><span>定位口径：</span><b>高德定位主源 + 原生回退</b><span class="arr">→</span><b>端上 GCJ-02 转换 · 零 GMS 依赖</b><span class="arr">→</span><b>轨迹保留 15 天滚动删除</b><span class="arr">→</span><b>数据仅存自有服务器</b></div>
   </div>
 </section>
 
@@ -532,43 +517,28 @@ pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
     <div class="sec-head">
       <div class="k">Engineering Notes</div>
       <h2>开发笔记：这个项目踩过的坑</h2>
-      <p>从 2.3.x 到 2.9.9 沉淀下来的约定与教训——回执证据只认出厂包真机 logcat 原文、digest 以注册表回读为准，都是真金白银换来的。</p>
+      <p>从 2.3.x 到 3.3.4 沉淀下来的工程约定与架构演进里程碑。</p>
     </div>
     <div class="two-col">
       <div class="panel">
-        <h3>前端五件套与版本纪律</h3>
-        <p class="sub">新增 / 拆分文件要同步四处：index.html 的 script 标签、sw.js 的 BUNDLES、三个部署脚本的 FILES、版本一致性测试——漏一处 pytest 直接失败。</p>
+        <h3>Web 前端分包与版本纪律</h3>
+        <p class="sub">新增 / 拆分文件需同步三处：index.html 的 script 标签、sw.js 的 BUNDLES、tests/test_version_consistency.py 校验——漏一处 pytest 直接失败。</p>
         <table class="file-table">
-          <tr><td>watch.js</td><td>一起看放映区 + 进度同步 + 片源四层</td></tr>
           <tr><td>chat.js</td><td>私聊消息流 / 壁纸 / 表情 / 气泡 / 贴纸面板</td></tr>
           <tr><td>music.js</td><td>歌单页与选歌弹窗</td></tr>
           <tr><td>period.js</td><td>生理期日历 / 分析 / 记录表单</td></tr>
-          <tr><td>app.js</td><td>其余页面渲染核心，末尾 boot() 调用以上四者——顺序反了整页白屏</td></tr>
+          <tr><td>photo-map.js</td><td>Leaflet 照片地图聚合与交互</td></tr>
+          <tr><td>app.js</td><td>其余页面渲染核心，末尾 boot() 依赖上述脚本</td></tr>
         </table>
-        <div class="warn">⌨️ <strong>长期攻坚项：聊天键盘与工具栏动画。</strong>2026-11-07 的专项分析定位到结构性根源——MainActivity 未声明 <code>windowSoftInputMode</code>（系统默认 adjustUnspecified），而 Web 层已叠了多层启发式补丁：chat.js 里按 90px 硬编码的 A/B 设备分流、原生 IME 高度桥、rAF 平滑，以及逐帧追赶键盘高度的工具栏面板动画。</div>
       </div>
       <div class="panel">
-        <h3>项目时间线</h3>
-        <p class="sub">从仓库元数据与项目记录整理。</p>
+        <h3>项目演进里程碑</h3>
+        <p class="sub">按主要版本整理。</p>
         <ul class="timeline">
-          <li><span class="when">2026-10-24</span><br><b>仓库创建</b><p>GByyhbot/love-space 在 GitHub 建仓，定位为「只属于两个人的私密恋爱空间」。</p></li>
-          <li><span class="when">2026-11-16 ~ 11-20</span><br><b>2.3.x ~ 2.6.0：首页冻结 excision、Dock 重构、媒体隔离</b><p>首页「最近的小美好」区引发冻结，2.3.5 整段切除关闭；Dock 去中间按钮、发布改上滑抽屉；2.4.11 媒体按区隔离 + 回收站永不自动删除（手动彻底删除保留）；2.6.0 通知改进段关闭。</p></li>
-          <li><span class="when">2026-11-22 ~ 11-23</span><br><b>2.7.0 语音段关闭 · 2.8.0 第 0 步通关</b><p>2.7.0+270 发布（2.7.1+271 补丁）；定位验证历经 fix1–fix4 失败后复盘定位到 MainActivity 死代码，fix5 修注册、fix6 补声明与期望态显示，真机通过，24h 验证起跑。</p></li>
-          <li><span class="when">2026-11-24</span><br><b>README 更新至 v2.7.1 · 报备后端与 Flutter P0 / P1 落地并真机验收通过</b><p>README 与情侣报备方案 v2 入库 main（0460160 / 9b7d630）；报备后端实现推送 experiment（e29f5a1）；Flutter 报备入口 P0 两提交交付（44b515a API + 文件队列、76f1efa 首页胶囊条 + 详情页事件流），伴侣共享开关页 P1 三提交续交付（cdb3562 API、f47df40 二级页 + 设置入口 + 路由、e886347 422「去开启」闭环），均已代码级收单：测试累计 1008 过 + 4 既有漂移，CI run 45231232421 与 45237729376 全绿；报备后端随后提前部署 NAS（2026-11-24 13:25），报备全链路真机验收已于同日晚通过（胶囊发送 → 对象收到 → ack 回执 → 关 events 后 422 +「去开启」→ 开关页重开 → 重发成功），报备线真机收口。CI run 45145668345 的 android 失败待定性（疑 update_245 竞态第三次，只诊断不施工）。同日定下长期规矩：项目每完成一个阶段（收单 / 发版 / 里程碑），自动按项目档案同步更新本空间，无需机主再开口。同日 24h 验证提前复盘裁定<strong>未通过</strong>：双机 5 段 &gt;60 分钟断档（最长 396 分）、backfill 全 0，根因是静止心跳为回调内门控而非定时器（外加去重未给心跳点豁免），先前「整夜没断」读数作废，A2 / B2 继续冻结、耗电不裁挂起。fix7（AlarmManager 真定时器，9fe4a85）与 fix8（看门狗 + flush 单飞 + accepted 计数口径，五提交至 c91e755，CI 45323561464 全绿，验收包以 publish_release=false 经 CI 出包、当时线上 v2.7.1 未被覆盖）接连交付收单。报备 P2（预设编辑 UI、首页关闭态明示）定为发版后再议，不进发版关键路径。</p></li>
-          <li><span class="when">2026-11-24 晚</span><br><b>2.8.0 正式发版并收单 · 定位守护与报备已发布</b><p>合并 experiment → main（c8b3dcf，零冲突）+ 进位 f9f32e5（2.8.0+280），main HEAD=f9f32e5。门禁取 CI run 45397963930（本地 flutter test 被机器 I/O 卡死；CI 1007 过 + 1 跳过与基线对齐）。后端 tag v2.8.0，双注册表现役 digest 同为 sha256:6392022a…；NAS 已换 v2.8.0 正式镜像（/api/status version=2.8.0、build=f9f32e5-20261124，healthy，自验 presets 与落点全过）。App Release app-v2.8.0 已建并设为 Latest（APK sha256 fe8b7886…，正式签名 7822c36e…123a4，aapt 2280/2.8.0）。发版后待办：双机已于当晚 23:07 装发版包、过夜复验以发版构建重新计时；apk_version=1.7.4 缺口（Web /apk/download 仍发旧 Capacitor 包）治本并入 2.8.1；2.8.1 通知明文与直达随后立项（见下一条）。</p></li>
-          <li><span class="when">2026-11-25 凌晨</span><br><b>2.8.1 正式发版并收单 · 通知明文与直达 + apk_version 治本</b><p>main <code>9edd76b</code>（主体 2271b30 + 404 / 网络错误分流修正），tag <code>v2.8.1</code>。后端新增 <code>app/notice_title.py</code> 按 kind 生成明文标题 + 摘录（聊天维持「收到一条新消息」、生理期只报类型、私密内容不带正文，旧泛化文案已从源码清除并有护栏断言）；打卡 check（仅真正插入时发 + dedupe 防重复）与问答 answer（按日 dedupe）补上通知；App 点击通知按 kind 直达（记录弹层 / 纪念日列表 / 生理期页 / 聊天页，记录已删走 toast 降级，冷 / 热启动共用同一判定）。apk_version 治本：<code>LOVE_APK_VERSION</code> 为准、扫包逻辑删除、仓库内 43.5 MB 旧 Capacitor 包删除，<code>/api/status</code> 显示 apk_version=2.8.1、<code>/apk/download</code> 302 直达 Release <code>app-v2.8.1</code> 资产（实取 200）。门禁：pytest 362 过 + 1 跳过、CI flutter test 1017 过 + 1 跳过。NAS 已部署 2.8.1 且 healthy（生产实测明文标题成立、验证记录已清），双注册表 digest <code>sha256:d40bc301…</code>；Release <code>app-v2.8.1</code> Latest，APK sha256 <code>875dd540…</code>，aapt 2281 / 2.8.1。遗留：2.8.0 镜像标签已被 2.8.1 代码覆盖（回滚只用 digest <code>sha256:6392022a…</code>）；apk_notes 文案待随 2.8.2 更新。双机已装 2.8.1（通知真机验收待报）；过夜复验与 2.8.2 见下一条。</p></li>
-          <li><span class="when">2026-11-25</span><br><b>2.8.2 正式发版并收单 · 生理期「待确认模型」+ 备份门控治本 + 标签治本</b><p>main <code>6665df4</code>（主体 9e12183 + 夹具修正），tag <code>v2.8.2</code>。生理期：经期长度只记已确认天数（新建段 1 天起，删平均值预填）、最后一段超确认天数未确认结束显示「待确认」（最长 7 天、只统计定稿段）、分期按实际段界涂色补掉无期日；定稿推断采「记录更新日期晚于已确认结束日」（点「月经走了」即定稿、「月经又来了」延长后待确认可恢复），无新字段、后端零改，Web 与 App 公式三层对拍全绿。备份门控并入同批：maintenance 步骤隔离、自动 / 手动锚点分离、<code>/api/status</code> 新增备份四字段、48 小时无备份告警（新增 12 条 pytest）。Docker 标签治本实证：main 构建只推 <code>edge</code>，版本标签只由 tag 构建推送；<code>apk_notes</code> 已随发版更新（首行 2.8.2）。门禁 CI 45536069154 全绿：pytest 374 过 + 1 跳过、flutter test 1027 过 + 1 跳过、JVM 与产物守卫全过（首推曾红 3 条——period_b / c 夹具漏重生成，团队按「有新增失败即停」条件停下修复后才打 tag）。NAS 已部署 2.8.2 且 healthy，双注册表 digest <code>sha256:29c0b4f7…</code>，部署备份只写手动锚、自动锚未被推动（下一次真自动备份 2026-11-26 00:41 到期）；Release <code>app-v2.8.2</code> Latest，APK sha256 <code>86890d17…</code>，aapt 2282 / 2.8.2。同日过夜复验裁定未通过：yang 机干净过关，对象机 01:14 后静默 469 分钟——随后定案为该设备电池硬件问题，定位线收口、不修。</p></li>
-          <li><span class="when">2026-11-25</span><br><b>2.8.3 正式发版并收单 · 仅应用内更新器加固</b><p>main <code>f482c53</code>（加固 <code>f479c27</code> + 进位），tag <code>v2.8.3</code>。缘起：2.8.2 的 App 内在线更新在下载完成后报「更新失败」（从仓库直下重装则成功），而旧更新器全程零日志、无从定层。本版只加固更新器、无其他功能改动：检查与下载共用同一套通道迭代（直连 + gh-proxy.com + ghproxy.net）、全链路结构化 Trace + 失败时一键复制脱敏诊断、错误文案三分（取不到校验值 / 校验不一致 / 调起安装失败分开报）、SHA-256 改流式校验、下载先写 <code>.part</code> 校验通过后原子落盘；施工中另修掉收尾轮 tmp 路径复用导致的分片混写真竞态。门禁 CI 全绿：pytest 374 过 + 1 跳过（后端零改）、flutter test 1044 过 + 1 跳过（新增 17 条更新器单测）。NAS 已部署且 healthy：GHCR 本次直连不通，按 digest 从 Docker Hub 回落成功，双注册表 digest <code>sha256:b8f864b3…</code>；Release <code>app-v2.8.3</code> Latest，APK sha256 <code>45370a47…</code>，aapt 2283 / 2.8.3。观察窗按新规矩（后端零改只看 10 分钟）执行，maintenance 节律疑点已定性为启动偏移、非退化。下一步原定全项目只读深度审计，基线后随 2.8.4 发版顺延（见下一条）。</p></li>
-          <li><span class="when">2026-11-25</span><br><b>2.8.4 正式发版并收单 · 真机报障两条修复</b><p>main <code>6137054</code>（修复 <code>63b0cdd</code> + 进位），tag <code>v2.8.4</code>。缘起：机主真机报障两条——① 编辑已有记录时，附件只剩 <code>media:…</code> 编号文本、无法预览：根因是编辑态把 media id 塞进文件名冒充本地文件，而记录 JSON 的 media 本就带 mime 与真实文件名；改按类型三态渲染（图片缩略图点开全屏查看器、视频可播放、音频复用全局试听），token 原文不再出现，新建态经核对无同病；② 时光页与相册页滚到底时最后内容被底部悬浮标签栏（Dock）挡住：五页签逐页核对，只有时光（底距 0）与相册（三处 16）是真缺陷，补到 <code>Spacing.pageBottom=88</code>（Dock 实测高 ≈74），主页 / 我们 / 角落本来就够、聊天是二级页不受影响，Dock 的悬浮形态与抓手一行未动。门禁 CI 全绿：pytest 374 过 + 1 跳过（后端零改）、flutter test 1051 过 + 1 跳过（新增 7 条护栏；像素级断言本机做不了，已如实申报、留真机 / CI）。NAS 已部署且 healthy：GHCR 直连成功，双注册表 digest <code>sha256:943907d8…</code>，定位落点 1085 → 1147 在涨；Release <code>app-v2.8.4</code> Latest，APK sha256 <code>964aeb12…</code>，aapt 2284 / 2.8.4。观察窗按新分级规矩 10 分钟判读、零异常（新规矩首次执行）。全项目只读深度审计基线随之顺延至 2.8.4 收单后 main；两处修复已由机主真机验收通过（2026-11-25 23:03 报「2.8.4 修复已通过」），这条线正式关闭。</p></li>
-          <li><span class="when">2026-11-25 ~ 11-26</span><br><b>全项目深度审计交卷 · 第一批 P2 清完 · 2.8.5 正式发版并收单（可观测性收尾）</b><p>审计三轮交卷：结构与功能清单（后端 91 路由 / App 41 路由 / Web 16 页）+ 深度审计报告，全量问题表 0 P0 / 0 P1 / 8 P2 / 6 P3，敏感物现行与历史零跟踪；悬案结案——CI run 45145668345 从来不是测试失败，是 Maven Central 429 限流打挂 Gradle 依赖解析（近 30 次 CI 6 次失败中 4 次同类噪声），update_245 flake 根因即 2.8.3 已修的 tmp 混写、按已结案处理。第一批四条 P2 全部清完：android-app 死代码删除（核验拦下审计漏扫的 <code>scripts/</code> 引用、按裁定扩围删 99 个跟踪条目，pytest 基线 374 → 362）、CI 加阿里云 Maven 镜像 + 依赖解析类失败自动重试一次、compose 去掉 latest 默认值改 fail-fast、<code>/api/status</code> 补维护活性字段（pytest 基线至 365）。2.8.5 施工：SSE 双端契约护栏补测（后端真实 HTTP 验签名七段与事件帧形状 5 条、App 帧解析抽纯函数 <code>parseSseChunk</code> 单测 5 条，三处人为破坏验证均能红；如实记录 App 侧不存在修订号比较逻辑、事件层 unread 含 chat 与铃铛口径不同构两点），新基线 pytest 370 过 + 2 跳过、flutter test 1056 过 + 1 跳过。发版：main <code>5dfb6fa</code>（护栏 <code>7ca49f9</code> + 进位 2.8.5+285），tag <code>v2.8.5</code>；NAS 已部署且 healthy——GHCR 直连又失败、按 digest 从 Docker Hub 回落成功，双注册表 digest <code>sha256:309ff899…</code>；status 新字段线上实测按精确 60 秒节律推进、四步 last_ok 齐、pending_media=0。Release <code>app-v2.8.5</code> Latest（发布步遇 GitHub API 422 / 500 一度停在 draft，团队验真资产后手动发布、未重建包），APK sha256 <code>3caaafda…</code>，aapt 2285 / 2.8.5。本版动了后端，30 分钟观察窗零异常。审计欠账只剩依赖三大版本升级专题与 P3 捎带项。</p></li>
-          <li><span class="when">2026-11-26</span><br><b>2.8.6 正式发版并收单 · 依赖升级专题收官</b><p>main <code>270c014</code>（2.8.6+286），tag <code>v2.8.6</code>。依赖源先行切换：国内镜像归档端点服务端 502、pub.dev 本地批量解析被限流，裁定 CI 两处 workflow env + lock 161 条 url 切官方 pub.dev（版本行零变化，CI 以 <code>--enforce-lockfile</code> 验证通过），配套把「同源 lockfile」测试断言改为真不变量。第 1 步 file_picker：11.0.3 经 CI 生成 lock 落地后被 APK 构建挡回并回滚保绿——10.x 起 Android 实现改 Kotlin 且自带 KGP 1.8.22，与本工程 Gradle 9.3.1 / AGP 9.1 / Kotlin 2.4 栈不兼容；最终收尾取 9.2.3（最后的 Java 实现线，代码零改动）。第 2 步 go_router 14.8.1→17.5.0：18 的 <code>isMaterialApp</code> 改用 material_ui 的 MaterialApp 做类型判定，本 SDK 无此包会把全部 42 条路由退化为 Cupertino 转场，故钉 &lt;18，代码与测试零改动、build apk 全绿。第 3 步 riverpod 2.6.1→3.4.3：3.5.0 同因引入 material_ui 挡下（约束写显式区间 <code>&gt;=3.4.3 &lt;3.5.0</code>，因 <code>^3.4.3</code> 曾误解析到 3.5.0）；迁移含 StateProvider 9 处转 legacy import、<code>valueOrNull</code>→<code>value</code> 56 处、全局 <code>ProviderContainer</code> 显式关自动重试，并照出一处真实潜伏缺陷——auth 在 await 后写已销毁 Ref 的 state，加 5 处 <code>ref.mounted</code> 守卫治本。三步门禁均与基线一致（pytest 370 过 + 2 跳过、analyze 0、flutter test 1056 过 + 1 跳过、build apk 全绿），验收包真机冒烟已通过。发版：CI + Docker 双绿后打 tag，双仓 digest 回读同为 <code>sha256:42c2e491…ebae12</code>，Release <code>app-v2.8.6</code> 已 published 并设为 Latest（APK sha256 <code>9d307279…</code>，aapt 2286 / 2.8.6）；NAS 已部署且 healthy（本次 GHCR 直连成功），后端零改动、10 分钟观察窗零异常。下一阶段为「自动报备 / 状态同步」（已拍板，待开题）。</p></li>
-          <li><span class="when">2026-11-29</span><br><b>2.8.7 正式发版 · 2.8.6 以来全部工作的汇总发版</b><p>main <code>0dadf10</code>（2.8.7+287），tag <code>v2.8.7</code>，线上 build <code>0dadf10-20261129</code>。内容五组：① 自动报备全量上线——报备页四页签（今日 / 轨迹 / 手机 / 设置）一屏呈现，轨迹页接可拖动高德真地图并支持全屏，今日页双人视角隔离（默认看 TA、左上角可切我 / TA），手机页使用数据改为一套账对账（总量 / 最长连续 / 正在使用 / Top5 同源派生）；② 生理期动态加权预测算法上线（新版 period.js 与 App 1:1 同口径）与待确认模型界面收尾；③ 全应用真改版式——玻璃顶栏与 Dock、图标系统（彩色圆角瓷砖 + 白色线条字形）、iOS 式分组列表，弹层底部条磨砂玻璃化（玻璃只替换旧背景、不叠加）；④ 定位展示二修——停留点折叠展示线（静止日已移动≈0）与自适应锚点锁；⑤ 隐私协议页上线（<code>/static/privacy.html</code>，免登录可达，后端零改动）。发版证据：CI 46219577934 success；tag 后 Docker 46220553194、APK Release 46220567429 均 success；双仓 digest 逐字符一致 <code>sha256:bce890227e39ef246446094f45239121d006a80bf87d983ac9a93815efda1f45</code>（NAS imagetools 读回同值）；部署前无参全量备份 <code>backup-20261129-034111-9a7d53.zip.enc</code>，GHCR 直连按 digest 拉取；部署后 31 分钟观察窗 healthy、异常 0 行；APK 47,296,564 B、aapt 2287 / 2.8.7、正式签名 <code>7822c36e…123a4</code>。未关闭项（如实记为待办，未完成）：双机应用内更新与真机验收清单待机主执行；生理期真实数据目视对拍待机主（算法级已随 CI 证明）；高德影子定位鉴权问题未在本版修复、定位源保持手机原生（是否切换高德定位待影子重跑数据裁定，将来单开 2.8.8）；下一功能段为道路吸附 + 交通方式分档（规格与四项裁定已定稿，待开工）；对象手机亮屏事件只覆盖半天的问题继续观察。</p></li>
-          <li><span class="when">2026-11-30</span><br><b>2.8.8 正式发版 · 道路吸附前端 + L2 激活 + 一批修复与汉化</b><p>main <code>6d85a0f</code>（2.8.8+288），线上 build <code>6d85a0f-20261130</code>。内容（2.8.7 以来）：① 道路吸附前端——轨迹按步行 / 骑行 / 驾车分段着色、图例、全屏 HUD（后端已先行上线）；② 定位断联检测（L2）端侧同步上线、功能自本版激活（日间 45 分钟 / 夜间 90 分钟无定位更新经企业微信提醒机主）；③ 五项反馈修复——通知点击只跳转不露内容、聊天图片查看修复、首页铅笔改回修改背景、我们页三卡与今年的我们美化；④ 通知延迟修复——后台连接死链自愈、后端事件即时唤醒；⑤ 生理期涂色修复——真实经期日不再被易孕期涂色覆盖，App 与 Web 双端一致；⑥ 轨迹底图异常修复——高德未开通计费能力的提示不再误杀真地图；⑦ 轨迹页新增日历选日——可看近 15 天任意一天；⑧ 全库汉化清理——通知事件标签补全、登录校验报错中文化且不回显密码、异常类名去英文。双仓镜像 digest 逐字符一致 <code>sha256:0b56b5480bfcc6e0c4b05e878aed352d3ed08962c2736ff1fb0648d919f653db</code>（GHCR 与 Docker Hub 一致）。未关闭项（如实记为待办）：双机应用内更新与 6 项真机验收进行中；高德定位换源的影子评估裁定未下、定位源保持原生；进程被杀后定位自动恢复（L1）排在 2.8.8 之后。</p></li>
-          <li><span class="when">2026-11-30</span><br><b>2.8.9 热修发版 · L2 期望态上报补写操作头 + 同日后端通知标题收口</b><p>热修只含一处修复 + 版本进位：定位断联检测（L2）的期望态上报补上写操作请求头 <code>X-Love-Space: 1</code>（修复 <code>9867347</code> + 进位 <code>b06bc5c</code>）——2.8.8 里该上报走的专用通道只带 Cookie、漏带此头，上报全被服务器 403 拒绝、<code>peer_collector_expected</code> 落库恒 0 行；后端未随本次热修部署。双仓镜像 digest 逐字一致 <code>sha256:f883b90c72e6fb653a9c24e9d2fdd3460874b1d3f24ac6901f0e3486c7756bdc</code>（GHCR 与 Docker Hub 一致）；APK <code>lovespace-2.8.9-20261130.apk</code>，47,362,552 字节，sha256 <code>6d276137855c210299733712274d6dc85df79bb61f99e6ddb403267c03eff304</code>，aapt 2289 / 2.8.9；App-only 观察窗 10 分钟通过。同日后端另行部署通知标题收口（<code>4466a65</code>）：悄悄留言与情侣问答回答的通知标题不再拼正文 / 回答摘录，其余类型不变；镜像 <code>sha256:c4c9de39f4f02a7ad0b978aa6194df2bba1e401bcf93955e142cded3a654d346</code>，无参备份 <code>backup-20261130-073525-db945d</code>，30 分钟观察全绿，线上 build <code>f373d18-20261130</code>。2.8.8 真机验收已全部走完：轨迹吸附贴合、通知跳转、通知行首中文、无数据日空态均已验过。同日傍晚，此前待办的两件机主动作已完成并关项：① 双机已应用内更新到 2.8.9，执行方回读确认两台手机的 <code>peer_collector_expected</code> 均落 true（yang 本机 16:28:03、对象机 16:25:34），同一上报端点日志由 403 五次变为 200 五次，L2 断联巡检对双机已正式武装，L2 落行项关闭；② 通知标题收口经机主复验通过——对方新留一条悄悄留言后，通知中心该行只显示「对方留了一条留言」（存量旧通知不回溯改写）。2.8.8 / 2.8.9 本轮真机验收至此全清。</p></li>
-          <li><span class="when">2026-12-01</span><br><b>2.9.0 正式发版 · 后端零改动</b><p>tag <code>v2.9.0</code>（<code>cf93b45</code>），全量 CI、Docker 与 APK Release 全绿；双仓镜像 digest 同串 <code>sha256:b5925551…ad296b</code>，正式包 <code>lovespace-2.9.0-20261201.apk</code>（47,362,576 字节）。后端零 diff，NAS 不重部署（<code>/api/status</code> 仍报 2.8.9 属预期）；报备页四页签一屏按 V3 原型收口、轨迹页接可拖动高德真地图。双机已安装。</p></li>
-          <li><span class="when">2026-12-01</span><br><b>2.9.1 正式发版 · 定位被杀自恢复（L1）+ 定位频率自适应三档</b><p>tag <code>v2.9.1</code>，CI 全绿。L1 自恢复三路并行：消息服务协同复活 + WorkManager 周期看门狗 + 最近任务加锁指引；恢复所需的开关状态、登录凭证、线路地址经 AndroidKeyStore 加密存于原生侧。定位频率自适应三档：步行 60 秒、骑行 / 慢速车 30 秒、开车 15 秒，连续两点落入新速度带才切档，静止维持 15 分钟心跳。</p></li>
-          <li><span class="when">2026-12-01 ~ 12-02</span><br><b>2.9.2～2.9.9 本轮落地 · App 2.9.9 已发布且真机验收全过</b><p>2.9.2 图片地图与相册按拍摄时间排序；2.9.4 原图定位 MediaStore 路线（选图查坐标随传、EXIF 优先、gps_source 标记），生产后端为 2.9.4 口径；2.9.5 图片 / 视频分开、图片默认带位置原图；2.9.6 相册直传照片可删（软删进回收站）；2.9.7 相册「按时间」去掉排序开关；2.9.8 相册页布局重构（吸顶月份、3 / 4 列切换、超 60 张分页修复）；2.9.9「音频」tile 下线、音乐支持本地上传自动进库。当前正式版为 App 2.9.9（VC299）。</p></li>
-          <li><span class="when">下一里程碑</span><br><b>3.0.0 整体升级（方案已合并定案）· 今晚定位数据清零</b><p>A 线视觉：Liquid Glass 在现有体系上升级；B 线功能：照片地图优化 / 权限优化 / 死代码清理，分析在途；C 线数据：使用数据修复、定位改点位采样，均已解冻并入。今晚 2026-12-03 00:00 一次性定时动作：清空全部历史定位数据并准点重启容器，作为点位采样的清零起点。</p></li>
+          <li><span class="when">v2.3 – v2.7</span><br><b>核心体验重塑与独立加密库</b><p>完成 Dock 重构与上滑「记录此刻」抽屉、生理期独立加密库 <code>period.db</code>、媒体按区隔离与回收站永不自动删除、全局音乐播放器与一起看基础能力。</p></li>
+          <li><span class="when">v2.8 – v2.9</span><br><b>定位守护、自动报备与相册地图重构</b><p>上线原生/高德定位守护、道路吸附、L1 被杀自恢复、L2 断联企微告警、自动报备四页签、生理期待确认与动态加权预测模型、照片地图与相册按拍摄时间排序。</p></li>
+          <li><span class="when">v3.1 – v3.2</span><br><b>双人旅记、多源音乐与账号缓存隔离</b><p>新增双人旅记（AI 行程、高德地点、预算与行囊）、多源在线音乐（网易云 / 酷狗 / 酷我 / LX 无权限 Deno 沙箱 / 平台扫码与短信登录 / 本地平铺曲库）、加密相册、自动记账与全链路多账号缓存隔离。</p></li>
+          <li><span class="when">v3.3.x</span><br><b>真液态折射玻璃（Liquid Glass）与安全加固</b><p>引入 Impeller 自定义 GLSL 折射着色器（7 波段色散与 45° 高光）、动态背景明暗文字自适应，全面覆盖顶栏、Dock、弹窗与抽屉；强化私密数据权限隔离与服务端插件沙箱默认关闭策略。</p></li>
         </ul>
       </div>
     </div>
@@ -586,8 +556,8 @@ pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
 
 <footer>
   <div class="wrap">
-    <span>恋爱空间 Love Space · GByyhbot/love-space · FastAPI + SQLite + PWA</span>
-    <span>仓库展示副本 · 随发版同步（Space 为正本）· 内容整理自仓库 README 与项目档案 · 数据截至 2026-12-02</span>
+    <span>恋爱空间 Love Space · GByyhbot/love-space · FastAPI + SQLite + Flutter</span>
+    <span>项目展示页 · 同步至 v3.3.4</span>
   </div>
 </footer>
 
@@ -595,17 +565,18 @@ pytest   # API 验收 + 媒体链路 + 安全 + 版本一致性</pre></div>
 
 <script>
 var FEATURES = [
-  {icon:"🏠", name:"首页", short:"恋爱天数、今日心情、纪念日倒计时，一打开就看到彼此。", desc:"空间的门面：你们在一起多久、今天心情如何、下一个重要日子还有几天，最新的动态也在这里汇合。", points:["恋爱天数自动计数","双方今日心情一览","下个纪念日倒计时","最新动态速览"]},
-  {icon:"🕰", name:"时光", short:"图文 / 视频 / 语音动态，点赞评论，还能补记过去；发布时图片 / 视频分开选。", desc:"两个人的朋友圈，只有彼此能看。可以补记第一次见面那天，也可以按日期、作者、类型、关键词把回忆翻出来。2.9.5 起发布时图片 / 视频分开、图片默认带位置原图；2.9.9 发布器「音频」tile 下线，入口为图片 / 视频 / 录音 / 音乐四项。", points:["图文 / 视频 / 语音动态","点赞与评论","支持补记过去的日子","按日期 / 作者 / 类型 / 关键词筛选","编辑已有记录时媒体按类型预览（图全屏 / 视频播放 / 音频试听）","图片 / 视频分开（2.9.5）：图片默认带位置原图","发布入口四项（2.9.9）：图片 / 视频 / 录音 / 音乐，「音频」已下线"]},
-  {icon:"🖼", name:"相册", short:"动态照片自动汇总，可建主题相册；2.9.8 布局重构：吸顶月份、3 / 4 列切换。", desc:"不用手动整理：发动态时带的图片会自动汇总进相册；也可以建主题相册分类收藏。删分类不删照片，不怕误删。2.9.2 起图片地图与相册按拍摄时间排序；2.9.4 原图定位走 MediaStore 路线（选图查坐标随传、EXIF 优先、gps_source 标记）；2.9.5 图片默认带位置原图；2.9.6 相册直传照片可删（软删进回收站）；2.9.7「按时间」去掉排序开关；2.9.8 相册页布局重构（吸顶月份、3 / 4 列切换、超 60 张分页修复）。", points:["动态照片自动汇总","可建主题相册","删除分类不删照片","列表底部留白充足，滚到底不被悬浮标签栏遮挡","按拍摄时间排序（2.9.2）：图片地图与相册同口径","原图定位 MediaStore（2.9.4）：选图查坐标随传 · EXIF 优先 · gps_source 标记","图片默认带位置原图（2.9.5）","直传照片可删（2.9.6）：软删进回收站","「按时间」无排序开关（2.9.7）","布局重构（2.9.8）：吸顶月份 · 3 / 4 列切换 · 超 60 张分页修复"]},
-  {icon:"💬", name:"消息", short:"双人即时聊天，文字 / 图片 / 语音 / 视频全支持。", desc:"只属于两个人的聊天：断线自动重连、发送失败可重试、还有防重复发送机制，不会因为网络抖动发出两条一样的话。", points:["文字 / 图片 / 语音 / 视频","断线重连","失败重试","防重复发送"]},
-  {icon:"💑", name:"我们", short:"纪念日、愿望清单、情侣问答、共同打卡都在这。", desc:"经营关系的工具箱：纪念日每年重复并提前提醒，愿望清单一起攒，情侣问答每天多了解对方一点，共同打卡把约定坚持下去。", points:["纪念日（每年重复 / 提前提醒）","共同愿望清单","每日心情 · 留言板","情侣问答 · 共同打卡"]},
-  {icon:"🌙", name:"个人角落", short:"私密日记完全隔离，还有草稿箱与定时惊喜。", desc:"即使在两个人的空间里，也留一块只属于自己的地方：日记完全账号隔离、对方不可见；定时惊喜写好后到期自动公开。删掉的东西先进回收站——系统永不自动删除，只能由作者手动彻底删除。", points:["私密日记（完全账号隔离）","草稿箱","定时惊喜（到期自动公开）","回收站永不自动删除 · 作者可彻底删除"]},
-  {icon:"🔔", name:"通知中心", short:"11+ 种渠道，失败自动重试；2.8.1 起明文标题 + 点击直达。", desc:"浏览器系统推送（含 iPhone 主屏幕网页）、Android 原生提醒，再加上 SMTP、Bark、Server酱、PushPlus、企业微信、Webhook、Telegram、钉钉、飞书、ntfy——总有一条能找到你。2.8.1 起通知按记录类型（kind）生成明文标题 + 正文摘录，打卡完成与问答回答也补上了通知；点击通知按 kind 直达对应页面。2026-11-30 后端部署通知标题收口：悄悄留言与情侣问答回答的通知标题不再拼正文 / 回答摘录，只显示「对方留了一条留言」「对方回答了情侣问答」（存量旧通知不回溯改写）。红线不变：聊天只显示「收到一条新消息」，生理期只报类型，私密内容不带正文。", points:["浏览器推送 + Android 原生提醒","Bark / Server酱 / PushPlus 等 9 种第三方渠道","失败自动重试","2.8.1 明文标题 + 摘录（按 kind 生成）","点击按 kind 直达：记录弹层 / 纪念日列表 / 生理期页 / 聊天页","标题收口（2026-11-30）：悄悄留言 / 问答回答的通知标题不带正文"]},
-  {icon:"💾", name:"数据保障", short:"每日自动备份，导出、恢复、迁移全链路；2.8.2 备份门控治本。", desc:"数据在自己手里，也要对自己负责：每日自动备份保留 7 份，支持手动备份、个人数据导出，以及完整的恢复与跨设备迁移。2.8.2 把备份门控治本：维护步骤互相隔离（一步出错不连累备份）、自动与手动备份锚点分离（部署时的手动备份不再顺延自动备份）、/api/status 可直接读到上次备份与下次到期、连续 48 小时没有成功备份会自动发通知告警。", points:["每日自动备份（保留 7 份）","手动备份","个人数据导出","完整恢复与迁移","维护步骤隔离 · 自动 / 手动锚点分离","48 小时无成功备份自动告警","维护活性可观测（2.8.5）：/api/status 读进程启动、四步成功 / 失败留痕与待转码数"]},
-  {icon:"🎵", name:"音乐", short:"只收 kind=music 的歌：本地、投放导入与在线预览；2.9.9 支持本地上传自动进库。", desc:"音乐页边界按记录类型划分——只有 kind=music 本身进歌单，聊天语音与录音附件永不混入。NAS 的 data/media/music/ 顶层自动扫描入库，保留原文件名并读取标签，兼容旧投放目录；动态可挂歌曲卡，全局单引擎与语音互斥。2.9.9 起音乐支持本地上传自动进库；同版发布器「音频」tile 已下线，媒体入口回到图片 / 视频 / 录音 / 音乐四项。", points:["歌单只收 kind=music 记录","music-drop 投放文件夹自动导入","动态 / 时光歌曲卡（失效有占位）","全局播放引擎 + 通知栏播放器","本地上传自动进库（2.9.9）","「音频」tile 下线（2.9.9）：发布入口为图片 / 视频 / 录音 / 音乐"]},
-  {icon:"🌸", name:"生理期", short:"独立加密库，双方可见可改；2.8.2 起「待确认模型」：只记已确认天数。", desc:"数据存独立加密的 period.db（共享密钥），双方都能看、能建、能改、能删，仅恢复限作者。预测公式只存在于前端（Web period.js 与 App 1:1 移植，后端零计算）；四阶段配色为 App 定版的清透柔和方案 B。2.8.2 起换「待确认模型」：经期长度只记已确认天数（新建段 1 天起，不再用历史平均预填），最后一段超过已确认天数还没确认结束就显示「待确认」（经期色 + 虚边、最长 7 天），平均经期只统计已定稿段；分期改按实际段界涂色，预测迟到的日子不再是无分期的空白格。2.8.7 起预测换上动态加权预测算法（新版 period.js 与 App 1:1 同口径），待确认模型界面同步收尾。2.8.8 修复涂色覆盖：真实经期日不再被易孕期涂色覆盖，App 与 Web 双端一致。", points:["独立 period.db 加密存储","双方可见可编辑","预测公式纯前端 1:1 移植","经期 / 卵泡 / 排卵 / 黄体四色","待确认模型：长度只记已确认天数 · 新建 1 天起","待确认段不进平均统计 · 分期按实际段界无空白日","动态加权预测算法（2.8.7）：新版 period.js 与 App 1:1 同口径","待确认模型界面收尾（2.8.7）","涂色修复（2.8.8）：真实经期日不被易孕期涂色覆盖，双端一致"]},
-  {icon:"📍", name:"自动报备与位置守护 · 2.9.9", short:"原生定位 + 自动报备全量上线：四页签一屏、高德真地图、双人视角隔离、一套账对账；3.0.0 将改点位采样。", desc:"路线 B：原生 LocationManager 采样、端上 GCJ-02 转换、零 GMS 依赖，轨迹保留 15 天。报备组件已交付（我们页宽卡 + 详情页），后端 P0、Flutter 报备入口 P0 与伴侣共享开关页 P1 均已落地并收单（首页胶囊条 + 事件流 ack + 四项共享开关页）；报备后端已提前部署 NAS，报备全链路已于 2026-11-24 真机验收通过（胶囊发送 → 对象收到 → ack 回执 → 关 events 后 422 +「去开启」→ 开关页重开 → 重发成功，整链无异常）。24h 双机验证提前复盘未通过——静止心跳原是写在定位回调里的门控、不是真定时器；fix7 改 AlarmManager 定时心跳、fix8 补看门狗与计数口径，均已交付收单。现已正式发版：main 合并 c8b3dcf + 进位 f9f32e5（2.8.0+280），NAS 已换 v2.8.0 正式镜像（/api/status version=2.8.0、build=f9f32e5-20261124，双注册表 digest sha256:6392022a…），Release app-v2.8.0 已设为 Latest（APK sha256 fe8b7886…，签名 7822c36e…123a4，aapt 2280/2.8.0）；门禁取 CI（1007 过 + 1 跳过与基线对齐）。发版构建过夜复验已跑数并裁定未通过（2026-11-25）：yang 机干净过关（141 点、零断档、最大间隔 10.5 分钟），对象机 01:14 后整段静默 469 分钟、心跳点 0——已定案为该设备电池硬件问题（机主本机整夜零断档），定位线收口、不修；2.8.1（通知明文与直达）、2.8.2（生理期待确认模型）、2.8.3（仅更新器加固）、2.8.4（编辑媒体预览 + 列表底距两条真机报障修复）、2.8.5（可观测性收尾：维护活性字段 + SSE 双端契约护栏）与 2.8.6（依赖升级专题收官：go_router 17.5.0 / riverpod 3.4.3 / file_picker 9.2.3 + auth ref.mounted 守卫 + 依赖源切 pub.dev）已接续发布。2.8.7（2026-11-29）起自动报备全量上线：报备页四页签（今日 / 轨迹 / 手机 / 设置）一屏呈现，轨迹页接可拖动高德真地图并支持全屏，今日页双人视角隔离（默认看 TA、左上角可切我 / TA），手机页使用数据改为一套账对账（总量 / 最长连续 / 正在使用 / Top5 同源派生）；同版定位展示二修（停留点折叠展示线、静止日已移动≈0、自适应锚点锁）。2.8.8（2026-11-30）起：道路吸附前端上线（轨迹按步行 / 骑行 / 驾车分段着色、图例、全屏 HUD，后端已先行上线）；定位断联检测（L2）端侧同步上线、功能自本版激活（日间 45 分钟 / 夜间 90 分钟无定位更新经企业微信提醒机主）；轨迹页新增日历选日（可看近 15 天任意一天）；轨迹底图异常已修复（高德未开通计费能力的提示不再误杀真地图）。高德定位换源的影子评估裁定未下，定位源保持手机原生；进程被杀后定位自动恢复（L1）已随 2.9.1 上线。2.8.9 热修（2026-11-30）修复 L2 期望态上报漏带写操作头 X-Love-Space: 1、导致上报全被服务器 403 拒绝、peer_collector_expected 落库恒 0 行的缺陷（提交 9867347，后端未随热修部署）；双机已更新到 2.8.9，执行方回读确认该键双机均落 true（yang 本机 16:28、对象机 16:25），上报日志由 403 五次变为 200 五次，L2 断联巡检对双机已正式武装，L2 落行项关闭。2.9.1（2026-12-01，tag v2.9.1，CI 全绿）：定位被杀自恢复（L1）上线——消息服务协同复活 + WorkManager 周期看门狗 + 最近任务加锁指引，恢复所需的开关状态、登录凭证、线路地址经 AndroidKeyStore 加密存于原生侧；定位频率自适应三档（步行 60 秒 / 骑行·慢速车 30 秒 / 开车 15 秒，连续两点落入新速度带才切档，静止维持 15 分钟心跳）。", points:["原生三 provider · 25m 位移 / 5min 心跳","期望态提示 + 电池豁免入口","报备摘要：TA · N 分钟前 · 电量 X%","手动报备 + ack 已收到态","首页胶囊条一键发预设 · 离线队列幂等补发","伴侣共享开关页：四项开关 · 422「去开启」闭环","报备全链路真机验收通过（2026-11-24）","静止心跳：AlarmManager 真定时器 + 看门狗兜底（fix7 / fix8）","已随 2.8.0 正式发布（main f9f32e5 · Release Latest）","自动报备四页签一屏（2.8.7）：今日 / 轨迹 / 手机 / 设置","轨迹页高德真地图：可拖动 + 全屏","今日页双人视角隔离：默认看 TA，左上角可切我 / TA","手机页一套账对账：总量 / 最长连续 / 正在使用 / Top5 同源派生","定位展示二修：停留点折叠展示线（静止日已移动≈0）+ 自适应锚点锁","道路吸附前端（2.8.8）：步行 / 骑行 / 驾车分段着色 + 图例 + 全屏 HUD","定位断联检测 L2（2.8.8 激活）：日间 45 分钟 / 夜间 90 分钟无更新经企业微信提醒","轨迹日历选日（2.8.8）：可看近 15 天任意一天","轨迹底图异常修复（2.8.8）：计费能力提示不再误杀真地图","L2 期望态上报修复（2.8.9）：补写操作头 X-Love-Space: 1，修 403 落库缺陷","被杀自恢复 L1（2.9.1）：消息服务协同复活 + WorkManager 周期看门狗 + 最近任务加锁指引","恢复凭据原生加密（2.9.1）：开关状态 / 登录凭证 / 线路地址经 AndroidKeyStore 加密存于原生侧","频率自适应三档（2.9.1）：步行 60 秒 / 骑行·慢速车 30 秒 / 开车 15 秒，连续两点入带才切档，静止 15 分钟心跳","3.0.0 · C 线：定位改点位采样（已解冻并入），使用数据修复同线推进","今晚清零（2026-12-03 00:00）：清空全部历史定位数据并准点重启容器，作为点位采样清零起点"]}
+  {icon:"🏠", name:"首页", short:"恋爱天数、今日心情、纪念日倒计时与快捷报备胶囊，一打开就看到彼此。", desc:"空间的门面：你们在一起多久、今天心情如何、下一个重要日子还有几天，快捷报备与年度回忆也在这里汇合。", points:["恋爱天数自动计数","双方今日心情一览","下个纪念日倒计时","历史上的今天与年度小结","快捷报备胶囊条"]},
+  {icon:"🕰", name:"时光", short:"图文 / 视频 / 语音 / 歌曲卡动态，点赞评论，支持补记过去。", desc:"两个人的朋友圈，只有彼此能看。可以补记第一次见面那天，也可以按日期、作者、类型、关键词翻阅回忆，支持图片 / 视频分开选择并保留原图拍摄位置。", points:["图文 / 视频 / 语音 / 歌曲卡动态","点赞与评论","支持补记过去的日子","按日期 / 作者 / 类型 / 关键词筛选","编辑已有记录时媒体按类型预览"]},
+  {icon:"🖼", name:"相册", short:"照片地图、拍摄时间排序、吸顶月份与共享/个人加密相册。", desc:"不用手动整理：发动态时带的图片会自动汇总进相册，支持拍摄时间排序、照片地图、3/4 列切换与吸顶月份。支持普通主题相册、共享加密相册与个人私密相册（完全账号隔离）。", points:["动态照片自动汇总与照片地图","按拍摄时间排序 · 吸顶月份 · 3/4 列切换","普通主题相册、共享加密相册与个人私密相册","直传照片软删进回收站，删普通相册不删照片"]},
+  {icon:"💬", name:"消息", short:"双人即时聊天，文字 / 图片 / 语音 / 视频 / 歌曲卡 / 语音转文字全支持。", desc:"只属于两个人的聊天：支持语音转文字（ASR）、逐人气泡皮肤、自定义壁纸与表情贴纸；断线自动重连、失败重试、防重复发送。", points:["文字 / 图片 / 语音 / 视频 / 歌曲卡 / 位置","离线语音转文字（ASR）","断线重连 · 失败重试 · client_id 去重","逐人气泡皮肤与自定义壁纸"]},
+  {icon:"💑", name:"我们", short:"纪念日、愿望清单、情侣问答、共同打卡与自动记账都在这。", desc:"经营关系的工具箱：纪念日支持公历/农历与提前提醒，愿望清单一起攒，情侣问答每天多了解对方一点，共同打卡坚持约定，还有共同账本与自动记账。", points:["纪念日（公历 / 农历 / 每年重复 / 提前提醒）","共同愿望清单 · 每日心情 · 留言板","情侣问答 · 共同打卡","共同账本与自动记账"]},
+  {icon:"🌙", name:"个人角落", short:"私密日记完全隔离，还有草稿箱、定时惊喜与个人心愿。", desc:"即使在两个人的空间里，也留一块只属于自己的地方：日记、草稿、未公开惊喜与个人私密相册均完全账号隔离；定时惊喜到期自动公开。删掉的东西先进回收站——永不自动删除，只能由作者手动彻底删除。", points:["私密日记（完全账号隔离）","草稿箱与个人心愿","定时惊喜（到期自动公开）","回收站永不自动删除 · 作者可彻底删除"]},
+  {icon:"🔔", name:"通知中心", short:"11+ 种渠道，失败自动重试，按类型明文提醒并直达页面。", desc:"浏览器系统推送（含 iPhone 主屏幕网页）、Android 原生提醒，再加上企业微信、SMTP、Bark、Server酱、PushPlus、Webhook、Telegram、钉钉、飞书、ntfy。聊天通知与私密内容不露正文，点击通知按类型直达对应页面。", points:["浏览器推送 + Android 原生提醒","企业微信 / Bark / Server酱等 9 种外部渠道","失败自动重试","聊天与私密内容不带正文，点击直达对应页"]},
+  {icon:"💾", name:"数据保障", short:"每日流式 AES-GCM 加密备份，支持导出（HTML/JSON/Markdown）与完整迁移。", desc:"数据在自己手里，也要对自己负责：每日自动备份保留 7 份，自动/手动锚点分离，48 小时无成功备份自动告警；支持 HTML/JSON 与 Obsidian Markdown 导出及跨设备完整恢复迁移。", points:["每日自动备份（流式 AES-GCM 加密，保留 7 份）","维护步骤隔离 · 自动 / 手动锚点分离 · 48 小时告警","个人数据导出（HTML/JSON + Obsidian Markdown）","完整恢复与跨设备迁移"]},
+  {icon:"🎵", name:"音乐", short:"多源在线搜索、LX 无权限 Deno 沙箱、256k 试听与平铺本地曲库。", desc:"音乐页边界按记录类型划分——只有 kind=music 本身进歌单，聊天语音与录音附件永不混入。支持 data/media/music/ 自动扫描入库、多音源搜索与换源纠错（网易云 / 酷狗 / 酷我 / LX 脚本 / 平台扫码与短信登录）、本地缓存瞬时播放及通知栏全局播放器。", points:["歌单只收 kind=music 记录","data/media/music/ 顶层自动扫描入库","多源搜索与 256k 试听 + 换源纠错","LX 脚本在零权限 Deno 沙箱执行","全局播放引擎 + 通知栏播放器（与语音互斥）"]},
+  {icon:"✈️", name:"双人旅记", short:"AI 行程规划、高德地点标点、每日计划、行囊清单与旅行预算。", desc:"为每一次共同出发准备的旅行工作台：支持 AI 行程与预订预览、高德地点检索与地图标点、按天编排行程、勾选行囊清单、记录照片笔记与旅行预算，旅程结束后一键生成双人回忆。", points:["AI 行程规划与预订预览","高德地点搜索与地图标点","每日行程 / 行囊清单 / 照片笔记","共同旅行预算与回忆生成"]},
+  {icon:"🌸", name:"生理期", short:"独立加密库，动态加权预测算法与「待确认模型」，双方可见可改。", desc:"数据存独立加密的 period.db（共享密钥），双方都能看、能建、能改、能删，仅恢复限作者。预测公式在 Web 与 App 1:1 同步实现，支持动态加权预测与「待确认模型」（只记已确认天数、最长 7 天待确认态、分期按实际段界涂色）。", points:["独立 period.db 加密存储","双方可见可编辑","动态加权预测算法双端同口径","经期 / 卵泡 / 排卵 / 黄体四色","待确认模型：只记已确认天数，不混入平均统计"]},
+  {icon:"📍", name:"自动报备与位置守护", short:"高德定位主源 + 原生回退、道路吸附、L1 自恢复与 L2 断联企微告警。", desc:"定位数据只存自有服务器，轨迹保留 15 天滚动删除。报备页四页签（今日 / 轨迹 / 手机 / 设置）一屏呈现，轨迹页接入可拖动高德真地图与交通方式分段着色；L1 凭 AndroidKeyStore 加密副本实现被杀自恢复，L2 断联巡检经企业微信兜底提醒，四项共享开关随时可控。", points:["高德主源 + 原生回退 · 零 GMS 依赖","步行 / 中速 / 车速自适应三档频率","高德真地图 + 道路吸附分段着色","快捷报备胶囊条 + 离线队列幂等补发","四项伴侣共享开关随时可控","L1 被杀自恢复 + L2 断联企微告警"]}
 ];
 var grid = document.getElementById('featGrid');
 var detail = document.getElementById('featDetail');

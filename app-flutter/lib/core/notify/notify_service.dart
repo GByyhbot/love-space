@@ -58,6 +58,8 @@ class NotifyCoordinator {
   static final NotifyCoordinator instance = NotifyCoordinator._();
 
   AppLifecycleListener? _lifecycle;
+  ProviderSubscription<AsyncValue<String>>? _baseSub;
+  ProviderSubscription<bool>? _chatActiveSub;
 
   /// 全局初始化（LoveApp 首帧前调用一次；仅 Android——iOS 不在本段）。
   static Future<void> platformInit() async {
@@ -129,17 +131,22 @@ class NotifyCoordinator {
       },
       onPause: () => sendToTask({'type': 'foreground', 'value': false}),
     );
-    // ⑤ 线路跟随：baseProvider 变化 → 服务重连新线路
-    ref.listen<AsyncValue<String>>(api.baseProvider, (prev, next) {
-      final base = next.value;
-      if (base != null && base != prev?.value) {
-        sendToTask({'type': 'route', 'base': base});
-      }
-    });
-    // ⑥ 进聊天页即清聊天通知（提示词：进页面即清，别让通知栏留一堆已读）
-    ref.listen<bool>(chatPageActiveProvider, (prev, next) {
-      if (next && prev != true) clearChatNotifications();
-    });
+    // ⑤ 线路跟随：baseProvider 变化 → 服务重连新线路（enterShell 在 Future.microtask
+    // 中异步执行，必须使用 ref.listenManual 并在 leaveShell 关闭，禁止在 build 外调 ref.listen）
+    _baseSub?.close();
+    _chatActiveSub?.close();
+    if (ref.context.mounted) {
+      _baseSub = ref.listenManual<AsyncValue<String>>(api.baseProvider, (prev, next) {
+        final base = next.value;
+        if (base != null && base != prev?.value) {
+          sendToTask({'type': 'route', 'base': base});
+        }
+      });
+      // ⑥ 进聊天页即清聊天通知（提示词：进页面即清，别让通知栏留一堆已读）
+      _chatActiveSub = ref.listenManual<bool>(chatPageActiveProvider, (prev, next) {
+        if (next && prev != true) clearChatNotifications();
+      });
+    }
     // ⑦ 冷启动通知点击（launch 详情只在 App 冷启动由通知拉起时有值）
     handleColdLaunch();
     // ⑧ 消费服务判定结果
@@ -148,14 +155,34 @@ class NotifyCoordinator {
     unawaited(syncPeerCollectorExpected());
   }
 
-  /// 离开主框架（shell_page dispose：登出/会话失效）。停服务 + 停上报。
+  /// 离开主框架（shell_page dispose：登出/会话失效）。停服务 + 停上报 + 清后台凭据。
   Future<void> leaveShell() async {
+    _baseSub?.close();
+    _baseSub = null;
+    _chatActiveSub?.close();
+    _chatActiveSub = null;
     FlutterForegroundTask.removeTaskDataCallback(onTaskData);
     _lifecycle?.dispose();
     _lifecycle = null;
+    await clearTaskConfig();
     if (Platform.isAndroid) {
       try {
         await FlutterForegroundTask.stopService();
+      } catch (_) {}
+    }
+  }
+
+  /// 登出/401 清理前台服务持久化通道里的会话凭据，避免 autoRunOnBoot 重启旧账号会话。
+  static Future<void> clearTaskConfig() async {
+    if (!Platform.isAndroid) return;
+    for (final key in const [
+      kTaskKeyBase,
+      kTaskKeyToken,
+      kTaskKeyMyId,
+      kTaskKeyPartner,
+    ]) {
+      try {
+        await FlutterForegroundTask.removeData(key: key);
       } catch (_) {}
     }
   }

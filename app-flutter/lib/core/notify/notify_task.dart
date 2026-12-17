@@ -209,6 +209,7 @@ class NotifyTaskHandler extends TaskHandler {
         if (newBase.isNotEmpty && newBase != _base) {
           _log('线路切换 → $newBase');
           _base = newBase;
+          _dio?.close(force: true);
           _dio = null;
           _reconnectNow();
         }
@@ -216,6 +217,7 @@ class NotifyTaskHandler extends TaskHandler {
         final newToken = (msg['token'] ?? '').toString();
         if (newToken.isNotEmpty && newToken != _token) {
           _token = newToken;
+          _dio?.close(force: true);
           _dio = null;
           _reconnectNow();
         }
@@ -288,6 +290,7 @@ class NotifyTaskHandler extends TaskHandler {
       baseUrl: _base,
       connectTimeout: const Duration(seconds: 10),
       receiveTimeout: const Duration(seconds: 30),
+      followRedirects: false,
       validateStatus: (s) => s != null && s < 500,
       headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
     ));
@@ -322,6 +325,12 @@ class NotifyTaskHandler extends TaskHandler {
             headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
           ),
         );
+        if (rsp.statusCode == 401) {
+          _setStatus('SSE 401，等待会话刷新',
+              error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
+          _log('SSE 401，等待会话刷新');
+          return;
+        }
         if ((rsp.statusCode ?? 0) >= 300) {
           _setStatus('SSE HTTP ${rsp.statusCode}',
               error: 'SSE HTTP ${rsp.statusCode}');

@@ -1,9 +1,10 @@
 import os
 import tempfile
 
-# 必须在导入 app 之前设置：隔离的数据目录 + 关闭后台线程
+# 必须在导入 app 之前设置：隔离的数据目录 + 关闭后台线程 + 开启服务端 HPP 供沙箱测试覆盖
 os.environ.setdefault('DATA_DIR', tempfile.mkdtemp(prefix='love-test-'))
 os.environ.setdefault('RUN_WORKER', 'false')
+os.environ.setdefault('WATCH_SERVER_HPP', '1')
 
 import pytest
 from fastapi.testclient import TestClient

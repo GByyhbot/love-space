@@ -32,7 +32,7 @@ import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
-    show filledFieldDecoration, showFormSheet;
+    show OwnedDisposables, filledFieldDecoration, showFormSheet;
 import 'music_settings_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
@@ -359,6 +359,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       title: '上传本地歌曲',
       saveLabel: '上传到音乐库',
       cancelLabel: '取消',
+      disposables: [titleCtrl, contentCtrl],
       builder: (_) => Form(
         key: formKey,
         child: Column(mainAxisSize: MainAxisSize.min,
@@ -460,7 +461,9 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       isScrollControlled: true,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
-      builder: (sheetCtx) => StatefulBuilder(
+      builder: (sheetCtx) => OwnedDisposables(
+        disposables: [queryCtrl],
+        child: StatefulBuilder(
         builder: (sheetCtx, setSheetState) => AppleSheetContainer(
           title: replace == null ? '搜歌入单' : '更换音源 · ${librarySong(replace).title}',
           onClose: () => Navigator.of(sheetCtx).pop(),
@@ -611,6 +614,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
             ),
           ]),
         ),
+        ),
       ),
     );
   }
@@ -631,6 +635,7 @@ class _MusicPageState extends ConsumerState<MusicPage> {
       title: '编辑这首歌',
       saveLabel: '保存',
       cancelLabel: '取消',
+      disposables: [titleCtrl, contentCtrl],
       builder: (_) => Form(
         key: formKey,
         child: Column(mainAxisSize: MainAxisSize.min,

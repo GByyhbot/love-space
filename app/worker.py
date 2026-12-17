@@ -378,6 +378,7 @@ def deliver():
     def deliver_channel(channel_rows):
         for row in channel_rows:
             with connect() as c:
+                c.execute('BEGIN IMMEDIATE')
                 if not row['enabled']:
                     c.execute("UPDATE deliveries SET status='skipped' WHERE id=?", (row['id'],))
                     continue
@@ -660,8 +661,13 @@ def _backup_step():
             with connect() as c:
                 db.set_setting(c, 'last_backup', now() - 86400 + BACKUP_RETRY_AFTER)
                 day = dt.datetime.now(dt.timezone.utc).date().isoformat()
-                db.notice(c, 'backup', '未设置备份密码，已跳过备份：请在服务器环境变量里配置 BACKUP_PASSWORD',
-                          dedupe='backup-no-password:' + day)
+                reason = str(exc)
+                if 'BACKUP_PASSWORD' in reason:
+                    db.notice(c, 'backup', '未设置备份密码，已跳过备份：请在服务器环境变量里配置 BACKUP_PASSWORD',
+                              dedupe='backup-no-password:' + day)
+                else:
+                    db.notice(c, 'backup', reason or '自动备份已跳过，请检查服务器存储与配置',
+                              dedupe='backup-refused:' + day)
         except Exception as exc:
             # 通知里只能说人话，真实原因（磁盘满 / 权限 / 密钥损坏）进日志
             log.exception('自动备份失败')

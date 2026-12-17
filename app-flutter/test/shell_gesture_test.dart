@@ -695,7 +695,9 @@ void main() {
     Finder dockOpacityF() => find.byKey(const Key('shell-dock-opacity'));
 
     double opacityOf(WidgetTester tester) =>
-        tester.widget<AnimatedOpacity>(dockOpacityF()).opacity;
+        tester.widget<AnimatedSlide>(dockOpacityF()).offset == Offset.zero
+            ? 1.0
+            : 0.0;
 
     /// 切到时光 tab 并聚焦搜索框。
     Future<void> focusTimelineSearch(

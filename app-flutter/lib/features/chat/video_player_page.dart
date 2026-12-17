@@ -54,35 +54,49 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
   }
 
   Future<void> _setup() async {
+    VideoPlayerController? created;
     try {
-      final VideoPlayerController c;
       final local = widget.localPath?.trim() ?? '';
       if (local.isNotEmpty) {
-        c = VideoPlayerController.file(File(local));
+        created = VideoPlayerController.file(File(local));
       } else {
         final base = await ref.read(chatBaseProvider.future);
+        if (!mounted) return;
         final headers = await ref.read(mediaCookieHeadersProvider.future);
-        c = VideoPlayerController.networkUrl(
+        if (!mounted) return;
+        created = VideoPlayerController.networkUrl(
           Uri.parse(mediaUrl(base, widget.mid)),
           httpHeaders: headers,
         );
       }
-      _controller = c;
-      await c.initialize();
+      _controller = created;
+      await created.initialize();
       if (!mounted) {
-        await c.dispose();
+        if (identical(_controller, created)) {
+          _controller = null;
+          await created.dispose();
+        }
         return;
       }
-      await c.play();
-      setState(() {});
+      await created.play();
+      if (mounted) setState(() {});
     } catch (e) {
+      if (!mounted && created != null && identical(_controller, created)) {
+        _controller = null;
+        try {
+          await created.dispose();
+        } catch (_) {}
+        return;
+      }
       if (mounted) setState(() => _error = '视频加载失败，稍后再试');
     }
   }
 
   @override
   void dispose() {
-    _controller?.dispose();
+    final c = _controller;
+    _controller = null;
+    c?.dispose();
     super.dispose();
   }
 

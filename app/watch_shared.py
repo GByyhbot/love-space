@@ -114,20 +114,14 @@ def validate_proxy_url(raw: str) -> str:
 
 
 def is_private_or_lan_host(url: str) -> bool:
+    from . import net_guard
     parsed = urlsplit(url)
     host = (parsed.hostname or '').strip().lower()
-    if not host:
-        return True
-    if host in ('localhost', 'localhost.localdomain') or host.endswith('.local') or host.endswith('.internal'):
-        return True
-    try:
-        ip = ipaddress.ip_address(host)
-        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
-    except ValueError:
-        return False
+    return net_guard.is_blocked_hostname(host)
 
 
-def assert_public_url(url: str) -> str:
+def assert_public_url(url: str, *, resolve_dns: bool = False) -> str:
+    from . import net_guard
     parsed = urlsplit((url or '').strip())
     if parsed.scheme.lower() not in ('http', 'https'):
         raise HppError('仅允许 http/https 地址', 400, 'NETWORK')
@@ -135,6 +129,13 @@ def assert_public_url(url: str) -> str:
         raise HppError('目标地址格式不安全', 400, 'NETWORK')
     if is_private_or_lan_host(url):
         raise HppError('不允许访问内网或回环地址', 403, 'NETWORK')
+    if resolve_dns:
+        try:
+            net_guard.resolve_public_ips(parsed.hostname, parsed.port)
+        except OSError:
+            pass
+        except ValueError:
+            raise HppError('不允许访问内网或回环地址', 403, 'NETWORK') from None
     return url
 
 

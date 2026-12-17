@@ -131,6 +131,12 @@ object L1SecureStore {
 
     fun readBaseUrl(ctx: Context): String? = read(ctx, KEY_BASE)
 
+    /** 登出 / 401 时彻底清空 L1 原生恢复副本（开关态、会话 Cookie、线路地址）。 */
+    fun clearAll(ctx: Context) {
+        runCatching { prefs(ctx).edit().clear().apply() }
+            .onFailure { android.util.Log.w("L1SecureStore", "clearAll failed") }
+    }
+
     /** 单测/诊断：验证 key 可用（往返）。 */
     fun selfTest(): Boolean {
         val key = getOrCreateKey() ?: return false

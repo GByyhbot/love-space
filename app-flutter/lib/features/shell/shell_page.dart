@@ -200,7 +200,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             avatarSlotPrefix: 'avatar:${sender?.id ?? r.author}',
             onTap: () {
               if (mounted && !ref.read(chatPageActiveProvider)) {
-                context.push('/chat');
+                context.push('/messages');
               }
             },
           );
@@ -389,9 +389,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   ChromeMetrics.dockInset + MediaQuery.paddingOf(context).bottom,
               child: IgnorePointer(
                 ignoring: dockHidden,
-                child: AnimatedOpacity(
+                child: AnimatedSlide(
                   key: const Key('shell-dock-opacity'),
-                  opacity: dockHidden ? 0.0 : 1.0,
+                  offset: dockHidden ? const Offset(0, 1.5) : Offset.zero,
                   duration: dockHidden ? Motion.fast : Motion.base,
                   curve: Curves.easeOutCubic,
                   child: WebDock(

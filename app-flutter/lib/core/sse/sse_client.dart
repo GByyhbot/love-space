@@ -61,6 +61,7 @@ class SseClient extends Notifier<SseState> {
   Timer? _watchdog;
   DateTime _lastDataAt = DateTime.now();
   AppLifecycleListener? _lifecycle;
+  CancelToken? _cancel;
   StreamSubscription<List<int>>? _streamSub;
   final _eventsController = StreamController<SseEvent>.broadcast();
 
@@ -106,25 +107,43 @@ class SseClient extends Notifier<SseState> {
     if (kDebugMode) debugPrint(text);
   }
 
+  void _closeStream() {
+    _backoff?.cancel();
+    _backoff = null;
+    if (_cancel != null && !_cancel!.isCancelled) {
+      _cancel!.cancel('sse closed');
+    }
+    _cancel = null;
+    unawaited(_streamSub?.cancel());
+    _streamSub = null;
+  }
+
   void stop() {
     _running = false;
-    _backoff?.cancel();
+    _closeStream();
+    _watchdog?.cancel();
+    _watchdog = null;
     state = const SseState(phase: SsePhase.stopped);
   }
 
   Future<void> _connect() async {
     if (_disposed || !_running || !_foreground) return;
+    _closeStream();
+    final cancel = CancelToken();
+    _cancel = cancel;
     state = const SseState(phase: SsePhase.connecting);
     final Dio sse;
     try {
       sse = await ref.read(dioProvider.future);
     } catch (e) {
-      _scheduleRetry('dio 不可用: $e');
+      if (!cancel.isCancelled) _scheduleRetry('dio 不可用: $e');
       return;
     }
+    if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
     try {
       final rsp = await sse.get<ResponseBody>(
         AppConfig.ssePath,
+        cancelToken: cancel,
         // 🔴 2.5.10 真机诊断修复：null 是「继承 BaseOptions 6s」不是禁用——
         // 心跳 5s 贴着 6s 上限，中转线一缓冲就断，前台 SSE 频繁断连
         // （机主「角标经常迟到、必须下拉刷新」根因）。显式禁用；死链检测
@@ -134,16 +153,26 @@ class SseClient extends Notifier<SseState> {
           receiveTimeout: Duration.zero,
         ),
       );
-      if ((rsp.statusCode ?? 0) >= 300) {
-        state = SseState(phase: SsePhase.stopped, lastError: 'HTTP ${rsp.statusCode}');
+      if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
+      final code = rsp.statusCode ?? 0;
+      if (code == 401) {
+        state = const SseState(phase: SsePhase.stopped, lastError: 'HTTP 401');
+        return;
+      }
+      if (code >= 300) {
+        _scheduleRetry('HTTP $code');
         return;
       }
       _attempt = 0;
+      _touch();
       state = const SseState(phase: SsePhase.connected);
       String carry = '';
       StreamSubscription<List<int>>? sub;
       sub = rsp.data!.stream.listen((chunk) {
-        if (_disposed || !_running || !_foreground) { sub?.cancel(); return; }
+        if (_disposed || !_running || !_foreground || cancel.isCancelled) {
+          sub?.cancel();
+          return;
+        }
         _touch();
         // 2.8.5：解析逻辑抽到 parseSseChunk（纯函数、可测），行为不变
         final parsed = parseSseChunk(carry, utf8.decode(chunk, allowMalformed: true));
@@ -152,16 +181,27 @@ class SseClient extends Notifier<SseState> {
           _eventsController.add(e);
         }
       }, onDone: () {
-        _scheduleRetry('stream ended');
+        if (identical(_cancel, cancel) && !cancel.isCancelled) {
+          _scheduleRetry('stream ended');
+        }
       }, onError: (Object e) {
-        _scheduleRetry(e.toString());
+        if (identical(_cancel, cancel) && !cancel.isCancelled) {
+          _scheduleRetry(e.toString());
+        }
       });
       _streamSub = sub;
     } on DioException catch (e) {
-      // 401 = 会话失效：不重连（全局 401 拦截已触发回登录）
-      state = SseState(phase: SsePhase.stopped, lastError: '${e.response?.statusCode}');
-      return;
+      if (e.type == DioExceptionType.cancel || cancel.isCancelled) {
+        return;
+      }
+      if (e.response?.statusCode == 401) {
+        // 401 = 会话失效：不重连（全局 401 拦截已触发回登录）
+        state = const SseState(phase: SsePhase.stopped, lastError: '401');
+        return;
+      }
+      _scheduleRetry(e.message ?? e.toString());
     } catch (e) {
+      if (cancel.isCancelled) return;
       _scheduleRetry(e.toString());
     }
   }
@@ -178,7 +218,7 @@ class SseClient extends Notifier<SseState> {
 
   void _pause() {
     _foreground = false;
-    _backoff?.cancel();
+    _closeStream();
     state = const SseState(phase: SsePhase.stopped);
   }
 
@@ -193,10 +233,9 @@ class SseClient extends Notifier<SseState> {
   void _teardown() {
     _disposed = true;
     _running = false;
-    _backoff?.cancel();
+    _closeStream();
     _watchdog?.cancel();
     _watchdog = null;
-    _streamSub?.cancel();
     _lifecycle?.dispose();
     _eventsController.close();
   }

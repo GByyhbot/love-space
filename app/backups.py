@@ -284,6 +284,13 @@ def create_backup(anchor='manual'):
                             if filename and (folder / filename).is_file():
                                 archive.write(folder / filename, 'media/' + filename,
                                               compress_type=zipfile.ZIP_STORED)
+                    bubbles_root = db.DATA / 'bubbles'
+                    if bubbles_root.is_dir():
+                        for bpath in sorted(bubbles_root.rglob('*')):
+                            if bpath.is_file() and not bpath.is_symlink():
+                                rel = bpath.relative_to(bubbles_root).as_posix()
+                                archive.write(bpath, 'bubbles/' + rel,
+                                              compress_type=zipfile.ZIP_STORED)
                 # 口令已在入口校验过，这里必然走加密分支：产物永远是 .zip.enc
                 encrypted = encrypt_file(temp_target, password)
                 encrypted.replace(target.with_name(target.name + '.enc'))
@@ -312,7 +319,9 @@ def user_export(user_id):
     # Build export from the same visibility checks used by the application, never a raw DB dump.
     path = db.DATA / 'tmp' / (db.uid() + '.zip')
     with storage_lock, connect() as c:
-        records = [serialize(c, r, user_id) for r in c.execute('SELECT * FROM records ORDER BY created') if db.visible(r, user_id)]
+        hidden_albums = db.other_personal_album_ids(c, user_id)
+        records = [serialize(c, r, user_id) for r in c.execute('SELECT * FROM records ORDER BY created')
+                   if db.visible_record(c, r, user_id, hidden_albums)]
         # 生理期在独立的 period.db：导出「我们的回忆」时不能少掉这一块
         records.extend(period.rows_for(user_id))
         records.sort(key=lambda item: item['created'])
@@ -413,7 +422,9 @@ def _extract_backup(archive, destination, password=''):
         raise ValueError('这份备份的主密钥是加密的，请提供备份密码')
     for item in archive.infolist():
         name = item.filename
-        if name not in {'love.db', 'period.db', 'secret.key', 'secret.key.enc', 'manifest.json'} and not name.startswith('media/'):
+        if (name not in {'love.db', 'period.db', 'secret.key', 'secret.key.enc', 'manifest.json'}
+                and not name.startswith('media/')
+                and not name.startswith('bubbles/')):
             raise ValueError('备份包含未知文件')
         if not (destination / name).resolve().is_relative_to(destination) or '\\' in name:
             raise ValueError('备份路径不安全')

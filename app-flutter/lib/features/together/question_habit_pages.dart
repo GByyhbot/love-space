@@ -187,6 +187,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
       title: editing ? '编辑问题' : '提个问题',
       saveLabel: editing ? '保存' : '提问',
       cancelLabel: '取消',
+      disposables: [titleCtrl, contentCtrl],
       builder: (setSheetState) => Form(
         key: formKey,
         child: Column(mainAxisSize: MainAxisSize.min,
@@ -293,6 +294,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
       title: (r.body['title'] ?? '问答').toString(),
       saveLabel: mine.isEmpty ? '提交答案' : '更新答案',
       cancelLabel: '取消',
+      disposables: [contentCtrl],
       builder: (_) => Form(
         key: formKey,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -539,6 +541,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
       title: editing ? '编辑目标' : '立个目标',
       saveLabel: editing ? '保存' : '开始坚持',
       cancelLabel: '取消',
+      disposables: [titleCtrl, contentCtrl],
       builder: (_) => Form(
         key: formKey,
         child: Column(mainAxisSize: MainAxisSize.min,

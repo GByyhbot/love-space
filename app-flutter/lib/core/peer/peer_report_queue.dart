@@ -272,6 +272,18 @@ class ReportOutbox {
         return removed;
       });
 
+  /// 登出/401 时清空全部离线待发报备，防止换号后串发上一账号的待发条目。
+  Future<void> clear() => _serialized(() async {
+        final f = await _file();
+        if (f != null && f.existsSync()) {
+          try {
+            f.deleteSync();
+          } catch (_) {
+            await _saveUnlocked(const []);
+          }
+        }
+      });
+
   /// 队列里的遥测条数（暂停态展示 / 测试断言用）。
   Future<int> telemetryCount() async =>
       (await load()).where((e) => e.isTelemetry).length;

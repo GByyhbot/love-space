@@ -120,9 +120,25 @@ class DramaError(Exception):
         self.status = status
 
 
+def _validate_drama_redirect(target_url: str) -> None:
+    from . import net_guard
+    parts = urlsplit(target_url)
+    host = (parts.hostname or '').lower()
+    if parts.scheme not in ('http', 'https') or host in ('localhost', '::1', '0.0.0.0', 'metadata.google.internal'):
+        raise DramaError('上游重定向到不安全地址', 403)
+    try:
+        if net_guard.is_loopback_or_metadata_ip(host):
+            raise DramaError('上游重定向到不安全地址', 403)
+    except ValueError:
+        pass
+
+
 def _client(proxy_url=None, **kw):
+    from . import net_guard
     kw.setdefault('timeout', httpx.Timeout(15.0, connect=8.0))
     kw.setdefault('follow_redirects', True)
+    if kw.get('follow_redirects'):
+        kw.setdefault('event_hooks', {'response': [net_guard.make_redirect_guard(_validate_drama_redirect)]})
     if _transport is None and proxy_url:
         kw['proxy'] = proxy_url
     return httpx.AsyncClient(trust_env=False, transport=_transport, **kw)
@@ -406,17 +422,16 @@ def clean_base(raw):
         raise DramaError('地址要以 http:// 或 https:// 开头', 400)
     if not parts.hostname or ' ' in base:
         raise DramaError('地址格式不对', 400)
-    # 拦住回环与未指定地址，否则这个接口能被拿来打自己
+    # 拦住回环、链路本地、云元数据与未指定地址，防止 SSRF 打本机/元数据
+    from . import net_guard
     host = parts.hostname.lower()
-    if host in ('localhost', '::1', '0.0.0.0'):
+    if host in ('localhost', 'localhost.localdomain', '::1', '0.0.0.0', 'metadata.google.internal'):
         raise DramaError('这个地址填不了', 400)
     try:
-        ip = ipaddress.ip_address(host)
+        if net_guard.is_loopback_or_metadata_ip(host):
+            raise DramaError('这个地址填不了', 400)
     except ValueError:
         pass
-    else:
-        if ip.is_loopback or ip.is_unspecified:
-            raise DramaError('这个地址填不了', 400)
     return base
 
 

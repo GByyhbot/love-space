@@ -22,6 +22,36 @@ import '../../core/ui/segment_highlight.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/submit_morph.dart';
 
+/// 托管临时 [ChangeNotifier]（如弹层中的 [TextEditingController]）生命周期，
+/// 在弹层退场动画结束、子树真正 unmount 时再统一 dispose，避免弹窗关闭瞬间
+/// 仍被退场帧读取而抛异常或泄漏。
+class OwnedDisposables extends StatefulWidget {
+  const OwnedDisposables({
+    super.key,
+    required this.disposables,
+    required this.child,
+  });
+
+  final List<ChangeNotifier> disposables;
+  final Widget child;
+
+  @override
+  State<OwnedDisposables> createState() => _OwnedDisposablesState();
+}
+
+class _OwnedDisposablesState extends State<OwnedDisposables> {
+  @override
+  void dispose() {
+    for (final d in widget.disposables) {
+      d.dispose();
+    }
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
 /// 表单底部 sheet 骨架（2.4.1 通则 A 共用外壳）：全仓录入类弹窗/表单
 /// 一律套同一外壳——抓手 + 标题 + 关闭圆钮 + 内容（键盘升高）+
 /// GlassActionBar（取消 1/3 描边 + 保存 2/3 实心；cancelLabel null =
@@ -39,39 +69,44 @@ Future<bool?> showFormSheet(
   required Widget Function(StateSetter setState) builder,
   required void Function(void Function() closeOk, StateSetter setState) onSave,
   Future<bool> Function()? asyncSave,
+  List<ChangeNotifier> disposables = const [],
 }) {
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     showDragHandle: false,
     backgroundColor: Colors.transparent,
-    builder: (sheetCtx) => StatefulBuilder(
-      builder: (sheetCtx, setSheetState) => AppleSheetContainer(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-        title: title,
-        onClose: () => Navigator.of(sheetCtx).pop(false),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Flexible(
-              child: SingleChildScrollView(child: builder(setSheetState)),
-            ),
-            const SizedBox(height: 10),
-            GlassActionBar(
-              safeAreaBottom: false,
-              cancelLabel: cancelLabel,
-              onCancel: () => Navigator.of(sheetCtx).pop(false),
-              saveLabel: saveLabel,
-              onSave: () =>
-                  onSave(() => Navigator.of(sheetCtx).pop(true), setSheetState),
-              morphOnSave: asyncSave,
-              onMorphSuccess: () => Navigator.of(sheetCtx).pop(true),
-            ),
-          ],
+    builder: (sheetCtx) {
+      final sheet = StatefulBuilder(
+        builder: (sheetCtx, setSheetState) => AppleSheetContainer(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+          title: title,
+          onClose: () => Navigator.of(sheetCtx).pop(false),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Flexible(
+                child: SingleChildScrollView(child: builder(setSheetState)),
+              ),
+              const SizedBox(height: 10),
+              GlassActionBar(
+                safeAreaBottom: false,
+                cancelLabel: cancelLabel,
+                onCancel: () => Navigator.of(sheetCtx).pop(false),
+                saveLabel: saveLabel,
+                onSave: () =>
+                    onSave(() => Navigator.of(sheetCtx).pop(true), setSheetState),
+                morphOnSave: asyncSave,
+                onMorphSuccess: () => Navigator.of(sheetCtx).pop(true),
+              ),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+      if (disposables.isEmpty) return sheet;
+      return OwnedDisposables(disposables: disposables, child: sheet);
+    },
   );
 }
 

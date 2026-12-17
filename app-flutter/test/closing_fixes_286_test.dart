@@ -677,13 +677,13 @@ void main() {
       await tester.pump(const Duration(milliseconds: 200));
 
       double dockHandleOpacity() {
-        final anim = tester.widget<AnimatedOpacity>(
+        final anim = tester.widget<AnimatedSlide>(
           find.ancestor(
             of: find.byKey(const Key('shell-dock-handle')),
-            matching: find.byType(AnimatedOpacity),
+            matching: find.byType(AnimatedSlide),
           ).first,
         );
-        return anim.opacity;
+        return anim.offset == Offset.zero ? 1.0 : 0.0;
       }
 
       // 收起态：抓手可见；展开内容不在树内（与原弹层「关后不在树」口径一致）

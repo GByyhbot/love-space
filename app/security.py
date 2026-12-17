@@ -222,6 +222,7 @@ def rate_limit(request, action, limit=20, window=900):
     key = action + ':' + client_ip(request)
     blocked = False
     with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
         row = c.execute('SELECT * FROM auth_attempts WHERE key=?', (key,)).fetchone()
         if not row or now() - row['start'] > window:
             c.execute('INSERT OR REPLACE INTO auth_attempts VALUES (?,1,?)', (key, now()))

@@ -1178,6 +1178,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       title: '新建相册',
       saveLabel: '创建',
       cancelLabel: '取消',
+      disposables: [ctrl],
       builder: (_) => StatefulBuilder(
         builder: (sctx, setLocal) {
           final theme = Theme.of(sctx);
@@ -1272,6 +1273,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       title: '相册改名',
       saveLabel: '保存',
       cancelLabel: '取消',
+      disposables: [ctrl],
       builder: (_) => Form(
         key: formKey,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

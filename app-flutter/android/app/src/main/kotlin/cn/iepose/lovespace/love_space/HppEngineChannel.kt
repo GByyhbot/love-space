@@ -48,7 +48,7 @@ object HppEngineChannel {
     private const val MAX_BYTES_CAP = 8 * 1024 * 1024
 
     private val mainHandler = Handler(Looper.getMainLooper())
-    private val ioExecutor = Executors.newCachedThreadPool()
+    private val ioExecutor = Executors.newFixedThreadPool(8)
 
     @Volatile
     private var appContext: Context? = null
@@ -585,6 +585,41 @@ object HppEngineChannel {
         }
     }
 
+    private fun assertPublicHost(parsedUrl: URL) {
+        val host = (parsedUrl.host ?: "").trim().lowercase()
+        if (host.isEmpty() || host == "localhost" || host == "localhost.localdomain" ||
+            host.endsWith(".local") || host.endsWith(".internal") || host.endsWith(".localhost")
+        ) {
+            throw SecurityException("不允许访问内网或回环地址")
+        }
+        val addrs = java.net.InetAddress.getAllByName(host)
+        if (addrs.isEmpty()) {
+            throw SecurityException("目标主机无法解析")
+        }
+        for (addr in addrs) {
+            if (addr.isAnyLocalAddress || addr.isLoopbackAddress || addr.isLinkLocalAddress ||
+                addr.isSiteLocalAddress || addr.isMulticastAddress
+            ) {
+                throw SecurityException("不允许访问内网或回环地址")
+            }
+            val bytes = addr.address
+            if (bytes.size == 4) {
+                val b0 = bytes[0].toInt() and 0xFF
+                val b1 = bytes[1].toInt() and 0xFF
+                // 拦截 CGNAT 100.64.0.0/10（含阿里云元数据 100.100.100.200）及保留段 0/8、240/4
+                if (b0 == 0 || (b0 == 100 && (b1 and 0xC0) == 64) || b0 >= 240) {
+                    throw SecurityException("不允许访问保留或元数据地址")
+                }
+            } else if (bytes.size == 16) {
+                val b0 = bytes[0].toInt() and 0xFF
+                // IPv6 唯一本地地址 fc00::/7
+                if ((b0 and 0xFE) == 0xFC) {
+                    throw SecurityException("不允许访问内网或回环地址")
+                }
+            }
+        }
+    }
+
     private fun executeHttp(
         pluginId: String,
         urlStr: String,
@@ -610,6 +645,7 @@ object HppEngineChannel {
             if (proto != "http" && proto != "https") {
                 throw IllegalArgumentException("仅允许 http/https 地址")
             }
+            assertPublicHost(parsedUrl)
 
             // Use system network stack (honors phone VPN & system HTTP proxy)
             val conn = (parsedUrl.openConnection() as HttpURLConnection).apply {

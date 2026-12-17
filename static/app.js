@@ -1700,11 +1700,17 @@ function openSearchPanel(scope){
     const b=r.body||{};
     const title=b.title||(r.kind==='chat'?chatTimeLabel(r.created,null)||'聊天消息':'');
     const content=(b.content||'').slice(0,80);
-    const srTitle=re.test(title)?title.replace(re,'<mark>$&</mark>'):'';
-    const srSub=re.test(content)?content.replace(re,'<mark>$&</mark>'):'';
+    const highlight=s=>{
+     const str=String(s||'');
+     const m=re.exec(str);
+     if(!m)return esc(str);
+     return esc(str.slice(0,m.index))+'<mark>'+esc(m[0])+'</mark>'+esc(str.slice(m.index+m[0].length));
+    };
+    const srTitle=highlight(title);
+    const srSub=highlight(content);
     return `<button class="search-result-item" data-action="search-jump" data-id="${r.id}">
      <span class="sr-type">${KIND_EMOJI[r.kind]||'📄'}</span>
-     <span class="sr-text"><span class="sr-title">${srTitle||esc(title)||'（无标题）'}</span><span class="sr-sub">${srSub||esc(content||'')}</span></span>
+     <span class="sr-text"><span class="sr-title">${srTitle||'（无标题）'}</span><span class="sr-sub">${srSub}</span></span>
     </button>`;
    }).join('');
    return items?`<div class="search-group-heading">${kindLabel[kind]||kind}</div><div class="search-results">${items}</div>`:'';

@@ -240,6 +240,7 @@ Future<void> _showForm(
     title: editing ? '编辑纪念日' : '添加纪念日',
     saveLabel: editing ? '保存' : '添加',
     cancelLabel: '取消',
+    disposables: [titleCtrl, dateCtrl, remindCtrl, contentCtrl],
     builder: (setSheetState) => Form(
       key: formKey,
       child: Column(mainAxisSize: MainAxisSize.min,

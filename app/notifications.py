@@ -59,23 +59,17 @@ def validate_config(kind, config):
 
 _host_cache = {}
 _host_cache_lock = threading.Lock()
-_HOST_CACHE_TTL = 600
+_HOST_CACHE_TTL = 0  # 每次投递现解现验，避免 10 分钟 DNS 缓存窗口导致 DNS Rebinding
 
 
 def check_host(host):
+    from . import net_guard
     allowed = set(filter(None, os.getenv('NOTIFY_ALLOWED_PRIVATE_HOSTS', '').split(',')))
     if host in allowed:
         return
-    # 每次投递都做 DNS 解析代价不小（尤其高频 ntfy 内置通道），缓存通过判定 10 分钟
-    with _host_cache_lock:
-        cached = _host_cache.get(host)
-        if cached and cached > time.monotonic():
-            return
     for info in socket.getaddrinfo(host, None):
-        if not ipaddress.ip_address(info[4][0]).is_global:
+        if not net_guard.is_public_ip(info[4][0]):
             raise ValueError('通知目的地不是公网地址；自建服务请由管理员配置允许列表')
-    with _host_cache_lock:
-        _host_cache[host] = time.monotonic() + _HOST_CACHE_TTL
 
 
 def send(kind, config, title, body, event_id):

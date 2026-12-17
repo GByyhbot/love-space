@@ -34,6 +34,15 @@ const _channel = MethodChannel('peer_loc/native');
 /// 页面回填的开关态（原生 status.running 为单一事实源）。
 bool peerVerifyOn = false;
 
+/// 登出 / 401 时彻底重置原生定位与状态采集：停采集、清空 L1SecureStore 密钥副本、
+/// 取消 LocationWatchdog 看门狗，防止退登后仍以旧 Cookie 续跑上报。
+Future<void> peerLogoutReset() async {
+  peerVerifyOn = false;
+  try {
+    await _channel.invokeMethod<Object?>('logoutReset');
+  } catch (_) {}
+}
+
 void peerLocLog(String msg) =>
     debugPrint('[peer-loc] ${DateTime.now().millisecondsSinceEpoch} $msg');
 

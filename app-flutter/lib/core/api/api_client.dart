@@ -509,7 +509,7 @@ String errorDetail(Object? e) {
     }
     final status = e.response?.statusCode ?? 0;
     if (status == 502 || status == 503 || status == 504) {
-      return '音源服务暂时不可用，请切换曲库或脚本重试';
+      return '服务暂时不可用，请稍后再试';
     }
   }
   return genericErrorText;

@@ -14,6 +14,7 @@ import json
 import math
 import os
 import sqlite3
+import threading
 import time
 
 SNAP_CACHE_VERSION = 'v1'
@@ -39,17 +40,21 @@ TAIL_THROTTLE_MAX_NEW_PTS = 5
 AUTH_ERROR_CODES = frozenset({'10001', '10003', '10004', '10044'})
 GRASPROAD_URL = 'https://restapi.amap.com/v4/grasproad/driving'
 
+_CACHE_LOCK = threading.Lock()
 _SEG_FAIL_UNTIL: dict[tuple[str, str, str], float] = {}
+_SEG_FAIL_MAX = 256
 _GLOBAL_COOLDOWN_UNTIL: float = 0.0
 _TAIL_SNAP_CACHE: dict[tuple[str, str, float], dict] = {}
+_TAIL_SNAP_MAX = 64
 
 
 def reset_runtime_state() -> None:
     """清空进程内存态负缓存、全局熔断与末段节流缓存（单测隔离用）。"""
     global _GLOBAL_COOLDOWN_UNTIL
-    _SEG_FAIL_UNTIL.clear()
-    _GLOBAL_COOLDOWN_UNTIL = 0.0
-    _TAIL_SNAP_CACHE.clear()
+    with _CACHE_LOCK:
+        _SEG_FAIL_UNTIL.clear()
+        _GLOBAL_COOLDOWN_UNTIL = 0.0
+        _TAIL_SNAP_CACHE.clear()
 
 
 def haversine_m(lat1: float, lng1: float, lat2: float, lng2: float) -> float:
@@ -513,6 +518,8 @@ def _cache_write(
              json.dumps(snapped_pts, separators=(',', ':')),
              float(snapped_distance_m), int(spur_pruned), float(now)),
         )
+        # 立即提交缓存行释放 SQLite 排他写锁，避免后续路段外呼高德 HTTP 期间持锁长达 ~20s
+        c.commit()
     except sqlite3.OperationalError:
         # 只读连接或无缓存表时静默跳过，不阻断接口
         pass
@@ -560,8 +567,9 @@ def snap_segment(
         }
 
     tail_key = (str(user_id), str(day), round(float(seg_points[0]['ts']), 1))
-    if is_ongoing_tail and tail_key in _TAIL_SNAP_CACHE:
-        prev = _TAIL_SNAP_CACHE[tail_key]
+    with _CACHE_LOCK:
+        prev = _TAIL_SNAP_CACHE.get(tail_key) if is_ongoing_tail else None
+    if prev is not None:
         delta_pts = len(seg_points) - int(prev['raw_count'])
         if (now_wall - float(prev['created'])) < TAIL_THROTTLE_SEC and 0 <= delta_pts < TAIL_THROTTLE_MAX_NEW_PTS:
             tail_raw = [dict(p) for p in seg_points[int(prev['raw_count']):]]
@@ -586,16 +594,11 @@ def snap_segment(
             'spur_pruned': 0, 'spur_details': [], 'api_calls': 0, 'cache_hit': False,
         }
 
-    if now_mono < _GLOBAL_COOLDOWN_UNTIL:
-        return {
-            'snapped': False, 'points': [dict(p) for p in seg_points],
-            'snapped_distance_m': polyline_distance_m(seg_points),
-            'pre_prune_distance_m': polyline_distance_m(seg_points),
-            'spur_pruned': 0, 'spur_details': [], 'api_calls': 0, 'cache_hit': False,
-        }
-
     fail_key = (str(user_id), str(day), sh)
-    if now_mono < _SEG_FAIL_UNTIL.get(fail_key, 0.0):
+    with _CACHE_LOCK:
+        global_cool = _GLOBAL_COOLDOWN_UNTIL
+        seg_cool = _SEG_FAIL_UNTIL.get(fail_key, 0.0)
+    if now_mono < global_cool or now_mono < seg_cool:
         return {
             'snapped': False, 'points': [dict(p) for p in seg_points],
             'snapped_distance_m': polyline_distance_m(seg_points),
@@ -641,10 +644,17 @@ def snap_segment(
         raw_pieces.append(got)
 
     if err_code is not None or not raw_pieces:
-        if err_code in AUTH_ERROR_CODES:
-            _GLOBAL_COOLDOWN_UNTIL = now_mono + GLOBAL_AUTH_COOLDOWN_SEC
-        else:
-            _SEG_FAIL_UNTIL[fail_key] = now_mono + SEG_FAIL_COOLDOWN_SEC
+        with _CACHE_LOCK:
+            if err_code in AUTH_ERROR_CODES:
+                _GLOBAL_COOLDOWN_UNTIL = now_mono + GLOBAL_AUTH_COOLDOWN_SEC
+            else:
+                if len(_SEG_FAIL_UNTIL) >= _SEG_FAIL_MAX:
+                    expired = [k for k, t in _SEG_FAIL_UNTIL.items() if t <= now_mono]
+                    for k in expired:
+                        _SEG_FAIL_UNTIL.pop(k, None)
+                    if len(_SEG_FAIL_UNTIL) >= _SEG_FAIL_MAX:
+                        _SEG_FAIL_UNTIL.pop(next(iter(_SEG_FAIL_UNTIL)), None)
+                _SEG_FAIL_UNTIL[fail_key] = now_mono + SEG_FAIL_COOLDOWN_SEC
         return {
             'snapped': False, 'points': [dict(p) for p in seg_points],
             'snapped_distance_m': polyline_distance_m(seg_points),
@@ -667,13 +677,20 @@ def snap_segment(
         len(seg_points), pruned_pts, post_prune_m, len(spur_details), now_wall,
     )
     if is_ongoing_tail:
-        _TAIL_SNAP_CACHE[tail_key] = {
-            'created': now_wall,
-            'raw_count': len(seg_points),
-            'snapped_pts': [dict(p) for p in pruned_pts],
-            'snapped_distance_m': post_prune_m,
-            'spur_pruned': len(spur_details),
-        }
+        with _CACHE_LOCK:
+            if len(_TAIL_SNAP_CACHE) >= _TAIL_SNAP_MAX:
+                expired = [k for k, v in _TAIL_SNAP_CACHE.items() if (now_wall - float(v.get('created', 0))) >= TAIL_THROTTLE_SEC]
+                for k in expired:
+                    _TAIL_SNAP_CACHE.pop(k, None)
+                if len(_TAIL_SNAP_CACHE) >= _TAIL_SNAP_MAX:
+                    _TAIL_SNAP_CACHE.pop(next(iter(_TAIL_SNAP_CACHE)), None)
+            _TAIL_SNAP_CACHE[tail_key] = {
+                'created': now_wall,
+                'raw_count': len(seg_points),
+                'snapped_pts': [dict(p) for p in pruned_pts],
+                'snapped_distance_m': post_prune_m,
+                'spur_pruned': len(spur_details),
+            }
 
     return {
         'snapped': True,

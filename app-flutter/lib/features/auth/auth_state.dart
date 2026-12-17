@@ -13,6 +13,9 @@ import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
 import '../../core/chat/chat_db.dart' show chatCacheOwnerProvider;
 import '../../core/chat/chat_state.dart' show chatUnreadProvider;
 import '../../core/config.dart';
+import '../../core/notify/notify_service.dart' show NotifyCoordinator;
+import '../../core/peer/peer_locator.dart' show peerLogoutReset;
+import '../../core/peer/peer_report_queue.dart' show reportOutbox;
 import '../notify/system_unread_provider.dart';
 import '../personal/personal_controller.dart' show personalControllerProvider;
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
@@ -324,6 +327,9 @@ class AuthNotifier extends Notifier<AuthPhase> {
     if (!ref.mounted) return; // 3.x：登出期间容器可能已销毁，别再碰 ref/state
     _endSession();
     unawaited(clearHomeScreenWidget());
+    unawaited(NotifyCoordinator.clearTaskConfig());
+    unawaited(peerLogoutReset());
+    unawaited(reportOutbox.clear());
     // 🔴 P0-1 ② 换号隐私：根 ProviderScope 跨登录存活、NotifierProvider 非
     // autoDispose，私密列表缓存会带到下一个账号。登出即作废 personal 控制器
     // （timeline 已有 _boundUserId 换号重置；together/聊天态是共享或瞬态数据，
@@ -347,7 +353,16 @@ class AuthNotifier extends Notifier<AuthPhase> {
   void forceOut() {
     _endSession();
     unawaited(clearHomeScreenWidget());
+    unawaited(NotifyCoordinator.clearTaskConfig());
+    unawaited(peerLogoutReset());
+    unawaited(reportOutbox.clear());
     clearSessionToken();
+    unawaited(
+      ref
+          .read(cookieJarProvider.future)
+          .then((jar) => clearSessionEverywhere(jar))
+          .catchError((_) {}),
+    );
   }
 }
 

@@ -345,6 +345,17 @@ object PeerLocNative {
                 "stateStatus" -> result.success(stateStatus())
                 // L1 自恢复：FGS 复活 / WorkManager 看门狗调用的无 Activity 恢复口
                 "ensureResumed" -> result.success(ensureResumedFromPersisted(context))
+                // 登出 / 401 彻底重置：停定位/状态/使用采集 + 清空内存与 L1SecureStore 凭据 + 取消看门狗
+                "logoutReset" -> {
+                    runCatching { toggle(context, false) }
+                    runCatching { toggleState(context, false) }
+                    runCatching { toggleUsage(context, false) }
+                    sessionCookie = null
+                    baseUrl = null
+                    L1SecureStore.clearAll(context)
+                    LocationWatchdog.cancelWatchdog(context)
+                    result.success(mapOf("ok" to true))
+                }
                 // ── 2.8.7 全量：应用使用采集（UsageStats）＋ 分档策略执行 ──
                 // 采集同样不新建服务：queryEvents 骑既有唤醒点（心跳 tick /
                 // 熄屏 / Dart 回前台拉一次），只把会话投给 Dart 入队。

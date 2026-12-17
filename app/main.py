@@ -49,7 +49,8 @@ from . import validation
 from . import rev_cache
 from . import importers
 from . import period
-from . import music_online, music_repair, music_login, lx_runtime
+from . import music_online, music_repair, music_login, music_lx, lx_runtime
+from . import net_guard
 from . import auto_ledger
 from .config import APK_VERSION, BUILD_ID, WEB_VERSION, SPACE_ROUTES, route_origins
 from .serializers import serialize, serialize_many
@@ -548,7 +549,7 @@ _AI_PROXY_PASS_HEADERS = ('content-type', 'authorization', 'x-goog-api-key', 'ac
 
 
 def _ai_proxy_target(raw: str) -> str:
-    """校验并返回可转发的目标 URL。只放行 http/https 公网地址（挡 SSRF）。"""
+    """校验并返回可转发的目标 URL。只放行 http/https 严格公网地址（挡 SSRF 与 100.64/100.100 元数据段）。"""
     raw = (raw or '').strip()
     if not raw:
         raise HTTPException(400, '缺少 x-target-url')
@@ -568,15 +569,14 @@ def _ai_proxy_target(raw: str) -> str:
     except OSError:
         raise HTTPException(400, '目标地址无法解析')
     for info in infos:
-        ip = ipaddress.ip_address(info[4][0])
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        if not net_guard.is_public_ip(info[4][0]):
             raise HTTPException(403, '目标地址指向内网，已拒绝')
     return raw
 
 
 @app.post('/api/proxy')
 async def ai_proxy(request: Request, user=Depends(current_user)):
-    target = _ai_proxy_target(request.headers.get('x-target-url', ''))
+    target = await asyncio.to_thread(_ai_proxy_target, request.headers.get('x-target-url', ''))
     body = await request.body()
     if len(body) > _AI_PROXY_MAX_BODY:
         raise HTTPException(413, '参考图过大，请减少张数或压缩后再试')
@@ -728,12 +728,22 @@ def pose_ai_history_put(body: PoseAiHistory, user=Depends(current_user)):
             if mid:
                 mids.append(mid)
     with connect() as c:
+        # 权限校验：仅允许登记当前用户有权访问的图片附件，防止通过伪造 /media/<mid>
+        # 将伴侣的私密日记/草稿/个人私密相册图片提权为双方共享的 pose_ai_media
+        valid_mids = []
+        for mid in sorted(set(mids)):
+            mrow = c.execute('SELECT id,mime FROM media WHERE id=?', (mid,)).fetchone()
+            if not mrow:
+                continue
+            if not (mrow['mime'] or '').startswith('image/') or not db.media_visible(c, mid, user['id']):
+                raise HTTPException(403, '包含无权访问的图片')
+            valid_mids.append(mid)
         # 裁定2：pose_ai_media 归 space（与封面/聊天背景同族），首次绑定定区 space
-        if mids:
-            db.mark_attached(c, mids, zone='space')
+        if valid_mids:
+            db.mark_attached(c, valid_mids, zone='space')
         c.execute('INSERT INTO settings(key,value) VALUES(?,?) '
                   'ON CONFLICT(key) DO UPDATE SET value=excluded.value',
-                  (_POSE_AI_MEDIA_KEY, json.dumps(sorted(set(mids)))))
+                  (_POSE_AI_MEDIA_KEY, json.dumps(valid_mids)))
         row = c.execute('SELECT value FROM settings WHERE key=?', (_POSE_AI_HIS_KEY,)).fetchone()
         if row:
             # 同配置一样：内容没变就别刷时间戳，否则每次打开都判成「NAS 更新了」→ 覆盖本地
@@ -1193,8 +1203,9 @@ def put_watch(body: WatchState, user=Depends(current_user)):
     return st
 
 
-# Optional server-side HPP support. Capy covers and room sync stay available independently.
-if os.getenv('WATCH_SERVER_HPP', '1').strip().lower() not in ('0', 'false', 'off', 'no'):
+# Optional server-side HPP support (disabled by default; Android runs plugins locally).
+# Capy covers and room sync stay available independently.
+if os.getenv('WATCH_SERVER_HPP', '0').strip().lower() not in ('0', 'false', 'off', 'no'):
     from .watch_server import router as watch_server_router
     app.include_router(watch_server_router)
 
@@ -2217,7 +2228,7 @@ def unlock_personal_wish(rid: str, body: PersonalWishUnlockInput, request: Reque
 
 def get_record(c, rid, user, editable=False, include_deleted=False):
     row = c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone()
-    if not row or (not include_deleted and not db.visible(row, user['id'])):
+    if not row or (not include_deleted and not db.visible_record(c, row, user['id'])):
         raise HTTPException(404, '记录不存在')
     if include_deleted and row['author'] != user['id']:
         raise HTTPException(404, '记录不存在')
@@ -2255,6 +2266,9 @@ def update_record(rid: str, body: RecordInput, user=Depends(current_user)):
             # 另一半可以帮忙改内容（她说难受的时候你替她补一条症状），
             # 但「共享给 TA」是隐私开关，只能由记录本人改。
             cleaned['shared'] = old_body.get('shared', True)
+        if body.kind == 'album' and row['author'] != user['id']:
+            if old_body.get('lock_mode') in {'shared', 'personal'} and cleaned.get('lock_mode') != old_body.get('lock_mode'):
+                raise HTTPException(403, '只有相册创建者可以修改加密保护模式')
         publish = now() if row['kind'] == 'draft' and body.kind == 'post' else row['published']
         c.execute('UPDATE records SET kind=?,body=?,updated=?,published=? WHERE id=?',
                   (body.kind, db.body_encode(body.kind, rid, cleaned), now(), publish, rid))
@@ -2297,12 +2311,19 @@ def delete_record(rid: str, user=Depends(current_user)):
             raise HTTPException(403, '只有添加者可以删除歌曲')
         c.execute('UPDATE records SET deleted=?,updated=? WHERE id=?', (now(), now(), rid))
         if row['kind'] == 'album':
-            for item in c.execute("SELECT id,kind,body FROM records WHERE kind NOT IN ('diary','draft','surprise')").fetchall():
+            album_body = db.body_decode(row)
+            is_personal_album = album_body.get('lock_mode') == 'personal'
+            del_ts = now()
+            for item in c.execute("SELECT id,kind,body FROM records WHERE deleted IS NULL AND kind NOT IN ('diary','draft','surprise')").fetchall():
                 data = db.body_decode(item)
                 if data.get('album') == rid:
-                    data['album'] = ''
-                    c.execute('UPDATE records SET body=? WHERE id=?',
-                              (db.body_encode(item['kind'], item['id'], data), item['id']))
+                    if is_personal_album:
+                        # 删除个人私密相册时一并软删旗下动态进作者回收站，避免清除 album 字段后意外向伴侣公开
+                        c.execute('UPDATE records SET deleted=?,updated=? WHERE id=?', (del_ts, del_ts, item['id']))
+                    else:
+                        data['album'] = ''
+                        c.execute('UPDATE records SET body=? WHERE id=?',
+                                  (db.body_encode(item['kind'], item['id'], data), item['id']))
     return {'ok': True}
 
 
@@ -2447,6 +2468,7 @@ async def set_typing(request: Request, user=Depends(current_user)):
 @app.post('/api/records/{rid}/like')
 def like(rid: str, user=Depends(current_user)):
     with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
         row = get_record(c, rid, user)
         if c.execute('SELECT 1 FROM likes WHERE record_id=? AND user_id=?', (rid, user['id'])).fetchone():
             c.execute('DELETE FROM likes WHERE record_id=? AND user_id=?', (rid, user['id']))
@@ -3010,7 +3032,7 @@ async def api_asr(request: Request, user=Depends(current_user)):
         if up is not None and hasattr(up, 'read'):
             up_name = up.filename or 'a.m4a'
             up_mime = (up.content_type or '').split(';')[0].lower()
-            up_file = await up.read()
+            up_file = await up.read(asr_mod.MAX_BYTES + 1)
         raw_mid = form.get('media_id')
         if raw_mid:
             media_id = str(raw_mid)
@@ -3036,13 +3058,14 @@ async def api_asr(request: Request, user=Depends(current_user)):
             raise HTTPException(422, '文件为空')
         suffix = Path(up_name).suffix.lower() or '.m4a'
         tmp_in = Path(tempfile.mkdtemp(prefix='asr-up-')) / ('in' + suffix)
-        tmp_in.write_bytes(up_file)
+        await asyncio.to_thread(tmp_in.write_bytes, up_file)
         src, cleanup_dir = tmp_in, tmp_in.parent
         mid = None
     else:
         with connect() as c:
             row = c.execute('SELECT * FROM media WHERE id=?', (media_id,)).fetchone()
-        if not row:
+            allowed = bool(row) and db.media_visible(c, media_id, user['id'])
+        if not row or not allowed:
             raise HTTPException(404, '语音记录不存在')
         if not row['mime'].startswith('audio/'):
             raise HTTPException(422, '该媒体不是音频，无法转文字')
@@ -3508,8 +3531,9 @@ def album_lock_status(user=Depends(current_user)):
 
 
 @app.post('/api/album-lock/password')
-def album_lock_set_password(body: dict = Body(default=...), user=Depends(current_user)):
+def album_lock_set_password(request: Request, body: dict = Body(default=...), user=Depends(current_user)):
     """设置或修改加密相册密码（共享 / 个人私密分作用域独立管理）。"""
+    rate_limit(request, f'album-lock-pwd:{user["id"]}', 20, 300)
     scope = str(body.get('scope') or '').strip().lower()
     key = _album_lock_setting_key(scope, user['id'])
     password = str(body.get('password') or '')
@@ -3532,8 +3556,9 @@ def album_lock_set_password(body: dict = Body(default=...), user=Depends(current
 
 
 @app.post('/api/album-lock/verify')
-def album_lock_verify(body: dict = Body(default=...), user=Depends(current_user)):
+def album_lock_verify(request: Request, body: dict = Body(default=...), user=Depends(current_user)):
     """校验共享或个人私密相册密码。"""
+    rate_limit(request, f'album-lock-verify:{user["id"]}', 20, 300)
     scope = str(body.get('scope') or '').strip().lower()
     key = _album_lock_setting_key(scope, user['id'])
     password = str(body.get('password') or '')
@@ -3661,17 +3686,20 @@ def update_music_config(body: MusicConfigInput, user=Depends(current_user)):
         raise HTTPException(422, '不支持的音质档位')
     if body.api_base is not None and body.api_base.strip():
         parts = urlparse(body.api_base.strip())
-        if parts.scheme not in ('http', 'https') or not parts.hostname:
+        if parts.scheme not in ('http', 'https') or not parts.hostname or parts.username or parts.password:
             raise HTTPException(422, '自建音乐 API 地址格式不正确（需 http:// 或 https:// 开头）')
-    return music_online.save_config(
-        lx_script=body.lx_script,
-        provider=body.provider,
-        api_base=body.api_base,
-        netease_cookie=body.netease_cookie,
-        clear_cookie=body.clear_cookie,
-        quality=body.quality,
-        auto_download=body.auto_download,
-    )
+    try:
+        return music_online.save_config(
+            lx_script=body.lx_script,
+            provider=body.provider,
+            api_base=body.api_base,
+            netease_cookie=body.netease_cookie,
+            clear_cookie=body.clear_cookie,
+            quality=body.quality,
+            auto_download=body.auto_download,
+        )
+    except ValueError as exc:
+        raise HTTPException(422, str(exc))
 
 
 @app.post('/api/music/test')
@@ -3775,11 +3803,20 @@ async def music_stream(request: Request, u: str = '', provider: str = '', id: st
     if not url and not sid and not title.strip():
         raise HTTPException(400, '音频地址不正确')
 
+    def _validate_music_redirect(target_url: str) -> None:
+        if not music_online.music_url(target_url, max_len=2048, allow_http_cdn=True):
+            raise ValueError('redirect host not allowed')
+
     range_header = (request.headers.get('range') or '').strip()
-    client = httpx.AsyncClient(timeout=httpx.Timeout(20.0, connect=8.0),
-                               trust_env=False, follow_redirects=True)
-    # 封面图片等静态 URL 直接转发，无需走音频解析
+    client = httpx.AsyncClient(
+        timeout=httpx.Timeout(20.0, connect=8.0),
+        trust_env=False,
+        follow_redirects=True,
+        event_hooks={'response': [net_guard.make_redirect_guard(_validate_music_redirect)]},
+    )
+    # 封面图片等静态 URL 仅放行真正光栅图片魔数，防止绕过音频校验透传 HTML/JSON
     is_image = bool(url and any(ext in url.lower() for ext in ('.jpg', '.jpeg', '.png', '.webp', 'param=')))
+    verified_image_mime = ''
     trial_backup_url = ''
 
     def _stream_headers(cand: str) -> dict[str, str]:
@@ -3800,8 +3837,10 @@ async def music_stream(request: Request, u: str = '', provider: str = '', id: st
         return hdrs
 
     async def _open_candidate(cand: str, *, skip_short: bool) -> tuple | None:
-        nonlocal trial_backup_url
+        nonlocal trial_backup_url, verified_image_mime
         try:
+            if not music_online.music_url(cand, max_len=2048, allow_http_cdn=True):
+                return None
             req = client.build_request('GET', cand, headers=_stream_headers(cand))
             resp = await client.send(req, stream=True)
             if resp.status_code >= 400:
@@ -3827,7 +3866,13 @@ async def music_stream(request: Request, u: str = '', provider: str = '', id: st
             except StopAsyncIteration:
                 await resp.aclose()
                 return None
-            if not is_image and resp.status_code == 200 and not music_online.sniff_audio_format(chunk0[:32], ct):
+            if is_image:
+                img_mime = net_guard.detect_raster_image_mime(chunk0[:32])
+                if not img_mime:
+                    await resp.aclose()
+                    return None
+                verified_image_mime = img_mime
+            elif resp.status_code == 200 and not music_online.sniff_audio_format(chunk0[:32], ct):
                 await resp.aclose()
                 return None
             return (resp, ait, chunk0)
@@ -3895,7 +3940,9 @@ async def music_stream(request: Request, u: str = '', provider: str = '', id: st
             await client.aclose()
 
     mime = (resp.headers.get('content-type') or '').lower()
-    if not is_image:
+    if is_image:
+        mime = verified_image_mime or 'image/jpeg'
+    else:
         fmt = music_online.sniff_audio_format(first_chunk[:32], mime)
         if fmt:
             mime = fmt[0]
@@ -4133,33 +4180,41 @@ def dashboard(user=Depends(current_user)):
 
 
 def _dashboard_compute(user_id: str, today_iso: str, space: dict) -> dict:
-    vis = db.VISIBLE_SQL
     with connect() as c:
-        total = c.execute(f'SELECT count(*) FROM records WHERE {vis}', (user_id,)).fetchone()[0]
-        by_kind = {r['kind']: r['n'] for r in c.execute(
-            f'SELECT kind, count(*) n FROM records WHERE {vis} GROUP BY kind', (user_id,))}
-        months = [{'month': r['m'], 'count': r['n']} for r in c.execute(
-            f"SELECT strftime('%Y-%m', created, 'unixepoch') m, count(*) n FROM records "
-            f"WHERE {vis} GROUP BY m ORDER BY m DESC LIMIT 12", (user_id,))]
-        months.reverse()
-        moods = {r['e']: r['n'] for r in c.execute(
-            f"SELECT json_extract(body,'$.emoji') e, count(*) n FROM records "
-            f"WHERE {vis} AND kind='mood' AND json_extract(body,'$.emoji') IS NOT NULL GROUP BY e",
-            (user_id,))}
-        likes = c.execute(
-            "SELECT count(*) FROM likes l JOIN records r ON r.id=l.record_id "
-            "WHERE r.deleted IS NULL AND (r.kind NOT IN ('diary','draft','surprise') OR r.author=?)",
-            (user_id,)).fetchone()[0]
-        comments = c.execute(
-            "SELECT count(*) FROM comments cm JOIN records r ON r.id=cm.record_id "
-            "WHERE r.deleted IS NULL AND (r.kind NOT IN ('diary','draft','surprise') OR r.author=?)",
-            (user_id,)).fetchone()[0]
-        photos = c.execute(
-            "SELECT count(DISTINCT j.value) FROM records r, json_each(r.body,'$.media') j "
-            "WHERE r.deleted IS NULL AND r.kind='post'").fetchone()[0]
-        wishes_done = c.execute(
-            f"SELECT count(*) FROM records WHERE {vis} AND kind='wish' AND json_extract(body,'$.done')=1",
-            (user_id,)).fetchone()[0]
+        hidden_albums = db.other_personal_album_ids(c, user_id)
+        rows = [r for r in c.execute('SELECT * FROM records WHERE deleted IS NULL')
+                if db.visible_record(c, r, user_id, hidden_albums)]
+        vis_ids = [r['id'] for r in rows]
+        total = len(rows)
+        by_kind: dict[str, int] = {}
+        month_counts: dict[str, int] = {}
+        moods: dict[str, int] = {}
+        photo_mids: set[str] = set()
+        wishes_done = 0
+        for r in rows:
+            k = r['kind']
+            by_kind[k] = by_kind.get(k, 0) + 1
+            m_str = dt.datetime.fromtimestamp(r['created'], dt.timezone.utc).strftime('%Y-%m')
+            month_counts[m_str] = month_counts.get(m_str, 0) + 1
+            if k in {'mood', 'post', 'wish'}:
+                body = db.body_decode(r)
+                if k == 'mood':
+                    emoji = body.get('emoji')
+                    if emoji:
+                        moods[emoji] = moods.get(emoji, 0) + 1
+                elif k == 'post':
+                    for mid in body.get('media') or []:
+                        photo_mids.add(mid)
+                elif k == 'wish' and body.get('done'):
+                    wishes_done += 1
+        months = [{'month': m, 'count': month_counts[m]} for m in sorted(month_counts.keys())[-12:]]
+        likes = comments = 0
+        for pos in range(0, len(vis_ids), 500):
+            chunk = vis_ids[pos:pos + 500]
+            marks = ','.join('?' for _ in chunk)
+            likes += c.execute(f'SELECT count(*) FROM likes WHERE record_id IN ({marks})', chunk).fetchone()[0]
+            comments += c.execute(f'SELECT count(*) FROM comments WHERE record_id IN ({marks})', chunk).fetchone()[0]
+        photos = len(photo_mids)
     days = None
     since = (space.get('since') or '')[:10]
     if since:
@@ -4194,10 +4249,13 @@ def weekly(offset: int = 0, user=Depends(current_user)):
     start, end = stamp(monday), stamp(sunday + dt.timedelta(days=1))
     vis = db.VISIBLE_SQL
     with connect() as c:
-        rows = c.execute(f'SELECT * FROM records WHERE {vis} AND created>=? AND created<? ORDER BY created',
-                         (user['id'], start, end)).fetchall()
-        prev_total = c.execute(f'SELECT count(*) FROM records WHERE {vis} AND created>=? AND created<?',
-                               (user['id'], start - 7 * 86400, start)).fetchone()[0]
+        hidden_albums = db.other_personal_album_ids(c, user['id'])
+        raw_rows = c.execute(f'SELECT * FROM records WHERE {vis} AND created>=? AND created<? ORDER BY created',
+                             (user['id'], start, end)).fetchall()
+        rows = [r for r in raw_rows if db.visible_record(c, r, user['id'], hidden_albums)]
+        prev_raw = c.execute(f'SELECT * FROM records WHERE {vis} AND created>=? AND created<?',
+                             (user['id'], start - 7 * 86400, start)).fetchall()
+        prev_total = sum(1 for r in prev_raw if db.visible_record(c, r, user['id'], hidden_albums))
         ids = [row['id'] for row in rows]
         likes, comments = {}, {}
         for pos in range(0, len(ids), 500):
@@ -4251,10 +4309,14 @@ def weekly(offset: int = 0, user=Depends(current_user)):
     last_record_days_ago = None
     cutoff = stamp(today)
     with connect() as c:
+        hidden_albums = db.other_personal_album_ids(c, user['id'])
         # 取最近一年所有可见记录的日期（去重），按天倒序
-        day_rows = c.execute(
-            f'SELECT DISTINCT created FROM records WHERE {vis} AND created>=? ORDER BY created DESC',
-            (user['id'], cutoff - 365 * 86400)).fetchall()
+        day_rows = [
+            r for r in c.execute(
+                f'SELECT * FROM records WHERE {vis} AND created>=? ORDER BY created DESC',
+                (user['id'], cutoff - 365 * 86400)).fetchall()
+            if db.visible_record(c, r, user['id'], hidden_albums)
+        ]
     active_days = set()
     for r in day_rows:
         active_days.add(dt.datetime.fromtimestamp(r['created'], tz).date())
@@ -4339,10 +4401,11 @@ def yearbook(year: int = 0, user=Depends(current_user)):
 
 def _yearbook_compute(user_id: str, y: int, tz, current_year: int) -> dict:
     with connect() as c:
+        hidden_albums = db.other_personal_album_ids(c, user_id)
         # 先按可见性过滤、再批量取关联数据：逐行 serialize 会让每条记录各查 4 次，
         # 年报这类全表扫的场景是 O(4N) 次查询。serialize_many 按 300 条分批，O(N/300)。
         candidates = [r for r in c.execute('SELECT * FROM records ORDER BY created')
-                      if db.visible(r, user_id) and r['kind'] not in {'chat', 'album'}]
+                      if db.visible_record(c, r, user_id, hidden_albums) and r['kind'] not in {'chat', 'album'}]
         rows = serialize_many(c, candidates, user_id)
         like_count = dict(c.execute('SELECT record_id, count(*) FROM likes GROUP BY record_id').fetchall())
         comment_count = dict(c.execute('SELECT record_id, count(*) FROM comments GROUP BY record_id').fetchall())
@@ -4436,7 +4499,8 @@ def _calendar_compute(user_id: str, month: str) -> dict:
     first, last = dt.date(year, mon, 1), (dt.date(year, mon + 1, 1) if mon < 12 else dt.date(year + 1, 1, 1))
     days = {}
     with connect() as c:
-        candidates = [r for r in c.execute('SELECT * FROM records') if db.visible(r, user_id)]
+        hidden_albums = db.other_personal_album_ids(c, user_id)
+        candidates = [r for r in c.execute('SELECT * FROM records') if db.visible_record(c, r, user_id, hidden_albums)]
         rows = serialize_many(c, candidates, user_id)
     for r in rows:
         if r['kind'] == 'mood' and (r['body'].get('date') or '').startswith(month):
@@ -4502,8 +4566,9 @@ def on_this_day(user=Depends(current_user)):
 
 def _on_this_day_compute(user_id: str, today_md: str, today_year: int) -> list:
     with connect() as c:
+        hidden_albums = db.other_personal_album_ids(c, user_id)
         candidates = [r for r in c.execute('SELECT * FROM records ORDER BY created')
-                      if db.visible(r, user_id) and r['kind'] not in {'chat', 'album'}]
+                      if db.visible_record(c, r, user_id, hidden_albums) and r['kind'] not in {'chat', 'album'}]
         rows = serialize_many(c, candidates, user_id)
     groups = {}
     for r in rows:
@@ -4711,14 +4776,16 @@ def export_ics(user=Depends(current_user)):
     """
     with connect() as c:
         space = db.setting(c, 'space')
-        candidates = [r for r in c.execute('SELECT * FROM records ORDER BY created') if db.visible(r, user['id'])]
+        hidden_albums = db.other_personal_album_ids(c, user['id'])
+        candidates = [r for r in c.execute('SELECT * FROM records ORDER BY created')
+                      if db.visible_record(c, r, user['id'], hidden_albums)]
         rows = serialize_many(c, candidates, user['id'])
     tz = ZoneInfo((space or {}).get('timezone', 'Asia/Shanghai'))
     this_year = dt.datetime.now(tz).year
 
     def esc(value):
         return (str(value or '').replace('\\', '\\\\').replace(';', '\\;')
-                .replace(',', '\\,').replace('\n', '\\n'))
+                .replace(',', '\\,').replace('\r\n', '\n').replace('\r', '\n').replace('\n', '\\n'))
 
     def lunar_due(day, year):
         try:

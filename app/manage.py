@@ -44,9 +44,9 @@ def main():
         print(json.dumps(rep, ensure_ascii=False, indent=2))
     elif args.command == 'decrypt':
         from pathlib import Path
-        from .backups import decrypt_bytes
+        from .backups import decrypt_file
         output = Path(args.output)
-        output.write_bytes(decrypt_bytes(Path(args.source), args.password))
+        decrypt_file(Path(args.source), output, args.password)
         print('解密完成:', output)
 
 

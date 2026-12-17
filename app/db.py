@@ -1066,6 +1066,38 @@ def visible(row, user_id):
     return True
 
 
+def other_personal_album_ids(c, user_id: str) -> set[str]:
+    """返回对当前用户不可见的伴侣个人私密相册 id 集合。"""
+    hidden: set[str] = set()
+    for arow in c.execute("SELECT id,author,body FROM records WHERE kind='album' AND deleted IS NULL"):
+        if user_id and arow['author'] == user_id:
+            continue
+        try:
+            abody = json.loads(arow['body']) if isinstance(arow['body'], str) else (arow['body'] or {})
+        except Exception:
+            abody = {}
+        if isinstance(abody, dict) and abody.get('lock_mode') == 'personal':
+            hidden.add(arow['id'])
+    return hidden
+
+
+def visible_record(c, row, user_id: str, hidden_albums: set[str] | None = None) -> bool:
+    """带数据库上下文的完整可见性判定（含伴侣个人私密相册内的动态）。"""
+    if not visible(row, user_id):
+        return False
+    if row['kind'] == 'post':
+        if hidden_albums is None:
+            hidden_albums = other_personal_album_ids(c, user_id)
+        if hidden_albums:
+            try:
+                body = json.loads(row['body']) if isinstance(row['body'], str) else (row['body'] or {})
+            except Exception:
+                body = {}
+            if isinstance(body, dict) and body.get('album') in hidden_albums:
+                return False
+    return True
+
+
 def media_ids(body):
     return body.get('media', [])
 
@@ -1078,16 +1110,33 @@ def bump_shared(c):
 def media_shared_visible(c, mid):
     """这条附件是否属于「两人都看得到」的内容。
 
-    复刻了已删除的 AFTER UPDATE ON media 触发器的判定：私密记录（日记/草稿/惊喜）
-    里的附件不算共享——否则对方光是收到一次 refresh，就等于被告知"TA 刚写了点秘密"。
+    复刻了已删除的 AFTER UPDATE ON media 触发器的判定：私密记录（日记/草稿/惊喜）、
+    个人私密相册动态与个人账单里的附件不算共享——否则对方光是收到一次 refresh，
+    就等于被告知"TA 刚写了点秘密"。
     只用于决定要不要推进共享 revision，不做权限判定（权限看 media_visible）。
     """
     if not mid:
         return False
-    return bool(c.execute(
-        "SELECT 1 FROM records r, json_each(r.body,'$.media') j"
+    personal_albums = other_personal_album_ids(c, '')
+    rows = c.execute(
+        "SELECT r.id,r.kind,r.author,r.deleted,r.body FROM records r, json_each(r.body,'$.media') j"
         " WHERE r.deleted IS NULL AND r.kind NOT IN ('diary','draft','surprise')"
-        " AND j.value=? LIMIT 1", (mid,)).fetchone())
+        " AND j.value=?", (mid,)).fetchall()
+    for r in rows:
+        try:
+            body = json.loads(r['body']) if isinstance(r['body'], str) else (r['body'] or {})
+        except Exception:
+            body = {}
+        if not isinstance(body, dict):
+            return True
+        if r['kind'] == 'album' and body.get('lock_mode') == 'personal':
+            continue
+        if r['kind'] == 'ledger' and body.get('scope') == 'personal':
+            continue
+        if r['kind'] == 'post' and personal_albums and body.get('album') in personal_albums:
+            continue
+        return True
+    return False
 
 
 def mark_attached(c, mids, zone=None):
@@ -1117,25 +1166,29 @@ def media_in_visible_record(c, media_id, user_id):
     """这条附件是否被某条「当前用户可见」的记录引用。
 
     分两步走，避免原来的「全表 records + 逐条 body_decode」：
-    1. 非私密记录的 body 是明文 JSON，一条 SQL 用 json_each 就能下推匹配；
+    1. 非私密记录的 body 是明文 JSON，一条 SQL 用 json_each 就能下推匹配，
+       再经 visible_record 过滤伴侣的个人私密相册动态与个人账单；
     2. 私密记录的 body 被整体密封（只剩 _private_record 密文，SQL 匹配不到 media），
        所以只回退解密「用户自己的私密记录」这个小集合。
 
     每看一张图都要调一次：打开 30 图的相册，原来是 30 次全表扫描 + 30×N 次
     AES-GCM 解密（还要读 secret.key），现在是 30 次 SQL 匹配 + 至多少量解密。
     """
-    row = c.execute(
-        "SELECT 1 FROM records r, json_each(r.body,'$.media') j"
+    hidden_albums = other_personal_album_ids(c, user_id)
+    rows = c.execute(
+        "SELECT r.id,r.kind,r.author,r.deleted,r.body FROM records r, json_each(r.body,'$.media') j"
         f" WHERE r.deleted IS NULL AND r.kind NOT IN ({_PRIVATE_PLACEHOLDERS})"
-        "   AND j.value=? LIMIT 1", (*PRIVATE, media_id)).fetchone()
-    if row:
-        return True
-    song_row = c.execute(
-        "SELECT 1 FROM records r"
+        "   AND j.value=?", (*PRIVATE, media_id)).fetchall()
+    for r in rows:
+        if visible_record(c, r, user_id, hidden_albums):
+            return True
+    song_rows = c.execute(
+        "SELECT r.id,r.kind,r.author,r.deleted,r.body FROM records r"
         f" WHERE r.deleted IS NULL AND r.kind NOT IN ({_PRIVATE_PLACEHOLDERS})"
-        "   AND json_extract(r.body,'$.song.mid')=? LIMIT 1", (*PRIVATE, media_id)).fetchone()
-    if song_row:
-        return True
+        "   AND json_extract(r.body,'$.song.mid')=?", (*PRIVATE, media_id)).fetchall()
+    for r in song_rows:
+        if visible_record(c, r, user_id, hidden_albums):
+            return True
     # 只有作者本人能看到自己的私密记录，所以这里限定 author=?，集合很小
     for r in c.execute(
             f"SELECT id,kind,body FROM records WHERE deleted IS NULL AND author=?"

@@ -1,27 +1,44 @@
 # 开源音乐服务叠加编排（NeteaseCloudMusicApiEnhanced，内置 UnblockNeteaseMusic 解灰）
 # 在 NAS 上与主 compose 一起启动：
 #   docker compose -f docker-compose.yml -f docker-compose.music.yml up -d
+#
+# 安全要求（与 docker-compose.yml P2-2 同口径）：
+# 必须在 .env 中显式固定 NCM_API_IMAGE 为明确的版本标签或 @sha256 digest，禁止使用 :latest。
 services:
   love:
     environment:
       MUSIC_PROVIDER: ${MUSIC_PROVIDER:-netease}
       MUSIC_API_BASE: ${MUSIC_API_BASE:-http://netease-api:3000}
     depends_on:
-      - netease-api
+      netease-api:
+        condition: service_healthy
 
   netease-api:
-    image: ${NCM_API_IMAGE:-moefurina/ncm-api:latest}
+    image: ${NCM_API_IMAGE:?请在 .env 中固定 NCM_API_IMAGE（指定版本标签或 @sha256 digest，禁止使用 latest）}
     container_name: love-netease-api
     restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
     mem_limit: 512m
+    pids_limit: 128
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
-    ports:
-      # 仅绑定本机回环，不对外暴露；love-space 通过同网段 http://netease-api:3000 访问
-      - "127.0.0.1:3000:3000"
+    # 默认不暴露宿主机端口：love 容器通过同网段 http://netease-api:3000 访问。
+    # 仅本地调试需要时，可在 override 中映射 "127.0.0.1:3000:3000"。
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
     environment:
       TZ: Asia/Shanghai
       ENABLE_GENERAL_UNBLOCK: "${ENABLE_GENERAL_UNBLOCK:-false}"

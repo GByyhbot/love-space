@@ -241,9 +241,10 @@ class LiquidGlassSurface extends StatelessWidget {
                 strokeWidth: GlassStrokeTokens.liquidRimWidth,
               )
             : null,
-        child: canSample
-            ? GlassBackdropScope(sampled: true, child: contentChild)
-            : contentChild,
+        child: GlassBackdropScope(
+          sampled: ((useNavBackdrop && canSample) || filter != null) || parentSampled,
+          child: contentChild,
+        ),
       ),
     );
 
@@ -360,6 +361,14 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   GlassBackdropSampler? _sampler;
   bool? _isOverDark;
   double? _backdropLuma;
+  Object? _filterCacheKey;
+  LiquidGlassShaderHandle? _filterHandle;
+
+  void _retireFilterHandle(LiquidGlassShaderHandle? old) {
+    if (old?.shader == null) return;
+    // 延迟至本帧光栅化结束后释放旧 FragmentShader，避免释放仍在帧管线里的原生句柄。
+    WidgetsBinding.instance.addPostFrameCallback((_) => old!.dispose());
+  }
 
   bool get _needsRectTracking {
     if (_sampler != null) return true;
@@ -425,6 +434,9 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     _routeAnim?.removeListener(_onExternalTick);
     _routeSecondaryAnim?.removeListener(_onExternalTick);
     _motionScopeAnim?.removeListener(_onExternalTick);
+    _filterHandle?.dispose();
+    _filterHandle = null;
+    _filterCacheKey = null;
     super.dispose();
   }
 
@@ -575,15 +587,38 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
         ? glass.isDark
         : (_isOverDark ?? glass.isDark);
     Widget buildBackdrop(LiquidGlassLensState? lens) {
-      final filter = glass.roleImageFilter(
-        context,
+      final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
+      final cacheKey = (
         widget.role,
-        sigmaOverride: widget.sigmaOverride,
-        radius: widget.radius,
-        widgetRect: _rect,
-        lens: lens,
-        opticsOverride: widget.opticsOverride,
+        widget.sigmaOverride,
+        widget.radius,
+        dpr,
+        glass.isDark,
+        glass.autoContrast,
+        glass.effectiveReduceTransparency(context),
+        LiquidGlassShader.isReady,
+        _rect,
+        widget.opticsOverride,
+        lens,
       );
+      if (_filterCacheKey != cacheKey) {
+        final next = glass.roleImageFilterHandle(
+          context,
+          widget.role,
+          sigmaOverride: widget.sigmaOverride,
+          radius: widget.radius,
+          widgetRect: _rect,
+          lens: lens,
+          opticsOverride: widget.opticsOverride,
+        );
+        final prev = _filterHandle;
+        _filterHandle = next;
+        _filterCacheKey = cacheKey;
+        if (!identical(prev, next)) {
+          _retireFilterHandle(prev);
+        }
+      }
+      final filter = _filterHandle?.filter;
       if (filter == null) return widget.child;
       final backdrop = BackdropFilter(
         filter: filter,

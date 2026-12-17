@@ -90,6 +90,7 @@ Future<bool> showUnlockAlbumSheet(
     title: title,
     saveLabel: '解锁',
     cancelLabel: '取消',
+    disposables: [pwdCtrl],
     builder: (ctx) => StatefulBuilder(
       builder: (sctx, setLocal) {
         final theme = Theme.of(sctx);
@@ -206,6 +207,7 @@ Future<bool> showSetAlbumLockPasswordSheet(
     title: isChange ? '修改${scope.scopeTitle}密码' : '设置${scope.scopeTitle}密码',
     saveLabel: '保存密码',
     cancelLabel: '取消',
+    disposables: [oldCtrl, pwdCtrl, confirmCtrl],
     builder: (ctx) => StatefulBuilder(
       builder: (sctx, setLocal) {
         final theme = Theme.of(sctx);

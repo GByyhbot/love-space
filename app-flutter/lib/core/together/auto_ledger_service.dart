@@ -195,6 +195,7 @@ class AutoLedgerController extends Notifier<AutoLedgerState> {
 
   @override
   AutoLedgerState build() {
+    ref.watch(api.sessionScopeProvider);
     ref.onDispose(() {
       _disposed = true;
       _eventSub?.cancel();

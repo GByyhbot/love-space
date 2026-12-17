@@ -395,11 +395,8 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     return true;
   }
 
-  /// 按用途角色解析实时背景滤镜（降透明 / 受保护 / 父级已取样时返回 null）。
-  ///
-  /// 导航栏（[GlassRole.dock] / [GlassRole.chromeTop]）传入 [widgetRect] 后自动激活
-  /// 真液态折射着色器；未传 [widgetRect] 或非导航角色回落标准毛玻璃滤镜。
-  ui.ImageFilter? roleImageFilter(
+  /// 按用途角色构建带着色器资源句柄的滤镜（供 [LiquidGlassBackdrop] 缓存与释放）。
+  LiquidGlassShaderHandle? roleImageFilterHandle(
     BuildContext context,
     GlassRole role, {
     double? sigmaOverride,
@@ -413,7 +410,7 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
     final sigma = sigmaOverride ?? spec.sigma;
     final dpr = MediaQuery.maybeDevicePixelRatioOf(context) ?? 3.0;
     final optics = opticsOverride ?? LiquidGlassOptics.forRole(role);
-    final filter = LiquidGlassShader.buildFilter(
+    final handle = LiquidGlassShader.buildFilterHandle(
       sigma: sigma,
       saturation: spec.saturation,
       radius: radius,
@@ -424,24 +421,45 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
       lens: lens,
       reduceTransparency: false,
     );
-    final shaderActive = LiquidGlassShader.isReady &&
-        (LiquidGlassShader.supportsRole(role) ||
-            (optics.refractionAmount > 0 && optics.refractionHeight > 0)) &&
-        widgetRect != null &&
-        widgetRect.width >= 8.0 &&
-        widgetRect.height >= 8.0;
+    if (handle == null) return null;
+    final shaderActive = handle.shader != null;
     final isNavRole = role == GlassRole.chromeTop || role == GlassRole.dock;
-    if (!autoContrast || !isNavRole || filter == null || shaderActive) {
-      return filter;
+    if (!autoContrast || !isNavRole || shaderActive) {
+      return handle;
     }
     // 非着色器回退路径：限制导航栏背后照片的极暗或极亮通道，中灰保持原样。
-    return ui.ImageFilter.compose(
-      outer: isDark
-          ? const ColorFilter.mode(Color(0xff808080), BlendMode.darken)
-          : const ColorFilter.mode(Color(0xff626262), BlendMode.lighten),
-      inner: filter,
+    return LiquidGlassShaderHandle(
+      filter: ui.ImageFilter.compose(
+        outer: isDark
+            ? const ColorFilter.mode(Color(0xff808080), BlendMode.darken)
+            : const ColorFilter.mode(Color(0xff626262), BlendMode.lighten),
+        inner: handle.filter,
+      ),
     );
   }
+
+  /// 按用途角色解析实时背景滤镜（降透明 / 受保护 / 父级已取样时返回 null）。
+  ///
+  /// 导航栏（[GlassRole.dock] / [GlassRole.chromeTop]）传入 [widgetRect] 后自动激活
+  /// 真液态折射着色器；未传 [widgetRect] 或非导航角色回落标准毛玻璃滤镜。
+  ui.ImageFilter? roleImageFilter(
+    BuildContext context,
+    GlassRole role, {
+    double? sigmaOverride,
+    double radius = 24.0,
+    Rect? widgetRect,
+    LiquidGlassLensState? lens,
+    LiquidGlassOptics? opticsOverride,
+  }) =>
+      roleImageFilterHandle(
+        context,
+        role,
+        sigmaOverride: sigmaOverride,
+        radius: radius,
+        widgetRect: widgetRect,
+        lens: lens,
+        opticsOverride: opticsOverride,
+      )?.filter;
 
   /// 按用途角色解析定向水滴折射亮边（左上高光 → 中段清透 → 右下柔反光）。
   LinearGradient roleRimGradient(

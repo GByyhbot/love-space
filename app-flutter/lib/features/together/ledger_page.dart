@@ -25,7 +25,7 @@ import '../../core/theme/tokens.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart'
-    show GlassActionBar, SettingsSegmented, filledFieldDecoration;
+    show GlassActionBar, OwnedDisposables, SettingsSegmented, filledFieldDecoration;
 import 'auto_ledger_sheet.dart';
 import 'together_controller.dart';
 import 'tool_pages.dart' show ToolTile, toolFab;
@@ -635,12 +635,17 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
     final contentCtrl = TextEditingController(text: (b['content'] ?? '').toString());
     final formKey = GlobalKey<FormState>();
     String? dateError;
+    String savedAmount = '';
+    String savedDate = '';
+    String savedContent = '';
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
-      builder: (dctx) => StatefulBuilder(
+      builder: (dctx) => OwnedDisposables(
+        disposables: [amountCtrl, dateCtrl, contentCtrl],
+        child: StatefulBuilder(
         builder: (dctx, setDialogState) => AppleSheetContainer(
           title: editing ? '编辑这笔' : '记一笔',
           onClose: () => Navigator.of(dctx).pop(false),
@@ -818,6 +823,9 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                     return;
                   }
                   if (formKey.currentState?.validate() ?? false) {
+                    savedAmount = amountCtrl.text.trim();
+                    savedDate = dateCtrl.text.trim();
+                    savedContent = contentCtrl.text.trim();
                     Navigator.of(dctx).pop(true);
                   }
                 },
@@ -826,14 +834,15 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
             ),
           ),
         ),
+        ),
       ),
     );
     if (saved != true) return;
     final changes = <String, dynamic>{
-      'amount': double.parse(amountCtrl.text.trim()),
+      'amount': double.parse(savedAmount),
       'category': category,
-      'date': dateCtrl.text.trim(),
-      'content': contentCtrl.text.trim(),
+      'date': savedDate,
+      'content': savedContent,
       'scope': formScope,
     };
     final err = editing

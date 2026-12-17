@@ -9,7 +9,7 @@ library;
 
 import 'dart:ui' as ui;
 
-import 'package:flutter/foundation.dart' show debugPrint;
+import 'package:flutter/foundation.dart' show debugPrint, visibleForTesting;
 
 import 'glass_tokens.dart';
 
@@ -169,13 +169,29 @@ class LiquidGlassOptics {
       };
 }
 
+/// 持有单次构建出的滤镜与底层 [ui.FragmentShader]，供 State 层按参数键缓存并在替换/销毁时显式释放。
+class LiquidGlassShaderHandle {
+  const LiquidGlassShaderHandle({required this.filter, this.shader});
+
+  final ui.ImageFilter filter;
+  final ui.FragmentShader? shader;
+
+  void dispose() {
+    shader?.dispose();
+  }
+}
+
 /// 全局编译并缓存 `shaders/liquid_glass.frag`，提供生命周期安全的滤镜构建。
 abstract final class LiquidGlassShader {
   static ui.FragmentProgram? _program;
   static bool _loading = false;
 
+  /// 单测注入开关：覆盖 [isReady] 以验证真机着色器启用时的 UI 透明度/对比度分支。
+  @visibleForTesting
+  static bool? debugForceReady;
+
   static bool get isReady =>
-      _program != null && ui.ImageFilter.isShaderFilterSupported;
+      debugForceReady ?? (_program != null && ui.ImageFilter.isShaderFilterSupported);
 
   static bool supportsRole(GlassRole role) =>
       role == GlassRole.dock || role == GlassRole.chromeTop;
@@ -194,11 +210,8 @@ abstract final class LiquidGlassShader {
     }
   }
 
-  /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透微模糊 + 交互放大镜透镜 [ui.ImageFilter]。
-  ///
-  /// [widgetRect] 为组件在屏幕坐标系中的逻辑 dp 矩形（来自 `RenderBox.localToGlobal`）；
-  /// 未就绪或尺寸无效时自动回落标准毛玻璃滤镜，绝不以全屏 `uSize` 错画 SDF。
-  static ui.ImageFilter? buildFilter({
+  /// 构建带资源句柄的滤镜：调用方按参数键缓存并负责在参数变化或 dispose 时释放旧 [ui.FragmentShader]。
+  static LiquidGlassShaderHandle? buildFilterHandle({
     required double sigma,
     required double saturation,
     required double radius,
@@ -222,17 +235,17 @@ abstract final class LiquidGlassShader {
         optics.refractionHeight > 0;
     final useShader = wantsShader && hasValidRect;
     if (!useShader) {
-      // 首帧尚未量出 widgetRect 但着色器已就绪时，用与着色器同口径的微模糊（~0.85dp）衔接，
-      // 杜绝首帧 sigma=20 重雾→次帧晶透的突变闪烁。
-      return buildGlassImageFilter(
+      final fallback = buildGlassImageFilter(
         sigma: wantsShader ? optics.blurDp.clamp(0.5, 2.5) : sigma,
         saturation: wantsShader ? optics.saturation : saturation,
         reduceTransparency: false,
       );
+      return fallback == null ? null : LiquidGlassShaderHandle(filter: fallback);
     }
+    ui.FragmentShader? shader;
     try {
       final dpr = devicePixelRatio.clamp(1.0, 4.0);
-      final shader = program.fragmentShader();
+      shader = program.fragmentShader();
       // 索引 0, 1 为 uSize（由 Impeller 自动写入全屏绑定纹理尺寸）
       // 索引 2..5 为 uRect（组件真实屏幕物理矩形：left, top, width, height）
       shader.setFloat(2, widgetRect.left * dpr);
@@ -267,14 +280,46 @@ abstract final class LiquidGlassShader {
         shader.setFloat(20, 0.0);
         shader.setFloat(21, 0.0);
       }
-      return ui.ImageFilter.shader(shader);
+      return LiquidGlassShaderHandle(
+        filter: ui.ImageFilter.shader(shader),
+        shader: shader,
+      );
     } catch (e) {
+      shader?.dispose();
       debugPrint('[liquid-glass] shader filter fallback: $e');
-      return buildGlassImageFilter(
+      final fallback = buildGlassImageFilter(
         sigma: sigma,
         saturation: saturation,
         reduceTransparency: false,
       );
+      return fallback == null ? null : LiquidGlassShaderHandle(filter: fallback);
     }
   }
+
+  /// 构建单 Pass 真液态折射 + 7 色谱色散 + 晶透微模糊 + 交互放大镜透镜 [ui.ImageFilter]。
+  ///
+  /// [widgetRect] 为组件在屏幕坐标系中的逻辑 dp 矩形（来自 `RenderBox.localToGlobal`）；
+  /// 未就绪或尺寸无效时自动回落标准毛玻璃滤镜，绝不以全屏 `uSize` 错画 SDF。
+  static ui.ImageFilter? buildFilter({
+    required double sigma,
+    required double saturation,
+    required double radius,
+    required double devicePixelRatio,
+    required bool isDark,
+    required LiquidGlassOptics optics,
+    ui.Rect? widgetRect,
+    LiquidGlassLensState? lens,
+    bool reduceTransparency = false,
+  }) =>
+      buildFilterHandle(
+        sigma: sigma,
+        saturation: saturation,
+        radius: radius,
+        devicePixelRatio: devicePixelRatio,
+        isDark: isDark,
+        optics: optics,
+        widgetRect: widgetRect,
+        lens: lens,
+        reduceTransparency: reduceTransparency,
+      )?.filter;
 }

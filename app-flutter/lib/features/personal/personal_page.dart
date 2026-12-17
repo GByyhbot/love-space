@@ -41,7 +41,7 @@ import 'personal_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart';
 import '../../core/theme/glass_tokens.dart' show GlassRole;
-import '../../core/ui/liquid_glass.dart' show LiquidGlassSurface;
+import '../../core/ui/liquid_glass.dart' show LiquidGlassCard;
 import '../../core/ui/pressable_scale.dart' show GlassTapScale;
 import '../../core/ui/segment_highlight.dart';
 import '../shell/web_chrome.dart' show ChromeMetrics;
@@ -138,7 +138,7 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
 
   void _revealTab(int i) {
     final ctx = _tabKeys[i].currentContext;
-    if (ctx == null || !_tabsCtrl.hasClients) return;
+    if (ctx == null || _tabsCtrl.positions.length != 1) return;
     final box = ctx.findRenderObject();
     if (box == null || !box.attached) return;
     final viewport = RenderAbstractViewport.of(box);
@@ -166,7 +166,8 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
     return ListenableBuilder(
       listenable: Listenable.merge([_tabsCtrl, _metrics]),
       builder: (context, _) {
-        if (!_tabsCtrl.hasClients || !_tabsCtrl.position.hasContentDimensions) {
+        if (_tabsCtrl.positions.length != 1 ||
+            !_tabsCtrl.position.hasContentDimensions) {
           return const SizedBox.shrink();
         }
         final position = _tabsCtrl.position;
@@ -313,47 +314,52 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
       ),
     );
 
+    final pillBr = BorderRadius.circular(pillRadius);
     return Padding(
       padding: EdgeInsets.fromLTRB(trackInset, 12, trackInset, 6),
       child: SizedBox(
         height: height,
-        child: LiquidGlassSurface(
-          role: GlassRole.chromeTop,
-          borderRadius: BorderRadius.circular(pillRadius),
-          child: Stack(
-            children: [
-              Positioned.fill(child: listContent),
-              Positioned(
-                right: 0,
-                top: 0,
-                bottom: 0,
-                width: 24,
-                child: IgnorePointer(
-                  child: Align(
-                    alignment: Alignment.centerRight,
-                    child: Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: _edgeHint(cs, true),
+        child: LiquidGlassCard(
+          role: GlassRole.content,
+          radius: pillRadius,
+          padding: EdgeInsets.zero,
+          child: ClipRRect(
+            borderRadius: pillBr,
+            child: Stack(
+              children: [
+                Positioned.fill(child: listContent),
+                Positioned(
+                  right: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 24,
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: _edgeHint(cs, true),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              Positioned(
-                left: 0,
-                top: 0,
-                bottom: 0,
-                width: 24,
-                child: IgnorePointer(
-                  child: Align(
-                    alignment: Alignment.centerLeft,
-                    child: Padding(
-                      padding: const EdgeInsets.only(left: 4),
-                      child: _edgeHint(cs, false),
+                Positioned(
+                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  width: 24,
+                  child: IgnorePointer(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Padding(
+                        padding: const EdgeInsets.only(left: 4),
+                        child: _edgeHint(cs, false),
+                      ),
                     ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

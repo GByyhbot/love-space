@@ -70,6 +70,13 @@ object LocationWatchdog {
             android.util.Log.w("LocationWatchdog", "schedule failed")
         }
     }
+
+    /** 登出 / 401 时取消周期看门狗及残留的点位调度，防止退登后后台拉起旧会话采集。 */
+    fun cancelWatchdog(ctx: Context) {
+        cancelPointSchedule(ctx)
+        runCatching { WorkManager.getInstance(ctx.applicationContext).cancelUniqueWork(WORK_NAME) }
+            .onFailure { android.util.Log.w("LocationWatchdog", "cancel watchdog work failed") }
+    }
 }
 
 class LocationWatchdogWorker(

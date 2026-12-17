@@ -18,9 +18,14 @@ import asyncio
 import base64
 import json
 import logging
+import os
 import re
+import shutil
+import subprocess
+import tempfile
 import time
 import uuid
+import weakref
 from pathlib import Path
 from urllib.parse import quote, urlencode, urljoin, urlsplit, urlunsplit
 
@@ -71,9 +76,77 @@ MAX_FETCH_BYTES = 8 * 1024 * 1024
 MAX_PLAYLIST_BYTES = 2 * 1024 * 1024
 
 _http_cache: dict[tuple, tuple[float, float, dict]] = {}
+_HTTP_CACHE_MAX = 64
 _cookie_jars: dict[str, dict[tuple[str, str], dict]] = {}
+_COOKIE_JARS_MAX = 32
 _health: dict[str, dict] = {}
 _transport = None  # pytest 注入 httpx.MockTransport
+_hpp_sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_node_perm_flag: str | None = None
+
+
+def _get_hpp_sem() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _hpp_sems.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(4)
+        _hpp_sems[loop] = sem
+    return sem
+
+
+def _runner_env() -> dict[str, str]:
+    """最小化子进程环境变量：绝不向插件进程继承密钥/令牌（如 BACKUP_PASSWORD、SETUP_TOKEN 等）。"""
+    env = {
+        'DENO_DIR': str(Path(tempfile.gettempdir()) / 'love-hpp'),
+        'DENO_NO_UPDATE_CHECK': '1',
+        'NO_COLOR': '1',
+    }
+    for key in ('PATH', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP'):
+        val = os.environ.get(key)
+        if val:
+            env[key] = val
+    return env
+
+
+def _detect_node_perm_flag(node_bin: str) -> str:
+    global _node_perm_flag
+    if _node_perm_flag is not None:
+        return _node_perm_flag
+    for flag in ('--permission', '--experimental-permission'):
+        try:
+            res = subprocess.run(
+                [node_bin, flag, '-e', '0'],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=3,
+                env=_runner_env(),
+            )
+            if res.returncode == 0:
+                _node_perm_flag = flag
+                return flag
+        except Exception:
+            continue
+    _node_perm_flag = ''
+    return ''
+
+
+def _runner_cmd() -> list[str]:
+    """优先使用零权限 Deno 沙箱（生产容器内置），无 Deno 时降级到启用 --permission 的 Node.js。"""
+    deno_bin = shutil.which('deno')
+    if deno_bin:
+        return [
+            deno_bin, 'run', '--no-prompt', '--no-npm', '--no-config',
+            '--no-lock', '--cached-only', '--no-remote',
+            '--v8-flags=--max-old-space-size=128', str(RUNNER_PATH),
+        ]
+    node_bin = shutil.which('node') or 'node'
+    cmd = [node_bin]
+    perm_flag = _detect_node_perm_flag(node_bin)
+    if perm_flag:
+        # 仅放行读取 runner 脚本自身，禁止读盘、写盘、派生子进程与 Worker
+        cmd.extend([perm_flag, f'--allow-fs-read={RUNNER_PATH}'])
+    cmd.extend(['--max-old-space-size=128', str(RUNNER_PATH)])
+    return cmd
 
 
 def plugins_dir() -> Path:
@@ -84,11 +157,17 @@ def plugins_dir() -> Path:
 
 
 def _make_client(proxy_url: str | None = None, timeout: float = 15.0, follow_redirects: bool = True) -> httpx.AsyncClient:
+    from . import net_guard
+    resolve_dns = _transport is None and not proxy_url
     kwargs: dict = {
         'trust_env': False,
         'follow_redirects': follow_redirects,
         'timeout': httpx.Timeout(timeout, connect=min(10.0, timeout)),
     }
+    if follow_redirects:
+        kwargs['event_hooks'] = {
+            'response': [net_guard.make_redirect_guard(lambda u: assert_public_url(u, resolve_dns=resolve_dns))],
+        }
     if _transport is not None:
         kwargs['transport'] = _transport
     elif proxy_url:
@@ -157,20 +236,23 @@ def _plugin_file_path(plugin_id: str) -> Path:
 
 
 async def _run_node_meta(code_path: Path) -> dict:
-    cmd = ['node', '--max-old-space-size=128', str(RUNNER_PATH)]
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    payload = json.dumps({'cmd': 'meta', 'codePath': str(code_path)}, ensure_ascii=False) + '\n'
-    try:
-        stdout, stderr = await asyncio.wait_for(proc.communicate(payload.encode('utf-8')), timeout=10.0)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        raise HppError('插件元数据解析超时', 504, 'TIMEOUT')
+    code = code_path.read_text(encoding='utf-8')
+    cmd = _runner_cmd()
+    async with _get_hpp_sem():
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_runner_env(),
+        )
+        payload = json.dumps({'cmd': 'meta', 'code': code}, ensure_ascii=False) + '\n'
+        try:
+            stdout, stderr = await asyncio.wait_for(proc.communicate(payload.encode('utf-8')), timeout=10.0)
+        except asyncio.TimeoutError:
+            proc.kill()
+            await proc.wait()
+            raise HppError('插件元数据解析超时', 504, 'TIMEOUT')
     line = (stdout or b'').decode('utf-8', errors='replace').strip().splitlines()
     if not line:
         err = (stderr or b'').decode('utf-8', errors='replace').strip()
@@ -208,6 +290,8 @@ def _store_set_cookies(plugin_id: str, url: str, headers: httpx.Headers) -> list
     if not raw_list:
         return []
     host = (urlsplit(url).hostname or '').lower()
+    if plugin_id not in _cookie_jars and len(_cookie_jars) >= _COOKIE_JARS_MAX:
+        _cookie_jars.pop(next(iter(_cookie_jars)), None)
     jar = _cookie_jars.setdefault(plugin_id, {})
     for line in raw_list:
         parts = [p.strip() for p in line.split(';') if p.strip()]
@@ -356,6 +440,8 @@ async def _handle_http_fetch(plugin_id: str, meta: dict, proxy_url: str | None, 
             out['data'] = text
 
     if method in ('GET', 'HEAD') and ttl_sec > 0 and out['ok'] and not set_cookies:
+        if cache_key not in _http_cache and len(_http_cache) >= _HTTP_CACHE_MAX:
+            _http_cache.pop(next(iter(_http_cache)), None)
         _http_cache[cache_key] = (now + ttl_sec, now + ttl_sec + stale_sec, out)
     return out
 
@@ -409,91 +495,94 @@ async def call_plugin(c, plugin_id: str, method: str, params: dict | None = None
     meta = pinfo.get('meta') or {'defaultHeaders': pinfo.get('default_headers') or {}}
     user_settings = pinfo.get('user_settings') or {}
 
+    code = code_path.read_text(encoding='utf-8')
     started = time.perf_counter()
-    proc = await asyncio.create_subprocess_exec(
-        'node', '--max-old-space-size=128', str(RUNNER_PATH),
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
-    assert proc.stdin is not None and proc.stdout is not None
+    async with _get_hpp_sem():
+        proc = await asyncio.create_subprocess_exec(
+            *_runner_cmd(),
+            stdin=asyncio.subprocess.PIPE,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=_runner_env(),
+        )
+        assert proc.stdin is not None and proc.stdout is not None
 
-    init_line = json.dumps({
-        'cmd': 'call',
-        'codePath': str(code_path),
-        'method': method,
-        'params': params or {},
-        'settings': user_settings,
-        'timeoutMs': int(timeout_sec * 1000),
-    }, ensure_ascii=False) + '\n'
-    proc.stdin.write(init_line.encode('utf-8'))
-    await proc.stdin.drain()
+        init_line = json.dumps({
+            'cmd': 'call',
+            'code': code,
+            'method': method,
+            'params': params or {},
+            'settings': user_settings,
+            'timeoutMs': int(timeout_sec * 1000),
+        }, ensure_ascii=False) + '\n'
+        proc.stdin.write(init_line.encode('utf-8'))
+        await proc.stdin.drain()
 
-    async def _loop():
-        while True:
-            raw_line = await proc.stdout.readline()
-            if not raw_line:
-                err_txt = (await proc.stderr.read()).decode('utf-8', errors='replace').strip() if proc.stderr else ''
-                raise HppError(err_txt or '插件进程意外退出', 502, 'UPSTREAM_ERROR')
-            try:
-                msg = json.loads(raw_line.decode('utf-8', errors='replace'))
-            except Exception:
-                continue
-            if msg.get('done'):
-                if msg.get('ok'):
-                    return msg.get('result')
-                err = msg.get('error') or {}
-                code = str(err.get('code') or 'UPSTREAM_ERROR')
-                status = {
-                    'INVALID_ARGUMENT': 400,
-                    'NOT_FOUND': 404,
-                    'UNSUPPORTED': 400,
-                    'TIMEOUT': 504,
-                    'AUTH_REQUIRED': 401,
-                    'AUTH_INVALID': 401,
-                    'RATE_LIMITED': 429,
-                    'CONTENT_LOCKED': 422,
-                }.get(code, 502)
-                raise HppError(err.get('message') or code, status, code)
+        async def _loop():
+            while True:
+                raw_line = await proc.stdout.readline()
+                if not raw_line:
+                    err_txt = (await proc.stderr.read()).decode('utf-8', errors='replace').strip() if proc.stderr else ''
+                    raise HppError(err_txt or '插件进程意外退出', 502, 'UPSTREAM_ERROR')
+                try:
+                    msg = json.loads(raw_line.decode('utf-8', errors='replace'))
+                except Exception:
+                    continue
+                if msg.get('done'):
+                    if msg.get('ok'):
+                        return msg.get('result')
+                    err = msg.get('error') or {}
+                    code_str = str(err.get('code') or 'UPSTREAM_ERROR')
+                    status = {
+                        'INVALID_ARGUMENT': 400,
+                        'NOT_FOUND': 404,
+                        'UNSUPPORTED': 400,
+                        'TIMEOUT': 504,
+                        'AUTH_REQUIRED': 401,
+                        'AUTH_INVALID': 401,
+                        'RATE_LIMITED': 429,
+                        'CONTENT_LOCKED': 422,
+                    }.get(code_str, 502)
+                    raise HppError(err.get('message') or code_str, status, code_str)
 
-            rpc = msg.get('rpc')
-            rid = msg.get('id')
-            if rpc == 'log':
-                log.debug('hpp[%s] %s: %s', plugin_id, msg.get('level'), msg.get('message'))
-                continue
-            resp_msg: dict = {'rpc_res': rid, 'ok': True, 'result': None}
-            try:
-                if rpc == 'http.fetch':
-                    resp_msg['result'] = await _handle_http_fetch(plugin_id, meta, proxy_url, msg.get('req') or {})
-                elif rpc == 'storage.get':
-                    resp_msg['result'] = _storage_op(plugin_id, 'get', str(msg.get('key') or ''))
-                elif rpc == 'storage.set':
-                    resp_msg['result'] = _storage_op(plugin_id, 'set', str(msg.get('key') or ''), msg.get('value'), msg.get('ttlSec'))
-                elif rpc == 'storage.delete':
-                    resp_msg['result'] = _storage_op(plugin_id, 'delete', str(msg.get('key') or ''))
-                else:
-                    resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': 'UNSUPPORTED', 'message': f'Unknown RPC {rpc}'}}
-            except HppError as exc:
-                resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': exc.code, 'message': str(exc)}}
-            except Exception as exc:
-                resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': 'HOST_ERROR', 'message': str(exc)}}
-            proc.stdin.write((json.dumps(resp_msg, ensure_ascii=False) + '\n').encode('utf-8'))
-            await proc.stdin.drain()
+                rpc = msg.get('rpc')
+                rid = msg.get('id')
+                if rpc == 'log':
+                    log.debug('hpp[%s] %s: %s', plugin_id, msg.get('level'), msg.get('message'))
+                    continue
+                resp_msg: dict = {'rpc_res': rid, 'ok': True, 'result': None}
+                try:
+                    if rpc == 'http.fetch':
+                        resp_msg['result'] = await _handle_http_fetch(plugin_id, meta, proxy_url, msg.get('req') or {})
+                    elif rpc == 'storage.get':
+                        resp_msg['result'] = _storage_op(plugin_id, 'get', str(msg.get('key') or ''))
+                    elif rpc == 'storage.set':
+                        resp_msg['result'] = _storage_op(plugin_id, 'set', str(msg.get('key') or ''), msg.get('value'), msg.get('ttlSec'))
+                    elif rpc == 'storage.delete':
+                        resp_msg['result'] = _storage_op(plugin_id, 'delete', str(msg.get('key') or ''))
+                    else:
+                        resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': 'UNSUPPORTED', 'message': f'Unknown RPC {rpc}'}}
+                except HppError as exc:
+                    resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': exc.code, 'message': str(exc)}}
+                except Exception as exc:
+                    resp_msg = {'rpc_res': rid, 'ok': False, 'error': {'code': 'HOST_ERROR', 'message': str(exc)}}
+                proc.stdin.write((json.dumps(resp_msg, ensure_ascii=False) + '\n').encode('utf-8'))
+                await proc.stdin.drain()
 
-    try:
-        result = await asyncio.wait_for(_loop(), timeout=timeout_sec)
-        _note_health(plugin_id, True, '', started)
-        return result
-    except HppError as exc:
-        _note_health(plugin_id, False, str(exc), started)
-        raise
-    except asyncio.TimeoutError:
-        _note_health(plugin_id, False, '插件调用超时', started)
-        raise HppError('插件执行超时', 504, 'TIMEOUT')
-    finally:
-        if proc.returncode is None:
-            proc.kill()
-        await proc.wait()
+        try:
+            result = await asyncio.wait_for(_loop(), timeout=timeout_sec)
+            _note_health(plugin_id, True, '', started)
+            return result
+        except HppError as exc:
+            _note_health(plugin_id, False, str(exc), started)
+            raise
+        except asyncio.TimeoutError:
+            _note_health(plugin_id, False, '插件调用超时', started)
+            raise HppError('插件执行超时', 504, 'TIMEOUT')
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+            await proc.wait()
 
 
 # ── 订阅拉取与单插件安装 ─────────────────────────────────────────

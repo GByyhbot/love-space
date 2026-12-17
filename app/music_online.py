@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import db, music_lx, lx_runtime
+from . import db, music_lx, lx_runtime, net_guard
 from .security import cipher
 from .db import connect, dumps, now
 
@@ -130,7 +130,16 @@ def save_config(
             cfg['api_base'] = ''
         else:
             parts = urlparse(b)
-            if parts.scheme in ('http', 'https') and parts.hostname:
+            if parts.scheme in ('http', 'https') and parts.hostname and not parts.username and not parts.password:
+                host = parts.hostname.lower()
+                blocked = host in ('localhost', 'localhost.localdomain', 'metadata.google.internal')
+                if not blocked:
+                    try:
+                        blocked = net_guard.is_loopback_or_metadata_ip(host)
+                    except ValueError:
+                        blocked = False
+                if blocked:
+                    raise ValueError('自建音乐 API 地址不允许指向回环或保留地址')
                 cfg['api_base'] = b[:300]
     if clear_cookie:
         cfg.pop('sealed_music_cookie', None)

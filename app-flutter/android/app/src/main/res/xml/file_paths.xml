@@ -1,11 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 2.4.3 提交三：open_filex FileProvider 路径表——覆盖私有目录 downloads/
-     （getApplicationDocumentsDirectory 的 files-path）等常用根，安装包经
-     content:// 共享给系统安装器。 -->
+<!-- 2.4.3 提交三：open_filex FileProvider 路径表——仅收窄到 downloads/ 子目录，
+     不暴露整个私有根路径（防止共享 .cookies / chat_cache.sqlite 等私密文件）。 -->
 <paths xmlns:android="http://schemas.android.com/apk/res/android">
-    <files-path name="files" path="." />
-    <cache-path name="cache" path="." />
-    <external-files-path name="external_files" path="." />
-    <external-cache-path name="external_cache" path="." />
-    <external-path name="external_storage" path="." />
+    <files-path name="apk_downloads" path="downloads/" />
+    <cache-path name="cache_downloads" path="downloads/" />
+    <external-files-path name="ext_downloads" path="downloads/" />
+    <external-cache-path name="ext_cache_downloads" path="downloads/" />
 </paths>

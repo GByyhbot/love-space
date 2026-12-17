@@ -1,8 +1,8 @@
-// Sandboxed HPP 1.0 single-file plugin runner using only Node.js built-ins.
+// Sandboxed HPP 1.0 single-file plugin runner (runs under permissionless Deno or Node --permission).
 // Communicates with Python host (app/hpp_host.py) via newline-delimited JSON-RPC.
 import vm from 'node:vm';
 import crypto from 'node:crypto';
-import fs from 'node:fs';
+import process from 'node:process';
 import readline from 'node:readline';
 
 const rl = readline.createInterface({ input: process.stdin, crlfDelay: Infinity });
@@ -975,21 +975,18 @@ function createHg(meta, userSettings, endpointObj, allowRpc, activeHtmlFlag) {
 
 function compilePlugin(source) {
   const wrapped = transformPluginModule(source);
-  const sandbox = {
+  // Keep host-realm constructors (Object/Array/Function/Error/Promise/Map/Set) out of the sandbox
+  // so the VM uses its own realm intrinsics, and disable dynamic code generation inside the context.
+  const sandbox = Object.assign(Object.create(null), {
     URL, URLSearchParams, TextEncoder, TextDecoder,
-    Uint8Array, Int8Array, Uint16Array, Int16Array, Uint32Array, Int32Array,
-    Float32Array, Float64Array, ArrayBuffer, DataView,
-    Map, Set, WeakMap, WeakSet, Promise, JSON, Math, Date, RegExp,
-    Error, TypeError, RangeError, SyntaxError, Symbol,
-    Object, Array, String, Number, Boolean, BigInt,
-    parseInt, parseFloat, isNaN, isFinite,
-    encodeURIComponent, decodeURIComponent, encodeURI, decodeURI,
     atob, btoa, setTimeout, clearTimeout,
     AbortController, AbortSignal, structuredClone,
-    console: { log() {}, info() {}, warn() {}, error() {}, debug() {} },
-  };
-  const ctx = vm.createContext(sandbox);
-  const fn = vm.runInContext(`(function(){\n${wrapped}\n})`, ctx);
+    console: Object.freeze({ log() {}, info() {}, warn() {}, error() {}, debug() {} }),
+  });
+  const ctx = vm.createContext(sandbox, {
+    codeGeneration: { strings: false, wasm: false },
+  });
+  const fn = vm.runInContext(`(function(){\n${wrapped}\n})`, ctx, { timeout: 5000 });
   const exp = fn();
   if (!exp || !exp.meta || typeof exp.default !== 'function') {
     throw new Error('Invalid HPP 1.0 plugin: missing meta or default factory');
@@ -1012,7 +1009,10 @@ function discoverCaps(instance) {
 
 async function main() {
   const msg = await new Promise((resolve) => { initResolve = resolve; });
-  const source = msg.codePath ? fs.readFileSync(msg.codePath, 'utf8') : String(msg.code || '');
+  const source = String(msg.code || '');
+  if (!source) {
+    throw new Error('Empty HPP plugin source');
+  }
   const exp = compilePlugin(source);
   const meta = exp.meta;
   const activeHtmlFlag = { alive: true };

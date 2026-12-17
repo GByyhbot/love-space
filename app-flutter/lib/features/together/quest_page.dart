@@ -305,6 +305,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
     title: editing ? '编辑小事' : '添加小事',
     saveLabel: editing ? '保存' : '添加',
     cancelLabel: '取消',
+    disposables: [titleCtrl, dateCtrl, contentCtrl],
     builder: (setSheetState) => Form(
       key: formKey,
       child: Column(mainAxisSize: MainAxisSize.min,

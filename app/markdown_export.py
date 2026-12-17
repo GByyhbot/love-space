@@ -245,7 +245,9 @@ def build_markdown_archive(user_id):
     """生成 zip 并返回路径；调用方负责在响应结束后删除。"""
     target = db.DATA / 'tmp' / (uid() + '-md.zip')
     with connect() as c:
-        rows = [row for row in c.execute('SELECT * FROM records ORDER BY created') if db.visible(row, user_id)]
+        hidden_albums = db.other_personal_album_ids(c, user_id)
+        rows = [row for row in c.execute('SELECT * FROM records ORDER BY created')
+                if db.visible_record(c, row, user_id, hidden_albums)]
         records = serialize_many(c, rows, user_id)
         # 生理期在独立的 period.db：第二大脑里同样要有这一段
         records.extend(period.rows_for(user_id))
