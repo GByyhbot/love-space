@@ -39,7 +39,9 @@ const app = {
     photos: [],
     notices: [],
     version: '',
-    build: ''
+    build: '',
+    cloudEnv: '',
+    cloudError: ''
   },
 
   // 启动时恢复本地保存的后端地址与令牌；未登录时进登录页（首页是 tab 页，
@@ -49,6 +51,24 @@ const app = {
     const savedToken = wx.getStorageSync('love_token');
     this.globalData.baseUrl = (savedBase || '').replace(/\/+$/, '');
     this.globalData.token = savedToken || '';
+    this.initCloud();
+  },
+
+  // 微信云开发初始化（环境已绑定小程序 wx402ef7868535edcd）。
+  // 云函数里用 cloud.getWXContext().OPENID 识别用户，天然免登录；
+  // 这里只做一次 init，具体云能力由各页面按需调用。
+  initCloud() {
+    const env = 'crucial-roundworm-d5dhd6997d3064';
+    if (!wx.cloud) {
+      // 基础库过低时没有 wx.cloud，不阻塞主流程
+      return;
+    }
+    try {
+      wx.cloud.init({ env, traceUser: true });
+      this.globalData.cloudEnv = env;
+    } catch (e) {
+      this.globalData.cloudError = e && e.message ? e.message : String(e);
+    }
   },
 
   // 页面内安全的登录守卫：需要登录但没有令牌/地址时回登录页，返回 false

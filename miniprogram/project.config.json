@@ -3,6 +3,7 @@
   "projectname": "love-space-miniprogram",
   "miniprogramRoot": "",
   "compileType": "miniprogram",
+  "cloudfunctionRoot": "cloudfunctions/",
   "libVersion": "3.18.2",
   "setting": {
     "es6": true,
