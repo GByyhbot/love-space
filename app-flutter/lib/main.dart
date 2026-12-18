@@ -80,7 +80,9 @@ import 'features/chat/voice_playback.dart' show voiceInterruptHook;
 /// 冷启动点击通知的 launch 详情只有在 initialize 完成后才可恢复。
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await LiquidGlassShader.init();
+  final images=PaintingBinding.instance.imageCache;
+  images.maximumSizeBytes=80*1024*1024;
+  final shaderReady=LiquidGlassShader.init();
   try {
     await NotifyCoordinator.platformInit();
   } catch (_) {}
@@ -125,6 +127,7 @@ Future<void> main() async {
   // 2.8.7 自动报备：装状态样本 handler + 按 events 开关同步原生采集态
   unawaited(peerStateCollectionAutoStart(
       dio: () => container.read(api.dioProvider.future)));
+  await shaderReady;
   runApp(UncontrolledProviderScope(container: container, child: const LoveApp()));
 }
 /// 认证驱动的路由重定向：checking → splash；out → /login；authed → 主框架。

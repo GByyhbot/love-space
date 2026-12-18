@@ -1895,8 +1895,16 @@ def records(kind: str = '', q: str = '', author: str = '', date: str = '', media
                     continue
                 if date_in_python and body.get('date') != date:
                     continue
-                if q.lower() not in (body.get('content', '') + body.get('title', '')).lower():
-                    continue
+                if q:
+                    searchable = str(body.get('content') or '') + str(body.get('title') or '')
+                    if row['kind'] == 'chat':
+                        if body.get('recalled'):
+                            continue
+                        reply = body.get('reply_to')
+                        if isinstance(reply, dict):
+                            searchable += ' ' + str(reply.get('text') or '')
+                    if q.casefold() not in searchable.casefold():
+                        continue
                 candidates.append(row)
             items = serialize_many(c, candidates, user['id'])
             if media_type:
@@ -3125,6 +3133,66 @@ async def api_asr(request: Request, user=Depends(current_user)):
         with connect() as c:
             c.execute('UPDATE media SET transcript=? WHERE id=?', (text, mid))
     return {'text': text, 'cached': False}
+
+
+# 分片仅暂存在用户独立的临时文件内，最后仍走 upload 的格式、大小和 EXIF 校验。
+_chunk_locks = [threading.Lock() for _ in range(32)]
+
+
+@app.post('/api/media/chunk')
+def media_chunk(request: Request, digest: str = Form(...), total: int = Form(...),
+                offset: int = Form(...), file: UploadFile = File(...),
+                gps_lat: str | None = Form(None), gps_lng: str | None = Form(None),
+                user=Depends(current_user)):
+    from starlette.datastructures import Headers
+    if not re.fullmatch('[a-f0-9]{64}', digest) or offset < 0 or offset >= total:
+        raise HTTPException(422, '分片参数错误')
+    if total > int(os.getenv('MAX_UPLOAD_MB', '250')) * 1024 * 1024:
+        raise HTTPException(413, '文件超过允许大小')
+    mime = (file.content_type or '').split(';')[0].lower()
+    if mime not in MIME_EXT:
+        raise HTTPException(422, '不支持的媒体类型')
+    buf = file.file.read(2 * 1024 * 1024 + 1)
+    if not buf or len(buf) > 2 * 1024 * 1024 or offset + len(buf) > total:
+        raise HTTPException(422, '分片长度错误')
+    key = hashlib.sha256(db.dumps([user['id'], digest, total, mime, file.filename,
+                                    gps_lat, gps_lng]).encode()).hexdigest()
+    partial = db.DATA / 'tmp' / ('resume-' + key + '.part')
+    receipt = partial.with_suffix('.done')
+    with _chunk_locks[int(key[:2], 16) % len(_chunk_locks)]:
+        if receipt.is_file():
+            mid = receipt.read_text(encoding='ascii')
+            with connect() as c:
+                row = c.execute("SELECT * FROM media WHERE id=? AND owner=? AND attached=0",
+                                (mid, user['id'])).fetchone()
+            if row and db.original_path(row).is_file():
+                return {'offset': total, 'id': mid}
+            receipt.unlink(missing_ok=True)
+        pos = partial.stat().st_size if partial.exists() else 0
+        if pos != offset and pos != total:
+            return {'offset': pos}
+        if not pos:
+            rate_limit(request, 'upload-start', 30, 300)
+        if pos < total:
+            with partial.open('ab') as out:
+                out.write(buf)
+                pos = out.tell()
+        if pos < total:
+            return {'offset': pos}
+        with partial.open('rb') as stream:
+            actual = hashlib.sha256()
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                actual.update(block)
+            if actual.hexdigest() != digest:
+                stream.close()
+                partial.unlink(missing_ok=True)
+                raise HTTPException(422, '文件已变更，请重新上传')
+            stream.seek(0)
+            complete = UploadFile(stream, filename=file.filename, headers=Headers({'content-type': mime}))
+            result = upload(request, complete, gps_lat, gps_lng, user)
+        receipt.write_text(result['id'], encoding='ascii')
+        partial.unlink(missing_ok=True)
+        return {**result, 'offset': total}
 
 
 @app.post('/api/media')

@@ -83,6 +83,54 @@ ProviderContainer _container(_MemStore store, _FakeAdapter adapter) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  test('对账未成功时不清除服务端未读，恢复后再确认', () async {
+    var connected = false;
+    var confirms = 0;
+    final container = _container(_MemStore(), _FakeAdapter((o, _) {
+      if (o.method == 'GET' && !connected) {
+        throw DioException(requestOptions: o, type: DioExceptionType.connectionError);
+      }
+      if (o.path == '/api/notices/read') confirms++;
+      return jsonOk([]);
+    }));
+    addTearDown(container.dispose);
+    final controller = container.read(chatControllerProvider.notifier);
+    await controller.bootstrap('u1');
+    await controller.markRead();
+    expect(confirms, 0);
+    connected = true;
+    await controller.reconcile();
+    await controller.markRead();
+    expect(confirms, 1);
+  });
+
+  test('断网引用消息重启对账后原样发送，同一个 client_id 只确认一次',()async{
+    final store=_MemStore();
+    final first=_container(store,_FakeAdapter((o,_){
+      if(o.method=='GET')return jsonOk([]);
+      throw DioException(requestOptions:o,type:DioExceptionType.connectionError);
+    }));
+    final sender=first.read(chatControllerProvider.notifier);
+    await sender.bootstrap('u1');
+    await expectLater(sender.sendTextReply('收到','ref','早安'),throwsA(isA<DioException>()));
+    final pending=store.pendings.values.single;
+    expect(pending.retryable,isTrue);
+    first.dispose();
+    final network=_FakeAdapter((o,_){
+      if(o.method=='GET')return jsonOk([]);
+      return jsonOk({'id':'ok','author':'u1','kind':'chat','client_id':o.data['client_id'],
+        'body':o.data['body'],'created':123.0,'updated':123.0,'media':[]});
+    });
+    final second=_container(store,network);
+    addTearDown(second.dispose);
+    final ctrl=second.read(chatControllerProvider.notifier);
+    await ctrl.bootstrap('u1');
+    await ctrl.reconcile();
+    expect(network.posts.single.data['client_id'],pending.clientId);
+    expect(network.posts.single.data['body']['reply_to'],{'id':'ref','text':'早安'});
+    expect(store.pendings,isEmpty);
+  });
+
   test('QA① 重试成功后二次重试：no-op，不重复 POST、不产生重复行', () async {
     final store = _MemStore();
     var postFailed = false;

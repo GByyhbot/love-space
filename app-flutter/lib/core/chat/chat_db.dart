@@ -83,6 +83,12 @@ class ChatDatabase extends GeneratedDatabase {
           }
           // 段二 v2 → 段三 v3：chat_pending 加 media_ids 列（已传完的媒体 id，
           // phase=send 时重试零重传——低危备忘 E1）
+          if (!names.contains('payload')) {
+            await customStatement('ALTER TABLE $_pending ADD COLUMN payload TEXT');
+          }
+          if (!names.contains('retryable')) {
+            await customStatement('ALTER TABLE $_pending ADD COLUMN retryable INTEGER NOT NULL DEFAULT 0');
+          }
           if (!names.contains('media_ids')) {
             await customStatement(
                 "ALTER TABLE $_pending ADD COLUMN media_ids TEXT NOT NULL DEFAULT '[]'");
@@ -109,6 +115,7 @@ class ChatDatabase extends GeneratedDatabase {
       failed INTEGER NOT NULL DEFAULT 0,
       media_json TEXT NOT NULL DEFAULT '[]',
       phase TEXT NOT NULL DEFAULT 'send',
+      payload TEXT, retryable INTEGER NOT NULL DEFAULT 0,
       media_ids TEXT NOT NULL DEFAULT '[]'
     )''';
 
@@ -147,8 +154,8 @@ class ChatDatabase extends GeneratedDatabase {
           ],
         );
       }
+      await _trim();
     });
-    await _trim();
   }
 
   /// 只留最近窗口：按 created 降序取前 [chatCacheWindow] 条的 id，其余删除
@@ -188,12 +195,12 @@ class ChatDatabase extends GeneratedDatabase {
 
   Future<void> savePending(ChatPending p) async {
     await customInsert(
-      'INSERT INTO $_pending (client_id, content, created, failed, media_json, phase, media_ids) '
-      'VALUES (?, ?, ?, ?, ?, ?, ?) '
+      'INSERT INTO $_pending (client_id, content, created, failed, media_json, phase, payload, retryable, media_ids) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) '
       'ON CONFLICT(client_id) DO UPDATE SET content = excluded.content, '
       'created = excluded.created, failed = excluded.failed, '
       'media_json = excluded.media_json, phase = excluded.phase, '
-      'media_ids = excluded.media_ids',
+      'payload=excluded.payload,retryable=excluded.retryable,media_ids = excluded.media_ids',
       variables: [
         Variable.withString(p.clientId),
         Variable.withString(p.content),
@@ -202,6 +209,8 @@ class ChatDatabase extends GeneratedDatabase {
         Variable.withString(jsonEncode(p.mediaFiles.map((f) => f.toJson()).toList())),
         Variable.withString(
             p.phase == ChatPendingPhase.upload ? 'upload' : 'send'),
+        Variable.withString(jsonEncode(p.payload)),
+        Variable.withBool(p.retryable),
         Variable.withString(jsonEncode(p.mediaIds)),
       ],
     );
@@ -216,7 +225,7 @@ class ChatDatabase extends GeneratedDatabase {
 
   Future<List<ChatPending>> loadPending() async {
     final rows = await customSelect(
-      'SELECT client_id, content, created, failed, media_json, phase, media_ids '
+      'SELECT client_id, content, created, failed, media_json, phase, payload, retryable, media_ids '
       'FROM $_pending ORDER BY created ASC',
     ).get();
     return rows.map(_pendingFromRow).toList();
@@ -227,6 +236,8 @@ class ChatDatabase extends GeneratedDatabase {
     return ChatPending(
       clientId: row.data['client_id']! as String,
       content: row.data['content']! as String,
+      payload:jsonDecode(row.data['payload'] as String? ?? 'null') as Map<String,dynamic>?,
+      retryable: row.data['retryable']==1,
       createdAt: (row.data['created']! as num).toDouble(),
       failed: (row.data['failed']! as num).toInt() == 1,
       mediaFiles: ((jsonDecode((row.data['media_json'] ?? '[]') as String) as List)

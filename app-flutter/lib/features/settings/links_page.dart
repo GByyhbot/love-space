@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/config.dart';
+import '../../core/chat/chat_media.dart' show songCacheSizeBytes;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart' show ApplePageBackground;
@@ -28,6 +29,8 @@ class _LinksPageState extends ConsumerState<LinksPage> {
   List<LinkRoute> _routes = const <LinkRoute>[];
   List<LinkProbeResult> _probes = const <LinkProbeResult>[];
   bool _probing = false;
+  String _version='';
+  Future<int>? _cacheBytes;
   bool _routesLoaded = false;
   String? _currentBase;
 
@@ -41,6 +44,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final best = fastestRoute(_probes);
+    final health=ref.watch(api.routeHealthProvider);
     return ApplePageBackground(
       child: GlassPageScaffold(
         wrapBackground: false,
@@ -66,6 +70,13 @@ class _LinksPageState extends ConsumerState<LinksPage> {
               label: Text(_probing ? '检测中…' : '开始检测'),
             ),
             const SizedBox(height: 10),
+            if(health.reason.isNotEmpty) Text('最近切换 · ${health.reason}'),
+            Text('待同步账单 ${api.offlineStore.pending} 笔'),
+            if(_version.isNotEmpty)Text('服务端 $_version'),
+            FutureBuilder<int>(future:_cacheBytes,builder:(context,snapshot){
+              if(!snapshot.hasData)return const SizedBox.shrink();
+              return Text('音乐缓存 ${(snapshot.data!/1048576).toStringAsFixed(1)} MiB');
+            }),
             if (!_routesLoaded)
               Text('线路清单加载中…', style: Theme.of(context).textTheme.labelSmall)
             else if (_probes.isEmpty)
@@ -109,6 +120,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
                                   .labelSmall
                                   ?.copyWith(color: cs.outline),
                             ),
+                            Text(health.summary(row.route.url),style:Theme.of(context).textTheme.labelSmall),
                           ],
                         ),
                       ),
@@ -174,6 +186,13 @@ class _LinksPageState extends ConsumerState<LinksPage> {
   Future<void> _loadRoutes() async {
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if(mounted){
+        dio.get('/api/status').then((status){
+          if(mounted && status.data is Map && status.data['version']!=null){
+            setState(()=>_version=status.data['version'].toString());
+          }
+        }).catchError((Object _){});
+      }
       final r = await dio.get('/api/routes');
       final list = routesFromResponse(r.data);
       _currentBase = await ref.read(api.baseProvider.future);
@@ -197,7 +216,10 @@ class _LinksPageState extends ConsumerState<LinksPage> {
 
   Future<void> _runProbe() async {
     if (_probing) return;
-    setState(() => _probing = true);
+    setState(() {
+      _probing = true;
+      _cacheBytes = songCacheSizeBytes();
+    });
     try {
       final rows = await probeRoutes(
         _routes,
@@ -226,6 +248,9 @@ class _LinksPageState extends ConsumerState<LinksPage> {
         },
       );
       if (!mounted) return;
+      final health=ref.read(api.routeHealthProvider);
+      for(final row in rows){health.record(row.route.url,row.ms);}
+      health.save();
       setState(() => _probes = rows);
       final alive = rows.where((r) => r.ms >= 0).length;
       ref.read(chatToastProvider.notifier).show(
@@ -240,6 +265,11 @@ class _LinksPageState extends ConsumerState<LinksPage> {
   }
 
   Future<void> _useRoute(String base) async {
+    final health=ref.read(api.routeHealthProvider);
+    health.reason='手动选线';
+    health.switched=null;
+    health.next=null;
+    health.save();
     await useLinkRoute(
       base,
       invalidateBase: () => ref.invalidate(api.baseProvider),

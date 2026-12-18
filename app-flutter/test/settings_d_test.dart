@@ -486,10 +486,12 @@ void main() {
       expect(await api.readLastRoute(), target);
       // 源码级：baseProvider 快路径读 readLastRoute 优先验活
       final src = File('lib/core/api/api_client.dart').readAsStringSync();
-      expect(
-        src.indexOf('await readLastRoute()'),
-        lessThan(src.indexOf('Future.wait(routes.map(_reachable))')),
-      );
+      final last = src.indexOf('await readLastRoute()');
+      final preferred = src.indexOf('health.test(preferred)');
+      final parallel = src.indexOf('health.test(route)');
+      expect(last, greaterThanOrEqualTo(0));
+      expect(preferred, greaterThan(last));
+      expect(parallel, greaterThan(preferred));
       expect(src.contains('routes.contains(last)'), isTrue);
       // 会话跨线已由 seedSessionToAllRoutes / ensureSessionCookie 兜底
       expect(src.contains('seedSessionToAllRoutes'), isTrue);

@@ -11,6 +11,7 @@ library;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/api/route_health.dart';
 import '../../core/together/together_data.dart';
 
 /// 段 A/C/D 拉取的 kind 集。
@@ -111,18 +112,18 @@ class TogetherController extends Notifier<TogetherState> {
   /// 失败返回 detail 原文且**不 reload**（不刷新假数据，签名沿用 String?）。
   Future<String?> add(String kind, Map<String, dynamic> body) async {
     if (_disposed) return null;
+    final owner=api.offlineStore.owner;
+    final payload={'kind':kind,'body':body,'client_id':api.newClientId()};
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.post('/api/records', data: {
-        'kind': kind,
-        'body': body,
-        'client_id': DateTime.now().microsecondsSinceEpoch.toString(),
-      });
+      final r = await dio.post('/api/records', data: payload);
       final err = api.writeResponseError(r);
       if (err != null) return err;
       await load();
       return null;
     } catch (e) {
+      if(kind=='ledger' && owner!=null && transientFailure(e) &&
+          await api.offlineStore.enqueue(owner,payload)){return '已离线保存，联网后自动同步';}
       return api.errorDetail(e);
     }
   }

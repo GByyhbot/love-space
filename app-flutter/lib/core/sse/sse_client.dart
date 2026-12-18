@@ -72,7 +72,11 @@ class SseClient extends Notifier<SseState> {
   SseState build() {
     ref.onDispose(_teardown);
     _lifecycle = AppLifecycleListener(onPause: _pause, onResume: _resume, onDetach: _teardown);
-    Future.microtask(_connect); // 认证态就绪后再由调用方 start；这里先待命
+    ref.listen(baseProvider,(prev,next){
+      if(next.hasValue && _running && _foreground && state.phase==SsePhase.connected){
+        unawaited(_connect());
+      }
+    });
     return const SseState(phase: SsePhase.idle);
   }
 
@@ -92,6 +96,7 @@ class SseClient extends Notifier<SseState> {
   /// 探测成功说明服务器活着而流死了 → 掐流重连。
   Future<void> _probe() async {
     if (_disposed || !_running || !_foreground) return;
+    if(_backoff?.isActive==true || state.phase==SsePhase.stopped)return;
     if (DateTime.now().difference(_lastDataAt) <
         const Duration(seconds: 25)) {
       return; // 流活着
@@ -129,6 +134,7 @@ class SseClient extends Notifier<SseState> {
   Future<void> _connect() async {
     if (_disposed || !_running || !_foreground) return;
     _closeStream();
+    _touch();
     final cancel = CancelToken();
     _cancel = cancel;
     state = const SseState(phase: SsePhase.connecting);
@@ -208,6 +214,7 @@ class SseClient extends Notifier<SseState> {
 
   void _scheduleRetry(String reason) {
     if (_disposed || !_running || !_foreground) return;
+    _closeStream();
     _attempt += 1;
     final waitMs = (AppConfig.sseRetryBase.inMilliseconds * (1 << _attempt.clamp(0, 4)))
         .clamp(AppConfig.sseRetryBase.inMilliseconds, AppConfig.sseRetryCap.inMilliseconds);
@@ -218,6 +225,8 @@ class SseClient extends Notifier<SseState> {
 
   void _pause() {
     _foreground = false;
+    _watchdog?.cancel();
+    _watchdog=null;
     _closeStream();
     state = const SseState(phase: SsePhase.stopped);
   }
@@ -227,7 +236,10 @@ class SseClient extends Notifier<SseState> {
   void _resume() {
     _foreground = true;
     _attempt = 0;
-    if (_running) _connect();
+    if (_running) {
+      _watchdog ??= Timer.periodic(const Duration(seconds:10),(_)=>_probe());
+      _connect();
+    }
   }
 
   void _teardown() {

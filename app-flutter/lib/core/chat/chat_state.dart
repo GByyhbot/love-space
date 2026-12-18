@@ -8,6 +8,7 @@
 library;
 
 import 'dart:io';
+import '../api/route_health.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateProvider 移到 legacy 入口（官方保留兼容，行为不变）
@@ -286,6 +287,13 @@ class ChatController extends Notifier<ChatState> {
   bool _loadingOlder = false;
   bool _cacheLoaded = false;
   String? _boundUserId; // 绑定当前用户：换账号登录后本地状态全部作废重置
+  final _payloads=<String,Map<String,dynamic>>{};
+  final _retryable=<String>{};
+  bool _again=false;
+  bool _syncFailed = false;
+  bool _reading=false;
+  bool _readAgain=false;
+  DateTime? _olderFailed;
   final _sendingClientIds = <String>{};
 
   int _epoch = 0;
@@ -298,6 +306,13 @@ class ChatController extends Notifier<ChatState> {
     _reconciling = false;
     _loadingOlder = false;
     _sendingClientIds.clear();
+    _payloads.clear();
+    _retryable.clear();
+    _again=false;
+    _reading=false;
+    _readAgain=false;
+    _olderFailed=null;
+    _syncFailed = false;
   }
 
   @override
@@ -329,8 +344,11 @@ class ChatController extends Notifier<ChatState> {
         final pending = await store.loadPending();
         final cached = (await store.loadRecords()).reversed.toList();
         if (!_active(epoch)) return;
-        // 恢复的 pending 一律置为 failed=true（可重试态）：Web 的失败标记只在内存，
-        // 杀进程重开后不自动重发，保留「未发出 · 点击重试」由用户决定
+        // 先与服务端对账，只自动重试被中断或因网络暂时失败的消息。
+        for(final p in pending){
+          if(p.payload!=null)_payloads[p.clientId]=p.payload!;
+          if(p.retryable || !p.failed)_retryable.add(p.clientId);
+        }
         final restored = pending
             .map((p) => ChatPendingRow(
                   clientId: p.clientId,
@@ -364,29 +382,47 @@ class ChatController extends Notifier<ChatState> {
   /// 合并语义：新消息插入、已有 id 原地更新（recall/pinned/body 变化）、
   /// pending 中 client_id 与服务端记录相同的删 pending（幂等收尾）。
   Future<void> reconcile() async {
-    if (_reconciling || _disposed) return;
+    if (_disposed) return;
+    if(_reconciling){_again=true;return;}
     final epoch = _epoch;
     _reconciling = true;
+    _syncFailed = true;
     try {
       final dio = await ref.read(dioProvider.future);
       if (!_active(epoch)) return;
       final fresh = await fetchLatestChats(dio);
       if (!_active(epoch)) return;
+      _syncFailed = false;
       final pendingBefore = state.rows
           .whereType<ChatPendingRow>()
           .map((p) => p.clientId)
           .toSet();
-      _applyMerge(fresh);
-      await _persist(fresh, pendingBefore);
+      final previous={for(final row in state.rows.whereType<ChatRecordRow>())row.record.id:row.record};
+      final delta=fresh.where((r)=>pendingBefore.contains(r.clientId) ||
+          !(previous[r.id]?.rendersSameAs(r)??false)).toList();
+      if(delta.isNotEmpty){
+        _applyMerge(delta);
+        await _persist(delta,pendingBefore);
+      }
+      if(!_active(epoch))return;
+      for(final id in _retryable.toList()){
+        if(!_active(epoch))return;
+        if(_sendingClientIds.contains(id))continue;
+        try{await retry(id);}catch(e){if(transientFailure(e))break;}
+      }
     } catch (_) {
       // 网络失败：保留缓存与本地态静默展示，下次事件/进页再对账
     } finally {
-      if (_active(epoch)) _reconciling = false;
+      if (_active(epoch)) {
+        _reconciling=false;
+        if(_again){_again=false;await reconcile();}
+      }
     }
   }
 
   /// 上翻历史：before/before_id 游标（接近列表顶部时由页面触发预拉）
   Future<void> loadOlder() async {
+    if (_olderFailed!=null && DateTime.now().difference(_olderFailed!)<const Duration(seconds:5))return;
     if (_loadingOlder || !state.hasMoreHistory || _disposed) return;
     final records =
         state.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
@@ -405,7 +441,8 @@ class ChatController extends Notifier<ChatState> {
       }
       _applyMerge(older);
       await _persist(older, const {});
-    } catch (_) {
+    } catch (e) {
+      if(_active(epoch)&&transientFailure(e))_olderFailed=DateTime.now();
       // 上翻失败不打断浏览；下次接近顶部会再触发
     } finally {
       if (_active(epoch)) {
@@ -509,21 +546,7 @@ class ChatController extends Notifier<ChatState> {
     final text = content.trim();
     if (text.isEmpty) return;
     final clientId = newChatClientId();
-    final epoch = _epoch;
-    final pending = ChatPending(
-      clientId: clientId,
-      content: text,
-      createdAt: DateTime.now().millisecondsSinceEpoch / 1000,
-    );
-    try {
-      final store = await ref.read(chatPersistenceProvider.future);
-      if (!_active(epoch)) return;
-      await store.upsertPending(pending);
-    } catch (_) {}
-    if (!_active(epoch)) return;
-    state = state.copyWith(
-        rows: [...state.rows, ChatPendingRow(clientId: clientId, content: text)]);
-    await _postPendingBody(clientId, {
+    await _sendPending(clientId, {
       'content': text,
       'media': [],
       'reply_to': {'id': replyId, 'text': quoteSnippet(replyText)},
@@ -723,7 +746,10 @@ class ChatController extends Notifier<ChatState> {
         .firstOrNull;
     if (row == null || _sendingClientIds.contains(clientId)) return;
     if (!_disposed) state = state.copyWith(rows: _replaceRow(row, false));
-    if (row.phase == ChatPendingPhase.send && row.mediaIds.isNotEmpty) {
+    final payload=_payloads[clientId];
+    if(payload!=null){
+      await _postPendingBody(clientId,payload,content:row.content);
+    } else if (row.phase == ChatPendingPhase.send && row.mediaIds.isNotEmpty) {
       // 已传完：直接 POST 记录（不重传）
       await _postPendingBody(clientId, {'content': row.content, 'media': row.mediaIds},
           content: row.content);
@@ -741,7 +767,7 @@ class ChatController extends Notifier<ChatState> {
   Future<void> _postPendingBody(String clientId, Map<String, dynamic> body,
       {required String content, ChatPendingPhase phase = ChatPendingPhase.send}) async {
     final epoch = _epoch;
-    _sendingClientIds.add(clientId);
+    if(!_sendingClientIds.add(clientId))return;
     try {
       final dio = await ref.read(dioProvider.future);
       if (!_active(epoch)) return;
@@ -750,6 +776,7 @@ class ChatController extends Notifier<ChatState> {
       await _finalizeSuccess(clientId, record);
     } catch (e) {
       if (!_active(epoch)) return;
+      _setRetry(clientId,e);
       await _failPending(clientId, phase);
       rethrow;
     } finally {
@@ -766,8 +793,10 @@ class ChatController extends Notifier<ChatState> {
   Future<void> _sendPending(String clientId, Map<String, dynamic> body,
       {String content = ''}) async {
     final epoch = _epoch;
+    _payloads[clientId]=body;
     final pending = ChatPending(
       clientId: clientId,
+      payload:body,
       content: content,
       createdAt: DateTime.now().millisecondsSinceEpoch / 1000,
     );
@@ -791,39 +820,55 @@ class ChatController extends Notifier<ChatState> {
       String clientId, List<ChatLocalFile> files, String caption) async {
     final epoch = _epoch;
     // ① 上传段：失败落盘保持 upload 相位（重试重传全部文件）
+    if(!_sendingClientIds.add(clientId))return;
     List<String> ids;
     try {
       final dio = await ref.read(dioProvider.future);
       // 逐个上传（聚合进度：(已完成数 + 当前文件进度) / 总数）
       // 数量上限已在 sendMedia 入列前拦截，这里不再重复
-      ids = [];
-      for (var i = 0; i < files.length; i++) {
+      if(!_active(epoch))return;
+      ids=[...state.rows.whereType<ChatPendingRow>().firstWhere((r)=>r.clientId==clientId).mediaIds];
+      for (var i = ids.length; i < files.length; i++) {
         final f = files[i];
         final file = File(f.path);
         if (!await file.exists()) {
           throw MediaValidationError('本地文件已丢失，请重新选择后发送');
         }
-        final bytes = await file.readAsBytes();
-        final err = validateUploadFile(f.name, bytes.length);
+        final err = validateUploadFile(f.name, await file.length());
         if (err != null) throw MediaValidationError(err);
         if (!_active(epoch)) return;
-        final id = await uploadChatMedia(dio, f.name, bytes, onProgress: (p) {
+        final id = await uploadChatMediaFile(dio, file.path, f.name, onProgress: (p) {
           if (!_active(epoch)) return;
           _updateRow(clientId, (row) => row.withProgress((i + p) / files.length));
         });
         if (!_active(epoch)) return;
         ids.add(id);
+        final completed=List<String>.of(ids);
+        _updateRow(clientId,(r)=>r.withMediaIds(completed));
+        try{
+          final store=await ref.read(chatPersistenceProvider.future);
+          if(!_active(epoch))return;
+          await store.upsertPending(ChatPending(clientId:clientId,content:caption,
+            createdAt:DateTime.now().millisecondsSinceEpoch/1000,
+            mediaFiles:files,phase:ChatPendingPhase.upload,mediaIds:completed));
+        }catch(_){}
+        if(!_active(epoch))return;
       }
     } catch (e) {
       if (!_active(epoch)) return;
+      _setRetry(clientId,e);
       await _failPending(clientId, ChatPendingPhase.upload);
       rethrow;
+    } finally {
+      if(_active(epoch))_sendingClientIds.remove(clientId);
     }
     // ② 上传完成 → send 相位 + 已传 id 落盘（重试零重传，E1）
+    _sendingClientIds.add(clientId);
     _updateRow(clientId,
         (row) => row.withPhase(ChatPendingPhase.send).withMediaIds(ids));
     try {
       final store = await ref.read(chatPersistenceProvider.future);
+      if(!_active(epoch))return;
       await store.upsertPending(ChatPending(
         clientId: clientId,
         content: caption,
@@ -835,22 +880,23 @@ class ChatController extends Notifier<ChatState> {
     } catch (_) {}
     if (!_active(epoch)) return;
     // ③ 发送段：失败保持 send 相位（E1：不重置回 upload）
+    _sendingClientIds.remove(clientId);
     await _postPendingBody(clientId, {'content': caption, 'media': ids},
         content: caption);
   }
 
   /// 成功收尾：清 pending（落盘 + 内存）→ 记录并入列表（按 id 去重、升序）
   Future<void> _finalizeSuccess(String clientId, ChatRecord record) async {
-    final epoch = _epoch;
-    try {
-      final store = await ref.read(chatPersistenceProvider.future);
-      if (!_active(epoch)) return;
-      await store.deletePending(clientId);
-    } catch (_) {}
-    if (!_active(epoch)) return;
+    if(_disposed)return;
+    _payloads.remove(clientId);
+    _retryable.remove(clientId);
     state = state.copyWith(rows: _removePendingRow(clientId));
     _applyMerge([record]);
     await _persist([record], {clientId});
+  }
+
+  void _setRetry(String id,Object e){
+    if(transientFailure(e)){_retryable.add(id);}else{_retryable.remove(id);}
   }
 
   Future<void> _failPending(String clientId, ChatPendingPhase phase) async {
@@ -872,6 +918,8 @@ class ChatController extends Notifier<ChatState> {
       await store.upsertPending(ChatPending(
         clientId: clientId,
         content: row.content,
+        payload:_payloads[clientId],
+        retryable:_retryable.contains(clientId),
         createdAt: DateTime.now().millisecondsSinceEpoch / 1000,
         failed: true,
         mediaFiles: row.mediaFiles,
@@ -887,13 +935,22 @@ class ChatController extends Notifier<ChatState> {
   /// 发），失败弹 toast 会骚扰；本地角标已清零、下次进页/SSE me 重拉会再播种，
   /// 服务端未读数不受影响，故失败不提示、不重试、不假成功（留痕于此注释）。
   Future<void> markRead() async {
+    if (_disposed || _syncFailed || _reconciling) return;
+    if(_reading){_readAgain=true;return;}
+    final epoch=_epoch;
+    _reading=true;
     ref.read(chatUnreadProvider.notifier).clear();
     try {
-      final dio = await ref.read(dioProvider.future);
-      final r = await dio.post('/api/notices/read', queryParameters: {'event': 'chat'});
-      // 4xx 被 validateAppStatus 放行：显式判定后按上述口径静默丢弃
-      if (writeResponseError(r) != null) return;
-    } catch (_) {}
+      final dio=await ref.read(dioProvider.future);
+      if(!_active(epoch))return;
+      final r=await dio.post('/api/notices/read',queryParameters:{'event':'chat'});
+      if(writeResponseError(r)!=null)return;
+    }catch(_){}finally{
+      if(_active(epoch)){
+        _reading=false;
+        if(_readAgain){_readAgain=false;await markRead();}
+      }
+    }
   }
 
   // ── 内部工具 ──────────────────────────────────────────────────────
@@ -904,6 +961,10 @@ class ChatController extends Notifier<ChatState> {
     final records =
         state.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
     final result = mergeChats(records, incoming);
+    for(final id in result.confirmedClientIds){
+      _payloads.remove(id);
+      _retryable.remove(id);
+    }
     final pendings = state.rows
         .whereType<ChatPendingRow>()
         .where((p) => !result.confirmedClientIds.contains(p.clientId))
@@ -922,10 +983,10 @@ class ChatController extends Notifier<ChatState> {
           .where((c) => c.isNotEmpty)
           .toSet()
           .intersection(pendingBefore);
+      await store.saveRecords(records);
       for (final clientId in confirmed) {
         await store.deletePending(clientId);
       }
-      await store.saveRecords(records);
     } catch (_) {}
   }
 

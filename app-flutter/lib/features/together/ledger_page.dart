@@ -635,6 +635,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
     final contentCtrl = TextEditingController(text: (b['content'] ?? '').toString());
     final formKey = GlobalKey<FormState>();
     String? formError;
+    String? queued;
     var saving = false;
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -839,7 +840,9 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                         ? await ctrl.edit(record.id, 'ledger', record.body, changes)
                         : await ctrl.add('ledger', changes);
                     if (!dctx.mounted) return;
-                    if (err != null) {
+                    if(err=='已离线保存，联网后自动同步'){
+                      queued=err;
+                    }else if (err != null) {
                       setDialogState(() {
                         saving = false;
                         formError = '保存失败：$err';
@@ -859,6 +862,6 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
     );
     if (saved != true || !context.mounted) return;
     ref.read(chatToastProvider.notifier).show(
-        editing ? '已保存' : '已记下来', tone: ChatToastTone.success);
+        queued ?? (editing ? '已保存' : '已记下来'), tone: ChatToastTone.success);
   }
 }

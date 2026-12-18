@@ -7,6 +7,9 @@
 library;
 
 import 'dart:io';
+import 'dart:async';
+import 'route_health.dart';
+import 'offline_store.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
@@ -25,6 +28,9 @@ void Function()? onUnauthorized;
 int _sessionEpoch = 0;
 void bindSessionExpiry(void Function()? handler) {
   ++_sessionEpoch;
+  offlineStore.owner=null;
+  offlineStore.pending=0;
+  offlineStore.offline=false;
   onUnauthorized = handler;
 }
 
@@ -386,8 +392,10 @@ Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
     final data = r.data;
     // 仅识别应用后端的会话失效，登录失败、插件和代理的 401 各自处理。
     if (r.requestOptions.uri.path.startsWith('/api/') &&
-        r.requestOptions.uri.origin == Uri.parse(baseUrl).origin &&
+        (r.requestOptions.uri.origin == Uri.parse(baseUrl).origin ||
+         (r.requestOptions.extra['rerouted']==true && AppConfig.effectiveRoutes.contains(r.requestOptions.uri.origin))) &&
         data is Map && data['detail'] == '请先登录') {
+      unawaited(clearSessionToken().catchError((Object _){}));
       onUnauthorized?.call();
     }
   }
@@ -395,6 +403,10 @@ Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
   dio.interceptors.add(InterceptorsWrapper(
     onRequest: (options, handler) {
       epochs[options] = _sessionEpoch;
+      if(options.extra['authBootstrap']==true){
+        options.connectTimeout=AppConfig.probeTimeout;
+        options.receiveTimeout=AppConfig.probeTimeout;
+      }
       if (!AppConfig.allowsApiUri(options.uri)) {
         handler.reject(DioException(requestOptions: options, message: '此线路需要 HTTPS'));
         return;
@@ -555,26 +567,47 @@ final cookieJarProvider = FutureProvider<PersistCookieJar>((_) => createCookieJa
 /// ① 快路径：上次成功线路直连验活（多数冷启动只此一步）；
 /// ② 全量并行探测（单条 3s 硬超时，总预算 ≈3s），按优先级取第一个可达；
 /// ③ 全部不可达：回退上次线路或首选，让业务请求自然失败触发「网络连接不上」。
+final offlineStore=OfflineStore(_secureStorage,readSessionToken);
+final routeHealthProvider=Provider<RouteHealth>((ref)=>RouteHealth(AppConfig.effectiveRoutes,_reachable));
+
 final baseProvider = FutureProvider<String>((ref) async {
   final routes = AppConfig.effectiveRoutes.where((s) => AppConfig.allowsApiUri(Uri.parse(s))).toList();
   if (routes.isEmpty) throw StateError('未配置可用的 HTTPS 或家庭内网线路');
-  final last = await readLastRoute();
-  if (last != null && routes.contains(last) && await _reachable(last)) {
-    return last;
+  final health=ref.read(routeHealthProvider);
+  if(health.next!=null && routes.contains(health.next)){
+    final base=health.next!;
+    health.next=null;
+    return base;
   }
-  final ok = await Future.wait(routes.map(_reachable));
-  for (var i = 0; i < routes.length; i++) {
-    if (ok[i]) {
-      await storeLastRoute(routes[i]);
-      return routes[i];
+  await health.restore();
+  final last = await readLastRoute();
+  // 先给上次线路 350 ms 独占窗口。慢线不阻塞其余探测，优先线路可用即返回。
+  final preferred=last!=null && routes.contains(last)?last:routes.first;
+  final first=health.test(preferred);
+  if(await first.timeout(const Duration(milliseconds:350),onTimeout:()=>false)){
+    unawaited(health.save());
+    if(preferred!=routes.first && health.reason!='手动选线')health.switched=DateTime.now();
+    return preferred;
+  }
+  final probes={for(final route in routes)route:route==preferred?first:health.test(route)};
+  unawaited(Future.wait(probes.values).then((_)=>health.save()));
+  for(final route in [preferred,...routes.where((s)=>s!=preferred)]){
+    if(await probes[route]!){
+      if(route!=routes.first && (route!=last || health.reason!='手动选线')){
+        health.switched=DateTime.now();
+      }
+      await storeLastRoute(route);
+      return route;
     }
   }
-  return last != null && routes.contains(last) ? last : routes.first;
+  health.allFailed();
+  return preferred;
 });
 
 Future<bool> _reachable(String base) async {
+  Dio? d;
   try {
-    final d = Dio(BaseOptions(
+    d = Dio(BaseOptions(
       baseUrl: base,
       followRedirects: false,
       connectTimeout: AppConfig.probeTimeout,
@@ -582,9 +615,11 @@ Future<bool> _reachable(String base) async {
       ))..httpClientAdapter = directAdapter();
     // 外层 .timeout 兜底：连接层挂死时也能在硬超时内返回
     final r = await d.get('/api/status').timeout(AppConfig.probeTimeout);
-    return r.statusCode == 200;
+    return r.statusCode == 200 && r.data is Map && r.data['initialized'] is bool;
   } catch (_) {
     return false;
+  } finally {
+    d?.close(force:true);
   }
 }
 
@@ -594,5 +629,49 @@ final dioProvider = FutureProvider<Dio>((ref) async {
   final jar = await ref.watch(cookieJarProvider.future);
   final base = await ref.watch(baseProvider.future);
   await ensureSessionCookie(jar, base);
-  return buildDio(base, jar);
+  final dio=buildDio(base, jar);
+  final health=ref.read(routeHealthProvider);
+  Future<void> publish(String dest) async {
+    if(!ref.mounted || dest==base)return;
+    health.next=dest;
+    ref.invalidate(baseProvider);
+    try {await storeLastRoute(dest);}catch(_){}
+  }
+  final starts=Expando<int>();
+  dio.interceptors.add(InterceptorsWrapper(
+    onRequest:(r,h){starts[r]=_sessionEpoch;h.next(r);},
+    onResponse:(r,h){
+      h.next(r);
+      if(ref.mounted && r.statusCode==200 && r.requestOptions.baseUrl==base && health.switched!=null){
+        unawaited(health.choose(base,recovery:true).then((dest) async {
+          if(dest!=null && ref.mounted)await publish(dest);
+        }));
+      }
+    },
+    onError:(e,h) async {
+      final r=e.requestOptions;
+      if(!ref.mounted || starts[r]!=_sessionEpoch || !transientFailure(e) ||
+         r.extra['rerouted']==true || r.baseUrl!=base || !r.path.startsWith('/api/')){
+        h.next(e);return;
+      }
+      try{
+        final dest=await health.choose(base);
+        if(dest!=null && ref.mounted && starts[r]==_sessionEpoch){
+          await ensureSessionCookie(jar,dest);
+          if(!ref.mounted || starts[r]!=_sessionEpoch){h.next(e);return;}
+          if(replayable(r)){
+            final retry=r.copyWith(baseUrl:dest,extra:{...r.extra,'rerouted':true});
+            retry.headers.removeWhere((k,v)=>k.toLowerCase()=='cookie');
+            final result=await dio.fetch<dynamic>(retry);
+            if(starts[r]==_sessionEpoch) await publish(dest);
+            h.resolve(result);return;
+          }
+          await publish(dest);
+        }
+      }on DioException catch(err){h.next(err);return;}catch(_){}
+      h.next(e);
+    },
+  ));
+  offlineStore.install(dio,()=>_sessionEpoch);
+  return dio;
 });

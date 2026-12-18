@@ -11,7 +11,7 @@ import '../../core/api/api_client.dart';
 import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
 import '../../core/chat/chat_db.dart' show chatCacheOwnerProvider;
-import '../../core/chat/chat_state.dart' show chatUnreadProvider;
+import '../../core/chat/chat_state.dart' show chatUnreadProvider, chatPageActiveProvider;
 import '../../core/config.dart';
 import '../../core/notify/notify_service.dart' show NotifyCoordinator;
 import '../../core/peer/peer_locator.dart' show peerLogoutReset;
@@ -134,7 +134,12 @@ class AuthNotifier extends Notifier<AuthPhase> {
         // 下方 ref.read/invalidate 与 me 赋值全部跳过。
         if (!current()) return false;
         stage = '解析 me 响应';
-        if (r.statusCode != 200) return false;
+        if (r.statusCode == 401) await clearSessionToken();
+        if(!current())return false;
+        if (r.statusCode != 200) {
+          if (r.statusCode != 401 && me != null) return true;
+          return false;
+        }
         final j = r.data as Map<String, dynamic>;
         final user = SpaceUser.fromJson((j['user'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{});
         final users = ((j['users'] ?? []) as List)
@@ -147,6 +152,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
           bindSessionExpiry(_endSession);
           ref.invalidate(sessionScopeProvider);
         }
+        offlineStore.owner=user.id;
         ref.read(chatCacheOwnerProvider.notifier).state = user.id;
         me = MeData(
           user: user,
@@ -160,7 +166,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
         );
         // 聊天未读角标播种（/api/me 的 chat_unread 字段名已在 app/main.py 实读确认）：
         // 角标挂独立 Notifier（chat_state），变化不必打断 authed 态
-        ref.read(chatUnreadProvider.notifier).set(me!.chatUnread);
+        if(!ref.read(chatPageActiveProvider)){ref.read(chatUnreadProvider.notifier).set(me!.chatUnread);}
         // 段 A → 2.5.9 条目三裁定④：铃铛角标 = unread − chat_unread
         // （私聊只归私聊角标，铃铛不含 chat），下限钳 0。两字段名照抄
         // /api/me（me.unread / me.chatUnread），别写反——护栏测试钉死。
@@ -174,7 +180,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
         ref.read(spaceAppearanceProvider.notifier).seed(space);
         // Cookie 媒体请求头换线兜底（低危备忘 E2）：bootstrap 每次确定线路后
         // 重建媒体头缓存，mediaCookieHeadersProvider 注释与实现从此一致
-        ref.invalidate(mediaCookieHeadersProvider);
+        if (state!=AuthPhase.authed) ref.invalidate(mediaCookieHeadersProvider);
         return true;
       });
       final ok = await steps.timeout(AppConfig.bootstrapDeadline);
@@ -188,10 +194,12 @@ class AuthNotifier extends Notifier<AuthPhase> {
     } on TimeoutException {
       debugPrint('[bootstrap] ${sw.elapsed} 超时兜底：卡在 [$stage] → 降级登录页可重试');
       if (!current()) return;
+      if(me!=null){ ++_bootstrapSeq; return; }
       _endSession();
     } catch (e) {
       debugPrint('[bootstrap] ${sw.elapsed} 失败：[$stage] $e → 登录页');
       if (!current()) return;
+      if(me!=null){ ++_bootstrapSeq; return; }
       _endSession();
     }
   }

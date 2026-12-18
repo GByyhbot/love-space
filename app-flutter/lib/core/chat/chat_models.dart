@@ -394,6 +394,8 @@ class ChatPending {
     required this.content,
     required this.createdAt,
     this.failed = false,
+    this.payload,
+    this.retryable = false,
     this.mediaFiles = const [],
     this.phase = ChatPendingPhase.send,
     this.mediaIds = const [],
@@ -402,6 +404,8 @@ class ChatPending {
   final String content;
   final double createdAt;
   final bool failed;
+  final Map<String,dynamic>? payload;
+  final bool retryable;
 
   /// 纯文本发送为空；媒体发送时为本机待传文件（重试重新上传）
   final List<ChatLocalFile> mediaFiles;

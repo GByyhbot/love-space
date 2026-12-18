@@ -15,7 +15,8 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../auth/auth_state.dart';
-import '../../core/api/api_client.dart' show dioProvider;
+import '../../core/api/api_client.dart' show dioProvider,offlineStore,recordsProvider,dashboardProvider;
+import '../together/together_controller.dart';
 import '../../core/chat/chat_repository.dart' show fetchLatestChats;
 import '../../core/chat/chat_state.dart';
 import '../../core/notify/notify_decision.dart' show chatNotifySnippet;
@@ -28,6 +29,8 @@ import '../../core/theme/motion.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
 import '../album/album_page.dart';
+import '../album/album_controller.dart' show albumControllerProvider;
+import '../timeline/timeline_controller.dart' show timelineControllerProvider;
 import '../chat/chat_toast.dart' show chatToastProvider;
 import '../home/home_page.dart';
 import '../notify/system_unread_provider.dart';
@@ -97,7 +100,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     }
     // 2.5.9 条目二时机①：回前台必刷回调注入（NotifyCoordinator 生命周期上报处调用）
     onAppResumedReload = () {
-      if (mounted) ref.read(authProvider.notifier).reload();
+      if (mounted) _recover().catchError((Object _){});
     };
     super.initState();
     // 认证后启动 SSE（脚手架打底；聊天页阶段直接复用 events 流）
@@ -179,6 +182,44 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     }
   }
 
+  Future<void>? _recovering;
+  Future<void> _recover()=>_recovering??=_performRecovery().whenComplete(()=>_recovering=null);
+  Future<void> _performRecovery() async {
+    final wasOffline=offlineStore.offline;
+    await ref.read(authProvider.notifier).reload();
+    if(!mounted || offlineStore.offline)return;
+    final user=ref.read(authProvider.notifier).me?.user.id;
+    if(user==null || user.isEmpty)return;
+    final dio=await ref.read(dioProvider.future);
+    if(!mounted || offlineStore.owner!=user)return;
+    if(wasOffline){
+      ref.invalidate(recordsProvider);
+      ref.invalidate(dashboardProvider);
+      ref.read(timelineControllerProvider.notifier).resetOnSseOther();
+      ref.read(albumControllerProvider.notifier).resetOnSseOther();
+      ref.read(togetherControllerProvider.notifier).resetOnSseOther();
+    }
+    final done=await offlineStore.flush(dio,user);
+    if(!mounted || offlineStore.owner!=user)return;
+    if(done>0){
+      ref.read(chatToastProvider.notifier).show('已同步 $done 笔账单');
+      ref.read(togetherControllerProvider.notifier).resetOnSseOther();
+    }
+    if(!ref.read(chatPageActiveProvider)){
+      final store=await ref.read(chatPersistenceProvider.future);
+      final pending=await store.loadPending();
+      if(mounted && offlineStore.owner==user && pending.any((p)=>p.retryable||!p.failed)){
+        await ref.read(chatControllerProvider.notifier).bootstrap(user);
+      }
+      return;
+    }
+    if(ref.read(chatPageActiveProvider)){
+      final ctrl=ref.read(chatControllerProvider.notifier);
+      await ctrl.reconcile();
+      if(mounted && ref.read(chatPageActiveProvider))await ctrl.markRead();
+    }
+  }
+
   Future<void> _showInAppChatBanner() async {
     final me = ref.read(authProvider.notifier).me;
     if (me == null) return;
@@ -243,7 +284,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     ref.listen(sseProvider, (prev, next) {
       if (next.phase == SsePhase.connected &&
           prev?.phase != SsePhase.connected) {
-        ref.read(authProvider.notifier).reload();
+        _recover().catchError((Object _){});
       }
     });
     // 2.5.9 条目二时机③：退出聊天页 → reload 一次（页内新消息已在页内呈现，
@@ -357,6 +398,17 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   ),
                 ),
               ),
+            ),
+          ),
+          Positioned(
+            left:16,right:16,bottom:104+MediaQuery.paddingOf(context).bottom,
+            child:ValueListenableBuilder<bool>(
+              valueListenable:offlineStore.status,
+              builder:(context,offline,_)=>offline?Center(child:ActionChip(
+                avatar:const Icon(Icons.cloud_off_outlined,size:16),
+                label:const Text('离线 · 显示上次同步内容，点按重连'),
+                onPressed:()=>_recover().catchError((Object _){}),
+              )):const SizedBox.shrink(),
             ),
           ),
             // 「记录此刻」展开态遮罩：压暗正文、点按收起；Dock 本体在

@@ -9,6 +9,8 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'package:crypto/crypto.dart';
+import '../api/route_health.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -132,6 +134,44 @@ Future<String> uploadChatMediaFile(
   double? gpsLat,
   double? gpsLng,
 }) async {
+  final source=File(filePath);
+  final size=await source.length();
+  if(size>=8*1024*1024 && mimeOfName(filename).isNotEmpty){
+    final error=validateUploadFile(filename,size);
+    if(error!=null)throw MediaValidationError(error);
+    final digest=(await sha256.bind(source.openRead()).first).toString();
+    var offset=0;
+    var retries=0;
+    var rewinds=0;
+    while(offset<size){
+      final end=(offset+2*1024*1024).clamp(0,size);
+      final data=FormData.fromMap({
+        'digest':digest,'total':size,'offset':offset,
+        if(_isValidGpsPair(gpsLat,gpsLng))...{'gps_lat':gpsLat.toString(),'gps_lng':gpsLng.toString()},
+        'file':MultipartFile.fromStream(()=>source.openRead(offset,end),end-offset,
+          filename:filename,contentType:DioMediaType.parse(mimeOfName(filename))),
+      });
+      try{
+        final r=await dio.post('/api/media/chunk',data:data);
+        if(offset==0 && (r.statusCode==404 || r.statusCode==405))break;
+        final chunk=readPayload<Map>(r);
+        final next=chunk['offset'];
+        if(next is! int || next<0 || next>size ||
+           (next<=offset && ++rewinds>1)){throw const MediaValidationError('分片进度异常，请重试');}
+        offset=next;
+        retries=0;
+        onProgress?.call(offset/size);
+        if(offset==size){
+          final id=chunk['id'];
+          if(id is! String || id.isEmpty)throw const MediaValidationError('上传响应缺少媒体 ID');
+          return id;
+        }
+      }on DioException catch(e){
+        if(!transientFailure(e)||++retries>2)rethrow;
+        await Future<void>.delayed(Duration(seconds:retries));
+      }
+    }
+  }
   final file = await MultipartFile.fromFile(filePath, filename: filename);
   final fields = <String, dynamic>{'file': file};
   if (_isValidGpsPair(gpsLat, gpsLng)) {
@@ -244,10 +284,10 @@ Future<int> songCacheSizeBytes() async {
         .timeout(const Duration(seconds: 3))
         .catchError((_) => Future<Directory>.value(Directory.systemTemp));
     final dir = Directory('${docs.path}${Platform.pathSeparator}song_cache');
-    if (!dir.existsSync()) return 0;
+    if (!await dir.exists()) return 0;
     var total = 0;
-    for (final entity in dir.listSync()) {
-      if (entity is File) total += entity.lengthSync();
+    await for (final entity in dir.list(followLinks:false)) {
+      if (entity is File) total += await entity.length();
     }
     return total;
   } catch (_) {
@@ -261,8 +301,8 @@ Future<void> clearAllSongCache() async {
         .timeout(const Duration(seconds: 3))
         .catchError((_) => Future<Directory>.value(Directory.systemTemp));
     final dir = Directory('${docs.path}${Platform.pathSeparator}song_cache');
-    if (dir.existsSync()) {
-      for (final entity in dir.listSync()) {
+    if (await dir.exists()) {
+      await for (final entity in dir.list(followLinks:false)) {
         if (entity is File) {
           try {
             await entity.delete();

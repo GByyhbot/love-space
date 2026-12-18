@@ -30,6 +30,7 @@ import '../../core/chat/chat_bubbles.dart';
 import '../../core/chat/chat_chrome.dart';
 import '../../core/chat/chat_media.dart';
 import '../../core/chat/chat_models.dart';
+import '../../core/chat/chat_repository.dart' show parseChatRecords,mergeChats;
 import '../../core/chat/chat_state.dart';
 import '../../core/chat/chat_time.dart';
 import '../../core/chat/chat_wallpaper.dart';
@@ -97,6 +98,52 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
   Timer? _peerTypingFallback;
   final _searchCtrl = TextEditingController();
   bool _searchOpen = false;
+  Timer? _searchTimer;
+  int _searchSeq=0;
+  List<ChatRecord> _history=[];
+  bool _more=false;
+  bool _finding=false;
+  String? _searchError;
+  ChatRecord? _cursorHit;
+
+  void _search(String value){
+    _searchTimer?.cancel();
+    ++_searchSeq;
+    setState((){
+      _history=[];
+      _more=false;
+      _finding=false;
+      _searchError=null;
+      _cursorHit=null;
+    });
+    if(value.trim().isNotEmpty){
+      _searchTimer=Timer(const Duration(milliseconds:350),_moreHistory);
+    }
+  }
+
+  Future<void> _moreHistory() async {
+    final q=_searchCtrl.text.trim();
+    if(q.isEmpty || _finding || !mounted)return;
+    final seq=++_searchSeq;
+    setState((){_finding=true;_searchError=null;});
+    try{
+      final dio=await ref.read(dioProvider.future);
+      if(!mounted || seq!=_searchSeq)return;
+      final page=await dio.get('/api/records',queryParameters:{
+        'kind':'chat','q':q,'limit':60,
+        if(_cursorHit!=null)...{'before':_cursorHit!.created,'before_id':_cursorHit!.id},
+      });
+      if(!mounted || seq!=_searchSeq)return;
+      final hits=parseChatRecords(readPayload<List>(page));
+      if(hits.isNotEmpty)_cursorHit=hits.last;
+      _more=hits.length==60;
+      _history=mergeChats(_history,hits).merged;
+    }catch(_){
+      if(mounted && seq==_searchSeq)_searchError='仅显示本机结果，点此重试';
+    }finally{
+      if(mounted && seq==_searchSeq)setState(()=>_finding=false);
+    }
+  }
   String _flashId = '';
   int _flashTick = 0;
   String? _pressedId; // 长按菜单打开中的记录 id（气泡 1.02 微放大）
@@ -139,6 +186,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     _removeRecallDissolve();
     _lifecycle?.dispose();
     _replyNotifier.dispose();
+    _searchTimer?.cancel();
     _searchCtrl.dispose();
     // 飞行中离开聊天页：根 Overlay 上的爱心层随页摘除，不残留。
     _heartFlight?.remove();
@@ -402,7 +450,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     }
   }
 
-  /// 页内搜索过滤（对齐 Web openSearchPanel('chat')：只筛已加载的最近消息，
+  /// 本地即时过滤，联网时合并服务端跨页历史，
   /// 不做全量；recalled 排除；content/reply_to.text 大小写不敏感）
   bool _matches(ChatRecord r, String q) {
     if (r.body.recalled) return false;
@@ -425,7 +473,10 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         if (!_peerTyping) setState(() => _peerTyping = true);
       }
       if (ev?.chat == true) {
-        ref.read(chatControllerProvider.notifier).reconcile();
+        final ctrl=ref.read(chatControllerProvider.notifier);
+        ctrl.reconcile().then((_){
+          if(mounted && ref.read(chatPageActiveProvider))ctrl.markRead();
+        });
       } else if (ev?.other == true || ev?.refresh == true) {
         // 背景/皮肤在对端变更：me 重拉后 bump 本地时钟刷新排版
         ref
@@ -666,6 +717,9 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           padding: EdgeInsets.only(top: glassPageTopInset(context)),
           child: Column(children: [
             if (_searchOpen) _buildSearchBar(darkChrome),
+            if(_searchOpen && _finding)const LinearProgressIndicator(minHeight:2),
+            if(_searchOpen && (_more || _searchError!=null) && !_finding)
+              TextButton(onPressed:_moreHistory,child:Text(_searchError??'继续查找更早的消息')),
             _buildPinnedBar(chat, darkChrome),
             Expanded(
             child: _buildList(
@@ -777,9 +831,15 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           prefixIcon: AppIcons.search,
           closeTooltip: '关闭搜索',
           closeButtonKey: const Key('search-close-dot'),
-          onChanged: (_) => setState(() {}),
+          onChanged: _search,
           trailingAction: () => setState(() {
             // 清空搜索词并收起搜索栏，恢复完整列表（真机缺陷 3：此前只清文本）
+            _searchTimer?.cancel();
+            ++_searchSeq;
+            _history=[];
+            _more=false;
+            _finding=false;
+            _searchError=null;
             _searchOpen = false;
             _searchCtrl.clear();
           }),
@@ -855,11 +915,12 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
     bool darkBackdrop,
   ) {
     final q = _searchCtrl.text.trim();
-    final rows = q.isEmpty
-        ? chat.rows
-        : chat.rows
-            .where((row) => row is ChatPendingRow || _matches((row as ChatRecordRow).record, q))
-            .toList();
+    final rows = q.isEmpty ? chat.rows : <ChatRow>[
+      ...mergeChats(_history,chat.rows.whereType<ChatRecordRow>().map((e)=>e.record).toList())
+        .merged.where((r)=>_matches(r,q)).map(ChatRecordRow.new),
+      ...chat.rows.whereType<ChatPendingRow>().where((r)=>r.content.toLowerCase().contains(q.toLowerCase())),
+    ];
+    if(q.isNotEmpty && rows.isEmpty)return Center(child:Text(_finding?'正在查找…':'没有匹配的消息'));
     final onDarkBg = immersive || darkBackdrop;
     if (rows.isEmpty) {
       // 空态（对齐 Web empty('今天，有什么想对 TA 说？','说说日常，也说说想念。')）
@@ -917,7 +978,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
           );
         }
         // 接近列表顶部（最老一端）预拉更早历史（对齐 Web 无限滚动思路）
-        if (chat.hasMoreHistory && !chat.loadingOlder && i >= items.length - 8) {
+        if (q.isEmpty && chat.hasMoreHistory && !chat.loadingOlder && i >= items.length - 8) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted) ref.read(chatControllerProvider.notifier).loadOlder();
           });
