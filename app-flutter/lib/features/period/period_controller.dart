@@ -151,7 +151,7 @@ class PeriodController extends Notifier<PeriodState> {
     state = state.copyWith(loading: true, error: null);
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records', queryParameters: {
+      final r = await api.allRecordPages(dio, queryParameters: {
         'kind': periodKind,
         'limit': periodFetchLimit,
         // 🔴 无 media_type、无 exclude、无 author、无 trash（见文件头）。

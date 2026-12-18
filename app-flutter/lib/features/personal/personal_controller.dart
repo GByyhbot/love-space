@@ -246,7 +246,7 @@ class PersonalController extends Notifier<PersonalState> {
     try {
       final uid = await _currentUserId();
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records', queryParameters: {
+      final r = await api.allRecordPages(dio, queryParameters: {
         'kind': personalKinds,
         'limit': 1000,
         if (uid.isNotEmpty) 'author': uid,
@@ -286,7 +286,7 @@ class PersonalController extends Notifier<PersonalState> {
     try {
       final uid = await _currentUserId();
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records', queryParameters: {
+      final r = await api.allRecordPages(dio, queryParameters: {
         'trash': true,
         'kind': trashKinds,
         'limit': 1000,
@@ -324,7 +324,7 @@ class PersonalController extends Notifier<PersonalState> {
     try {
       final uid = await _currentUserId();
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records', queryParameters: {
+      final r = await api.allRecordPages(dio, queryParameters: {
         'kind': personalWishKinds,
         'limit': 1000,
       });
@@ -566,6 +566,7 @@ class PersonalController extends Notifier<PersonalState> {
           '/api/records/${record.id}',
           data: {
             'kind': 'surprise',
+            'base_body': record.body,
             'body': mergeRecordBody(record.body, {
               'content': text,
               'publish_at': t,
@@ -659,6 +660,7 @@ class PersonalController extends Notifier<PersonalState> {
           '/api/records/${record.id}',
           data: {
             'kind': 'diary',
+            'base_body': record.body,
             'body': mergeRecordBody(record.body, {'content': text}),
           },
         ));

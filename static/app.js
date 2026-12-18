@@ -265,6 +265,22 @@ function renderAuth(status, invite) {
  $('#auth-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,b=$('button[type=submit]',form);b.disabled=true;try {const data=Object.fromEntries(new FormData(form));if(invite)data.token=invite;await post('/'+mode,data);await boot();}catch(err){$('.form-error',form).textContent=err.message;}finally{b.disabled=false;}};
 }
 
+async function allRecordPages(path, limit=1000) {
+ const result=[];
+ let cursor=null;
+ while(true){
+  const suffix=cursor?'&before='+cursor.created+'&before_id='+encodeURIComponent(cursor.id):'';
+  const page=await api(path+'&limit='+limit+suffix);
+  if(!Array.isArray(page))throw new Error('记录响应异常');
+  result.push(...page);
+  if(page.length<limit)return result;
+  const last=page[page.length-1];
+  if(!last.id||!(last.created>0)||(cursor&&(last.created>cursor.created||
+     (last.created===cursor.created&&last.id>=cursor.id))))throw new Error('记录分页游标异常，请刷新重试');
+  cursor=last;
+ }
+}
+
 async function refreshData() {
  /* 首屏分两窗拉，别让聊天把别的记录挤掉：
     chat 是唯一会无限增长的类型（实测占 88%），却和纪念日/清单/账本抢同一个 limit 窗口，
@@ -272,7 +288,7 @@ async function refreshData() {
     其他类型走独立的 1000 条窗口——它们都是人工添加，增长很慢。 */
  const [me,others,chats,photos,notices]=await Promise.all([
    api('/me'),
-   api('/records?kind='+Object.keys(kindLabel).join(',')+'&exclude=chat&limit=1000'),
+   allRecordPages('/records?kind='+Object.keys(kindLabel).join(',')+'&exclude=chat'),
    api('/records?kind=chat&limit=200'),
    api('/photos'),
    api('/notices'),
@@ -1915,7 +1931,7 @@ function composer(kind='post',record=null,prefill={}) {
  form.oninput=persist;
  $('#upload-preview').onclick=e=>{const move=e.target.closest('[data-move]'),remove=e.target.closest('[data-remove]');if(move){const i=Number(move.dataset.move);if(i>0)[media[i-1],media[i]]=[media[i],media[i-1]];}if(remove)media.splice(Number(remove.dataset.remove),1);previews();};
  $('[data-action="record-audio"]').onclick=async e=>{e.stopPropagation();const btn=e.currentTarget;if(recording&&recording.state==='recording'){recording.stop();btn.classList.remove('recording');btn.innerHTML='<span class="upload-ico">🎙️</span><b>录音</b><small>现场说两句</small>';return;}try{if(!navigator.mediaDevices?.getUserMedia||!window.isSecureContext)throw new Error('录音需要 HTTPS 环境；当前是非安全上下文，请改用公网 https:// 地址访问，或直接上传手机已有的音频文件');stream=await navigator.mediaDevices.getUserMedia({audio:true});const mime=['audio/webm','audio/mp4','audio/ogg'].find(m=>MediaRecorder.isTypeSupported(m));recording=new MediaRecorder(stream,mime?{mimeType:mime}:{});const chunks=[];recording.ondataavailable=event=>chunks.push(event.data);recording.onstop=()=>{stream.getTracks().forEach(t=>t.stop());if(!closed){const type=recording.mimeType.split(';')[0],ext=type.includes('mp4')?'m4a':type.includes('ogg')?'ogg':'webm';addFiles([new File(chunks,'语音记录.'+ext,{type})]);}};recording.start();btn.classList.add('recording');btn.innerHTML='<span class="upload-ico">⏹</span><b>完成录音</b><small>再点一次结束</small>';}catch(err){$('.form-error',form).textContent=err.message;toast(err.message);}};
- form.onsubmit=async e=>{e.preventDefault();if(uploading)return;const buttons=$$('button[type=submit]',form);buttons.forEach(b=>b.disabled=true);const selected=e.submitter?.value||kind;try{const values=Object.fromEntries(new FormData(form));delete values.mode;values.media=media.map(m=>m.id);if(values.publish_at)values.publish_at=new Date(values.publish_at).getTime()/1000;if(actualKind==='chat'){await sendChat(values,commitId);}else {const payload={kind:selected,body:values,client_id:commitId};if(record)await put('/records/'+record.id,payload);else await post('/records',payload);}modalCleanup=()=>{closed=true;stream?.getTracks().forEach(t=>t.stop());};localStorage.removeItem(key);closeModal();await refresh();toast(actualKind==='chat'?'已发送':'这一刻，已经好好收藏');}catch(err){persist();$('.form-error',form).textContent=err.message;}finally{buttons.forEach(b=>b.disabled=false);}};
+ form.onsubmit=async e=>{e.preventDefault();if(uploading)return;const buttons=$$('button[type=submit]',form);buttons.forEach(b=>b.disabled=true);const selected=e.submitter?.value||kind;try{const values=Object.fromEntries(new FormData(form));delete values.mode;values.media=media.map(m=>m.id);if(values.publish_at)values.publish_at=new Date(values.publish_at).getTime()/1000;if(actualKind==='chat'){await sendChat(values,commitId);}else {const payload={kind:selected,body:values,client_id:commitId};if(record)await put('/records/'+record.id,{...payload,base_body:record.body});else await post('/records',payload);}modalCleanup=()=>{closed=true;stream?.getTracks().forEach(t=>t.stop());};localStorage.removeItem(key);closeModal();await refresh();toast(actualKind==='chat'?'已发送':'这一刻，已经好好收藏');}catch(err){persist();$('.form-error',form).textContent=err.message;}finally{buttons.forEach(b=>b.disabled=false);}};
  previews();
 }
 function localDateTime(timestamp){const d=new Date(timestamp*1000);return new Date(d-d.getTimezoneOffset()*60000).toISOString().slice(0,16);}
@@ -1933,7 +1949,7 @@ function recordForm(kind,record=null) {
  if(kind==='quest')fields+=`<div class="form-row">${selectField('分类','category',[['日常','日常'],['旅行','旅行'],['美食','美食'],['约会','约会'],['生活','生活'],['其他','其他']],b.category||'日常')}${field('计划日期（可选）','date',b.date||'','date')}</div>`;
  if(kind==='ledger')fields+=`<div class="form-row">${field('金额（元）','amount',b.amount??'','number','required min="0" max="100000000" step="0.01"')}${selectField('分类','category',[['餐饮','餐饮'],['交通','交通'],['旅行','旅行'],['礼物','礼物'],['生活','生活'],['娱乐','娱乐'],['其他','其他']],b.category||'餐饮')}</div>${field('花在哪天','date',b.date||today(),'date','required')}`;
  if(kind!=='album')fields+=`<label>${kind==='mood'?'再说一句今天的心情':kind==='note'?'想对 TA 说的话':kind==='ledger'?'备注（可选）':'补充一些小细节（可选）'}<textarea name="content" maxlength="20000" ${kind==='note'?'required':''}>${esc(b.content||'')}</textarea></label>`;
- simpleForm(record?'编辑'+kindLabel[kind]:'添加'+kindLabel[kind],fields,async(data)=>{data={...b,...data};if(kind==='anniversary'){const annVal=data.annual;data.annual=annVal==='true'?true:annVal==='lunar'?'lunar':false;data.remind_days=Number(data.remind_days);}if(kind==='ledger')data.amount=Number(data.amount);if(record)await put('/records/'+record.id,{kind,body:data});else await post('/records',{kind,body:data,client_id:uuid()});});
+ simpleForm(record?'编辑'+kindLabel[kind]:'添加'+kindLabel[kind],fields,async(data)=>{data={...b,...data};if(kind==='anniversary'){const annVal=data.annual;data.annual=annVal==='true'?true:annVal==='lunar'?'lunar':false;data.remind_days=Number(data.remind_days);}if(kind==='ledger')data.amount=Number(data.amount);if(record)await put('/records/'+record.id,{kind,body:data,base_body:record.body});else await post('/records',{kind,body:data,client_id:uuid()});});
  if(kind==='question')$('#preset-question').onchange=e=>{$('#simple-form [name=title]').value=e.target.value;};
 }
 
@@ -2639,8 +2655,8 @@ async function act(action,id,el) {
  if(action==='delete-comment')return confirmAction('删除这条回复？','删除后无法恢复。',()=>del('/comments/'+id));
  if(action==='answer'){const old=(r.answers||[]).find(a=>a.author===state.me.user.id);return simpleForm(r.body.title,`<label>我的答案<textarea name="content" required maxlength="5000">${esc(old?.content||'')}</textarea></label>`,data=>post('/records/'+id+'/answer',data));}
  if(action==='check'){await post('/records/'+id+'/check');await refresh();return toast('今天也一起向前了一小步');}
- if(action==='toggle-wish'){await put('/records/'+id,{kind:'wish',body:{...r.body,done:!r.body.done}});return refresh();}
- if(action==='toggle-quest'){await put('/records/'+id,{kind:'quest',body:{...r.body,done:!r.body.done}});return refresh();}
+ if(action==='toggle-wish'){await put('/records/'+id,{base_body:r.body,kind:'wish',body:{...r.body,done:!r.body.done}});return refresh();}
+ if(action==='toggle-quest'){await put('/records/'+id,{base_body:r.body,kind:'quest',body:{...r.body,done:!r.body.done}});return refresh();}
  if(action==='add-quest'){await post('/records',{kind:'quest',body:{title:el.dataset.title,category:el.dataset.cat,done:false},client_id:uuid()});return refresh();}
  /* 整页批量：默认双人可见，但健康数据必须能一键收回 */
  if(action==='love-card')return loveCardImage();

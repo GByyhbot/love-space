@@ -171,8 +171,8 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     });
     try {
       final dio = await ref.read(dioProvider.future);
-      final r = await dio
-          .get('/api/records', queryParameters: {'kind': 'music', 'limit': 100});
+      final r = await allRecordPages(dio,
+          queryParameters: {'kind': 'music', 'limit': 100});
       final list = readPayload<List>(r)
           .whereType<Map>()
           .map((e) => ChatRecord.fromJson(e.cast<String, dynamic>()))

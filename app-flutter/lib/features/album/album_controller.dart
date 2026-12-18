@@ -217,11 +217,11 @@ class AlbumController extends Notifier<AlbumState> {
       });
       if (_disposed || seq != _reqSeq) return;
       final page = _photoPage(photosR);
-      final albumsR = await dio.get('/api/records',
+      final albumsR = await api.allRecordPages(dio,
           queryParameters: {'kind': 'album', 'limit': 200});
       if (_disposed || seq != _reqSeq) return;
       final albums = parseAlbumRecords(api.readPayload<List>(albumsR));
-      final videosR = await dio.get('/api/records', queryParameters: {
+      final videosR = await api.allRecordPages(dio, queryParameters: {
         'kind': 'post',
         'media_type': 'video',
         'include_album_only': 'true',
@@ -417,6 +417,7 @@ class AlbumController extends Notifier<AlbumState> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.put('/api/records/$id', data: {
         'kind': 'album',
+        'base_body': original,
         'body': body,
       });
       if ((r.statusCode ?? 500) >= 400) {
@@ -461,6 +462,7 @@ class AlbumController extends Notifier<AlbumState> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.put('/api/records/$id', data: {
         'kind': 'album',
+        'base_body': original,
         'body': body,
       });
       if ((r.statusCode ?? 500) >= 400) {
@@ -497,6 +499,7 @@ class AlbumController extends Notifier<AlbumState> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.put('/api/records/$id', data: {
         'kind': 'album',
+        'base_body': original,
         'body': body,
       });
       if ((r.statusCode ?? 500) >= 400) {
@@ -572,7 +575,7 @@ class AlbumController extends Notifier<AlbumState> {
     if (_disposed) return;
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records',
+      final r = await api.allRecordPages(dio,
           queryParameters: {'kind': 'album', 'limit': 200});
       if (!_disposed && seq == _reqSeq) {
         state = state.copyWith(

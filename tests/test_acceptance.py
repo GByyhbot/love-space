@@ -957,7 +957,7 @@ def test_backup_v2_hides_secret_key(client_a, monkeypatch):
         path.unlink(missing_ok=True)
 
 
-def test_restore_accepts_legacy_v1_backup(client_a, monkeypatch):
+def test_restore_accepts_legacy_v1_backup(client_a, monkeypatch, backup_space):
     """老备份（裸 secret.key + manifest v1）必须仍然能恢复，否则升级等于废掉历史备份。"""
     from app.backups import restore_backup
     from app.db import DATA

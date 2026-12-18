@@ -9,7 +9,7 @@ from pathlib import Path
 from app import backups, db, manage, worker
 
 
-def test_backup_and_restore_preserves_bubbles(client_a, monkeypatch, tmp_path):
+def test_backup_and_restore_preserves_bubbles(client_a, monkeypatch, tmp_path, backup_space):
     monkeypatch.setenv('BACKUP_PASSWORD', 'batch2-backup-pass-123')
     bubble_file = db.DATA / 'bubbles' / 'pack_b2' / 'skin_1.png'
     bubble_file.parent.mkdir(parents=True, exist_ok=True)
@@ -39,7 +39,7 @@ def test_backup_and_restore_preserves_bubbles(client_a, monkeypatch, tmp_path):
             pass
 
 
-def test_manage_cli_decrypt_uses_streaming_decrypt_file(client_a, monkeypatch, tmp_path):
+def test_manage_cli_decrypt_uses_streaming_decrypt_file(client_a, monkeypatch, tmp_path, backup_space):
     src = (Path(__file__).resolve().parents[1] / 'app' / 'manage.py').read_text(encoding='utf-8')
     assert 'decrypt_file' in src
     assert 'decrypt_bytes' not in src

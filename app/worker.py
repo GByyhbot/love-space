@@ -638,7 +638,7 @@ def _warn_if_backup_stale():
 def _backup_step():
     """自动备份门控（2.8.2 锚点分离）。
 
-    · 门控只看 `last_backup`——只有**自动**备份会推进它；
+    · 成功后由 last_backup 计时，失败时仅写 backup_retry_at；
     · 手动备份（管理端/CLI/部署脚本）写 `last_backup_manual`，不再顺延自动到期；
     · 失败/拒做退避 1 小时（不能每分钟重试，2026-11-07 磁盘被残包吃满 31G）；
     · 末尾跑一次逾期告警，与备份本体解耦。
@@ -646,20 +646,15 @@ def _backup_step():
     with connect() as c:
         last = db.setting(c, 'last_backup')
         initialized = c.execute('SELECT count(*) FROM users').fetchone()[0] > 0
-        if last is None:
-            last = now() - 86400
-            db.set_setting(c, 'last_backup', last)
-    if initialized and now() - last >= 86400:
+        retry = db.setting(c, 'backup_retry_at') or 0
+    if initialized and (not last or now() - last >= 86400) and now() >= retry:
         try:
             create_backup(anchor='auto')
         except BackupRefused as exc:
             # 没设口令 / 磁盘不足 —— 配置或环境问题，不是故障；每天提醒一次，别刷屏
             log.warning('%s', exc)
-            # 🔴 同样要退避：磁盘不足时若不推进 last_backup，maintenance 每分钟
-            # 重试一次，虽然预检已能拦住写包，但每次都白扫一遍媒体目录、每次都
-            # 尝试写一条 notice。退避 1 小时后重试，给清理腾出空间的时间。
             with connect() as c:
-                db.set_setting(c, 'last_backup', now() - 86400 + BACKUP_RETRY_AFTER)
+                db.set_setting(c, 'backup_retry_at', now() + BACKUP_RETRY_AFTER)
                 day = dt.datetime.now(dt.timezone.utc).date().isoformat()
                 reason = str(exc)
                 if 'BACKUP_PASSWORD' in reason:
@@ -671,12 +666,8 @@ def _backup_step():
         except Exception as exc:
             # 通知里只能说人话，真实原因（磁盘满 / 权限 / 密钥损坏）进日志
             log.exception('自动备份失败')
-            # 🔴 失败也要推进 last_backup，否则 maintenance 每分钟重跑一遍、
-            # 每次都写一个近 1GB 的残包 —— 2026-11-07 磁盘就是这么被吃满 31G 的。
-            # 但也不能直接推 24 小时（那等于放弃当天的自动备份），
-            # 这里退避 1 小时：既止住风暴，又给磁盘/权限问题留出自愈机会。
             with connect() as c:
-                db.set_setting(c, 'last_backup', now() - 86400 + BACKUP_RETRY_AFTER)
+                db.set_setting(c, 'backup_retry_at', now() + BACKUP_RETRY_AFTER)
                 day = dt.datetime.now(dt.timezone.utc).date().isoformat()
                 db.notice(c, 'backup', f'自动备份失败（{validation.zh_exception_label(exc)}），请检查存储和目录权限',
                           dedupe='backup-failed:' + day)

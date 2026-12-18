@@ -86,8 +86,8 @@ final tripsProvider = FutureProvider.autoDispose<List<Trip>>((ref) async {
     }
   });
   final dio = await ref.watch(api.dioProvider.future);
-  final response = await dio.get(
-    '/api/records',
+  final response = await api.allRecordPages(
+    dio,
     queryParameters: {'kind': 'trip', 'limit': 1000},
   );
   final list = api

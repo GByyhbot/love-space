@@ -483,10 +483,13 @@ def _backup_status(c):
     manual = db.setting(c, 'last_backup_manual')
     stamps = [float(v) for v in (auto, manual) if isinstance(v, (int, float)) and v > 0]
     newest = max(stamps) if stamps else None
+    retry = db.setting(c, 'backup_retry_at') or 0
+    due = float(auto) + 86400 if isinstance(auto, (int, float)) and auto > 0 else 0
     return {
-        'last_backup': _iso_or_null(auto),            # 自动锚（门控唯一依据）
+        'last_backup': _iso_or_null(auto),            # 最近一次自动备份成功时间
         'last_backup_manual': _iso_or_null(manual),   # 最近一次手动备份
-        'next_due': _iso_or_null(float(auto) + 86400) if isinstance(auto, (int, float)) and auto > 0 else None,
+        'next_due': _iso_or_null(max(due, retry)) if due or retry else None,
+        'backup_retry_at': _iso_or_null(retry) if retry else None,
         'backup_age_hours': round((time.time() - newest) / 3600, 1) if newest else None,
     }
 
@@ -1450,6 +1453,8 @@ async def drama_part(request: Request, t: str = '', user=Depends(current_user)):
 
 
 class RecordInput(BaseModel):
+    # 客户端打开编辑器时看到的原始正文。旧客户端可省略。
+    base_body: dict | None = None
     kind: str
     body: dict
     client_id: str | None = Field(default=None, max_length=100)
@@ -2248,6 +2253,27 @@ def record_detail(rid: str, user=Depends(current_user)):
     return period.serialize(prow, user['id'])
 
 
+def _merge_edit(base, proposed, current):
+    """在写锁下做三方合并。列表和嵌套对象整体比较，删除与置空分别处理。"""
+    if base is None or base == current:
+        return proposed
+    merged = current.copy()
+    missing = object()
+    for key in base.keys() | proposed.keys():
+        previous = base.get(key, missing)
+        value = proposed.get(key, missing)
+        if previous == value:
+            continue
+        latest = current.get(key, missing)
+        if latest != previous and latest != value:
+            raise HTTPException(409, '对方也修改了同一项，请保留你的修改，刷新后核对再保存')
+        if value is missing:
+            merged.pop(key, None)
+        else:
+            merged[key] = value
+    return merged
+
+
 @app.put('/api/records/{rid}')
 def update_record(rid: str, body: RecordInput, user=Depends(current_user)):
     prow = period.get(rid)
@@ -2261,7 +2287,10 @@ def update_record(rid: str, body: RecordInput, user=Depends(current_user)):
         if body.kind != row['kind'] and not (row['kind'] == 'draft' and body.kind in {'post', 'diary', 'surprise'}):
             raise HTTPException(422, '已发布内容不能改变可见范围，请另建记录')
         old_body = db.body_decode(row)
-        cleaned = clean_body(c, body.kind, body.body, user['id'], old_body)
+        proposed = body.body
+        if body.kind == row['kind'] and body.kind != 'trip':
+            proposed = _merge_edit(body.base_body, proposed, old_body)
+        cleaned = clean_body(c, body.kind, proposed, user['id'], old_body)
         if body.kind == 'period' and row['author'] != user['id']:
             # 另一半可以帮忙改内容（她说难受的时候你替她补一条症状），
             # 但「共享给 TA」是隐私开关，只能由记录本人改。
@@ -4848,7 +4877,9 @@ def backup(request: Request, user=Depends(current_user)):
     from .backups import BackupRefused, create_backup
     try:
         path = create_backup(anchor='manual')
-    except BackupRefused:
+    except BackupRefused as exc:
+        if 'BACKUP_PASSWORD' not in str(exc):
+            raise HTTPException(503, str(exc))
         raise HTTPException(503, '服务器未配置备份密码，已拒绝生成明文备份；请联系管理员设置 BACKUP_PASSWORD')
     except Exception as exc:
         # 真实原因可能是磁盘满、目录权限、密钥损坏……只进日志，用户只看到一句人话

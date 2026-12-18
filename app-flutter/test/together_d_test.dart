@@ -24,6 +24,7 @@ import 'package:love_space/core/chat/chat_media.dart'
 import 'package:love_space/core/together/together_data.dart';
 import 'package:love_space/features/chat/chat_toast.dart' show ChatToastHost;
 import 'package:love_space/features/together/ledger_page.dart';
+import 'package:love_space/features/together/tool_pages.dart' show ToolTile;
 import 'package:love_space/features/together/music_page.dart';
 import 'package:love_space/features/together/music_login_sheet.dart';
 import 'package:love_space/features/together/quest_page.dart';
@@ -100,6 +101,31 @@ Future<ProviderContainer> _setup(_FakeAdapter adapter) async {
 }
 
 void main() {
+  test('服务端忽略游标时拒绝返回重复的汇总数据', () async {
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+      ..httpClientAdapter = _withMe((o, _) => _json([_toolRecord('same', 'ledger')]));
+    await expectLater(api.allRecordPages(dio, queryParameters: {
+      'kind': 'ledger', 'limit': 1,
+    }), throwsFormatException);
+  });
+
+  test('1000 首歌之后仍可读取同秒的旧账和纪念日', () async {
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+      ..httpClientAdapter = _withMe((o, _) {
+        expect(o.queryParameters['kind'], 'music,ledger,anniversary');
+        if (!o.queryParameters.containsKey('before')) {
+          return _json(List.generate(1000, (i) => _toolRecord('m${1999-i}', 'music')));
+        }
+        expect(o.queryParameters['before'], 1000.0);
+        expect(o.queryParameters['before_id'], 'm1000');
+        return _json([_toolRecord('b', 'ledger'), _toolRecord('a', 'anniversary')]);
+      });
+    final r = await api.allRecordPages(dio, queryParameters: {
+      'kind': 'music,ledger,anniversary', 'limit': 1000,
+    });
+    expect(api.readPayload<List>(r).length, 1002);
+  });
+
   // 2.4.15：懒创建 handler 仅测试环境（生产走报错通道）
   SongPlaybackController.lazyHandlerForTest = true;
   group('① 纯函数', () {
@@ -315,6 +341,29 @@ void main() {
       ));
       await tester.pumpAndSettle();
     }
+
+    testWidgets('账本冲突保留输入，发送打开编辑器时的原值', (tester) async {
+      final base = {'amount': 99, 'date': '${_cm()}-01', 'category': '餐饮'};
+      final adapter = _withMe((o, _) {
+        if (o.method == 'PUT') return _json({'detail': '对方也改了金额'}, 409);
+        return _json([_toolRecord('bill', 'ledger', body: base)]);
+      });
+      final container = widgetSetup(adapter);
+      addTearDown(container.dispose);
+      await pumpPage(tester, container);
+      await tester.scrollUntilVisible(find.byType(ToolTile), 250,
+          scrollable: find.byType(Scrollable).first);
+      tester.widget<ToolTile>(find.byType(ToolTile)).onEdit();
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, '129');
+      await tester.tap(find.text('保存'));
+      await tester.pumpAndSettle();
+      final put = adapter.requests.singleWhere((o) => o.method == 'PUT');
+      expect(put.data['base_body'], base);
+      expect(put.data['body']['amount'], 129);
+      expect(find.textContaining('对方也改了金额'), findsOneWidget);
+      expect(find.text('129'), findsOneWidget);
+    });
 
     testWidgets('汇总数字与纯函数同源（对照数值贴 UI）+ 下月封顶', (tester) async {
       final cm = _cm(), pm = _pm();

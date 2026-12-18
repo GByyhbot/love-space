@@ -139,7 +139,7 @@ Future<XFile?> pickVideoFile() =>
 Future<List<AlbumChoice>> fetchAlbumList(Future<Dio> Function() getDio) async {
   try {
     final dio = await getDio();
-    final r = await dio.get('/api/records',
+    final r = await allRecordPages(dio,
         queryParameters: {'kind': 'album', 'limit': 200});
     final list = <AlbumChoice>[];
     if (r.data is List) {

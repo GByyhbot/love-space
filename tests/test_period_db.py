@@ -125,7 +125,7 @@ def test_legacy_period_rows_migrate_once(client_a):
     assert client_a.get(f'/api/records/{rid}').json()['body']['start'] == '2026-04-01'
 
 
-def test_backup_contains_period_db(client_a, monkeypatch):
+def test_backup_contains_period_db(client_a, monkeypatch, backup_space):
     monkeypatch.setenv('BACKUP_PASSWORD', 'backup-pass-123')
     from app.backups import create_backup
     make_period(client_a, '2026-03-01', content='备份要带上我')

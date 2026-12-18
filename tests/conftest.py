@@ -37,3 +37,20 @@ def client_b(client_a):
         yield client
 
 
+
+
+@pytest.fixture
+def backup_space(client_a, monkeypatch, tmp_path):
+    """真实空媒体库，仅复用登录态。其他模块的模拟附件没有对应的磁盘原件。"""
+    from app import db, period
+    shared = db.DATA
+    root = tmp_path / 'backup-space'
+    root.mkdir()
+    (root / 'secret.key').write_bytes((shared / 'secret.key').read_bytes())
+    monkeypatch.setattr(db, 'DATA', root)
+    db.init()
+    with db.connect() as c:
+        c.execute('ATTACH DATABASE ? AS auth', (str(shared / 'love.db'),))
+        for table in ('users', 'sessions', 'settings'):
+            c.execute(f'INSERT OR REPLACE INTO main.{table} SELECT * FROM auth.{table}')
+    period.init()

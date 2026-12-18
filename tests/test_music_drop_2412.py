@@ -175,7 +175,7 @@ def test_top_level_dur_whitelist(client_a):
             assert 'dur' not in json.loads(row['body']), bad
 
 
-def test_library_in_place_and_restore(drop_env, client_b, tmp_path, monkeypatch):
+def test_library_in_place_and_restore(client_b, backup_space, drop_env, tmp_path, monkeypatch):
     from app.backups import create_backup, restore_backup
     folder = db.media_dir('music', '', now())
     folder.mkdir()

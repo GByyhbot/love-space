@@ -1,5 +1,5 @@
 /// 「我们」页状态与控制器（条目 6 · 段 A）。
-/// · 一次全量 GET /api/records?kind=mood,note,wish,anniversary&limit=1000
+/// · 按游标分页 GET /api/records?kind=mood,note,wish,anniversary&limit=1000
 ///   （Web refreshData 同款，app.js:270；各工具页/ hub 共用同一份 state，
 ///   写后整列表 reload 保持一致）；
 /// · 写操作：POST/PUT/DELETE /api/records；PUT 回填铁律（mergeRecordBody，
@@ -74,7 +74,7 @@ class TogetherController extends Notifier<TogetherState> {
     state = state.copyWith(loading: true, error: null, skeleton: !_skeletonSeen);
     try {
       final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/records', queryParameters: {
+      final r = await api.allRecordPages(dio, queryParameters: {
         'kind': togetherKinds,
         'limit': 1000,
       });
@@ -137,6 +137,7 @@ class TogetherController extends Notifier<TogetherState> {
       final dio = await ref.read(api.dioProvider.future);
       final r = await dio.put('/api/records/$rid', data: {
         'kind': kind,
+        'base_body': original,
         'body': mergeRecordBody(original, changes),
       });
       final err = api.writeResponseError(r);

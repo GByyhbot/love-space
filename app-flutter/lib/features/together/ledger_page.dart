@@ -634,10 +634,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
             : todayDateStr());
     final contentCtrl = TextEditingController(text: (b['content'] ?? '').toString());
     final formKey = GlobalKey<FormState>();
-    String? dateError;
-    String savedAmount = '';
-    String savedDate = '';
-    String savedContent = '';
+    String? formError;
+    var saving = false;
     final saved = await showModalBottomSheet<bool>(
       context: context,
       isScrollControlled: true,
@@ -760,7 +758,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                     setDialogState(() {
                       dateCtrl.text =
                           '${picked.year}-${picked.month.toString().padLeft(2, '0')}-${picked.day.toString().padLeft(2, '0')}';
-                      dateError = null;
+                      formError = null;
                     });
                   }
                 },
@@ -799,12 +797,12 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                 ),
               ]),
               const SizedBox(height: 10),
-              if (dateError != null)
+              if (formError != null)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 4),
                   child: Align(
                     alignment: Alignment.centerLeft,
-                    child: Text(dateError!,
+                    child: Text(formError!,
                         style: Theme.of(dctx).textTheme.bodySmall?.copyWith(
                             color: Theme.of(dctx).colorScheme.error)),
                   ),
@@ -816,16 +814,38 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                 cancelLabel: '取消',
                 onCancel: () => Navigator.of(dctx).pop(false),
                 saveLabel: editing ? '保存' : '记下来',
-                onSave: () {
+                busy: saving,
+                onSave: () async {
+                  if (saving || !context.mounted) return;
                   // 日期必填（dateCtrl 由整行选择框维护，不走 Form 校验）
                   if (dateCtrl.text.trim().length != 10) {
-                    setDialogState(() => dateError = '请选择日期');
+                    setDialogState(() => formError = '请选择日期');
                     return;
                   }
                   if (formKey.currentState?.validate() ?? false) {
-                    savedAmount = amountCtrl.text.trim();
-                    savedDate = dateCtrl.text.trim();
-                    savedContent = contentCtrl.text.trim();
+                    final changes = <String, dynamic>{
+                      'amount': double.parse(amountCtrl.text.trim()),
+                      'category': category,
+                      'date': dateCtrl.text.trim(),
+                      'content': contentCtrl.text.trim(),
+                      'scope': formScope,
+                    };
+                    setDialogState(() {
+                      saving = true;
+                      formError = null;
+                    });
+                    final ctrl = ref.read(togetherControllerProvider.notifier);
+                    final err = editing
+                        ? await ctrl.edit(record.id, 'ledger', record.body, changes)
+                        : await ctrl.add('ledger', changes);
+                    if (!dctx.mounted) return;
+                    if (err != null) {
+                      setDialogState(() {
+                        saving = false;
+                        formError = '保存失败：$err';
+                      });
+                      return;
+                    }
                     Navigator.of(dctx).pop(true);
                   }
                 },
@@ -837,24 +857,8 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
         ),
       ),
     );
-    if (saved != true) return;
-    final changes = <String, dynamic>{
-      'amount': double.parse(savedAmount),
-      'category': category,
-      'date': savedDate,
-      'content': savedContent,
-      'scope': formScope,
-    };
-    final err = editing
-        ? await ref
-            .read(togetherControllerProvider.notifier)
-            .edit(record.id, 'ledger', record.body, changes)
-        : await ref
-            .read(togetherControllerProvider.notifier)
-            .add('ledger', changes);
-    if (!context.mounted) return;
+    if (saved != true || !context.mounted) return;
     ref.read(chatToastProvider.notifier).show(
-        err == null ? (editing ? '已保存' : '已记下来') : '保存失败：$err',
-        tone: err == null ? ChatToastTone.success : ChatToastTone.error);
+        editing ? '已保存' : '已记下来', tone: ChatToastTone.success);
   }
 }

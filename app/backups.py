@@ -270,20 +270,24 @@ def create_backup(anchor='manual'):
                     reader = sqlite3.connect(snapshot)
                     reader.row_factory = sqlite3.Row   # 下面按列名取 zone/mime
                     try:
-                        media_rows = reader.execute('SELECT id,ext,preview,mime,created,zone,music_file FROM media').fetchall()
+                        media_rows = reader.execute('SELECT id,ext,preview,mime,created,zone,music_file,attached,size FROM media').fetchall()
                     finally:
                         reader.close()
                     for m in media_rows:
+                        music = m['zone'] == 'music' and m['music_file']
                         folder = db.media_dir(m['zone'], m['mime'], m['created'])
-                        if m['zone'] == 'music' and m['music_file']:
-                            src = db.original_path(m)
-                            if src.is_file() and not src.is_symlink():
-                                archive.write(src, 'media/music/' + src.name, compress_type=zipfile.ZIP_STORED)
-                            continue
-                        for filename in (m['id'] + m['ext'], m['preview']):
-                            if filename and (folder / filename).is_file():
-                                archive.write(folder / filename, 'media/' + filename,
-                                              compress_type=zipfile.ZIP_STORED)
+                        src = db.original_path(m)
+                        if src.is_file() and not src.is_symlink():
+                            name = 'media/music/' + src.name if music else 'media/' + src.name
+                            archive.write(src, name, compress_type=zipfile.ZIP_STORED)
+                            if m['attached'] and archive.getinfo(name).file_size != m['size']:
+                                raise BackupRefused('媒体原件大小不符，已停止备份：' + m['id'])
+                        elif m['attached']:
+                            raise BackupRefused('媒体原件缺失，已停止备份：' + m['id'])
+                        if not music and m['preview']:
+                            preview = folder / m['preview']
+                            if preview.is_file() and not preview.is_symlink():
+                                archive.write(preview, 'media/' + m['preview'], compress_type=zipfile.ZIP_STORED)
                     bubbles_root = db.DATA / 'bubbles'
                     if bubbles_root.is_dir():
                         for bpath in sorted(bubbles_root.rglob('*')):
@@ -309,6 +313,8 @@ def create_backup(anchor='manual'):
                     for old in sorted(folder.glob('backup-*'), reverse=True)[7:]:
                         old.unlink()
                 with connect() as c:
+                    if anchor == 'auto':
+                        db.set_setting(c, 'backup_retry_at', 0)
                     db.set_setting(c, 'last_backup' if anchor == 'auto' else 'last_backup_manual', now())
                 return target
             finally:
@@ -356,16 +362,38 @@ def user_export(user_id):
     return path
 
 
+def _check_restored_media(conn, destination):
+    # 旧包没有独立媒体清单，直接从同一快照的媒体表核对。预览可重建。
+    columns = {row[1] for row in conn.execute('PRAGMA table_info(media)')}
+    if not {'id', 'ext', 'size'} <= columns:
+        return
+    music = "CASE WHEN zone='music' THEN music_file END" if {'zone', 'music_file'} <= columns else 'NULL'
+    where = ' WHERE attached=1' if 'attached' in columns else ''
+    for mid, ext, size, filename in conn.execute(f'SELECT id,ext,size,{music} FROM media' + where):
+        root = destination / 'media'
+        original = root / 'music' / filename if filename else root / (mid + ext)
+        if (not original.resolve().is_relative_to(root) or not original.is_file()
+                or original.stat().st_size != size):
+            raise ValueError('备份媒体原件缺失或大小不符：' + mid)
+
+
 def restore_backup(source, destination, password=''):
     destination = Path(destination).resolve()
     if destination.exists() and any(destination.iterdir()):
         raise ValueError('恢复目标必须是新的空目录；停止旧服务后再切换 DATA_DIR')
     destination.mkdir(parents=True, exist_ok=True)
-    source = Path(source)
+    # 校验通过前不把数据库和密钥放进可启动位置，失败后原目录可直接重试。
+    with tempfile.TemporaryDirectory(dir=destination) as tmp:
+        staging = Path(tmp)
+        _restore_into(Path(source), staging, password)
+        for entry in sorted(staging.iterdir(), key=lambda p: p.name == "love.db"):
+            entry.rename(destination / entry.name)
+
+
+def _restore_into(source, destination, password):
     if is_encrypted(source):
         if not password:
             raise ValueError('该备份已加密，请通过 --password 提供备份密码')
-        import tempfile
         with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             plain = Path(tmp) / 'decrypted.zip'
             # 流式解密：旧写法 plain.write_bytes(decrypt_bytes(source, password))
@@ -380,6 +408,7 @@ def restore_backup(source, destination, password=''):
     try:
         if conn.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise ValueError('备份数据库完整性检查失败')
+        _check_restored_media(conn, destination)
         conn.execute('DELETE FROM sessions')
         conn.execute('DELETE FROM invites')
         conn.execute("UPDATE deliveries SET status='failed',error='恢复后暂停历史通知，请按需重试' WHERE status IN ('pending','sending')")

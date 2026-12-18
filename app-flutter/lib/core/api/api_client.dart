@@ -163,9 +163,42 @@ class Dashboard {
       );
 }
 
-/// 首页排除聊天的全部 kind（与 Web records 聚合一致）
-const recordKindsExcludeChat =
-    'post,diary,draft,surprise,anniversary,wish,personal_wish,mood,note,question,habit,quest,ledger,period,music,album';
+/// 汇总视图必须读完全部页。沿用服务端的 (created, id) 倒序游标，
+/// 同秒创建的记录也不会漏。翻页失败时整批报错，不能把半本账当作总额。
+Future<Response<dynamic>> allRecordPages(
+  Dio dio, {
+  required Map<String, dynamic> queryParameters,
+}) async {
+  final limit = queryParameters['limit'] as int;
+  if (limit < 1 || limit > 1000) throw RangeError.range(limit, 1, 1000);
+  final first = await dio.get('/api/records', queryParameters: queryParameters);
+  var page = readPayload<List>(first);
+  if (page.length < limit) return first;
+  final rows = [...page];
+  num? before;
+  String? beforeId;
+  while (page.length >= limit) {
+    final last = page.last as Map;
+    final time = last['created'] as num;
+    final id = last['id'] as String;
+    if (id.isEmpty || time <= 0 ||
+        (before != null && (time > before ||
+            (time == before && id.compareTo(beforeId!) >= 0)))) {
+      throw const FormatException('记录分页游标异常，请刷新重试');
+    }
+    before = time;
+    beforeId = id;
+    final next = await dio.get('/api/records', queryParameters: {
+      ...queryParameters,
+      'before': time,
+      'before_id': id,
+    });
+    page = readPayload<List>(next);
+    rows.addAll(page);
+  }
+  first.data = rows;
+  return first;
+}
 
 /// 业务接口保留 4xx 响应，读取列表和统计前先确认状态及顶层结构。
 T readPayload<T>(Response<dynamic> response) {
@@ -189,8 +222,8 @@ final sessionScopeProvider = Provider<Object>((ref) => Object());
 final recordsProvider = FutureProvider<List<Record>>((ref) async {
   ref.watch(sessionScopeProvider);
   final dio = await ref.watch(dioProvider.future);
-  final r = await dio.get('/api/records', queryParameters: {
-    'kind': recordKindsExcludeChat,
+  final r = await allRecordPages(dio, queryParameters: {
+    'kind': 'post,mood,anniversary',
     'limit': 1000,
   });
   return readPayload<List>(r)
