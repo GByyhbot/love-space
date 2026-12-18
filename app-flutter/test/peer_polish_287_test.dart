@@ -605,6 +605,8 @@ void main() {
         expect(find.byKey(const Key('peer-perm-notify')), findsOneWidget);
         expect(find.byKey(const Key('peer-perm-battery')), findsOneWidget);
         expect(find.byKey(const Key('peer-perm-autostart')), findsOneWidget);
+        await tester.ensureVisible(find.byKey(const Key('peer-perm-autostart-btn')));
+        await tester.pumpAndSettle();
         await tester.tap(find.byKey(const Key('peer-perm-autostart-btn')));
         await tester.pump();
         expect(find.byKey(const Key('peer-perm-autostart-guide')),

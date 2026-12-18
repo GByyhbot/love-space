@@ -25,7 +25,7 @@ import 'package:dio/dio.dart';
 
 import '../api/api_client.dart';
 import '../chat/chat_repository.dart' show newChatClientId;
-import 'peer_policy.dart' show PeerPolicy;
+import 'peer_policy.dart' show PeerPolicy, LocLevel, UsageLevel, AppLevel, NetLevel;
 
 
 /// client_id 生成：**盘线复用** chat 发消息同款（`chat_repository.newChatClientId`
@@ -484,6 +484,15 @@ class PeerShareSettings {
       'PeerShareSettings(location:$location, track:$track, '
       'events:$events, usage:$usage, policy:$policy)';
 }
+
+/// 核对服务端策略及四项投影，避免恢复时扩大旧版授权范围。
+bool fullPeerSharing(PeerShareSettings s) =>
+    !s.policy.isHalted && s.location && s.track && s.events && s.usage &&
+    s.policy.locLevel == LocLevel.exact &&
+    s.policy.usageLevel == UsageLevel.full &&
+    s.policy.appLevel == AppLevel.stream &&
+    s.policy.netLevel == NetLevel.ssid &&
+    s.policy.battery && s.policy.batteryAlert;
 
 /// 读本人四项共享开关（失败抛 [PeerApiException]，**不回落全开**——
 /// 加载失败必须走错误态，不许拿默认全开冒充服务端真实配置）。

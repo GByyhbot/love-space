@@ -47,7 +47,7 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
       perms.batteryIgnored,
     ].where((e) => e).length;
     final summaryText =
-        perms.channelAvailable ? '$readyCount/5 已就绪' : '原生通道未连接';
+        perms.channelAvailable ? '$readyCount/5 已就绪' : '暂时无法获取权限状态';
 
     final content = Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -80,7 +80,7 @@ class _PeerPermissionChecklistState extends State<PeerPermissionChecklist> {
             rowKey: const Key('peer-perm-usage'),
             btnKey: const Key('peer-perm-usage-btn'),
             title: '应用使用情况访问',
-            desc: '统计亮屏时长与使用情况（小米/澎湃会有 10 秒安全倒计时提示，仅本机统计且敏感应用会自动脱敏）',
+            desc: '授权完整报备后会向伴侣共享使用时长和应用时间线，已过滤的应用显示为“其他应用”。',
             granted: perms.usage,
             onGrant: () async {
               await openUsageAccessSettings();

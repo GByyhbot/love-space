@@ -410,14 +410,6 @@ Future<bool> hasPeerConsent() async {
   }
 }
 
-bool fullPeerSharing(PeerShareSettings s) =>
-    !s.policy.isHalted && s.location && s.track && s.events && s.usage &&
-    s.policy.locLevel == LocLevel.exact &&
-    s.policy.usageLevel == UsageLevel.full &&
-    s.policy.appLevel == AppLevel.stream &&
-    s.policy.netLevel == NetLevel.ssid &&
-    s.policy.battery && s.policy.batteryAlert;
-
 Future<void> stopPeerSharing() async {
   _revision++;
   _acceptSamples = false;

@@ -69,13 +69,13 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     if (pullUsage && _consented) await pullUsageSamples();
     final status = await peerVerifyStatus();
     final perms = await peerPermissionStatus();
-    final consent = await hasPeerConsent();
     if (!mounted) return;
     setState(() {
       _running = status['running'] == true;
       _perms = perms;
-      _consented = consent;
     });
+    final consent = await hasPeerConsent();
+    if (mounted) setState(() => _consented = consent);
   }
 
   Future<void> _load() async {

@@ -165,19 +165,18 @@ void main() {
           reason: '上报在原生层执行');
     });
 
-    test('验证卡：status 回填 + 导出入口 + 常驻原因行（真实组件断言）', () {
+    test('设置主页不提供诊断导出，报备页读取实际状态并用胶囊提示', () {
       final settings =
           File('lib/features/settings/settings_home_page.dart').readAsStringSync();
       expect(settings.contains('showSnackBar'), isFalse,
           reason: 'App 内禁底部 SnackBar（2.4.x 契约）');
-      expect(settings.contains('peerVerifyStatus()'), isTrue,
-          reason: '页面进入回填');
-      expect(settings.contains('_refresh()'), isTrue);
-      expect(settings.contains('exportPeerFatalLog()'), isTrue,
-          reason: 'fatal 导出/分享入口');
-      expect(settings.contains("Text('⚠ "), isTrue, reason: '常驻原因行');
-      expect(settings.contains('chatToastProvider.notifier).show'), isTrue,
-          reason: '转瞬提示走顶部弹窗');
+      final share = File('lib/features/settings/peer_share_settings_page.dart')
+          .readAsStringSync();
+      expect(settings.contains('/settings/peer-share'), isTrue);
+      expect(settings.contains('exportPeerFatalLog()'), isFalse);
+      expect(share.contains('exportPeerFatalLog()'), isFalse);
+      expect(share.contains('peerVerifyStatus()'), isTrue);
+      expect(share.contains('ChatToastTone.error'), isTrue);
     });
   });
 
