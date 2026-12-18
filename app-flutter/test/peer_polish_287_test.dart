@@ -486,7 +486,7 @@ void main() {
   group('PeerShareSettingsPage Permission Center, JIT prompt & Diagnostics',
       () {
     testWidgets(
-      'renders 6-item Permission Center, OEM fallback guide, JIT prompt, and Diagnostics refresh',
+      'renders 6-item Permission Center, OEM fallback guide, without diagnostic or level controls',
       (tester) async {
         SharedPreferences.setMockInitialValues(<String, Object>{});
         var pullCalled = 0;
@@ -610,29 +610,10 @@ void main() {
         expect(find.byKey(const Key('peer-perm-autostart-guide')),
             findsOneWidget);
 
-        // Scroll to usage level chip and tap '时长+分布' while usage permission missing -> JIT sheet
-        final usageFullFinder = find.byKey(const Key('peer-level-usage-full'));
-        await tester.scrollUntilVisible(usageFullFinder, 200);
-        await tester.ensureVisible(usageFullFinder);
-        await tester.pumpAndSettle();
-        await tester.tap(usageFullFinder);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('peer-jit-perm-sheet')), findsOneWidget);
-
-        // Save anyway
-        await tester.tap(find.byKey(const Key('peer-jit-save-anyway')));
-        await tester.pumpAndSettle();
-        expect(currentPolicy['usage_level'], 'full');
-
-        // Scroll to diagnostics card & tap manual pull button
-        final diagBtnFinder = find.byKey(const Key('peer-diag-refresh'));
-        await tester.scrollUntilVisible(diagBtnFinder, 200);
-        await tester.ensureVisible(diagBtnFinder);
-        await tester.pumpAndSettle();
-        expect(find.byKey(const Key('peer-diagnostics-card')), findsOneWidget);
-        await tester.tap(diagBtnFinder);
-        await tester.pumpAndSettle();
-        expect(pullCalled, greaterThanOrEqualTo(1));
+        expect(find.byKey(const Key('peer-level-usage-full')), findsNothing);
+        expect(find.byKey(const Key('peer-diag-refresh')), findsNothing);
+        expect(pullCalled, 0);
+        expect(currentPolicy['usage_level'], 'off');
       },
     );
   });

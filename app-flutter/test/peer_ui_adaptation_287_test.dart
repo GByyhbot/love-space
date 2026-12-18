@@ -494,11 +494,11 @@ void main() {
         expect(find.byKey(const Key('phone-sessions')), findsOneWidget);
       });
 
-      testWidgets('PeerShareSettingsPage 分档与胶囊 ($tag)', (tester) async {
+      testWidgets('PeerShareSettingsPage 授权与胶囊 ($tag)', (tester) async {
         await _pumpAdapted(tester, const PeerShareSettingsPage(),
             size: size, brightness: brightness);
         expect(find.byKey(const Key('peer-share-status')), findsOneWidget);
-        expect(find.byKey(const Key('peer-level-location-exact')), findsOneWidget);
+        expect(find.byKey(const Key('peer-consent')), findsOneWidget);
       });
 
       testWidgets('PeriodPage 卡片对齐与图例一行 ($tag)', (tester) async {

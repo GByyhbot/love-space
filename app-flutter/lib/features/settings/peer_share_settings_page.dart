@@ -1,11 +1,3 @@
-/// 2.8.7 全量施工令 · 报备设置页（由 2.8.0 的四开关页演进）。
-///
-/// 照原型自上而下：完全关闭（危险区）→ 暂停 → 分档颗粒度 → 敏感软件过滤 →
-/// 对方视角预览 → 双向审计。原四开关里 **events 保留为独立开关**（它管的是
-/// 「能不能发报备」，不属于任何档位），其余三项并入档位，避免双入口双口径。
-///
-/// 🔴 提交纪律：policy 是事实源、四键是投影，每次改动都 `copyWith` 后**整对象
-/// 提交**（后端 PUT 覆盖全部键）；失败立即回滚并 toast，不做本地假成功。
 library;
 
 import '../shell/glass_page_scaffold.dart';
@@ -20,10 +12,7 @@ import '../../core/peer/peer_locator.dart';
 import '../../core/peer/peer_permissions.dart';
 import '../../core/peer/peer_policy.dart';
 import '../../core/peer/peer_report_api.dart';
-import '../../core/peer/peer_report_queue.dart';
 import '../../core/peer/peer_state_collector.dart';
-import '../../core/peer/peer_track_data.dart' show triggerLabelZh;
-import '../../core/theme/app_icons.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
@@ -52,16 +41,16 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
   bool _saving = false;
   bool _running = false;
   PeerPermissionSnapshot _perms = PeerPermissionSnapshot.unavailable;
-  PeerDiagnosticsSnapshot _diag = PeerDiagnosticsSnapshot.unavailable;
-  int _outboxTelemetry = 0;
-  bool _diagRefreshing = false;
+  bool _consented = false;
+  bool? _home;
+  bool _savingHome = false;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(_load);
-    Future.microtask(() => _refreshNativeAndDiag());
+    Future.microtask(() => _refreshStatus());
   }
 
   @override
@@ -73,32 +62,20 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(_refreshNativeAndDiag(pullUsage: true));
+      unawaited(_refreshStatus());
     }
   }
 
-  Future<void> _refreshNativeAndDiag({bool pullUsage = false}) async {
-    if (pullUsage) {
-      await pullUsageSamples();
-    }
-    final results = await Future.wait<Object?>([
-      peerVerifyStatus(),
-      peerPermissionStatus(),
-      peerDiagnosticsStatus(),
-    ]);
+  Future<void> _refreshStatus() async {
+    final status = await peerVerifyStatus();
+    final perms = await peerPermissionStatus();
+    final consent = await hasPeerConsent();
     if (!mounted) return;
-    final status = (results[0] as Map?) ?? const {};
-    final diag = results[2] as PeerDiagnosticsSnapshot;
     setState(() {
       _running = status['running'] == true;
-      _perms = results[1] as PeerPermissionSnapshot;
-      _diag = diag;
+      _perms = perms;
+      _consented = consent;
     });
-    unawaited(
-      reportOutbox.telemetryCount().then((n) {
-        if (mounted) setState(() => _outboxTelemetry = n);
-      }).catchError((_) {}),
-    );
   }
 
   Future<void> _load() async {
@@ -106,6 +83,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     try {
       final dio = await ref.read(api.dioProvider.future);
       final s = await fetchPeerSettings(dio);
+      unawaited(_loadHome());
       List<PeerPolicyAuditItem> audit = const [];
       try {
         audit = await fetchPolicyAudit(dio);
@@ -120,8 +98,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
         // 通道没注册/旧包时 status 可能为空表——按「未运行」展示，不让整页失败
         _running = status['running'] == true;
       });
-      unawaited(syncStateCollection(eventsOn: s.events));
-      unawaited(applyPeerPolicy(s.policy, force: true));
+      if (!fullPeerSharing(s) && await hasPeerConsent()) {
+        await revokePeerConsent();
+        await _refreshStatus();
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() {
@@ -131,45 +111,124 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     }
   }
 
-  /// 统一提交出口：整对象提交 + 原生即时生效 + 失败回滚。
-  Future<void> _save(PeerShareSettings next, {String? toast}) async {
-    final current = _settings;
-    if (current == null || _saving) return;
-    setState(() {
-      _saving = true;
-      _settings = next;
-    });
+  Future<void> _loadHome() async {
     try {
       final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.get('/api/peer/home');
+      if (mounted && r.data is Map && r.data['enabled'] is bool) {
+        setState(() => _home = r.data['enabled'] as bool);
+      }
+    } catch (_) {
+      // 旧服务端无此接口，报备授权仍可独立使用。
+    }
+  }
+
+  Future<void> _changeHome(bool enable) async {
+    if (_savingHome || _saving) return;
+    if (enable) {
+      final ok = await showGlassDialog<bool>(
+        context: context,
+        builder: (ctx) => GlassDialog(
+          title: const Text('将当前位置设为家？'),
+          content: const Text('请在家中操作。服务器将保存本机最近的准确位置，确认离开并返回后通知伴侣。关闭提醒会删除家的位置。'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('设为家')),
+          ],
+        ),
+      );
+      if (!mounted || ok != true || !await hasPeerConsent() || !mounted) return;
+    }
+    setState(() => _savingHome = true);
+    try {
+      final dio = await ref.read(api.dioProvider.future);
+      final r = await dio.put('/api/peer/home', data: {'enabled': enable});
+      if (r.data is! Map || r.data['enabled'] != enable) {
+        throw StateError('未确认');
+      }
+      if (mounted) setState(() => _home = enable);
+    } catch (_) {
+      if (mounted) {
+        ref.read(chatToastProvider.notifier).show(
+          enable ? '未设置成功，请在家中等待定位更新并检查网络' : '未能删除家的位置，请联网重试',
+          tone: ChatToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _savingHome = false);
+    }
+  }
+
+  Future<void> _confirm(bool enable) async {
+    final current = _settings;
+    if (current == null || _saving) return;
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text(enable ? '开启完整报备？' : '停止共享？'),
+        content: Text(enable
+            ? '向伴侣共享精确位置和轨迹、使用时长、应用时间线、Wi-Fi 名称、电量及设备事件。'
+              '允许后台采集和重启恢复，轨迹保留 15 天。可随时在这里停止共享。'
+            : '停止本机采集并关闭对伴侣的报备。重启后也不会自动开启。'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            key: const Key('peer-consent-confirm'),
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(enable ? '同意并开启' : '确认停止'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || _saving) return;
+    setState(() => _saving = true);
+    final toast = ref.read(chatToastProvider.notifier);
+    var savedOnServer = false;
+    try {
+      if (!enable) await revokePeerConsent();
+      final session = enable ? await peerSessionDigest() : null;
+      if (enable && session == null) throw StateError('会话失效');
+      final dio = await ref.read(api.dioProvider.future);
+      final next = enable
+          ? PeerShareSettings(policy: PeerPolicy(
+              sensitivePkgs: current.policy.sensitivePkgs,
+              foldShort: current.policy.foldShort,
+            ))
+          : current.copyWith(
+              events: false,
+              policy: current.policy.copyWith(globalOff: true, pausedUntil: null),
+            );
       final saved = await updatePeerSettings(dio, next);
+      savedOnServer = true;
+      if (mounted && saved.policy.globalOff) setState(() => _home = false);
+      if (mounted) setState(() => _settings = saved);
+      final success = enable
+          ? await activatePeerSharing(saved, session!)
+          : saved.policy.globalOff;
+      toast.show(
+        success
+            ? (enable ? '已开启完整报备' : '已停止共享')
+            : (enable ? '完整报备未能启动，请检查权限后重试' : '服务端未确认停止，请重试'),
+        tone: success ? ChatToastTone.success : ChatToastTone.error,
+      );
       if (!mounted) return;
-      setState(() => _settings = saved);
-      unawaited(syncStateCollection(eventsOn: saved.events));
-      unawaited(applyPeerPolicy(saved.policy, force: true));
-      ref
-          .read(chatToastProvider.notifier)
-          .show(toast ?? '已生效（对方立刻看到）', tone: ChatToastTone.success);
-      unawaited(_refreshNativeAndDiag());
-      // 审计流水刷新（本次变更已落服务端）
       try {
         final audit = await fetchPolicyAudit(dio);
         if (mounted) setState(() => _audit = audit);
       } catch (_) {}
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _settings = current);
-      ref
-          .read(chatToastProvider.notifier)
-          .show('未保存：${api.errorDetail(e)}', tone: ChatToastTone.error);
+    } catch (_) {
+      toast.show(
+        savedOnServer ? '报备状态同步失败，请重试' :
+            (enable ? '报备设置未保存，请检查网络或重新登录' : '停止共享未完全成功，请联网重试'),
+        tone: ChatToastTone.error,
+      );
     } finally {
       if (mounted) setState(() => _saving = false);
+      if (mounted) await _refreshStatus();
     }
-  }
-
-  Future<void> _applyPolicy(PeerPolicy next, {String? toast}) async {
-    final s = _settings;
-    if (s == null) return;
-    await _save(s.copyWith(policy: next), toast: toast);
   }
 
   @override
@@ -195,19 +254,24 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                 children: [
                   _statusStrip(theme, cs, s),
                   const SizedBox(height: Spacing.sm),
+                  _sharingActions(s),
+                  if (_home != null && (_home! || (_consented && fullPeerSharing(s))))
+                    LiquidGlassCard(
+                      child: SwitchListTile(
+                        key: const Key('peer-home-alert'),
+                        title: const Text('到家提醒'),
+                        subtitle: Text(_home! ? '返回家中时自动通知伴侣' : '在家中开启，用当前位置设定'),
+                        value: _home!,
+                        onChanged: _savingHome || _saving ? null : _changeHome,
+                      ),
+                    ),
+                  const SizedBox(height: Spacing.md),
                   _permissionCenter(theme, cs),
-                  const SizedBox(height: Spacing.md),
-                  _masterZone(theme, cs, s),
-                  const SizedBox(height: Spacing.md),
-                  _levels(theme, cs, s),
-                  const SizedBox(height: Spacing.md),
-                  _extras(theme, cs, s),
                   const SizedBox(height: Spacing.md),
                   _entries(theme, cs),
                   const SizedBox(height: Spacing.md),
                   _auditSection(theme, cs),
                   const SizedBox(height: Spacing.md),
-                  _diagnosticsSection(theme, cs),
                   if (_saving)
                     Padding(
                       padding: const EdgeInsets.only(top: Spacing.gap),
@@ -234,9 +298,11 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     final p = s.policy;
     final String line;
     if (p.globalOff) {
-      line = '已完全关闭报备 · 对方看不到任何数据';
+      line = '已停止共享';
     } else if (p.isPaused) {
       line = '已暂停至 ${_fmt(p.pausedUntil)}';
+    } else if (!_consented || !fullPeerSharing(s)) {
+      line = '本机未授权完整报备';
     } else if (!_running) {
       line = '采集未运行 · 重新打开 App 或检查定位权限';
     } else {
@@ -277,434 +343,26 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     );
   }
 
-  Widget _masterZone(ThemeData theme, ColorScheme cs, PeerShareSettings s) {
-    final p = s.policy;
-    final off = p.globalOff;
-    final now = DateTime.now();
+  Widget _sharingActions(PeerShareSettings s) {
+    final active = _consented && fullPeerSharing(s) && _running;
     return LiquidGlassCard(
-      padding: EdgeInsets.zero,
-      tint: off ? cs.errorContainer.withValues(alpha: 0.28) : null,
-      borderColor: off ? cs.error.withValues(alpha: 0.32) : null,
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-              Spacing.xs, Spacing.xs, Spacing.xs, 0),
-          child: ListTile(
-            key: const Key('peer-share-off'),
-            leading: Icon(
-              off ? AppIcons.lock : AppIcons.unlock,
-              color: cs.error,
-            ),
-            title: Text(
-              off ? '完全关闭报备（已开启）' : '完全关闭报备',
-              style: AppType.title(theme),
-            ),
-            subtitle: Text(
-              '一停全停：定位、状态、使用、网络、电量都不再上报；对方立刻看到关闭态',
-              style: AppType.caption(theme),
-            ),
-            trailing: Switch(
-              value: off,
-              onChanged: _saving ? null : (v) => _confirmOff(v),
-            ),
-          ),
-        ),
-        const Divider(height: 1),
-        Padding(
-          padding: const EdgeInsets.all(Spacing.lg),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(children: [
-                Text('暂停报备', style: AppType.title(theme)),
-                const Spacer(),
-                Text(
-                  p.isPaused ? '至 ${_fmt(p.pausedUntil)}' : '恢复后不补报',
-                  style: AppType.numeric(
-                    theme,
-                    base: AppType.caption(theme),
-                  ),
-                ),
-              ]),
-              const SizedBox(height: Spacing.sm),
-              Wrap(spacing: Spacing.sm, runSpacing: Spacing.sm, children: [
-                FilledButton.tonal(
-                  key: const Key('peer-share-pause-2h'),
-                  onPressed: p.globalOff || _saving
-                      ? null
-                      : () => _applyPolicy(
-                            p.copyWith(pausedUntil: pauseUntilHours(now, 2)),
-                            toast: '已暂停 2 小时',
-                          ),
-                  child: const Text('暂停 2 小时'),
-                ),
-                FilledButton.tonal(
-                  key: const Key('peer-share-pause-morning'),
-                  onPressed: p.globalOff || _saving
-                      ? null
-                      : () => _applyPolicy(
-                            p.copyWith(pausedUntil: pauseUntilNextMorning(now)),
-                            toast: '已暂停到明早 8 点',
-                          ),
-                  child: const Text('暂停到明早 8 点'),
-                ),
-                if (p.isPaused)
-                  OutlinedButton(
-                    key: const Key('peer-share-resume'),
-                    onPressed: _saving
-                        ? null
-                        : () => _applyPolicy(p.copyWith(pausedUntil: null),
-                            toast: '已恢复报备'),
-                    child: const Text('恢复'),
-                  ),
-              ]),
-            ],
-          ),
-        ),
-      ]),
-    );
-  }
-
-  Future<void> _confirmOff(bool next) async {
-    if (!next) {
-      await _applyPolicy(_settings!.policy.copyWith(globalOff: false),
-          toast: '已恢复报备');
-      return;
-    }
-    final ok = await showGlassDialog<bool>(
-      context: context,
-      builder: (ctx) => GlassDialog(
-        title: const Text('完全关闭报备？'),
-        content: const Text('关闭后对方立刻看不到你的任何数据（包括位置、电量、使用）。'
-            '随时可以在这里恢复。'),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.of(ctx).pop(false),
-              child: const Text('取消')),
+      key: const Key('peer-consent'),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        const Text('完整报备', style: TextStyle(fontWeight: FontWeight.w600)),
+        const SizedBox(height: 6),
+        const Text('精确位置与轨迹、使用时长、应用时间线、网络名称、电量和设备事件。实际共享范围受系统权限限制。'),
+        if (!active)
           FilledButton(
-            key: const Key('peer-share-off-confirm'),
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('确认关闭'),
+            key: const Key('peer-consent-enable'),
+            onPressed: _saving || _savingHome ? null : () => _confirm(true),
+            child: const Text('开启完整报备'),
           ),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    await _applyPolicy(
-      _settings!.policy.copyWith(globalOff: true, pausedUntil: null),
-      toast: '已完全关闭报备',
-    );
-  }
-
-  Future<bool> _maybePromptMissingPerm({
-    required String title,
-    required String reason,
-    required Future<void> Function() onAuthorize,
-  }) async {
-    final goSave = await showModalBottomSheet<bool>(
-      context: context,
-      showDragHandle: false,
-      backgroundColor: Colors.transparent,
-      builder: (ctx) => AppleSheetContainer(
-        key: const Key('peer-jit-perm-sheet'),
-        icon: Icons.verified_user_rounded,
-        iconTone: AppleIconTone.amber,
-        title: title,
-        subtitle: reason,
-        onClose: () => Navigator.of(ctx).pop(false),
-        child: Row(children: [
-          Expanded(
-            child: OutlinedButton(
-              key: const Key('peer-jit-save-anyway'),
-              onPressed: () => Navigator.of(ctx).pop(true),
-              child: const Text('仍先保存'),
-            ),
+        if (!s.policy.globalOff || _consented || _running)
+          TextButton(
+            key: const Key('peer-consent-stop'),
+            onPressed: _saving || _savingHome ? null : () => _confirm(false),
+            child: const Text('停止共享'),
           ),
-          const SizedBox(width: Spacing.md),
-          Expanded(
-            child: FilledButton(
-              key: const Key('peer-jit-authorize'),
-              onPressed: () async {
-                Navigator.of(ctx).pop(false);
-                await onAuthorize();
-                await _refreshNativeAndDiag();
-              },
-              child: const Text('去授权'),
-            ),
-          ),
-        ]),
-      ),
-    );
-    return goSave == true;
-  }
-
-  Future<void> _onPickLocLevel(PeerPolicy p, LocLevel v) async {
-    if (v == p.locLevel) return;
-    final raising = v.index < p.locLevel.index; // exact(0) < street(1) < off(2)
-    if (raising && _perms.channelAvailable && (!_perms.fine || !_perms.background)) {
-      final missingBg = _perms.fine && !_perms.background;
-      final proceed = await _maybePromptMissingPerm(
-        title: missingBg ? '缺少后台定位权限' : '缺少精确定位权限',
-        reason: missingBg
-            ? '仅授予「使用期间」定位时，息屏或切后台后无法持续上报位置。'
-            : '开启位置共享需要系统授予精确定位权限，否则对方看不到实时位置。',
-        onAuthorize: () async {
-          final ok = await peerRequestLocationPermission(
-            background: missingBg,
-          );
-          if (!ok) await peerOpenAppSettings();
-        },
-      );
-      if (!proceed || !mounted) return;
-    }
-    await _applyPolicy(p.copyWith(locLevel: v),
-        toast: '位置与轨迹已调为${v.label}');
-  }
-
-  Future<void> _onPickUsageLevel(PeerPolicy p, UsageLevel v) async {
-    if (v == p.usageLevel) return;
-    final raising = v.index < p.usageLevel.index; // full(0) < screenOnly(1) < off(2)
-    if (raising && _perms.channelAvailable && !_perms.usage) {
-      final proceed = await _maybePromptMissingPerm(
-        title: '缺少「使用情况访问权限」',
-        reason: '统计每日亮屏时长与解锁记录需要在系统设置允许本应用访问使用情况。',
-        onAuthorize: openUsageAccessSettings,
-      );
-      if (!proceed || !mounted) return;
-    }
-    await _applyPolicy(p.copyWith(usageLevel: v),
-        toast: '手机使用已调为${v.label}');
-  }
-
-  Future<void> _onPickAppLevel(PeerPolicy p, AppLevel v) async {
-    if (v == p.appLevel) return;
-    final raising = v.index < p.appLevel.index; // stream(0) < top5(1) < off(2)
-    if (raising && _perms.channelAvailable && !_perms.usage) {
-      final proceed = await _maybePromptMissingPerm(
-        title: '缺少「使用情况访问权限」',
-        reason: '查看正在使用的应用或 Top5 排行需要先授予系统使用情况访问权限。',
-        onAuthorize: openUsageAccessSettings,
-      );
-      if (!proceed || !mounted) return;
-    }
-    await _applyPolicy(p.copyWith(appLevel: v),
-        toast: '软件记录已调为${v.label}');
-  }
-
-  Widget _levels(ThemeData theme, ColorScheme cs, PeerShareSettings s) {
-    final p = s.policy;
-    return LiquidGlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(
-              Spacing.lg, Spacing.md, Spacing.lg, Spacing.xs),
-          child: Row(children: [
-            Text('分项颗粒度控制', style: AppType.title(theme)),
-            const Spacer(),
-            Text('切换即生效', style: AppType.caption(theme)),
-          ]),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        _levelGroup<LocLevel>(
-          theme,
-          cs,
-          key: 'location',
-          title: '位置与轨迹',
-          desc: '精确点位 / 仅街区（≈500m 网格）/ 关闭',
-          value: p.locLevel,
-          values: LocLevel.values,
-          label: (v) => v.label,
-          onPick: (v) => _onPickLocLevel(p, v),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        _levelGroup<UsageLevel>(
-          theme,
-          cs,
-          key: 'usage',
-          title: '手机使用情况',
-          desc: '时长+分布 / 仅亮灭屏 / 关闭',
-          value: p.usageLevel,
-          values: UsageLevel.values,
-          label: (v) => v.label,
-          onPick: (v) => _onPickUsageLevel(p, v),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        _levelGroup<AppLevel>(
-          theme,
-          cs,
-          key: 'app',
-          title: '软件打开记录',
-          desc: '精确时间流 / 仅 Top5 / 关闭',
-          value: p.appLevel,
-          values: AppLevel.values,
-          label: (v) => v.label,
-          onPick: (v) => _onPickAppLevel(p, v),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        _levelGroup<NetLevel>(
-          theme,
-          cs,
-          key: 'net',
-          title: '网络与 Wi-Fi',
-          desc: '显示 SSID / 仅网络类型 / 关闭',
-          value: p.netLevel,
-          values: NetLevel.values,
-          label: (v) => v.label,
-          onPick: (v) => _applyPolicy(p.copyWith(netLevel: v),
-              toast: '网络共享已调为${v.label}'),
-        ),
-      ]),
-    );
-  }
-
-  Widget _levelGroup<T>(
-    ThemeData theme,
-    ColorScheme cs, {
-    required String key,
-    required String title,
-    required String desc,
-    required T value,
-    required List<T> values,
-    required String Function(T) label,
-    required void Function(T) onPick,
-  }) {
-    final dark = theme.brightness == Brightness.dark;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Text(title,
-            style: theme.textTheme.titleSmall
-                ?.copyWith(fontWeight: FontWeight.w700)),
-        const SizedBox(height: 2),
-        Text(desc,
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
-        const SizedBox(height: 10),
-        Container(
-          padding: const EdgeInsets.all(3),
-          decoration: BoxDecoration(
-            color: dark
-                ? cs.surfaceContainerHighest.withValues(alpha: 0.55)
-                : cs.surfaceContainerHighest.withValues(alpha: 0.92),
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(
-              color: dark
-                  ? cs.outlineVariant.withValues(alpha: 0.45)
-                  : cs.outline.withValues(alpha: 0.28),
-            ),
-          ),
-          child: Row(
-            children: [
-              for (final v in values)
-                Expanded(
-                  child: ChoiceChip(
-                    key: Key('peer-level-$key-${_wire(v)}'),
-                    showCheckmark: false,
-                    materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    side: v == value
-                        ? BorderSide(
-                            color: _wire(v) == 'off'
-                                ? cs.error.withValues(alpha: 0.35)
-                                : cs.primary.withValues(alpha: 0.35),
-                            width: 0.8,
-                          )
-                        : BorderSide.none,
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
-                    labelPadding: const EdgeInsets.symmetric(horizontal: 4),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(11),
-                    ),
-                    backgroundColor: Colors.transparent,
-                    selectedColor: _wire(v) == 'off'
-                        ? cs.errorContainer.withValues(alpha: 0.82)
-                        : cs.primaryContainer,
-                    label: Center(
-                      child: FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: Text(
-                          label(v),
-                          maxLines: 1,
-                          style: theme.textTheme.labelMedium?.copyWith(
-                            fontWeight:
-                                v == value ? FontWeight.w700 : FontWeight.w500,
-                            color: v == value
-                                ? (_wire(v) == 'off'
-                                    ? cs.error
-                                    : (dark
-                                        ? cs.onPrimaryContainer
-                                        : cs.onSurface))
-                                : (dark ? cs.outline : cs.onSurfaceVariant),
-                          ),
-                        ),
-                      ),
-                    ),
-                    selected: v == value,
-                    onSelected: _saving ? null : (_) => onPick(v),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ]),
-    );
-  }
-
-  String _wire<T>(T v) {
-    if (v is LocLevel) return v.wire;
-    if (v is UsageLevel) return v.wire;
-    if (v is AppLevel) return v.wire;
-    if (v is NetLevel) return v.wire;
-    return v.toString();
-  }
-
-  Widget _extras(ThemeData theme, ColorScheme cs, PeerShareSettings s) {
-    final p = s.policy;
-    return LiquidGlassCard(
-      padding: EdgeInsets.zero,
-      child: Column(children: [
-        SwitchListTile(
-          key: const Key('peer-share-events'),
-          title: const Text('报备与事件共享'),
-          subtitle: const Text('关闭后无法发报备（对方会明确看到已关闭）'),
-          value: s.events,
-          onChanged: _saving
-              ? null
-              : (v) => _save(s.copyWith(events: v),
-                  toast: v ? '已开启报备共享' : '已关闭报备共享'),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        SwitchListTile(
-          key: const Key('peer-share-battery'),
-          title: const Text('电量与充电'),
-          subtitle: const Text('关闭后对方看不到电量，低电提醒也一起停'),
-          value: p.battery,
-          onChanged: _saving
-              ? null
-              : (v) => _applyPolicy(p.copyWith(battery: v),
-                  toast: v ? '已开启电量共享' : '已关闭电量共享'),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        SwitchListTile(
-          key: const Key('peer-share-battery-alert'),
-          title: const Text('低电量提醒'),
-          subtitle: const Text('跌破 20% 时提醒对方一次（充电中不算）'),
-          value: p.batteryAlert,
-          onChanged: (!p.battery || _saving)
-              ? null
-              : (v) => _applyPolicy(p.copyWith(batteryAlert: v),
-                  toast: v ? '已开启低电量提醒' : '已关闭低电量提醒'),
-        ),
-        Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
-        SwitchListTile(
-          key: const Key('peer-share-fold'),
-          title: const Text('折叠短暂切换'),
-          subtitle: const Text('不足 10 秒的应用切换不记录'),
-          value: p.foldShort,
-          onChanged: _saving
-              ? null
-              : (v) => _applyPolicy(p.copyWith(foldShort: v)),
-        ),
       ]),
     );
   }
@@ -724,7 +382,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
               ),
             ),
             trailing: const Icon(Icons.chevron_right),
-            onTap: () => context.push('/settings/peer-share/sensitive'),
+            onTap: _saving ? null : () async {
+              await context.push('/settings/peer-share/sensitive');
+              if (mounted) await _load();
+            },
           ),
           Divider(height: 1, color: cs.outlineVariant.withValues(alpha: 0.45)),
           ListTile(
@@ -782,231 +443,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     return '${two(d.month)}-${two(d.day)} ${two(d.hour)}:${two(d.minute)}';
   }
 
-  String _fmtMs(int? ms) {
-    if (ms == null || ms <= 0) return '无';
-    return _fmtDateTime(DateTime.fromMillisecondsSinceEpoch(ms));
-  }
-
-  String _fmtDateTime(DateTime? d) {
-    if (d == null) return '无';
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(d.hour)}:${two(d.minute)}:${two(d.second)}';
-  }
-
   Widget _permissionCenter(ThemeData theme, ColorScheme cs) =>
       PeerPermissionChecklist(
         perms: _perms,
-        onRefresh: _refreshNativeAndDiag,
+        onRefresh: _refreshStatus,
       );
 
-  Future<void> _runDiagnosticPull() async {
-    if (_diagRefreshing) return;
-    setState(() => _diagRefreshing = true);
-    try {
-      final n = await pullUsageSamples();
-      final dio = await ref.read(api.dioProvider.future);
-      final flushRes = await reportOutbox.flush(dio);
-      await _refreshNativeAndDiag(pullUsage: false);
-      if (!mounted) return;
-      ref.read(chatToastProvider.notifier).show(
-            '自检完成 · 拉取 $n 条，补传 ${flushRes.sent} 条',
-            tone: ChatToastTone.success,
-          );
-    } catch (e) {
-      if (!mounted) return;
-      ref.read(chatToastProvider.notifier).show(
-            '自检拉取失败：${api.errorDetail(e)}',
-            tone: ChatToastTone.error,
-          );
-    } finally {
-      if (mounted) setState(() => _diagRefreshing = false);
-    }
-  }
-
-  Widget _diagnosticsSection(ThemeData theme, ColorScheme cs) => LiquidGlassCard(
-        key: const Key('peer-diagnostics-card'),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Row(children: [
-            Expanded(
-              child: Text('采集自检',
-                  style: theme.textTheme.titleSmall
-                      ?.copyWith(fontWeight: FontWeight.w700)),
-            ),
-            FilledButton.tonal(
-              key: const Key('peer-diag-refresh'),
-              onPressed: _diagRefreshing ? null : _runDiagnosticPull,
-              child: Text(_diagRefreshing ? '拉取中…' : '立即自检拉取'),
-            ),
-          ]),
-          const SizedBox(height: 8),
-          _diagRow(
-            theme,
-            cs,
-            '定位采集',
-            _diag.channelAvailable
-                ? '${_diag.locRunning ? '运行中' : '未运行'} · 收点 ${_diag.locReceived} · 已报 ${_diag.locReported} · 队列 ${_diag.locQueue}'
-                : '原生通道未连接',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '最近定位/冲刷',
-            '${_fmtMs(_diag.lastReceivedAtMs)} / ${_fmtMs(_diag.lastFlushAtMs)}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '设备状态采集',
-            '${_diag.stateEnabled ? '运行中' : '已停'} · 已投递 ${_diag.stateEmitted} 条 · 最近 ${_fmtMs(_diag.lastStateEmitAtMs)}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '使用统计采集',
-            '${_diag.usageEnabled ? '运行中' : '已停'}（权限${_diag.usageGranted ? '已授' : '未授'}）· 已投递 ${_diag.usageEmitted} 条 · 游标 ${_fmtMs(_diag.usageCursorMs)}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '最近拉取/投递',
-            '拉 ${_fmtMs(_diag.lastUsagePullAtMs)}（原始 ${_diag.lastUsageRawCount} 条）· 投 ${_fmtMs(_diag.lastUsageEmitAtMs)}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '端侧遥测队列',
-            '待发 $_outboxTelemetry 条 · 最近冲刷 ${_fmtDateTime(reportOutbox.lastFlushedAt)}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '定位采样模式',
-            _diag.channelAvailable
-                ? '连续采集 · ${_diag.locBand.isEmpty ? '自动分档' : _diag.locBand}'
-                : '原生通道未连接',
-          ),
-          ExpansionTile(
-            title: const Text('历史点位采样诊断'),
-            children: [
-              _diagRow(
-                theme,
-                cs,
-                '旧模式最后一次打点',
-                _formatLastSample(_diag),
-              ),
-              _diagRow(
-                theme,
-                cs,
-                '旧模式最后计划窗口',
-                _diag.nextSampleAtMs != null && _diag.nextSampleAtMs! > 0
-                    ? '约 ${_fmtHm(_diag.nextSampleAtMs)}'
-                    : '无历史记录',
-              ),
-              _diagRow(
-                theme,
-                cs,
-                '末次记录日落点 / 静止保鲜',
-                '${_diag.todayPointsCount} 点 / ${_diag.todayRefreshCount} 次保鲜',
-              ),
-            ],
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '当前策略摘要',
-            _diag.policySummary.isEmpty ? '尚未下发' : _diag.policySummary,
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '定位源',
-            _diag.locationSource.isEmpty
-                ? '未知（原生未上报）'
-                : (_diag.locationSource == 'amap' ? '高德（主源）' : '原生（回退）'),
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '高德新解 / 护栏丢弃',
-            '${_diag.amapNewFixes} / ${_diag.amapDropped}',
-          ),
-          _diagRow(
-            theme,
-            cs,
-            '轨迹底图',
-            _diag.mapErrorCode.isNotEmpty
-                ? '异常（已降级画布）· ${_diag.mapErrorCode}'
-                    '${_diag.mapErrorCallback.isEmpty ? '' : ' · ${_diag.mapErrorCallback}'}'
-                    '${_diag.mapErrorAtMs != null ? ' · ${_fmtMs(_diag.mapErrorAtMs)}' : ''}'
-                    // 2.8.8 1B：异常原文一并上屏（此前只有错误码，看不出是哪条）
-                    '${_diag.mapErrorMessage.isEmpty ? '' : ' · ${_diag.mapErrorMessage}'}'
-                : (_diag.mapStatus == 'loaded'
-                    ? '高德底图正常${_diag.mapTolerated > 0 ? '（已消化 ${_diag.mapTolerated} 条非致命提示）' : ''}'
-                    : '尚未加载（进入轨迹页后更新）'),
-            warn: _diag.mapErrorCode.isNotEmpty,
-          ),
-          if (_diag.sigV1.isNotEmpty || _diag.sigV2.isNotEmpty) ...[
-            _diagRow(theme, cs, '签名 SHA1（v1 取法）',
-                _diag.sigV1.isEmpty ? '取不到' : _diag.sigV1),
-            _diagRow(
-              theme,
-              cs,
-              '签名 SHA1（v2 取法）',
-              _diag.sigV2.isEmpty ? '取不到' : _diag.sigV2,
-              warn: _diag.sigV1.isNotEmpty &&
-                  _diag.sigV2.isNotEmpty &&
-                  _diag.sigV1 != _diag.sigV2,
-            ),
-            _diagRow(theme, cs, '包内 Key 回读',
-                _diag.keyMasked.isEmpty ? '取不到' : _diag.keyMasked),
-          ],
-          if (_diag.locError != null)
-            _diagRow(theme, cs, '最近错误', _diag.locError!, warn: true),
-        ]),
-      );
-
-  String _fmtHm(int? ms) {
-    if (ms == null || ms <= 0) return '无';
-    final d = DateTime.fromMillisecondsSinceEpoch(ms);
-    String two(int v) => v.toString().padLeft(2, '0');
-    return '${two(d.hour)}:${two(d.minute)}';
-  }
-
-  String _formatLastSample(PeerDiagnosticsSnapshot diag) {
-    if (diag.lastSampleAtMs == null || diag.lastSampleAtMs! <= 0) {
-      return '暂无记录';
-    }
-    final hm = _fmtHm(diag.lastSampleAtMs);
-    final trig = triggerLabelZh(diag.lastSampleTrigger);
-    final acc = diag.lastSampleAcc > 0
-        ? '±${diag.lastSampleAcc.round()}m'
-        : '—';
-    final src = diag.lastSampleSrc == 'amap'
-        ? '高德'
-        : (diag.lastSampleSrc == 'native' ? '原生' : '未知');
-    return '$hm · $trig · 精度 $acc · $src';
-  }
-
-  Widget _diagRow(ThemeData theme, ColorScheme cs, String label, String value,
-          {bool warn = false}) =>
-      Padding(
-        padding: const EdgeInsets.symmetric(vertical: 3),
-        child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(
-            width: 96,
-            child: Text(label,
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
-          ),
-          Expanded(
-            child: Text(
-              value,
-              style: tabularStyle(
-                theme.textTheme.bodySmall?.copyWith(
-                  color: warn ? cs.error : cs.onSurface,
-                ),
-              ),
-            ),
-          ),
-        ]),
-      );
 }

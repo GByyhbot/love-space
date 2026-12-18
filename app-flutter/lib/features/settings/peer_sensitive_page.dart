@@ -81,7 +81,9 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
       final saved = await updatePeerSettings(dio, _settings!);
       if (!mounted) return;
       setState(() => _settings = saved);
-      await applyPeerPolicy(saved.policy, force: true);
+      if (fullPeerSharing(saved) && await hasPeerConsent()) {
+        await applyPeerPolicy(saved.policy, force: true);
+      }
     } catch (e) {
       if (!mounted) return;
       setState(() => _settings = s);

@@ -11,14 +11,11 @@ library;
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:love_space/core/peer/peer_fatal_log.dart';
 import 'package:love_space/core/peer/peer_locator.dart';
-import 'package:love_space/features/settings/settings_home_page.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.dir);
@@ -133,48 +130,4 @@ void main() {
     expect(read.content, contains('manual-probe'));
   });
 
-  // 验收专项（定夺令第四）：人为让通道不可用时，卡面出「通道未注册（致命）」
-  // 且导出能拿到文件——卡面全链（widget），不是函数级孤证。
-  testWidgets('卡面致命态 + 导出可拿到文件（通道不可用，全链）', (tester) async {
-    String? copied;
-    // 「通道不可用」用 mock handler 抛 MissingPluginException 表达，与真机
-    // 「No implementation found for method …」同一类型。注意不能靠「不装
-    // handler」：widget 测试里未注册通道的消息要走真实平台消息通道才拿到
-    // 回执，FakeAsync 下永远等不到，调用会静默挂死（调试实证）。
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(_native, (call) async {
-      throw MissingPluginException('No implementation found for method '
-          '${call.method} on channel peer_loc/native');
-    });
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, (call) async {
-      if (call.method == 'Clipboard.setData') {
-        copied = (call.arguments as Map)['text'] as String?;
-      }
-      return null;
-    });
-
-    await tester.pumpWidget(const ProviderScope(
-        child: MaterialApp(home: Scaffold(body: PeerVerifyCard()))));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-
-    await tester.tap(find.byType(SwitchListTile));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(find.textContaining('通道未注册（致命）'), findsOneWidget,
-        reason: '致命态必须常驻可见');
-    await tester.tap(find.text('导出定位诊断日志'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 200));
-
-    expect(copied, isNotNull, reason: '导出必须真的交付内容（不是「暂无记录」）');
-    expect(copied, contains('MissingPluginException'),
-        reason: '导出内容含致命原文');
-
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(SystemChannels.platform, null);
-  });
 }

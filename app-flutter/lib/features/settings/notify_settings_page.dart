@@ -7,8 +7,6 @@
 /// 页内（提示词第 3 项 1）：
 /// · 通知权限状态：已授权/未授权；未授权一键申请/跳系统设置；
 /// · 消息接收服务状态：运行中/未运行；未运行「重新开启」直接拉起；
-/// · 「发送测试通知」：立即弹一条本地测试通知（love_messages 渠道，
-///   当场验证「权限+渠道+声音」全链路）；
 /// · 放行引导入口（小米三步 sheet）。
 ///
 /// 小米放行三步（提示词第 3 项 2）：①自启动 ②电池策略 ③最近任务锁定。
@@ -24,7 +22,6 @@
 library;
 
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_foreground_task/flutter_foreground_task.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -33,8 +30,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../shell/glass_page_scaffold.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/notify/local_notifications.dart';
-import '../../core/notify/notify_decision.dart' show NotifyItem, kChannelMessages;
-import '../../core/notify/notify_latency_log.dart' show readNotifyLatencyLog;
 import '../../core/notify/notify_task.dart' show startNotifyTask;
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
@@ -159,37 +154,6 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
     }
   }
 
-  /// 发送测试通知：立即弹一条本地测试通知（love_messages 渠道，验证
-  /// 「权限 + 渠道 + 声音」全链路）
-  Future<void> _sendTestNotification() async {
-    await showNotifyItem(const NotifyItem(
-      key: 'chat:test-notification',
-      androidId: 190245001,
-      channelId: kChannelMessages,
-      title: '恋爱空间 · 测试通知',
-      body: '能看到这条，说明通知权限、渠道与声音都通了。',
-      route: '',
-      clearChatOnTap: false,
-    ));
-    if (mounted) {
-      _toast('测试通知已发出，请查看系统通知栏', tone: ChatToastTone.success);
-    }
-  }
-
-  Future<void> _exportLatencyLog() async {
-    final text = await readNotifyLatencyLog();
-    if (!mounted) return;
-    if (text.isEmpty) {
-      _toast('暂无通知延迟记录（请先锁屏接收一条新消息或提醒）');
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: text));
-    if (mounted) {
-      _toast('已复制最近通知延迟日志（${text.split('\n').length} 条）',
-          tone: ChatToastTone.success);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -208,13 +172,6 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
           padding: EdgeInsets.fromLTRB(
               16, glassPageTopInset(context) + 12, 16, Spacing.pageBottom),
           children: <Widget>[
-            _row(
-              key: const Key('notify-test-row'),
-              icon: Icons.notifications_rounded,
-              title: '发送测试通知',
-              subtitle: '当场验证「权限 + 渠道 + 声音」全链路',
-              onTap: _sendTestNotification,
-            ),
             const NotifyInfoCard(
               title: 'App 在后台也能第一时间收到 TA 的消息',
               subtitle: '开启通知权限并放行后台运行即可；服务器侧的第三方渠道'
@@ -257,13 +214,6 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
               title: '小米手机放行引导',
               subtitle: '自启动 · 电池策略 · 最近任务上锁',
               onTap: () => showXiaomiGuideSheet(context),
-            ),
-            _row(
-              key: const Key('notify-latency-log-row'),
-              icon: Icons.speed_rounded,
-              title: '复制通知延迟日志',
-              subtitle: '最近 30 条投递耗时与亮熄屏状态',
-              onTap: _exportLatencyLog,
             ),
             const SizedBox(height: 12),
             Text(

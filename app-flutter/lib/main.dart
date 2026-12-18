@@ -72,7 +72,7 @@ import 'core/notify/notify_decision.dart'
     show NoticeTarget, NoticeTargetKind, noticeTargetOf;
 import 'features/shell/shell_nav_state.dart'
     show nextShellTabRequest, shellTabRequestProvider;
-import 'core/peer/peer_locator.dart';
+import 'core/notify/notify_status.dart';
 import 'core/peer/peer_state_collector.dart';
 import 'features/chat/voice_playback.dart' show voiceInterruptHook;
 
@@ -122,13 +122,19 @@ Future<void> main() async {
   voiceInterruptHook = () => container.read(songPlaybackProvider.notifier).stop();
   // 2.5.9 裁定⑥：static 回调（onTaskData）写 provider 用
   NotifyCoordinator.notifyStatusContainer = container;
-  // 2.8.0 第 0 步：冷启动按持久化期望态自动恢复定位采集（开关显示与自启解耦依赖用户手拨）
-  unawaited(peerLocatorAutoStart(resumeIfExpected: true));
-  // 2.8.7 自动报备：装状态样本 handler + 按 events 开关同步原生采集态
-  unawaited(peerStateCollectionAutoStart(
-      dio: () => container.read(api.dioProvider.future)));
   await shaderReady;
   runApp(UncontrolledProviderScope(container: container, child: const LoveApp()));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    void alert(String text) => container.read(chatToastProvider.notifier)
+        .show(text, tone: ChatToastTone.error);
+    if (container.read(audioInitStatusProvider).error != null) {
+      alert('系统播放器启动失败，锁屏播放控制可能不可用');
+    }
+    unawaited(peerStateCollectionAutoStart(
+      dio: () => container.read(api.dioProvider.future),
+      onFailure: alert,
+    ));
+  });
 }
 /// 认证驱动的路由重定向：checking → splash；out → /login；authed → 主框架。
 final routerProvider = Provider<GoRouter>((ref) {
@@ -670,6 +676,15 @@ class LoveApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final router = ref.watch(routerProvider);
+    ref.listen(notifyStatusProvider, (before, current) {
+      if (current.error.isNotEmpty && !current.running &&
+          before?.error != current.error) {
+        ref.read(chatToastProvider.notifier).show(
+          '消息通知服务异常，请检查通知权限并重新打开应用',
+          tone: ChatToastTone.error,
+        );
+      }
+    });
     // 2.4.5 甲组：通知点击路由（回调由 local_notifications 层调用）
     notifyRouteHandler = (route) => router.push(route);
     // 2.8.1：记录级系统通知点击——payload 只有 record_id + event，

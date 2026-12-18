@@ -43,7 +43,7 @@ from . import asr as asr_mod
 from . import hpp_host, watch_shared
 from . import notice_title
 from . import peer
-from . import peer_agg
+from . import peer_agg, peer_home
 from . import report_routes
 from . import validation
 from . import rev_cache
@@ -2637,6 +2637,29 @@ def _bump_peer(c):
     c.execute("UPDATE app_state SET value=value+1 WHERE key='peer_revision'")
 
 
+@app.get('/api/peer/home')
+def peer_home_get(user=Depends(current_user)):
+    with connect() as c:
+        return {'enabled': peer_home.load(c, user['id']) is not None}
+
+
+@app.put('/api/peer/home')
+def peer_home_put(body: dict = Body(default=...), user=Depends(current_user)):
+    enabled = body.get('enabled')
+    if not isinstance(enabled, bool):
+        raise HTTPException(422, '请确认到家提醒设置')
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        if enabled:
+            if not peer_home.allowed(c, user['id']):
+                raise HTTPException(422, '请先开启精确定位和事件共享')
+            if not peer_home.set_here(c, user['id'], now()):
+                raise HTTPException(422, '请在家中静止，等待获取准确定位后重试')
+        else:
+            peer_home.save(c, user['id'], None)
+    return {'enabled': enabled}
+
+
 @app.post('/api/peer/location')
 def peer_location(request: Request, body: dict = Body(default=...),
                   user=Depends(current_user)):
@@ -2650,8 +2673,7 @@ def peer_location(request: Request, body: dict = Body(default=...),
     points = body.get('points') or []
     if not isinstance(points, list) or len(points) > peer.LOCATION_BATCH_MAX:
         raise HTTPException(422, f'轨迹点一次最多 {peer.LOCATION_BATCH_MAX} 条')
-    with connect() as c:
-        c.execute('BEGIN IMMEDIATE')
+    samples = []
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')
         policy = peer.load_policy(c, user['id'])
@@ -2666,6 +2688,8 @@ def peer_location(request: Request, body: dict = Body(default=...),
         street = policy.get('location_level') == 'street'
         accepted = 0
         for pt in points:
+            if not isinstance(pt, dict):
+                continue
             pid = str(pt.get('id') or '')
             if not pid or not isinstance(pt.get('lat'), (int, float)) \
                     or not isinstance(pt.get('lng'), (int, float)):
@@ -2675,6 +2699,17 @@ def peer_location(request: Request, body: dict = Body(default=...),
             if dup:
                 continue  # client_id 幂等：补传重发不落重复点
             plat, plng = float(pt['lat']), float(pt['lng'])
+            if not (-90 <= plat <= 90 and -180 <= plng <= 180):
+                continue
+            try:
+                ts = db.ts_to_sec(pt.get('ts'))
+            except (TypeError, ValueError, OverflowError):
+                continue
+            if not math.isfinite(ts) or ts <= 0:
+                continue
+            if any(v is not None and (not isinstance(v, (int, float)) or not math.isfinite(v))
+                   for v in (pt.get('acc'), pt.get('speed'))):
+                continue
             if street:
                 plat, plng = peer_agg.grid_round(plat), peer_agg.grid_round(plng)
             raw_pt_place = pt.get('place_name')
@@ -2688,12 +2723,18 @@ def peer_location(request: Request, body: dict = Body(default=...),
                       '(id,user,ts,lat,lng,acc,speed,backfill,place_name,src,trigger,created) '
                       'VALUES (?,?,?,?,?,?,?,?,?,?,?,?)',
                       # 写侧归一：任何版本客户端发毫秒进来都按秒落库（ts>1e11 → /1000）
-                      (pid, user['id'], db.ts_to_sec(pt['ts']), plat,
+                      (pid, user['id'], ts, plat,
                        plng, pt.get('acc'), pt.get('speed'),
                        1 if pt.get('backfill') else 0, pt_place, pt_src, pt_trigger, now()))
             accepted += 1
+            if not street:
+                samples.append(dict(pt, ts=ts, lat=plat, lng=plng))
+        if samples:
+            peer_home.observe(c, user['id'], samples, now())
         latest = body.get('latest')
-        if isinstance(latest, dict) and isinstance(latest.get('lat'), (int, float)):
+        if (isinstance(latest, dict) and isinstance(latest.get('lat'), (int, float))
+                and isinstance(latest.get('lng'), (int, float))
+                and -90 <= latest['lat'] <= 90 and -180 <= latest['lng'] <= 180):
             llat, llng = float(latest['lat']), float(latest['lng'])
             if street:
                 llat, llng = peer_agg.grid_round(llat), peer_agg.grid_round(llng)
@@ -3022,6 +3063,8 @@ def peer_settings_put(body: dict = Body(default=...), user=Depends(current_user)
         c.execute('BEGIN IMMEDIATE')
         saved, changes, _rev = peer.save_settings_with_audit(
             c, user['id'], body or {})
+        if not peer_home.allowed(c, user['id']):
+            peer_home.save(c, user['id'], None)
         _bump_peer(c)
     return {**saved, 'changes': [d for _, d in changes]}
 

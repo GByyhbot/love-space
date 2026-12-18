@@ -223,7 +223,7 @@ void main() {
       expect(find.textContaining('矿区宿舍'), findsWidgets);
     });
 
-    testWidgets('PeerDiagnosticsSnapshot 与采集自检卡片展示换源诊断（影子评估已拆除）', (tester) async {
+    testWidgets('保留诊断解析，常规设置隐藏换源诊断', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{});
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -303,16 +303,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final card = find.byKey(const Key('peer-diagnostics-card'));
-      await tester.scrollUntilVisible(card, 300);
+      expect(find.byKey(const Key('peer-consent')), findsOneWidget);
+      await tester.drag(find.byKey(const Key('peer-share-scroll')), const Offset(0, -2000));
       await tester.pumpAndSettle();
-
-      // 2.9.0：影子行已拆，改为验证换源两行在面板上真实可见
-      expect(find.text('定位源'), findsOneWidget);
-      expect(find.text('高德（主源）'), findsOneWidget);
-      expect(find.text('高德新解 / 护栏丢弃'), findsOneWidget);
-      expect(find.text('12 / 1'), findsOneWidget);
-      expect(find.text('高德影子评估'), findsNothing);
+      expect(find.byKey(const Key('peer-diagnostics-card')), findsNothing);
+      expect(find.text('历史点位采样诊断'), findsNothing);
+      expect(find.textContaining('downloader:1008/403'), findsNothing);
     });
   });
 }

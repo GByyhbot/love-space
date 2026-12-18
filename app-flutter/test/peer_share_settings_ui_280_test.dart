@@ -1,8 +1,3 @@
-/// 2.8.7 全量施工令 · 报备设置页 UI 护栏（由 2.8.0 四开关页测试演进）。
-///
-/// 页面已从「四个开关」重构为「危险区 + 暂停 + 四组分档 + 附加开关 + 预览/审计」；
-/// 原五条用例的**口径**保留（真值渲染 / 失败不冒充 / 防连点 / 失败回滚 /
-/// 成功后以后端为准），断言对象改为档位 chips 与新的开关 key。
 library;
 
 import 'dart:async';
@@ -13,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/features/chat/chat_toast.dart'
     show ChatToastController, ChatToastMessage, ChatToastTone, chatToastProvider;
@@ -98,7 +94,12 @@ Map<String, Object?> echo(RequestOptions o) {
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
+  const storage = MethodChannel('plugins.it_nomads.com/flutter_secure_storage');
   setUp(() {
+    SharedPreferences.setMockInitialValues({});
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(storage, (call) async =>
+            call.method == 'read' ? 'test-session' : null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_native, (call) async {
       if (call.method == 'status') {
@@ -109,6 +110,8 @@ void main() {
   });
 
   tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(storage, null);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_native, null);
   });
@@ -148,157 +151,73 @@ void main() {
         return _json({});
       });
 
-  bool chipSelected(WidgetTester tester, String key) =>
-      tester.widget<ChoiceChip>(find.byKey(Key(key))).selected;
+  final enable = find.byKey(const Key('peer-consent-enable'));
+  final stop = find.byKey(const Key('peer-consent-stop'));
+  final confirm = find.byKey(const Key('peer-consent-confirm'));
 
-  testWidgets('首屏成功：按服务端 policy 渲染档位选中态 + 状态条', (tester) async {
-    final c = makeContainer(okAdapter(settingsJson(
-        loc: 'street', usage: 'screen_only', app: 'top5', net: 'type_only')));
-    await pumpPage(tester, c);
-
-    expect(find.byKey(const Key('peer-share-status')), findsOneWidget);
-    expect(find.textContaining('采集中'), findsOneWidget);
-    expect(chipSelected(tester, 'peer-level-location-street'), isTrue);
-    expect(chipSelected(tester, 'peer-level-location-exact'), isFalse);
-    expect(chipSelected(tester, 'peer-level-usage-screen_only'), isTrue);
-    expect(chipSelected(tester, 'peer-level-app-top5'), isTrue);
-    expect(chipSelected(tester, 'peer-level-net-type_only'), isTrue);
-    // events 独立开关仍在（报备通道不并入档位）
-    expect(find.byKey(const Key('peer-share-events')), findsOneWidget);
+  testWidgets('旧版停用不会自动开启，也不再展示分项或诊断', (tester) async {
+    final adapter = okAdapter(settingsJson(globalOff: true));
+    await pumpPage(tester, makeContainer(adapter));
+    expect(adapter.puts, isEmpty);
+    expect(find.text('已停止共享'), findsOneWidget);
+    expect(find.byType(ChoiceChip), findsNothing);
+    expect(find.text('采集自检'), findsNothing);
+    await tester.tap(enable);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(adapter.puts, isEmpty);
   });
 
-  testWidgets('首屏失败：错误态 + 重试，不渲染任何档位（不冒充满开）', (tester) async {
-    var fail = true;
-    final adapter = _Adapter((o) async {
-      if (fail) return _json({'detail': 'boom'}, 500);
-      return _json(settingsJson());
-    });
-    final c = makeContainer(adapter);
-    await pumpPage(tester, c);
-
-    expect(find.byKey(const Key('peer-level-location-exact')), findsNothing);
-    expect(find.byKey(const Key('peer-share-events')), findsNothing);
+  testWidgets('加载失败时只允许重试', (tester) async {
+    final adapter = _Adapter((o) async => _json({}, 500));
+    await pumpPage(tester, makeContainer(adapter));
     expect(find.text('重试'), findsOneWidget);
-
-    fail = false;
-    await tester.tap(find.text('重试'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-    expect(find.byKey(const Key('peer-level-location-exact')), findsOneWidget);
+    expect(enable, findsNothing);
   });
 
-  testWidgets('改档位：PUT 整对象（policy + 四键），成功 toast', (tester) async {
-    final adapter = okAdapter(settingsJson());
-    final c = makeContainer(adapter);
-    await pumpPage(tester, c);
-
-    await tester.tap(find.byKey(const Key('peer-level-location-street')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-
-    final put = adapter.puts.single;
-    final data = (put.data as Map).cast<String, dynamic>();
-    // 整对象提交：四键 + policy 一个都不能少
-    for (final k in ['location', 'track', 'events', 'usage', 'policy']) {
-      expect(data.containsKey(k), isTrue, reason: 'PUT 必须带全 $k');
-    }
-    final pol = (data['policy'] as Map).cast<String, dynamic>();
-    expect(pol['location_level'], 'street');
-    expect(pol.keys.length, 10, reason: 'policy 十键全量');
-    // 轨道投影：location=false 时 track 也随档位关掉
-    expect(chipSelected(tester, 'peer-level-location-street'), isTrue);
-  });
-
-  testWidgets('保存失败：档位回滚 + 错误提示，不假成功', (tester) async {
-    final adapter = _Adapter((o) async {
-      if (o.path == '/api/peer/settings') {
-        if (o.method == 'PUT') return _json({'detail': 'boom'}, 500);
-        return _json(settingsJson());
-      }
-      if (o.path == '/api/peer/policy-audit') {
-        return _json({'items': <Object?>[]});
-      }
-      return _json({});
-    });
-    final c = makeContainer(adapter);
-    await pumpPage(tester, c);
-
-    await tester.tap(find.byKey(const Key('peer-level-usage-off')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-
-    expect(chipSelected(tester, 'peer-level-usage-full'), isTrue);
-    expect(chipSelected(tester, 'peer-level-usage-off'), isFalse);
-    expect(c.read(chatToastProvider)?.text, contains('未保存'));
-  });
-
-  testWidgets('暂停 2 小时：PUT 带 paused_until，状态条显示暂停', (tester) async {
-    final adapter = okAdapter(settingsJson());
-    final c = makeContainer(adapter);
-    await pumpPage(tester, c);
-
-    await tester.tap(find.byKey(const Key('peer-share-pause-2h')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-
-    final put = adapter.puts.single;
-    final pol = ((put.data as Map)['policy'] as Map).cast<String, dynamic>();
-    expect(pol['paused_until'], isNotNull);
-    expect(pol['global_off'], isFalse);
-    expect(find.textContaining('已暂停至'), findsOneWidget);
-  });
-
-  testWidgets('完全关闭：二次确认后 PUT global_off=true', (tester) async {
-    final adapter = okAdapter(settingsJson());
-    final c = makeContainer(adapter);
-    await pumpPage(tester, c);
-
-    // 开关在 ListTile 的 trailing 上：点 Switch 本体（点整行不会翻转）
-    await tester.tap(find.descendant(
-      of: find.byKey(const Key('peer-share-off')),
-      matching: find.byType(Switch),
-    ));
-    await tester.pump();
-    await tester.tap(find.byKey(const Key('peer-share-off-confirm')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
-
-    final pol = ((adapter.puts.single.data as Map)['policy'] as Map)
-        .cast<String, dynamic>();
-    expect(pol['global_off'], isTrue);
-    expect(find.textContaining('已完全关闭报备'), findsWidgets);
-  });
-
-  testWidgets('保存中禁用：PUT 未回来前再点档位不发第二次请求', (tester) async {
+  testWidgets('确认后才提交完整设置，保留隐私清单且防止连点', (tester) async {
     final gate = Completer<void>();
     final adapter = _Adapter((o) async {
-      if (o.path == '/api/peer/settings') {
-        if (o.method == 'PUT') {
-          await gate.future;
-          return _json(echo(o));
-        }
-        return _json(settingsJson());
+      if (o.method == 'PUT') {
+        await gate.future;
+        return _json({}, 500);
       }
-      if (o.path == '/api/peer/policy-audit') {
-        return _json({'items': <Object?>[]});
-      }
-      return _json({});
+      final body = settingsJson(loc: 'street', usage: 'off', events: false);
+      (body['policy'] as Map)['sensitive_pkgs'] = ['private.app'];
+      return _json(body);
     });
     final c = makeContainer(adapter);
     await pumpPage(tester, c);
-
-    await tester.tap(find.byKey(const Key('peer-level-location-street')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 20));
-    expect(adapter.puts.length, 1);
-
-    final chip = tester
-        .widget<ChoiceChip>(find.byKey(const Key('peer-level-usage-off')));
-    expect(chip.onSelected, isNull, reason: '保存中整组禁用，防连点覆盖');
-
+    await tester.tap(enable);
+    await tester.pumpAndSettle();
+    expect(adapter.puts, isEmpty);
+    await tester.tap(confirm);
+    await tester.pumpAndSettle();
+    final data = adapter.puts.single.data as Map;
+    for (final k in ['location', 'track', 'events', 'usage']) {
+      expect(data[k], isTrue);
+    }
+    final policy = data['policy'] as Map;
+    expect(policy['global_off'], isFalse);
+    expect(policy['location_level'], 'exact');
+    expect(policy['usage_level'], 'full');
+    expect(policy['app_level'], 'stream');
+    expect(policy['network_level'], 'ssid');
+    expect(policy['sensitive_pkgs'], ['private.app']);
+    expect(tester.widget<FilledButton>(enable).onPressed, isNull);
     gate.complete();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 60));
+    await tester.pumpAndSettle();
+    expect(c.read(chatToastProvider)?.text, contains('未保存'));
     expect(adapter.puts.length, 1);
+  });
+
+  testWidgets('主动停止必须二次确认', (tester) async {
+    final adapter = okAdapter(settingsJson());
+    await pumpPage(tester, makeContainer(adapter));
+    await tester.tap(stop);
+    await tester.pumpAndSettle();
+    expect(confirm, findsOneWidget);
+    expect(adapter.puts, isEmpty);
   });
 }

@@ -95,7 +95,9 @@ void main() {
       expect(main.contains('NotifyCoordinator.notifyStatusContainer = container'),
           isTrue, reason: 'static 回调写 provider 需 container 注入');
       final settings = src('lib/features/settings/settings_home_page.dart');
-      expect(settings.contains('通知服务状态'), isTrue);
+      expect(settings.contains('通知服务状态'), isFalse);
+      expect(settings.contains('系统媒体播放器'), isFalse);
+      expect(main.contains('ref.listen(notifyStatusProvider'), isTrue);
     });
   });
 

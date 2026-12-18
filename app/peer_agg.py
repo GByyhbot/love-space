@@ -105,7 +105,9 @@ def filter_points(rows):
     pts = []
     for r in rows:
         acc = r['acc']
-        if acc is not None and float(acc) > acc_limit_for(r):
+        if not (-90 <= r['lat'] <= 90 and -180 <= r['lng'] <= 180):
+            continue
+        if acc is not None and not 0 <= float(acc) <= acc_limit_for(r):
             continue
         pts.append({'ts': float(r['ts']), 'lat': float(r['lat']),
                     'lng': float(r['lng']),
@@ -113,12 +115,14 @@ def filter_points(rows):
                     'speed': float(r['speed']) if r['speed'] is not None else None,
                     'place_name': (r.get('place_name') or '').strip(),
                     'trigger': (r.get('trigger') or '').strip()})
-    pts.sort(key=lambda p: p['ts'])
+    pts.sort(key=lambda p: (p['ts'], p['acc'] or math.inf))
     kept = []
     for p in pts:
         if kept:
             prev = kept[-1]
             dts = p['ts'] - prev['ts']
+            if dts == 0:
+                continue
             if dts > 0:
                 dist = haversine_m(prev['lat'], prev['lng'], p['lat'], p['lng'])
                 if dist / dts > MAX_IMPLIED_SPEED:
@@ -196,6 +200,8 @@ def cluster_stays_with_ranges(points, *, radius=STAY_RADIUS_M, min_sec=STAY_MIN_
         c_lat, c_lng = points[i]['lat'], points[i]['lng']
         while j + 1 < n:
             nxt = points[j + 1]
+            if breaks_continuity(points[j], nxt, same_stay=True):
+                break
             if haversine_m(c_lat, c_lng, nxt['lat'], nxt['lng']) > radius:
                 break
             j += 1
@@ -206,6 +212,8 @@ def cluster_stays_with_ranges(points, *, radius=STAY_RADIUS_M, min_sec=STAY_MIN_
         if span >= min_sec and len(members) >= 2:
             anchor = select_real_anchor(members)
             left_at = points[j + 1]['ts'] if j + 1 < n else None
+            if left_at is not None and breaks_continuity(points[j], points[j + 1]):
+                left_at = points[j]['ts']
             stays.append({
                 'lat': float(anchor['lat']),
                 'lng': float(anchor['lng']),
@@ -471,17 +479,41 @@ def build_snapped_display(c, user_id, day, points, stays, ranges, *, now=None, b
 CONTINUOUS_TRACK_GAP_SEC = 30 * 60
 
 
+MOVING_GAP_SEC = 120
+
+
+def breaks_continuity(a, b, *, same_stay=False):
+    gap = b['ts'] - a['ts']
+    if gap > CONTINUOUS_TRACK_GAP_SEC:
+        return True
+    if gap <= MOVING_GAP_SEC:
+        return False
+    # 低速且没有离开停留范围的心跳允许稀疏，移动缺口绝不补线。
+    return (max(a.get('speed') or 0, b.get('speed') or 0) > STILL_MAX
+            or not same_stay)
+
+
 def continuous_runs(rows):
-    run = []
-    for point in sorted(rows, key=lambda p: p['ts']):
-        sparse = bool(point.get('trigger'))
-        if run and (sparse or point['ts'] - run[-1]['ts'] > CONTINUOUS_TRACK_GAP_SEC):
-            yield run
-            run = []
-        if not sparse:
-            run.append(point)
-    if run:
-        yield run
+    ordered = sorted(rows, key=lambda p: p['ts'])
+    start = 0
+    for i in range(len(ordered) + 1):
+        if i < len(ordered) and not ordered[i].get('trigger'):
+            continue
+        block = filter_points(ordered[start:i]) if start < i and 'lat' in ordered[start] else ordered[start:i]
+        start = i + 1
+        if not block:
+            continue
+        stationary = set()
+        if 'lat' in block[0]:
+            _, ranges = cluster_stays_with_ranges(block)
+            for first, last, _ in ranges:
+                stationary.update(range(first + 1, last + 1))
+        pos = 0
+        for k in range(1, len(block)):
+            if breaks_continuity(block[k - 1], block[k], same_stay=k in stationary):
+                yield block[pos:k]
+                pos = k
+        yield block[pos:]
 
 
 def track_for(c, user_id, day, policy):
@@ -497,10 +529,10 @@ def track_for(c, user_id, day, policy):
     # 存量已迁移，但仍把同一天的**毫秒区间**一并捞出并按 ts>1e11 → /1000 换算——
     # 防迁移漏网、老备份恢复、或绕过写侧的老数据让轨迹页再次「这一天没有轨迹记录」。
     raw = c.execute(
-        'SELECT ts,lat,lng,acc,speed,place_name,trigger FROM peer_location_points '
+        'SELECT ts,lat,lng,acc,speed,place_name,trigger,src FROM peer_location_points '
         'WHERE user=? AND ((ts>=? AND ts<?) OR (ts>=? AND ts<?)) ORDER BY ts',
         (user_id, start, end, start * 1000.0, end * 1000.0)).fetchall()
-    rows = [{'ts': db.ts_to_sec(r['ts']), 'lat': r['lat'], 'lng': r['lng'],
+    rows = [{'ts': db.ts_to_sec(r['ts']), 'src': r['src'], 'lat': r['lat'], 'lng': r['lng'],
              'acc': r['acc'], 'speed': r['speed'],
              'place_name': (r['place_name'] or '').strip(),
              'trigger': (r['trigger'] or '').strip()} for r in raw]
@@ -545,8 +577,7 @@ def track_for(c, user_id, day, policy):
     summary = {'walk_m': 0.0, 'bike_m': 0.0, 'car_m': 0.0}
     total_eff_m = raw_distance = 0.0
     budget_deadline = time.monotonic() + track_snap.TOTAL_SNAP_BUDGET_SEC
-    for rows_in_run in continuous_runs(rows):
-        run = filter_points(rows_in_run)
+    for run in continuous_runs(rows):
         if not run:
             continue
         run_stays, ranges = cluster_stays_with_ranges(run)

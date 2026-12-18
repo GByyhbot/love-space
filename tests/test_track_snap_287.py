@@ -431,4 +431,8 @@ def test_transport_classification_ruling1_2_and_distance_identity(client_a, monk
     assert summary['bike_m'] == s_bike['distance_m']
     assert summary['car_m'] == s_car['distance_m']
     assert round(summary['walk_m'] + summary['bike_m'] + summary['car_m'], 1) == res['display_distance_m']
-    assert round(peer_agg.total_distance_m(res['display_points']), 1) == pytest.approx(res['display_distance_m'], abs=0.2)
+    # A flat sum would join missing intervals at the ends of each leg.
+    distance = sum(peer_agg.total_distance_m(
+        res['display_points'][r['start_idx']:r['start_idx'] + r['point_count']])
+        for r in res['track_runs'])
+    assert distance == pytest.approx(res['display_distance_m'], abs=0.2)

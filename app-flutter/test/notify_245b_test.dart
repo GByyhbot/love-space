@@ -154,11 +154,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byKey(const Key('settings-home-notify')));
     await tester.pumpAndSettle();
-    expect(find.text('发送测试通知'), findsOneWidget);
+    expect(find.text('发送测试通知'), findsNothing);
+    expect(find.byKey(const Key('notify-perm-row')), findsOneWidget);
     router.dispose();
   });
 
-  testWidgets('通知设置页：权限/服务状态渲染 + 测试通知入口 + 放行引导入口',
+  testWidgets('通知设置页：权限/服务状态渲染 + 隐藏测试入口 + 放行引导入口',
       (tester) async {
     queryPermissionEnabled = () async => false;
     queryServiceRunning = () async => false;
@@ -175,7 +176,8 @@ void main() {
     expect(find.text('未授权'), findsOneWidget);
     expect(find.byKey(const Key('notify-service-restart')), findsOneWidget,
         reason: '服务未运行时提供「重新开启」动作');
-    expect(find.byKey(const Key('notify-test-row')), findsOneWidget);
+    expect(find.byKey(const Key('notify-test-row')), findsNothing);
+    expect(find.byKey(const Key('notify-latency-log-row')), findsNothing);
     // 放行引导 sheet：入口 → 三步框架渲染（菜单名以真机为准的诚实边界注明）
     await tester.tap(find.byKey(const Key('notify-guide-row')));
     await tester.pumpAndSettle();

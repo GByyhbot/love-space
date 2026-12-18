@@ -1,21 +1,16 @@
-/// 2.8.0 第 0 步 fix6 · 期望态两态显示护栏（A1）。
-///
-/// 口径（fix6 施工令三）：期望态只用于「显示 + 恢复入口」，**永不自动开启
-/// 采集**；实态唯一事实源仍是原生 status。两条用例：
-/// ① 期望开 + 实态停 → 出黄色提示，且**不自动**调 toggle；点「恢复」才调；
-/// ② 期望关 → 不出提示。
 library;
+
+import 'package:love_space/core/peer/peer_policy.dart';
+import 'package:love_space/core/peer/peer_report_api.dart';
+import 'package:love_space/core/peer/peer_state_collector.dart';
 
 import 'dart:io';
 
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:love_space/core/peer/peer_expected_state.dart';
-import 'package:love_space/features/settings/settings_home_page.dart';
 
 class _FakePathProvider extends PathProviderPlatform {
   _FakePathProvider(this.dir);
@@ -94,41 +89,32 @@ void main() {
     if (tmp.existsSync()) tmp.deleteSync(recursive: true);
   });
 
-  Future<void> pumpCard(WidgetTester tester) async {
-    await tester.pumpWidget(const ProviderScope(
-        child: MaterialApp(home: Scaffold(body: PeerVerifyCard()))));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 100));
-  }
-
-  testWidgets('期望开 + 实态停 → 出提示且不自动 toggle；点恢复才调', (tester) async {
-    SharedPreferences.setMockInitialValues(
-        <String, Object>{kPeerExpectedKey: true});
-    await pumpCard(tester);
-
-    expect(find.textContaining('已停止（进程被系统结束）'), findsOneWidget,
-        reason: '期望开而实态停必须出黄色提示');
-    expect(mock.toggleCalls, 0, reason: '期望态只提示，绝不自动开启采集');
-
-    await tester.tap(find.text('恢复'));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 100));
-    await tester.pump(const Duration(milliseconds: 100));
-
-    expect(mock.toggleCalls, 1, reason: '点「恢复」才走既有 toggle 一口价链');
-    expect(mock.lastEnable, isTrue);
+  test('默认全开不能替代本机授权，即使旧期望为开也不恢复', () async {
+    SharedPreferences.setMockInitialValues({kPeerExpectedKey: true});
+    var fetched = false;
+    await peerStateCollectionAutoStart(dio: () async {
+      fetched = true;
+      throw StateError('unexpected fetch');
+    });
+    expect(fetched, isFalse);
+    expect(mock.toggleCalls, 0);
+    expect(await hasPeerConsent(), isFalse);
   });
 
-  testWidgets('期望关 → 无提示（实态停也不提示）', (tester) async {
-    SharedPreferences.setMockInitialValues(
-        <String, Object>{kPeerExpectedKey: false});
-    await pumpCard(tester);
-
-    expect(find.textContaining('已停止（进程被系统结束）'), findsNothing,
-        reason: '期望关时不得提示恢复');
-    expect(find.text('恢复'), findsNothing);
-    expect(mock.toggleCalls, 0);
+  test('停用、暂停、旧低档均不符合恢复条件', () {
+    const full = PeerShareSettings();
+    expect(fullPeerSharing(full), isTrue);
+    expect(fullPeerSharing(full.copyWith(events: false)), isFalse);
+    for (final p in [
+      const PeerPolicy(globalOff: true),
+      const PeerPolicy(pausedUntil: 4102444800),
+      const PeerPolicy(locLevel: LocLevel.street),
+      const PeerPolicy(usageLevel: UsageLevel.screenOnly),
+      const PeerPolicy(appLevel: AppLevel.top5),
+      const PeerPolicy(netLevel: NetLevel.typeOnly),
+    ]) {
+      expect(fullPeerSharing(full.copyWith(policy: p)), isFalse);
+    }
   });
 
   test('期望态落盘/读回（独立模块）', () async {

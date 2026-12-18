@@ -142,8 +142,9 @@ def test_commute_day_preserves_moving_segments_stays_and_timeline(client_a, clie
     assert len(res['stays']) == 2
     assert res['stays'][0]['duration_sec'] == 1200
     assert res['stays'][1]['duration_sec'] == 1200
-    # True moving distance is ~6300m; display_distance_m should stay within 5%
-    assert abs(res['display_distance_m'] - 6300.0) / 6300.0 <= 0.05
+    # 440s and 300s gaps on either side of the commute are unobserved.
+    assert len(res['track_runs']) == 3
+    assert abs(res['display_distance_m'] - 20 * 295.0) < 15
     assert res['display_points'][0]['ts'] == res['points'][0]['ts']
     assert res['display_points'][-1]['ts'] == res['points'][-1]['ts']
     # Stay anchors match display endpoints exactly

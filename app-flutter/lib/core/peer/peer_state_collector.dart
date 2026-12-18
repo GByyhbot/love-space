@@ -11,6 +11,13 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../api/api_client.dart' show readSessionToken;
+import 'peer_locator.dart';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
@@ -147,6 +154,7 @@ void installStateSampleHandler({
   if (_installed) return;
   _installed = true;
   _stateChannel.setMethodCallHandler((MethodCall call) async {
+    if (!_acceptSamples) return false;
     if (call.method == 'onUsageBatch') {
       final args = (call.arguments as Map?)?.cast<Object?, Object?>();
       final rawItems = (args?['items'] as List?) ?? const [];
@@ -304,6 +312,7 @@ Future<bool> applyPeerPolicy(PeerPolicy policy, {bool force = false}) async {
 
 /// 拉一次应用会话增量（骑既有唤醒点：回前台/切页时调用，不新增定时器）。
 Future<int> pullUsageSamples() async {
+  if (!_acceptSamples) return 0;
   try {
     final r = await _stateChannel
         .invokeMethod<Map<Object?, Object?>>('pullUsage');
@@ -380,20 +389,101 @@ Future<List<Map<String, String>>> fetchInstalledApps() async {
   }
 }
 
-/// 冷启动自举：装 handler + 读一次设置（四开关 + policy）并同步。
-///
-/// 失败静默（未登录/网络差时不该弹错）；进入报备页与设置页保存后还会再同步。
+
+// 服务端的默认全开不代表本设备已授权。只保存会话摘要，换账号需重新确认。
+const _consentKey = 'peer.full.consent.v1';
+bool _acceptSamples = false;
+int _revision = 0;
+
+Future<String?> peerSessionDigest() async {
+  final token = await readSessionToken();
+  if (token == null || token.isEmpty) return null;
+  return sha256.convert(utf8.encode(token)).toString();
+}
+
+Future<bool> hasPeerConsent() async {
+  try {
+    final session = await peerSessionDigest();
+    return session != null &&
+        (await SharedPreferences.getInstance()).getString(_consentKey) == session;
+  } catch (_) {
+    return false;
+  }
+}
+
+bool fullPeerSharing(PeerShareSettings s) =>
+    !s.policy.isHalted && s.location && s.track && s.events && s.usage &&
+    s.policy.locLevel == LocLevel.exact &&
+    s.policy.usageLevel == UsageLevel.full &&
+    s.policy.appLevel == AppLevel.stream &&
+    s.policy.netLevel == NetLevel.ssid &&
+    s.policy.battery && s.policy.batteryAlert;
+
+Future<void> stopPeerSharing() async {
+  _revision++;
+  _acceptSamples = false;
+  await peerLogoutReset();
+  await syncStateCollection(eventsOn: false);
+  await applyPeerPolicy(const PeerPolicy(globalOff: true), force: true);
+}
+
+Future<void> revokePeerConsent() async {
+  try {
+    await stopPeerSharing();
+  } finally {
+    final prefs = await SharedPreferences.getInstance();
+    if (!await prefs.remove(_consentKey)) throw StateError('无法清除本机授权');
+  }
+}
+
+Future<bool> activatePeerSharing(PeerShareSettings settings, String session) async {
+  if (!fullPeerSharing(settings) || session != await peerSessionDigest()) {
+    return false;
+  }
+  _revision++;
+  final prefs = await SharedPreferences.getInstance();
+  if (!await prefs.setString(_consentKey, session)) return false;
+  if (!await applyPeerPolicy(settings.policy, force: true)) return false;
+  _acceptSamples = await syncStateCollection(eventsOn: true);
+  final result = await peerVerifyToggle(true);
+  return _acceptSamples && result.ok;
+}
+
+/// 只恢复已确认的会话。网络失败、停用、旧版低档设置均不能走恢复路径。
 Future<void> peerStateCollectionAutoStart({
   required Future<Dio> Function() dio,
+  void Function(String)? onFailure,
 }) async {
   installStateSampleHandler(dio: dio);
+  final revision = ++_revision;
   try {
+    final consent = await hasPeerConsent();
+    if (revision != _revision) return;
+    if (!consent) {
+      await stopPeerSharing();
+      return;
+    }
     final settings = await fetchPeerSettings(await dio());
-    await syncStateCollection(eventsOn: settings.events);
-    await applyPeerPolicy(settings.policy);
+    if (revision != _revision) return;
+    if (!fullPeerSharing(settings)) {
+      await revokePeerConsent();
+      return;
+    }
+    final applied = await applyPeerPolicy(settings.policy, force: true);
+    if (revision != _revision) return;
+    if (!applied) throw StateError('policy');
+    final enabled = await syncStateCollection(eventsOn: true);
+    if (revision != _revision) return;
+    if (!enabled) throw StateError('state');
+    _acceptSamples = true;
+    await peerLocatorAutoStart(resumeIfExpected: true);
+    if (revision != _revision) return;
+    if (!peerVerifyOn) onFailure?.call('定位未恢复，请在报备设置中检查权限');
     await syncUsageDays(days: 7);
-    await pullUsageSamples();
+    if (revision == _revision) await pullUsageSamples();
   } catch (_) {
-    // 未登录 / 网络不可用：保持原生默认（未开），下次进页面再同步
+    if (revision != _revision) return;
+    await stopPeerSharing();
+    onFailure?.call('报备未恢复，请检查网络和系统权限后重试');
   }
 }

@@ -299,7 +299,7 @@ void main() {
   });
 
   group('第 2 项：位置共享开关持久化绑定与冷启动自恢复', () {
-    testWidgets('期望开但采集未运行时，设置页开关仍保持开启态', (tester) async {
+    testWidgets('设置主页只保留授权入口，不显示采集开关及诊断', (tester) async {
       SharedPreferences.setMockInitialValues(<String, Object>{
         kPeerExpectedKey: true,
       });
@@ -325,8 +325,9 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      final sw = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
-      expect(sw.value, isTrue);
+      expect(find.byType(SwitchListTile), findsNothing);
+      expect(find.text('报备设置'), findsOneWidget);
+      expect(find.text('导出定位诊断日志'), findsNothing);
     });
 
     test('冷启动 resumeIfExpected=true 且期望开+实态停时自动恢复 toggle(true)', () async {

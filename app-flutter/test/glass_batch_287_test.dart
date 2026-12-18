@@ -625,7 +625,7 @@ void main() {
       expect(find.text('AMAP-CANVAS-FALLBACK'), findsOneWidget);
     });
 
-    testWidgets('采集自检面板解析并高亮展示 map 错误码与触发回调', (tester) async {
+    testWidgets('报备设置不展示地图错误码和底层回调', (tester) async {
       const nativeCh = MethodChannel('peer_loc/native');
       tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         nativeCh,
@@ -710,14 +710,12 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      final card = find.byKey(const Key('peer-diagnostics-card'));
-      await tester.scrollUntilVisible(card, 300);
+      expect(find.byKey(const Key('peer-consent')), findsOneWidget);
+      await tester.drag(find.byKey(const Key('peer-share-scroll')), const Offset(0, -2000));
       await tester.pumpAndSettle();
-      expect(find.text('轨迹底图'), findsOneWidget);
-      expect(
-        find.textContaining('downloader:1008/403 · ExceptionLogger.onDownloaderException'),
-        findsOneWidget,
-      );
+      expect(find.byKey(const Key('peer-diagnostics-card')), findsNothing);
+      expect(find.text('历史点位采样诊断'), findsNothing);
+      expect(find.textContaining('downloader:1008/403'), findsNothing);
     });
   });
 }
