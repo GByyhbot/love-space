@@ -246,3 +246,159 @@ def test_music_attach_keeps_name_and_skips_transcoding(drop_env, monkeypatch):
         row = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
         assert row['status'] == 'original' and not row['preview'] and row['duration'] == 177
         assert db.original_path(row).read_bytes() == b'ID3abc'
+
+
+def test_reimport_after_file_replacement(client_a, drop_env):
+    drop, manifest, _ = drop_env
+    _mp3(drop)
+    assert music_drop.scan_once()['imported'] == 1
+    entry = next(iter(json.loads(manifest.read_text(encoding='utf-8')).values()))
+    original = db.media_dir() / entry['name']
+    original.write_bytes(b'ID3replacement')
+    _mp3(drop)
+    assert music_drop.scan_once()['imported'] == 1
+    assert original.read_bytes() == b'ID3replacement'
+
+
+def test_failed_registration_keeps_only_source(client_a, drop_env, monkeypatch):
+    src = _mp3(drop_env[0])
+    def fail(c):
+        raise RuntimeError('rollback')
+    with monkeypatch.context() as patch:
+        patch.setattr(db, 'bump_shared', fail)
+        assert music_drop.scan_once()['failed'] == 1
+    assert src.is_file()
+    assert not list(db.media_dir().iterdir())
+    assert music_drop.scan_once()['imported'] == 1
+
+
+def test_cleanup_retry_does_not_duplicate(client_a, drop_env, monkeypatch):
+    src = _mp3(drop_env[0])
+    unlink = Path.unlink
+    def locked(path, *args, **kwargs):
+        if path == src:
+            raise PermissionError()
+        return unlink(path, *args, **kwargs)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, 'unlink', locked)
+        stats = music_drop.scan_once()
+    assert stats['imported'] == 1 and stats['failed'] == 0
+    assert src.exists()
+    assert music_drop.scan_once()['imported'] == 0
+    assert not src.exists()
+
+
+@pytest.mark.parametrize('cache', [None, '{invalid json', '{}'])
+def test_database_deduplicates_after_cache_loss(client_a, drop_env, cache):
+    drop, manifest, _ = drop_env
+    _mp3(drop)
+    assert music_drop.scan_once()['imported'] == 1
+    if cache is None:
+        manifest.unlink()
+    else:
+        manifest.write_text(cache, encoding='utf-8')
+    duplicate = _mp3(drop, 'renamed.mp3')
+    assert music_drop.scan_once()['imported'] == 0
+    assert not duplicate.exists()
+    assert len(list(db.media_dir().iterdir())) == 1
+
+
+def test_online_cache_rechecks_actual_audio(client_a, drop_env):
+    from app import music_online
+    drop, manifest, _ = drop_env
+    _mp3(drop)
+    music_drop.scan_once()
+    digest, entry = next(iter(json.loads(manifest.read_text(encoding='utf8')).items()))
+    original = db.media_dir() / entry['name']
+    key = music_online.song_source_key('', '', '测试歌曲', '测试歌手')
+    with connect() as c:
+        assert music_online.find_existing_library_song(c, source_key=key)['mid'] == entry['mid']
+        original.write_bytes(b'ID3' + bytes([1]) * 100)
+        assert not music_online.find_existing_library_song(c, source_key=key)
+        assert not music_online.find_existing_library_song(c, source_key='', sha256=digest)
+        original.unlink()
+        assert not music_online.find_existing_library_song(c, source_key=key)
+
+
+def test_concurrent_downloads_publish_only_once(client_a, drop_env, monkeypatch):
+    import asyncio
+    import httpx
+    from unittest.mock import AsyncMock
+    from app import music_online
+
+    class Stream:
+        status_code = 200
+        headers = {'content-type': 'audio/mpeg'}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def aiter_bytes(self, chunk_size):
+            yield b'ID3' + bytes(1024 * 1024)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'stream', lambda *a, **kw: Stream())
+    monkeypatch.setattr(music_online, 'resolve_audio_candidates',
+                        AsyncMock(return_value=['https://music.163.com/a.mp3']))
+    import threading
+    barrier = threading.Barrier(2, timeout=10)
+
+    def probe(path):
+        barrier.wait()
+        return 177, '', ''
+
+    monkeypatch.setattr(music_online, '_probe_music', probe)
+
+    async def pair():
+        return await asyncio.gather(*(music_online.import_song_to_library(
+            owner_id=drop_env[2], title='并发测试', provider='netease', song_id='336999',
+            dur=177) for _ in range(2)))
+
+    a, b = asyncio.run(pair())
+    assert a['mid'] == b['mid'] and a['record_id'] == b['record_id']
+    assert a['deduplicated'] != b['deduplicated']
+    assert len(list(db.media_dir().iterdir())) == 1
+
+
+def test_manifest_write_failure_is_recoverable(client_a, drop_env, monkeypatch):
+    def fail(entries):
+        raise OSError('read-only cache')
+
+    monkeypatch.setattr(music_drop, '_save_imported', fail)
+    _mp3(drop_env[0])
+    assert music_drop.scan_once()['imported'] == 1
+    _mp3(drop_env[0], 'retry.mp3')
+    assert music_drop.scan_once()['imported'] == 0
+    assert len(list(db.media_dir().iterdir())) == 1
+
+
+def test_unverified_short_file_never_inherits_full_duration(client_a, drop_env, monkeypatch):
+    import asyncio
+    import httpx
+    from unittest.mock import AsyncMock
+    from app import music_online
+
+    class Stream:
+        status_code = 200
+        headers = {'content-type': 'audio/mpeg'}
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *args):
+            pass
+
+        async def aiter_bytes(self, chunk_size):
+            yield b'ID3' + bytes(500000)
+
+    monkeypatch.setattr(httpx.AsyncClient, 'stream', lambda *a, **kw: Stream())
+    monkeypatch.setattr(music_online, 'resolve_audio_candidates',
+                        AsyncMock(return_value=['https://music.163.com/short.mp3']))
+    monkeypatch.setattr(music_online, '_resolve_unblock_candidates', AsyncMock(return_value=[]))
+    monkeypatch.setattr(music_online, '_probe_music', lambda path: (0, '', ''))
+    with pytest.raises(RuntimeError, match='试听片段'):
+        asyncio.run(music_online.import_song_to_library(
+            owner_id=drop_env[2], title='短片段测试', provider='netease', song_id='337999', dur=177))
+    assert not list(db.media_dir().iterdir())

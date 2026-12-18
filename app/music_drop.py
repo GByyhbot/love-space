@@ -133,6 +133,38 @@ def scan_once():
         return _scan()
 
 
+def _unchanged(path, before):
+    after = path.lstat()
+    return (not path.is_symlink() and before.st_size == after.st_size
+            and before.st_mtime_ns == after.st_mtime_ns and before.st_ino == after.st_ino)
+
+
+def valid_original(row, digest):
+    """仅复用仍在库中、大小正确且与已知摘要一致的原件。"""
+    try:
+        path = db.original_path(row)
+        if path.is_symlink() or not path.is_file():
+            return False
+        before = path.stat()
+        if before.st_size != row['size'] or not before.st_size:
+            return False
+        return (not digest or _sha256(path) == digest) and _unchanged(path, before)
+    except (FileNotFoundError, ValueError):
+        return False
+
+
+def _duplicate(c, digest):
+    # JSON 清单不随备份恢复，且可能在数据库提交后写入失败。以有效记录的关联为准。
+    rows = c.execute("""
+        SELECT m.*, r.id AS rid FROM records r
+        JOIN media m ON m.id=json_extract(r.body,'$.song.mid')
+        WHERE r.kind='music' AND r.deleted IS NULL AND json_valid(r.body)
+          AND json_extract(r.body,'$.song.sha256')=?
+          AND m.zone='music' AND m.attached=1
+    """, (digest,))
+    return next((row for row in rows if valid_original(row, digest)), None)
+
+
 def _scan():
     library = db.media_dir('music', 'audio/mpeg', now())
     library.mkdir(parents=True, exist_ok=True)
@@ -148,6 +180,7 @@ def _scan():
     for directory in (library, DROP_DIR):
         direct = directory == library
         for path in sorted(directory.iterdir()):
+            target = None
             if direct and path.name in known:
                 continue
             try:
@@ -169,31 +202,29 @@ def _scan():
                     stats['failed'] += 1
                     imported[digest] = {'reason': '魔数校验不过', 'name': path.name, 'at': now()}
                     continue
-                entry = imported.get(digest, {})
-                with connect() as c:
-                    dup = c.execute("SELECT m.* FROM media m JOIN records r ON r.id=? "
-                                    "WHERE m.id=? AND r.kind='music' AND r.deleted IS NULL",
-                                    (entry.get('rid'), entry.get('mid'))).fetchone()
-                if dup and db.original_path(dup).is_file():
-                    original = db.original_path(dup)
-                    if not direct and not original.is_symlink() and _sha256(original) == digest:
-                        path.unlink()
-                    stats['skipped'] += 1
-                    continue
                 dur, tag_title, artist = _probe(path)
                 title = tag_title or path.stem[:120]
                 ts, mid, rid = now(), db.uid(), db.uid()
                 with connect() as c:
                     c.execute('BEGIN IMMEDIATE')
-                    after = path.stat()
-                    if (path.is_symlink() or before.st_size != after.st_size or
-                            before.st_mtime_ns != after.st_mtime_ns or before.st_ino != after.st_ino):
+                    if not _unchanged(path, before):
                         stats['skipped'] += 1
                         continue
                     if direct and c.execute("SELECT 1 FROM media WHERE zone='music' AND music_file=?",
                                             (path.name,)).fetchone():
                         continue
+                    dup = _duplicate(c, digest)
+                    if dup:
+                        stats['skipped'] += 1
+                        if not direct and _unchanged(path, before):
+                            try:
+                                path.unlink()
+                            except OSError:
+                                log.warning('重复投放副本待清理 %s', path.name, exc_info=True)
+                        continue
                     target = path if direct else db.publish_music(c, path, path.name, suffix)
+                    if not _unchanged(path, before) or target.stat().st_size != before.st_size:
+                        raise OSError('音乐文件在入库期间发生变化')
                     next_status = 'pending' if (before.st_size > 6 * 1024 * 1024 or suffix in {'.flac', '.wav'}) else 'original'
                     c.execute("INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,"
                               "music_file,status,duration) VALUES (?,?,?,?,?,?,?,1,'music',?,?,?)",
@@ -203,13 +234,31 @@ def _scan():
                     c.execute("INSERT INTO records(id,kind,author,body,created,updated,deleted,published)"
                               " VALUES (?,'music',?,?,?,?,NULL,?)", (rid, owner, dumps(body), ts, ts, ts))
                     db.bump_shared(c)
-                if not direct and db.same_music(path, target):
-                    path.unlink()
                 imported[digest] = {'mid': mid, 'rid': rid, 'at': ts, 'name': target.name}
                 stats['imported'] += 1
+                if not direct:
+                    try:
+                        if db.same_music(path, target) and _unchanged(path, before):
+                            path.unlink()
+                    except OSError:
+                        log.warning('入库成功，投放副本待清理 %s', path.name, exc_info=True)
             except Exception:
                 log.exception('音乐导入失败 %s', path.name)
                 stats['failed'] += 1
+                if target is not None and not direct:
+                    # 提交结果不确定时，先确认目标未被其他扫描任务登记。
+                    try:
+                        with connect() as c:
+                            c.execute('BEGIN IMMEDIATE')
+                            registered = c.execute("SELECT 1 FROM media WHERE zone='music' AND music_file=?",
+                                                   (target.name,)).fetchone()
+                            if not registered and db.same_music(path, target):
+                                target.unlink()
+                    except Exception:
+                        log.exception('未能清理未登记的音乐副本 %s', target.name)
     if stats['imported'] or stats['failed']:
-        _save_imported(imported)
+        try:
+            _save_imported(imported)
+        except OSError:
+            log.warning('音乐扫描清单写入失败，已提交的曲目仍可按数据库查重', exc_info=True)
     return stats

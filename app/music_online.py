@@ -26,7 +26,7 @@ from urllib.parse import urlparse
 
 import httpx
 
-from . import db, music_lx, lx_runtime, net_guard
+from . import db, music_drop, music_lx, lx_runtime, net_guard
 from .security import cipher
 from .db import connect, dumps, now
 
@@ -1126,9 +1126,6 @@ def find_existing_library_song(c, *, source_key: str, sha256: str = '') -> dict 
         mid = str(song.get('mid') or (mids[0] if mids else '') or '').strip()
         if not mid:
             continue
-        # 确认对应媒体行依然存在
-        if not c.execute('SELECT 1 FROM media WHERE id=?', (mid,)).fetchone():
-            continue
         existing_key = str(song.get('source_key') or '').strip()
         if not existing_key:
             existing_key = song_source_key(
@@ -1138,8 +1135,12 @@ def find_existing_library_song(c, *, source_key: str, sha256: str = '') -> dict 
                 str(song.get('artist') or body.get('content') or ''),
             )
         if (source_key and existing_key == source_key) or (sha256 and song.get('sha256') == sha256):
+            media = c.execute("SELECT * FROM media WHERE id=? AND zone='music' AND attached=1",
+                              (mid,)).fetchone()
+            if not media or not music_drop.valid_original(media, song.get('sha256')):
+                continue
             return {
-                'record_id': r['id'], 'mid': mid,
+                'record_id': r['id'], 'mid': mid, 'sha256': song.get('sha256') or '',
                 'dur': int(body.get('dur') or song.get('dur') or 0),
                 'title': str(song.get('title') or body.get('title') or ''),
                 'artist': str(song.get('artist') or body.get('content') or ''),
@@ -1156,6 +1157,7 @@ def _attach_mid_to_record(c, rid: str, mid: str, dur: int, source_key: str, sha2
     changed = False
     if isinstance(body.get('song'), dict):
         if body['song'].get('mid') != mid:
+            body['song'].pop('sha256', None)
             body['song']['mid'] = mid
             changed = True
         if dur > 0 and body['song'].get('dur') != dur:
@@ -1164,7 +1166,7 @@ def _attach_mid_to_record(c, rid: str, mid: str, dur: int, source_key: str, sha2
         if source_key and not body['song'].get('source_key'):
             body['song']['source_key'] = source_key
             changed = True
-        if sha256 and not body['song'].get('sha256'):
+        if sha256 and body['song'].get('sha256') != sha256:
             body['song']['sha256'] = sha256
             changed = True
     if row['kind'] == 'music':
@@ -1207,32 +1209,30 @@ async def import_song_to_library(
     safe_art = music_url(art)
     skey = song_source_key(prov, sid, clean_title, clean_artist)
 
-    # 1. 先查库去重：已入库直接复用 mid，不重复下载
-    with connect() as c:
-        existing = None if audition else find_existing_library_song(c, source_key=skey)
-        if existing:
-            _check_music_identity(clean_title, clean_artist, dur,
-                                  (existing['dur'], existing['title'], existing['artist']))
-            if target_record_id and target_record_id != existing['record_id']:
+    def reuse(c, existing):
+        _check_music_identity(clean_title, clean_artist, dur,
+                              (existing['dur'], existing['title'], existing['artist']))
+        if target_record_id and target_record_id != existing['record_id']:
+            _attach_mid_to_record(c, target_record_id, existing['mid'], existing['dur'], skey,
+                                  existing['sha256'])
+            db.bump_shared(c)
+        length = existing['dur'] or dur
+        return {
+            'mid': existing['mid'], 'record_id': existing['record_id'], 'dur': length,
+            'deduplicated': True,
+            'song': {'title': clean_title, 'artist': clean_artist, 'mid': existing['mid'],
+                     'src': safe_src, 'art': safe_art, 'dur': length,
+                     'provider': prov, 'song_id': sid},
+        }
+
+    # 1. 无需下载的命中直接复用。回填记录时，查重和写入共用事务。
+    if not audition:
+        with connect() as c:
+            if target_record_id:
                 c.execute('BEGIN IMMEDIATE')
-                _attach_mid_to_record(c, target_record_id, existing['mid'], existing['dur'], skey, '')
-                db.bump_shared(c)
-            return {
-                'mid': existing['mid'],
-                'record_id': existing['record_id'],
-                'dur': existing['dur'] or dur,
-                'deduplicated': True,
-                'song': {
-                    'title': clean_title,
-                    'artist': clean_artist,
-                    'mid': existing['mid'],
-                    'src': safe_src,
-                    'art': safe_art,
-                    'dur': existing['dur'] or dur,
-                    'provider': prov,
-                    'song_id': sid,
-                },
-            }
+            existing = find_existing_library_song(c, source_key=skey)
+            if existing:
+                return reuse(c, existing)
 
     # 2. 解析并下载音频（检测到 30 秒试听片段时自动触发多源解灰拿完整版）
     audio_bytes: bytes | None = None
@@ -1302,42 +1302,17 @@ async def import_song_to_library(
     mime, ext = detected
     digest = hashlib.sha256(audio_bytes).hexdigest()
 
-    # 3. 落盘前按内容 sha256 再查一次去重
-    with connect() as c:
-        existing_sha = None if audition else find_existing_library_song(c, source_key='', sha256=digest)
-        if existing_sha:
-            _check_music_identity(clean_title, clean_artist, dur,
-                                  (existing_sha['dur'], existing_sha['title'], existing_sha['artist']))
-            if target_record_id and target_record_id != existing_sha['record_id']:
-                c.execute('BEGIN IMMEDIATE')
-                _attach_mid_to_record(c, target_record_id, existing_sha['mid'], existing_sha['dur'], skey, digest)
-                db.bump_shared(c)
-            return {
-                'mid': existing_sha['mid'],
-                'record_id': existing_sha['record_id'],
-                'dur': existing_sha['dur'] or dur,
-                'deduplicated': True,
-                'song': {
-                    'title': clean_title,
-                    'artist': clean_artist,
-                    'mid': existing_sha['mid'],
-                    'src': safe_src,
-                    'art': safe_art,
-                    'dur': existing_sha['dur'] or dur,
-                    'provider': prov,
-                    'song_id': sid,
-                },
-            }
-
-    # 4. 写入媒体库（zone='music'）并建/更新音乐记录
+    # 3. 先检测临时文件，避免在数据库写锁内等待 ffprobe。
     ts = now()
     mid = db.uid()
     folder = db.media_dir('' if audition else 'music', mime, ts)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / ("." + mid + ".part")
-    target.write_bytes(audio_bytes)
     try:
+        target.write_bytes(audio_bytes)
         actual = await asyncio.to_thread(_probe_music, target)
+        if _looks_like_trial_clip(audio_bytes, dur) and not actual[0]:
+            raise RuntimeError('音频疑似试听片段，无法确认完整时长，已停止入库')
         _check_music_identity(clean_title, clean_artist, dur, actual)
     except BaseException:
         target.unlink(missing_ok=True)
@@ -1361,7 +1336,10 @@ async def import_song_to_library(
     if audition:
         # 试听只写入本人未挂载的临时区，取消后由现有孤儿附件清理任务回收。
         staged = folder / (mid + ext)
-        target.rename(staged)
+        try:
+            target.rename(staged)
+        finally:
+            target.unlink(missing_ok=True)
         try:
             with connect() as c:
                 c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,duration) VALUES (?,?,?,?,?,?,?,?)',
@@ -1375,6 +1353,10 @@ async def import_song_to_library(
     try:
         with connect() as c:
             c.execute('BEGIN IMMEDIATE')
+            # 下载期间另一请求可能已完成提交。拿到写锁后再按来源和内容确认。
+            existing = find_existing_library_song(c, source_key=skey, sha256=digest)
+            if existing:
+                return reuse(c, existing)
             published = db.publish_music(c, target, safe_filename, ext)
             c.execute(
                 'INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone,music_file,duration)'
