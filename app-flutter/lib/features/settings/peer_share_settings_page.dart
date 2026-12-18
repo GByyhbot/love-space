@@ -14,7 +14,6 @@ import '../../core/peer/peer_policy.dart';
 import '../../core/peer/peer_report_api.dart';
 import '../../core/peer/peer_state_collector.dart';
 import '../../core/theme/tokens.dart';
-import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
