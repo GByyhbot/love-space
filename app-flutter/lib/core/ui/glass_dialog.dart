@@ -45,6 +45,8 @@ class GlassDialog extends StatelessWidget {
     final routeAnim = reduceMotion ? null : ModalRoute.of(context)?.animation;
     final modalDepth = GlassModalDepthScope.depthOf(context);
     final isNested = modalDepth >= 1;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 22;
+    final compact = MediaQuery.sizeOf(context).width < 360 || largeText;
     final br = BorderRadius.circular(AppRadius.xl);
     final fill = reduceTransparency
         ? glass.fallbackColor(cs, tier)
@@ -64,7 +66,7 @@ class GlassDialog extends StatelessWidget {
             ? glass.menuGlassSurfaceGradient(
                 cs,
                 darkOverride: dark,
-                alphaBoost: isNested ? 0.16 : 0.12,
+                alphaBoost: (isNested ? 0.16 : 0.12) + (dark ? 0.06 : 0),
               )
             : glass.roleSurfaceGradient(context, cs, GlassRole.sheet));
     final body = Builder(
@@ -139,9 +141,9 @@ class GlassDialog extends StatelessWidget {
       shadowColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(borderRadius: br),
-      insetPadding: const EdgeInsets.symmetric(
-        horizontal: Spacing.xl,
-        vertical: Spacing.xl,
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: compact ? Spacing.md : Spacing.xl,
+        vertical: compact ? Spacing.md : Spacing.xl,
       ),
       child: ConstrainedBox(
         constraints: BoxConstraints(maxWidth: maxWidth),
@@ -246,7 +248,7 @@ class GlassDialog extends StatelessWidget {
                     color: titleColor,
                     shadows: titleShadows,
                   ),
-                  child: title!,
+                  child: Semantics(header: true, namesRoute: true, child: title!),
                 ),
               if (title != null && content != null)
                 const SizedBox(height: Spacing.sm),
@@ -267,11 +269,13 @@ class GlassDialog extends StatelessWidget {
                 alignment: MainAxisAlignment.end,
                 spacing: Spacing.sm,
                 overflowSpacing: Spacing.sm,
+                overflowAlignment: OverflowBarAlignment.end,
                 children: actions,
               ),
             ],
           ];
           final cramped =
+              (actions.length > 1 && MediaQuery.textScalerOf(context).scale(16) >= 22) ||
               constraints.maxHeight <
               100 +
                   actions.length *

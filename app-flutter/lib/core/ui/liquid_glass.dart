@@ -130,7 +130,7 @@ class LiquidGlassCard extends StatelessWidget {
     );
 
     if (onTap == null) return box;
-    return PressableScale(onTap: onTap, child: box);
+    return GlassTapScale(pressedScale: 0.98, child: box);
   }
 }
 

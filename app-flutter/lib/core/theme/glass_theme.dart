@@ -327,6 +327,21 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
         ],
       );
     }
+    // 照片亮度与主题相反时，仅加深内容衬底，不在滚动列表叠加实时滤镜。
+    if ((role == GlassRole.content || role == GlassRole.field) &&
+        autoContrast && adaptiveIsOverDark(context) != isDark) {
+      final base = isDark ? cs.surfaceContainerHigh : cs.surface;
+      final tinted = Color.alphaBlend(cs.primary.withValues(alpha: 0.045), base);
+      return LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          base.withValues(alpha: 0.94),
+          tinted.withValues(alpha: 0.88),
+          base.withValues(alpha: 0.91),
+        ],
+      );
+    }
     if (isDark) {
       final base = cs.surfaceContainerHigh;
       return switch (role) {
@@ -347,9 +362,10 @@ class GlassThemeExtension extends ThemeExtension<GlassThemeExtension> {
             end: Alignment.bottomRight,
             stops: const <double>[0.0, 0.48, 1.0],
             colors: <Color>[
-              Colors.white.withValues(alpha: 0.14),
-              base.withValues(alpha: 0.34),
-              Colors.white.withValues(alpha: 0.08),
+              Color.alphaBlend(Colors.white.withValues(alpha: 0.06), base)
+                  .withValues(alpha: 0.64),
+              base.withValues(alpha: 0.54),
+              base.withValues(alpha: 0.60),
             ],
           ),
         GlassRole.protected => null,

@@ -73,28 +73,27 @@ class GlassButton extends StatelessWidget {
     final br = BorderRadius.circular(radius);
     final contentPad = padding ??
         EdgeInsets.symmetric(
-          horizontal: variant == GlassButtonVariant.pill ? Spacing.lg : Spacing.lg,
+          horizontal: Spacing.lg,
           vertical: Spacing.sm,
         );
 
     final Color fg = switch (variant) {
       GlassButtonVariant.primary =>
-        enabled ? cs.onPrimary : cs.onPrimary.withValues(alpha: 0.55),
+        enabled || loading ? cs.onPrimary : cs.onSurfaceVariant,
       GlassButtonVariant.secondary || GlassButtonVariant.pill =>
-        enabled ? cs.onSurface : cs.onSurface.withValues(alpha: 0.42),
+        enabled || loading ? cs.onSurface : cs.onSurfaceVariant,
     };
 
     final Color bg = switch (variant) {
-      GlassButtonVariant.primary => cs.primary.withValues(
-          alpha: !enabled
-              ? 0.45
-              : (reduceTransparency ? 1.0 : (dark ? 0.88 : 0.94)),
-        ),
-      GlassButtonVariant.secondary || GlassButtonVariant.pill => !enabled
-          ? cs.surfaceContainerHighest.withValues(alpha: dark ? 0.42 : 0.62)
-          : (enableBlur && !reduceTransparency
-              ? glass.liquidTintColor(cs, tier)
-              : glass.materialFillColor(cs, tier)),
+      GlassButtonVariant.primary => !enabled && !loading
+          ? cs.surfaceContainerHighest
+          : cs.primary.withValues(alpha: reduceTransparency ? 1 : 0.96),
+      GlassButtonVariant.secondary || GlassButtonVariant.pill =>
+        !enabled || reduceTransparency
+            ? cs.surfaceContainerHighest
+            : (enableBlur
+                ? glass.liquidTintColor(cs, tier)
+                : glass.materialFillColor(cs, tier)),
     };
 
     final Color border = variant == GlassButtonVariant.primary
@@ -128,12 +127,19 @@ class GlassButton extends StatelessWidget {
                 Icon(icon, size: 18, color: fg),
                 const SizedBox(width: Spacing.sm),
               ],
-              DefaultTextStyle.merge(
+              Flexible(
+                child: DefaultTextStyle.merge(
                 style: theme.textTheme.labelLarge?.copyWith(
                   color: fg,
                   fontWeight: FontWeight.w600,
                 ),
-                child: child ?? Text(label!, maxLines: 1, overflow: TextOverflow.ellipsis),
+                child: child ?? Text(
+                  label!,
+                  maxLines: MediaQuery.textScalerOf(context).scale(14) > 18 ? 2 : 1,
+                  textAlign: TextAlign.center,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                ),
               ),
             ],
           ),
@@ -159,7 +165,7 @@ class GlassButton extends StatelessWidget {
     final Color? tintedAccent =
         variant == GlassButtonVariant.primary ? cs.primary : null;
 
-    final Widget surface = enableBlur
+    final Widget surface = enableBlur && enabled && !reduceTransparency
         ? LiquidGlassSurface(
             tier: tier,
             sigma: spec.liquidSigma,
@@ -185,7 +191,7 @@ class GlassButton extends StatelessWidget {
                     )
                   : null,
             ),
-            foregroundDecoration: enabled
+            foregroundDecoration: enabled && !reduceTransparency
                 ? BoxDecoration(
                     borderRadius: br,
                     gradient: glass.topSpecularSheen(tier, isLiquid: false),
@@ -194,9 +200,16 @@ class GlassButton extends StatelessWidget {
             child: tappable,
           );
 
-    return PressableScale(
-      onTap: effectiveTap,
-      child: surface,
+    return Semantics(
+      button: true,
+      enabled: enabled,
+      liveRegion: loading,
+      value: loading ? '处理中' : null,
+      child: GlassTapScale(
+        enabled: enabled,
+        pressedScale: 0.97,
+        child: surface,
+      ),
     );
   }
 }

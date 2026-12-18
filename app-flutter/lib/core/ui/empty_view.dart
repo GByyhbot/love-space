@@ -26,16 +26,45 @@ class AppEmptyView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: padding,
-      child: Column(children: [
-        Icon(icon, size: 44, color: theme.colorScheme.outline),
-        const SizedBox(height: Spacing.md),
-        Text(title, textAlign: TextAlign.center, style: theme.textTheme.titleMedium),
-        const SizedBox(height: Spacing.gap),
-        Text(hint,
-            textAlign: TextAlign.center, style: AppType.caption(theme)),
-      ]),
+    final cs = theme.colorScheme;
+    final contrast = MediaQuery.highContrastOf(context);
+    return Center(
+      heightFactor: 1,
+      child: SingleChildScrollView(
+        primary: false,
+        padding: padding,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Spacing.lg),
+            child: Column(mainAxisSize: MainAxisSize.min, children: [
+              ExcludeSemantics(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: cs.primaryContainer.withValues(alpha: contrast ? 1 : 0.42),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(Spacing.md),
+                    child: Icon(icon, size: 44, color: contrast ? cs.onPrimaryContainer : cs.outline),
+                  ),
+                ),
+              ),
+              const SizedBox(height: Spacing.md),
+              Semantics(
+                header: true,
+                child: Text(title, textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+              ),
+              if (hint.trim().isNotEmpty) ...[
+                const SizedBox(height: Spacing.gap),
+                Text(hint, textAlign: TextAlign.center,
+                    style: AppType.caption(theme, color: contrast ? cs.onSurface : cs.outline)),
+              ],
+            ]),
+          ),
+        ),
+      ),
     );
   }
 }
