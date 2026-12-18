@@ -3182,6 +3182,74 @@ async def api_asr(request: Request, user=Depends(current_user)):
 _chunk_locks = [threading.Lock() for _ in range(32)]
 
 
+def _chunk_paths(user, digest, total, mime, filename, gps_lat, gps_lng):
+    key = hashlib.sha256(db.dumps([user['id'], digest, total, mime, filename,
+                                    gps_lat, gps_lng]).encode()).hexdigest()
+    partial = db.DATA / 'tmp' / ('resume-' + key + '.part')
+    receipt = partial.with_suffix('.done')
+    return key, partial, receipt
+
+
+@app.post('/api/media/chunk/status')
+def chunk_status(body: dict, user=Depends(current_user)):
+    digest, total = body.get('digest'), body.get('total')
+    mime, name = body.get('mime'), body.get('filename')
+    if (not isinstance(digest, str) or not re.fullmatch('[a-f0-9]{64}', digest)
+            or type(total) is not int or not 0 < total <= int(os.getenv('MAX_UPLOAD_MB', '250')) * 1024**2
+            or not isinstance(mime, str) or mime not in MIME_EXT or not isinstance(name, str)):
+        raise HTTPException(422, '续传参数错误')
+    key, partial, receipt = _chunk_paths(user, digest, total, mime, name,
+                                         body.get('gps_lat'), body.get('gps_lng'))
+    with _chunk_locks[int(key[:2], 16) % len(_chunk_locks)]:
+        try:
+            mid = receipt.read_text(encoding='ascii')
+        except FileNotFoundError:
+            mid = None
+        if mid:
+            with connect() as c:
+                row = c.execute('SELECT * FROM media WHERE id=? AND owner=? AND attached=0',
+                                (mid, user['id'])).fetchone()
+            if row and db.original_path(row).is_file():
+                return {'offset': total, 'id': mid}
+        try:
+            pos = partial.stat().st_size
+        except FileNotFoundError:
+            pos = 0
+        # 完整分片尚无回执时仍须由上传接口做最终校验。
+        return {'offset': pos if pos < total else 0}
+
+
+def _partial_usage(clean=False):
+    count = size = reclaimable = removed = 0
+    for path in (db.DATA / 'tmp').glob('resume-*.part'):
+        match = re.fullmatch(r'resume-([0-9a-f]{64})[.]part', path.name)
+        if not match:
+            continue
+        with _chunk_locks[int(match[1][:2], 16) % len(_chunk_locks)]:
+            try:
+                if path.is_symlink() or not path.is_file():
+                    continue
+                st = path.stat()
+                if now() - st.st_mtime > 3600:
+                    if clean:
+                        path.unlink()
+                        removed += st.st_size
+                        continue
+                    reclaimable += st.st_size
+                size += st.st_size
+                count += 1
+            except FileNotFoundError:
+                continue
+    return {'count': count, 'bytes': size, 'reclaimable': reclaimable, 'removed': removed}
+
+
+@app.post('/api/storage/clear-partials')
+def clear_partials(user=Depends(current_user)):
+    if not user['admin']:
+        raise HTTPException(403, '需要管理员账号')
+    return _partial_usage(clean=True)
+
+
 @app.post('/api/media/chunk')
 def media_chunk(request: Request, digest: str = Form(...), total: int = Form(...),
                 offset: int = Form(...), file: UploadFile = File(...),
@@ -3198,10 +3266,7 @@ def media_chunk(request: Request, digest: str = Form(...), total: int = Form(...
     buf = file.file.read(2 * 1024 * 1024 + 1)
     if not buf or len(buf) > 2 * 1024 * 1024 or offset + len(buf) > total:
         raise HTTPException(422, '分片长度错误')
-    key = hashlib.sha256(db.dumps([user['id'], digest, total, mime, file.filename,
-                                    gps_lat, gps_lng]).encode()).hexdigest()
-    partial = db.DATA / 'tmp' / ('resume-' + key + '.part')
-    receipt = partial.with_suffix('.done')
+    key, partial, receipt = _chunk_paths(user, digest, total, mime, file.filename, gps_lat, gps_lng)
     with _chunk_locks[int(key[:2], 16) % len(_chunk_locks)]:
         if receipt.is_file():
             mid = receipt.read_text(encoding='ascii')
@@ -3476,6 +3541,48 @@ def _after_cursor(item: dict, sort: str, cur: dict) -> bool:
     if item_ht == 1:
         return False
     return (-item['created'], item['id']) > (-cur_c, cur_id)
+
+
+@app.post('/api/photos/duplicates')
+def duplicate_photos(body: dict, user=Depends(current_user)):
+    # 只比较普通相册内可见的照片。不返回原图、文件名、相册或未请求的摘要。
+    files = body.get('files')
+    if not isinstance(files, list) or not 1 <= len(files) <= 100:
+        raise HTTPException(422, '请提供需要检查的照片')
+    wanted = {}
+    for item in files:
+        if (not isinstance(item, dict) or type(item.get('size')) is not int or item['size'] <= 0
+                or not isinstance(item.get('digest'), str)
+                or not re.fullmatch('[0-9a-f]{64}', item['digest'])):
+            raise HTTPException(422, '照片校验信息不完整')
+        wanted.setdefault(item['size'], set()).add(item['digest'])
+    with connect() as c:
+        visible = {item['id'] for item in _photo_candidates(c, user_id=user['id'])}
+        args = ','.join('?' for _ in wanted)
+        rows = [row for row in c.execute(f'SELECT * FROM media WHERE size IN ({args})', tuple(wanted))
+                if row['id'] in visible]
+    found = set()
+    budget = 512 * 1024**2
+    complete = True
+    for row in rows:
+        targets = wanted[row['size']] - found
+        if not targets:
+            continue
+        if row['size'] > budget:
+            complete = False
+            continue
+        budget -= row['size']
+        try:
+            with db.original_path(row).open('rb') as src:
+                h = hashlib.sha256()
+                for block in iter(lambda: src.read(1024 * 1024), b''):
+                    h.update(block)
+        except OSError:
+            complete = False
+            continue
+        if h.hexdigest() in targets:
+            found.add(h.hexdigest())
+    return {'duplicates': sorted(found), 'complete': complete}
 
 
 @app.get('/api/photos')
@@ -5042,6 +5149,7 @@ def storage_usage(user=Depends(current_user)):
         media_count = c.execute('SELECT count(*) FROM media').fetchone()[0]
     return {'total': sum(by_kind.values()) + db_size + wal_size + pdb_size + pwal_size + backups_size,
             'media_by_kind': by_kind, 'media_by_zone': by_zone,
+            'partial_uploads': _partial_usage(),
             'media_by_month': dict(sorted(by_month.items())[-12:]),
             'db': db_size + wal_size + pdb_size + pwal_size, 'backups': backups_size,
             'disk_free': usage.free, 'disk_total': usage.total,

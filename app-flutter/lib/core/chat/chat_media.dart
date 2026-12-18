@@ -133,22 +133,55 @@ Future<String> uploadChatMediaFile(
   void Function(double progress)? onProgress,
   double? gpsLat,
   double? gpsLng,
+  bool albumUpload = false,
+  String? contentDigest,
+  void Function(int bytes)? onResume,
 }) async {
   final source=File(filePath);
   final size=await source.length();
-  if(size>=8*1024*1024 && mimeOfName(filename).isNotEmpty){
+  if(size >= (albumUpload ? 2 : 8) * 1024 * 1024 && mimeOfName(filename).isNotEmpty){
     final error=validateUploadFile(filename,size);
     if(error!=null)throw MediaValidationError(error);
-    final digest=(await sha256.bind(source.openRead()).first).toString();
-    var offset=0;
+    final digest = contentDigest ?? (await sha256.bind(source.openRead()).first).toString();
+    var offset = 0;
+    if (albumUpload) {
+      final response = await dio.post('/api/media/chunk/status', data: {
+        'digest': digest, 'total': size, 'filename': filename,
+        'mime': mimeOfName(filename),
+        if (_isValidGpsPair(gpsLat, gpsLng)) ...{
+          'gps_lat': gpsLat.toString(), 'gps_lng': gpsLng.toString(),
+        },
+      });
+      if (response.statusCode != 404 && response.statusCode != 405) {
+        final status = readPayload<Map>(response);
+        final pos = status['offset'];
+        if (pos is! int || pos < 0 || pos > size) {
+          throw const MediaValidationError('续传位置无效，请重试');
+        }
+        if (pos == size) {
+          final id = status['id'];
+          if (id is! String || id.isEmpty) {
+            throw const MediaValidationError('续传回执无效，请重试');
+          }
+          onProgress?.call(1);
+          return id;
+        }
+        offset = pos;
+        if (offset > 0) {
+          onResume?.call(offset);
+          onProgress?.call(offset / size);
+        }
+      }
+    }
     var retries=0;
     var rewinds=0;
     while(offset<size){
-      final end=(offset+2*1024*1024).clamp(0,size);
+      final start = offset;
+      final end=(start+2*1024*1024).clamp(0,size);
       final data=FormData.fromMap({
         'digest':digest,'total':size,'offset':offset,
         if(_isValidGpsPair(gpsLat,gpsLng))...{'gps_lat':gpsLat.toString(),'gps_lng':gpsLng.toString()},
-        'file':MultipartFile.fromStream(()=>source.openRead(offset,end),end-offset,
+        'file':MultipartFile.fromStream(()=>source.openRead(start,end),end-start,
           filename:filename,contentType:DioMediaType.parse(mimeOfName(filename))),
       });
       try{

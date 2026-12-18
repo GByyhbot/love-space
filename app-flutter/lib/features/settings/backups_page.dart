@@ -27,6 +27,7 @@ import '../../core/timeline/timeline_data.dart' show timelineDateLabel;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'backups_api.dart';
 import '../../core/theme/tokens.dart';
+import '../../core/ui/glass_dialog.dart';
 
 class BackupsPage extends ConsumerStatefulWidget {
   const BackupsPage({super.key});
@@ -192,6 +193,41 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
     );
   }
 
+  bool _cleaning = false;
+
+  Future<void> _clearPartials(StorageUsage usage) async {
+    if (_cleaning) return;
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: const Text('清理未完成的上传？'),
+        content: Text('将清理两人超过 1 小时没有进度的上传分片，预计释放 ${formatStorageSize(usage.reclaimable)}。这些文件需要重新上传。已保存的照片、视频和备份不受影响。'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('确认清理')),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || _cleaning) return;
+    setState(() => _cleaning = true);
+    try {
+      final dio = await _dio();
+      final data = api.readPayload<Map>(await dio.post('/api/storage/clear-partials'));
+      final removed = data['removed'] as num;
+      if (!mounted) return;
+      ref.read(chatToastProvider.notifier).show(
+        '已释放 ${formatStorageSize(removed)}', tone: ChatToastTone.success,
+      );
+      await _load();
+    } catch (_) {
+      if (mounted) {
+        ref.read(chatToastProvider.notifier).show('清理结果未确认，请刷新查看', tone: ChatToastTone.error);
+      }
+    } finally {
+      if (mounted) setState(() => _cleaning = false);
+    }
+  }
+
   Widget _storageCard(BuildContext context, StorageUsage s) {
     final theme = Theme.of(context);
     final kinds = <String, num>{
@@ -232,6 +268,20 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
               key: const Key('backups-meta'),
               style: theme.textTheme.bodySmall,
             ),
+            if (s.albumBytes != null || s.partialBytes != null) ...[
+              const Divider(height: 24),
+              if (s.albumBytes != null)
+                Text('相册分区  ${formatStorageSize(s.albumBytes!)}'),
+              if (s.partialBytes != null)
+                Text('未完成上传  ${formatStorageSize(s.partialBytes!)}'),
+              if (s.reclaimable > 0)
+                TextButton.icon(
+                  key: const Key('clear-stale-uploads'),
+                  onPressed: _cleaning ? null : () => _clearPartials(s),
+                  icon: const Icon(Icons.cleaning_services_outlined),
+                  label: Text('清理闲置分片 · ${formatStorageSize(s.reclaimable)}'),
+                ),
+            ],
           ],
         ),
       ),

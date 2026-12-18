@@ -84,6 +84,9 @@ class StorageUsage {
     required this.diskTotal,
     required this.recordCount,
     required this.mediaCount,
+    this.albumBytes,
+    this.partialBytes,
+    this.reclaimable = 0,
   });
 
   /// 服务端 `total`（已含 db/wal/period/backups，客户端不重算）。
@@ -111,6 +114,9 @@ class StorageUsage {
   final int recordCount;
 
   final int mediaCount;
+  final num? albumBytes;
+  final num? partialBytes;
+  final num reclaimable;
 
   /// 三类媒体之和（Web `Object.values(media_by_kind).reduce`）——只用于
   /// 媒体条宽比例，不参与存储数字呈现。
@@ -120,7 +126,11 @@ class StorageUsage {
     final kinds = (j['media_by_kind'] as Map?)?.cast<String, dynamic>() ??
         const <String, dynamic>{};
     num kind(String k) => (kinds[k] as num?) ?? 0;
+    final partials = j['partial_uploads'] as Map?;
     return StorageUsage(
+      albumBytes: (j['media_by_zone'] as Map?)?['album'] as num?,
+      partialBytes: partials?['bytes'] as num?,
+      reclaimable: (partials?['reclaimable'] as num?) ?? 0,
       total: (j['total'] as num?) ?? 0,
       imageBytes: kind('image'),
       videoBytes: kind('video'),

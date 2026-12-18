@@ -11,8 +11,13 @@ library;
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart' show Dio;
 import 'package:flutter/material.dart';
+
+import '../../core/ui/glass_dialog.dart';
 
 import '../../core/ui/photo_upload_feedback.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -33,6 +38,10 @@ import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../settings/settings_widgets.dart' show GlassActionBar;
 import 'composer_sheet.dart' show AlbumChoice, ComposerMedia, fetchAlbumList,
     pickOriginalImageFiles, pickVideoFile;
+
+Future<String> _photoHash(String path) => Isolate.run(() async {
+  return (await sha256.bind(File(path).openRead()).first).toString();
+});
 
 /// 打开传照片 sheet（发布抽屉「传照片」与相册页上传入口共用）。
 /// [initialAlbum] 非空时预选对应相册分类；上传成功返回 true。
@@ -104,9 +113,10 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     await ensurePhotoLocationPermission(ref, context);
     if (!mounted) return;
     final picked = await pickOriginalImageFiles();
-    if (picked.isEmpty || !mounted) return;
+    if (picked.isEmpty || !mounted || _uploading) return;
     for (final f in picked) {
       final bytes = await File(f.path).length();
+      if (!mounted || _uploading) return;
       final err = validateUploadFile(f.name, bytes);
       if (err != null) {
         _toast('${f.name}：$err', tone: ChatToastTone.warning);
@@ -130,6 +140,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
     final v = await pickVideoFile();
     if (v == null || !mounted) return;
     final bytes = await File(v.path).length();
+    if (!mounted || _uploading) return;
     final err = validateUploadFile(v.name, bytes);
     if (err != null) {
       _toast('${v.name}：$err', tone: ChatToastTone.warning);
@@ -161,13 +172,85 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         lower.endsWith('.3gp');
   }
 
+  String? _stage;
+
+  Future<bool> _checkPhotos(Dio dio, Map<ComposerMedia, String> hashes) async {
+    final files = <String, int>{};
+    final redundant = <ComposerMedia>{};
+    for (final m in _media) {
+      if (m.uploadedId != null || _isVideo(m.localFile.name)) continue;
+      final file = File(m.localFile.path);
+      final digest = await _photoHash(file.path);
+      if (!mounted) return false;
+      hashes[m] = digest;
+      if (files.containsKey(digest)) redundant.add(m);
+      files[digest] = await file.length();
+    }
+    if (files.isEmpty) return true;
+    var complete = false;
+    final existing = <String>{};
+    try {
+      final response = await dio.post('/api/photos/duplicates', data: {
+        'files': [
+          for (final entry in files.entries)
+            {'digest': entry.key, 'size': entry.value},
+        ],
+      });
+      final data = readPayload<Map>(response);
+      existing.addAll((data['duplicates'] as List).whereType<String>());
+      complete = data['complete'] == true;
+    } catch (_) {
+      // 旧服务器或读取失败时提示检查范围，仍允许本人决定是否继续。
+    }
+    if (!mounted) return false;
+    final matches = hashes.keys.where((m) => existing.contains(hashes[m])).toSet();
+    final skip = {...redundant, ...matches};
+    if (skip.isEmpty && complete) return true;
+    final decision = await showGlassDialog<int>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text(skip.isEmpty ? '未完成相册查重' : '发现 ${skip.length} 张重复照片'),
+        content: Text([
+          if (redundant.isNotEmpty) '本次选择中有 ${redundant.length} 张内容重复，只保留第一份。',
+          if (matches.isNotEmpty) '普通相册已有 ${existing.length} 张相同原图，可跳过或再上传一份。',
+          if (!complete) '部分原图无法核对，继续上传可能产生重复。',
+          ...skip.take(3).map((m) => m.localFile.name),
+        ].join('\n')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('返回')),
+          if (matches.isNotEmpty)
+            TextButton(onPressed: () => Navigator.pop(ctx, 1), child: const Text('保留已有照片并上传')),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 2),
+            child: Text(skip.isEmpty ? '继续上传' : '跳过重复'),
+          ),
+        ],
+      ),
+    );
+    if (!mounted || decision == null) return false;
+    setState(() => _media.removeWhere((decision == 1 ? redundant : skip).contains));
+    if (_media.isEmpty) {
+      _toast('已跳过所有重复照片');
+      return false;
+    }
+    return true;
+  }
+
   Future<void> _submit() async {
     if (_uploading || _media.isEmpty) return;
     setState(() { _uploading = true; _error = null; });
     try {
       // 多张并行上传 + 最低可见时长动画：每张各自播放进度与完成勾，全部走完再发布关层。
       final dio = await ref.read(dioProvider.future);
-      final motion = mounted && context.motionOn;
+      if (!mounted) return;
+      final hashes = <ComposerMedia, String>{};
+      setState(() => _stage = '正在核对照片内容…');
+      if (!await _checkPhotos(dio, hashes) || !mounted) {
+        if (mounted) setState(() { _uploading = false; _stage = null; });
+        return;
+      }
+      setState(() => _stage = null);
+      final motion = context.motionOn;
       final ids = List<String?>.filled(_media.length, null);
       final pendingIndices = <int>[];
       for (var i = 0; i < _media.length; i++) {
@@ -204,6 +287,13 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                 m.localFile.name,
                 gpsLat: m.localFile.gpsLat,
                 gpsLng: m.localFile.gpsLng,
+                albumUpload: true,
+                contentDigest: hashes[m],
+                onResume: (bytes) {
+                  if (mounted) {
+                    setState(() => _stage = '从已上传的 ${(bytes / 1048576).toStringAsFixed(1)} MB 继续');
+                  }
+                },
                 onProgress: onRealProgress,
               ),
               onVisualUpdate: (displayProgress, complete) {
@@ -410,6 +500,8 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
               ),
             ),
           ),
+        if (_uploading && _stage != null)
+          Text(_stage!, style: theme.textTheme.bodySmall),
         if (_error != null)
           Padding(
             padding: const EdgeInsets.only(top: 6),
