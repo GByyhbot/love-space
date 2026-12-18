@@ -28,43 +28,47 @@ class AppEmptyView extends StatelessWidget {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final contrast = MediaQuery.highContrastOf(context);
-    return Center(
-      heightFactor: 1,
-      child: SingleChildScrollView(
-        primary: false,
-        padding: padding,
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Spacing.lg),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              ExcludeSemantics(
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: cs.primaryContainer.withValues(alpha: contrast ? 1 : 0.42),
-                  ),
-                  child: Padding(
-                    padding: const EdgeInsets.all(Spacing.md),
-                    child: Icon(icon, size: 44, color: contrast ? cs.onPrimaryContainer : cs.outline),
-                  ),
+    final content = Padding(
+      padding: padding,
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 360),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Spacing.lg),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            ExcludeSemantics(
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: cs.primaryContainer.withValues(alpha: contrast ? 1 : 0.42),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(Spacing.md),
+                  child: Icon(icon, size: 44, color: contrast ? cs.onPrimaryContainer : cs.outline),
                 ),
               ),
-              const SizedBox(height: Spacing.md),
-              Semantics(
-                header: true,
-                child: Text(title, textAlign: TextAlign.center,
-                    style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
-              ),
-              if (hint.trim().isNotEmpty) ...[
-                const SizedBox(height: Spacing.gap),
-                Text(hint, textAlign: TextAlign.center,
-                    style: AppType.caption(theme, color: contrast ? cs.onSurface : cs.outline)),
-              ],
-            ]),
-          ),
+            ),
+            const SizedBox(height: Spacing.md),
+            Semantics(
+              header: true,
+              child: Text(title, textAlign: TextAlign.center,
+                  style: theme.textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w600)),
+            ),
+            if (hint.trim().isNotEmpty) ...[
+              const SizedBox(height: Spacing.gap),
+              Text(hint, textAlign: TextAlign.center,
+                  style: AppType.caption(theme, color: contrast ? cs.onSurface : cs.outline)),
+            ],
+          ]),
         ),
       ),
+    );
+    // 已有纵向列表负责滚动时，不创建嵌套的滚动区域。
+    final inList = Scrollable.maybeOf(context, axis: Axis.vertical) != null;
+    return Center(
+      heightFactor: 1,
+      child: inList
+          ? content
+          : SingleChildScrollView(primary: false, child: content),
     );
   }
 }

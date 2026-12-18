@@ -4,6 +4,7 @@ import 'package:love_space/core/theme/glass_luminance.dart';
 import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/ui/empty_view.dart';
+import 'package:love_space/core/ui/error_view.dart';
 import 'package:love_space/core/ui/glass_button.dart';
 import 'package:love_space/core/ui/liquid_glass.dart';
 
@@ -56,5 +57,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(BackdropFilter), findsNothing);
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('列表内空态与错误提示沿用外层滚动', (tester) async {
+    await tester.pumpWidget(MaterialApp(home: Scaffold(body: ListView(
+      children: [
+        const AppEmptyView(icon: Icons.photo, title: '暂无照片', hint: '尝试添加照片'),
+        AppErrorView(detail: '暂时不可用', onRetry: () {}),
+      ],
+    ))));
+    expect(find.byType(Scrollable), findsOneWidget);
   });
 }

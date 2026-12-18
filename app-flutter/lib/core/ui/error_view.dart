@@ -26,25 +26,29 @@ class AppErrorView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final content = Padding(
+      padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: 48),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Icon(Icons.error_outline_rounded,
+            size: 44, color: theme.colorScheme.error),
+        const SizedBox(height: Spacing.md),
+        Text(detail,
+            textAlign: TextAlign.center,
+            style: AppType.caption(theme, color: theme.colorScheme.error)),
+        const SizedBox(height: Spacing.gap),
+        OutlinedButton.icon(
+          onPressed: onRetry,
+          icon: const Icon(Icons.refresh_rounded, size: 18),
+          label: const Text('重试'),
+        ),
+      ]),
+    );
+    // 已有纵向列表负责滚动时，不创建嵌套的滚动区域。
+    final inList = Scrollable.maybeOf(context, axis: Axis.vertical) != null;
     return Center(
-      child: SingleChildScrollView(
-        primary: false,
-        padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: 48),
-        child: Column(mainAxisSize: MainAxisSize.min, children: [
-          Icon(Icons.error_outline_rounded,
-              size: 44, color: theme.colorScheme.error),
-          const SizedBox(height: Spacing.md),
-          Text(detail,
-              textAlign: TextAlign.center,
-              style: AppType.caption(theme, color: theme.colorScheme.error)),
-          const SizedBox(height: Spacing.gap),
-          OutlinedButton.icon(
-            onPressed: onRetry,
-            icon: const Icon(Icons.refresh_rounded, size: 18),
-            label: const Text('重试'),
-          ),
-        ]),
-      ),
+      child: inList
+          ? content
+          : SingleChildScrollView(primary: false, child: content),
     );
   }
 }
