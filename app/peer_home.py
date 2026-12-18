@@ -7,6 +7,8 @@ MAX_AGE = 180
 ENTER_M = 150
 EXIT_M = 300
 CONFIRM_SEC = 30
+# Fresh stationary heartbeats can arrive about 15 minutes apart.
+HEARTBEAT_GAP = 20 * 60
 
 
 def key(user_id):
@@ -58,7 +60,7 @@ def observe(c, user_id, points, now):
         ts = p['ts']
         if ts <= state['last'] or not reliable(p, now):
             continue
-        if ts - state['last'] > MAX_AGE:
+        if ts - state['last'] > HEARTBEAT_GAP:
             state.pop('since', None)
         state['last'] = ts
         distance = peer_agg.haversine_m(state['lat'], state['lng'], p['lat'], p['lng'])

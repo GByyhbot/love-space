@@ -479,17 +479,19 @@ def build_snapped_display(c, user_id, day, points, stays, ranges, *, now=None, b
 CONTINUOUS_TRACK_GAP_SEC = 30 * 60
 
 
-MOVING_GAP_SEC = 120
+FAST_GAP_SEC = 90
+MOVING_GAP_SEC = 150
 
 
 def breaks_continuity(a, b, *, same_stay=False):
     gap = b['ts'] - a['ts']
     if gap > CONTINUOUS_TRACK_GAP_SEC:
         return True
-    if gap <= MOVING_GAP_SEC:
+    fast = min(a.get('speed') or 0, b.get('speed') or 0) >= WALK_MAX
+    if gap <= (FAST_GAP_SEC if fast else MOVING_GAP_SEC):
         return False
     # 低速且没有离开停留范围的心跳允许稀疏，移动缺口绝不补线。
-    return (max(a.get('speed') or 0, b.get('speed') or 0) > STILL_MAX
+    return (max(abs(a.get('speed') or 0), abs(b.get('speed') or 0)) > STILL_MAX
             or not same_stay)
 
 

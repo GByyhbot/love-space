@@ -32,6 +32,9 @@ class _NativeMock {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_native, (call) async {
       switch (call.method) {
+        case 'applyPolicy':
+        case 'toggleState':
+          return {'ok': true};
         case 'toggle':
           toggleCalls++;
           lastEnable = (call.arguments as Map)['enable'] as bool?;
@@ -99,6 +102,20 @@ void main() {
     expect(fetched, isFalse);
     expect(mock.toggleCalls, 0);
     expect(await hasPeerConsent(), isFalse);
+  });
+
+  test('确认后启用，撤回后即使重新启动也不采集', () async {
+    SharedPreferences.setMockInitialValues({});
+    final session = await peerSessionDigest();
+    expect(session, isNotNull);
+    expect(await activatePeerSharing(const PeerShareSettings(), session!), isTrue);
+    expect(await hasPeerConsent(), isTrue);
+    expect(mock.toggleCalls, 1);
+    await revokePeerConsent();
+    expect(await hasPeerConsent(), isFalse);
+    expect(await readPeerExpectedOn(), isFalse);
+    await peerStateCollectionAutoStart(dio: () async => throw StateError('unexpected'));
+    expect(mock.toggleCalls, 1);
   });
 
   test('停用、暂停、旧低档均不符合恢复条件', () {

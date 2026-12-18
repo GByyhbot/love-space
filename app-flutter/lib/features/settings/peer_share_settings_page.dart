@@ -66,7 +66,8 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     }
   }
 
-  Future<void> _refreshStatus() async {
+  Future<void> _refreshStatus({bool pullUsage = false}) async {
+    if (pullUsage && _consented) await pullUsageSamples();
     final status = await peerVerifyStatus();
     final perms = await peerPermissionStatus();
     final consent = await hasPeerConsent();
@@ -137,7 +138,9 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           ],
         ),
       );
-      if (!mounted || ok != true || !await hasPeerConsent() || !mounted) return;
+      if (!mounted || ok != true) return;
+      final authorized = await hasPeerConsent();
+      if (!mounted || !authorized || _saving) return;
     }
     setState(() => _savingHome = true);
     try {
@@ -156,6 +159,30 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
       }
     } finally {
       if (mounted) setState(() => _savingHome = false);
+    }
+  }
+
+  Future<void> _stopLocally() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    try {
+      await revokePeerConsent();
+      if (!mounted) return;
+      await _refreshStatus();
+      if (!mounted) return;
+      ref.read(chatToastProvider.notifier).show(
+        '已撤回本机授权，请联网后再确认服务端停止共享',
+        tone: ChatToastTone.warning,
+      );
+    } catch (_) {
+      if (mounted) {
+        ref.read(chatToastProvider.notifier).show(
+          '本机停用未能确认，请检查系统权限',
+          tone: ChatToastTone.error,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
   }
 
@@ -188,10 +215,11 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     final toast = ref.read(chatToastProvider.notifier);
     var savedOnServer = false;
     try {
+      final client = ref.read(api.dioProvider.future);
       if (!enable) await revokePeerConsent();
       final session = enable ? await peerSessionDigest() : null;
       if (enable && session == null) throw StateError('会话失效');
-      final dio = await ref.read(api.dioProvider.future);
+      final dio = await client;
       final next = enable
           ? PeerShareSettings(policy: PeerPolicy(
               sensitivePkgs: current.policy.sensitivePkgs,
@@ -241,7 +269,14 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
         top: !widget.embedded,
         child: s == null
             ? (_error != null
-                ? AppErrorView(detail: _error!, onRetry: _load)
+                ? Column(children: [
+                    Expanded(child: AppErrorView(detail: _error!, onRetry: _load)),
+                    if (_consented || _running)
+                      TextButton(
+                        onPressed: _saving ? null : _stopLocally,
+                        child: const Text('停止本机采集'),
+                      ),
+                  ])
                 : const AppProgress())
             : ListView(
                 key: const Key('peer-share-scroll'),

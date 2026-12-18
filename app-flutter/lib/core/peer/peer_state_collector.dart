@@ -14,14 +14,13 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
+import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart' show readSessionToken;
+import 'peer_expected_state.dart' show writePeerExpectedOn;
 import 'peer_locator.dart';
-
-import 'package:dio/dio.dart';
-import 'package:flutter/services.dart';
-
 import 'peer_policy.dart';
 import 'peer_report_api.dart';
 import 'peer_report_queue.dart';
@@ -428,11 +427,15 @@ Future<void> stopPeerSharing() async {
 }
 
 Future<void> revokePeerConsent() async {
+  final stopping = stopPeerSharing();
   try {
-    await stopPeerSharing();
-  } finally {
     final prefs = await SharedPreferences.getInstance();
-    if (!await prefs.remove(_consentKey)) throw StateError('无法清除本机授权');
+    if (!await prefs.remove(_consentKey)) {
+      throw StateError('无法清除本机授权');
+    }
+    await writePeerExpectedOn(false);
+  } finally {
+    await stopping;
   }
 }
 
@@ -440,13 +443,22 @@ Future<bool> activatePeerSharing(PeerShareSettings settings, String session) asy
   if (!fullPeerSharing(settings) || session != await peerSessionDigest()) {
     return false;
   }
-  _revision++;
+  final revision = ++_revision;
   final prefs = await SharedPreferences.getInstance();
+  if (revision != _revision) return false;
   if (!await prefs.setString(_consentKey, session)) return false;
-  if (!await applyPeerPolicy(settings.policy, force: true)) return false;
-  _acceptSamples = await syncStateCollection(eventsOn: true);
+  if (revision != _revision) return false;
+  final applied = await applyPeerPolicy(settings.policy, force: true);
+  if (revision != _revision || !applied) return false;
+  final enabled = await syncStateCollection(eventsOn: true);
+  if (revision != _revision) return false;
+  _acceptSamples = enabled;
   final result = await peerVerifyToggle(true);
-  return _acceptSamples && result.ok;
+  if (revision != _revision) {
+    if (!_acceptSamples) await peerLogoutReset();
+    return false;
+  }
+  return enabled && result.ok;
 }
 
 /// 只恢复已确认的会话。网络失败、停用、旧版低档设置均不能走恢复路径。
@@ -463,7 +475,7 @@ Future<void> peerStateCollectionAutoStart({
       await stopPeerSharing();
       return;
     }
-    final settings = await fetchPeerSettings(await dio());
+    final settings = await fetchPeerSettings(await dio(), requirePolicy: true);
     if (revision != _revision) return;
     if (!fullPeerSharing(settings)) {
       await revokePeerConsent();
@@ -477,9 +489,13 @@ Future<void> peerStateCollectionAutoStart({
     if (!enabled) throw StateError('state');
     _acceptSamples = true;
     await peerLocatorAutoStart(resumeIfExpected: true);
-    if (revision != _revision) return;
+    if (revision != _revision) {
+      if (!_acceptSamples) await peerLogoutReset();
+      return;
+    }
     if (!peerVerifyOn) onFailure?.call('定位未恢复，请在报备设置中检查权限');
-    await syncUsageDays(days: 7);
+    // 不在重新授权后补交此前停用期间的历史用量。
+    if (revision != _revision || !await hasPeerConsent()) return;
     if (revision == _revision) await pullUsageSamples();
   } catch (_) {
     if (revision != _revision) return;

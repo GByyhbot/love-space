@@ -487,12 +487,32 @@ class PeerShareSettings {
 
 /// 读本人四项共享开关（失败抛 [PeerApiException]，**不回落全开**——
 /// 加载失败必须走错误态，不许拿默认全开冒充服务端真实配置）。
-Future<PeerShareSettings> fetchPeerSettings(Dio dio) async {
+Future<PeerShareSettings> fetchPeerSettings(
+  Dio dio, {
+  bool requirePolicy = false,
+}) async {
   final r = await dio.get('/api/peer/settings');
   final err = writeResponseError(r);
   if (err != null) throw PeerApiException(err);
   final raw = r.data;
   if (raw is! Map) throw const PeerApiException(genericErrorText);
+  if (requirePolicy) {
+    final policy = raw['policy'];
+    if (policy is! Map ||
+        policy['global_off'] is! bool ||
+        !policy.containsKey('paused_until') ||
+        (policy['paused_until'] != null && policy['paused_until'] is! num) ||
+        policy['sensitive_pkgs'] is! List ||
+        policy['battery'] is! bool ||
+        policy['battery_alert'] is! bool ||
+        !const ['location', 'track', 'events', 'usage'].every((k) => raw[k] is bool) ||
+        !const ['off', 'street', 'exact'].contains(policy['location_level']) ||
+        !const ['off', 'screen_only', 'full'].contains(policy['usage_level']) ||
+        !const ['off', 'top5', 'stream'].contains(policy['app_level']) ||
+        !const ['off', 'type_only', 'ssid'].contains(policy['network_level'])) {
+      throw const PeerApiException('未能核实报备授权');
+    }
+  }
   return PeerShareSettings.fromJson(raw);
 }
 

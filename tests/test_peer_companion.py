@@ -56,7 +56,7 @@ def test_no_false_stay_across_outage_or_motion():
     assert not peer_agg.cluster_stays([point(1), point(1900)])
     assert not peer_agg.cluster_stays([point(1), point(400, speed=4)])
     assert peer_agg.cluster_stays([point(1), point(901)])[0]['duration_sec'] == 900
-    samples = [point(1), point(61, acc=150), point(150, 31.002)]
+    samples = [point(1), point(61, acc=150), point(152, 31.002)]
     assert [len(r) for r in peer_agg.continuous_runs(samples)] == [1, 1]
 
 
@@ -68,3 +68,27 @@ def test_query_uses_actual_provider_and_rejects_bad_coordinates(client_a):
     assert client_a.post(LOCATION, json={'points': pts}).json()['accepted'] == 2
     result = client_a.get('/api/peer/track?date=2026-10-05').json()['mine']
     assert [p['ts'] for p in result['points']] == [start + 1]
+
+
+
+@pytest.mark.parametrize('speed,limit', [(3, 90), (1, 150), (None, 150)])
+def test_moving_gap_boundaries(speed, limit):
+    pts = [point(10, speed=speed), point(10 + limit, 31.002, speed=speed),
+           point(11 + 2 * limit, 31.004, speed=speed)]
+    assert [len(r) for r in peer_agg.continuous_runs(pts)] == [2, 1]
+
+
+def test_home_heartbeat_and_explicit_removal(client_a, monkeypatch):
+    base = int(db.now()) - 1300
+    monkeypatch.setattr(main, 'now', lambda: base)
+    client_a.post(LOCATION, json={'points': [point(base)]})
+    assert client_a.put(HOME, json={'enabled': True}).status_code == 200
+    for offset, lat in [(60, 31.01), (130, 31.01), (190, 31), (1120, 31)]:
+        current = base + offset
+        monkeypatch.setattr(main, 'now', lambda: current)
+        assert client_a.post(LOCATION, json={'points': [point(current, lat)]}).status_code == 200
+    with db.connect() as c:
+        assert c.execute("SELECT count(*) FROM peer_events WHERE type='arrive_place'").fetchone()[0] == 1
+    assert client_a.put(HOME, json={'enabled': False}).json() == {'enabled': False}
+    with db.connect() as c:
+        assert not c.execute("SELECT 1 FROM app_state WHERE key LIKE 'peer_home:%'").fetchone()
