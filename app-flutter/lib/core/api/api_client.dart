@@ -224,12 +224,12 @@ T readPayload<T>(Response<dynamic> response) {
 /// 根容器跨登录存活。新会话开始时换掉依赖标识，避免复用上一账号的数据。
 final sessionScopeProvider = Provider<Object>((ref) => Object());
 
-/// 通用 records 拉取（SSE other 事件 → invalidate 重拉）
+/// 首页仅展示心情和纪念日。动态由时光页独立分页，避免在首页下载全部历史动态。
 final recordsProvider = FutureProvider<List<Record>>((ref) async {
   ref.watch(sessionScopeProvider);
   final dio = await ref.watch(dioProvider.future);
   final r = await allRecordPages(dio, queryParameters: {
-    'kind': 'post,mood,anniversary',
+    'kind': 'mood,anniversary',
     'limit': 1000,
   });
   return readPayload<List>(r)

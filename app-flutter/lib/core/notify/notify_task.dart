@@ -95,7 +95,8 @@ class NotifyTaskHandler extends TaskHandler {
   // ── 运行态 ──────────────────────────────────────────────────────────
   NotifiedStore? _store;
   Dio? _dio;
-  StreamSubscription<List<int>>? _sseSub;
+  StreamSubscription<String>? _sseSub;
+  bool _waitingForSession = false;
   CancelToken? _sseCancel;
   Timer? _backoffTimer;
   Timer? _probeTimer;
@@ -204,6 +205,7 @@ class NotifyTaskHandler extends TaskHandler {
       case 'foreground':
         _foreground = msg['value'] == true;
         _foregroundAt = _now();
+        if (_foreground && _waitingForSession) _reconnectNow();
       case 'route':
         final newBase = (msg['base'] ?? '').toString();
         if (newBase.isNotEmpty && newBase != _base) {
@@ -215,7 +217,7 @@ class NotifyTaskHandler extends TaskHandler {
         }
       case 'session':
         final newToken = (msg['token'] ?? '').toString();
-        if (newToken.isNotEmpty && newToken != _token) {
+        if (newToken.isNotEmpty && (newToken != _token || _waitingForSession)) {
           _token = newToken;
           _dio?.close(force: true);
           _dio = null;
@@ -307,8 +309,9 @@ class NotifyTaskHandler extends TaskHandler {
 
   Future<void> _connect() async {
     if (_destroyed || !_running) return;
-    if (_connecting || _backoffTimer != null) return;
+    if (_waitingForSession || _connecting || _backoffTimer != null) return;
     _connecting = true;
+    _lastEventAt = _now();
     final token = CancelToken();
     _sseCancel = token;
     try {
@@ -325,7 +328,10 @@ class NotifyTaskHandler extends TaskHandler {
             headers: {'Cookie': '${AppConfig.sessionCookieName}=$_token'},
           ),
         );
+        if (token.isCancelled || _destroyed || !_running) return;
         if (rsp.statusCode == 401) {
+          token.cancel('unauthorized');
+          _waitingForSession = true;
           _setStatus('SSE 401，等待会话刷新',
               error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
           _log('SSE 401，等待会话刷新');
@@ -343,13 +349,14 @@ class NotifyTaskHandler extends TaskHandler {
       if (_destroyed || !_running || token.isCancelled || stream == null) {
         return;
       }
-      _attempt = 0;
       _lastEventAt = _now();
       _log('SSE 已连接');
-      _setStatus('SSE 已连接');
       unawaited(_sseSub?.cancel());
-      _sseSub = stream.listen(
-        _onChunk,
+      _carry = '';
+      _sseSub = const Utf8Decoder(allowMalformed: true).bind(stream).listen(
+        (chunk) {
+          if (identical(_sseCancel, token) && !token.isCancelled) _onChunk(chunk);
+        },
         onDone: () {
           if (identical(_sseCancel, token) && !token.isCancelled) {
             _log('SSE 流结束');
@@ -363,12 +370,14 @@ class NotifyTaskHandler extends TaskHandler {
           }
         },
       );
+      _setStatus('SSE 已连接');
       unawaited(_reconcileAfterConnect());
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel || token.isCancelled) {
         return;
       }
       if (e.response?.statusCode == 401) {
+        _waitingForSession = true;
         _setStatus('SSE 401，等待会话刷新',
             error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
         _log('SSE 401，等待会话刷新');
@@ -392,17 +401,24 @@ class NotifyTaskHandler extends TaskHandler {
 
   String _carry = '';
 
-  void _onChunk(List<int> chunk) {
+  void _onChunk(String chunk) {
     if (_destroyed || !_running) {
       _sseSub?.cancel();
       return;
     }
     _lastEventAt = _now();
-    _carry += utf8.decode(chunk, allowMalformed: true);
+    _carry += chunk;
     final parts = _carry.split('\n');
     _carry = parts.removeLast();
+    if (_carry.length > 256 * 1024) {
+      _scheduleRetry();
+      return;
+    }
     for (final raw in parts) {
       final line = raw.trim();
+      if (line.startsWith(': heartbeat') || line.startsWith('data:')) {
+        _attempt = 0;
+      }
       if (line.isEmpty || line.startsWith(':') || line.startsWith('retry:')) {
         continue; // padding/ready/heartbeat 注释帧 + retry 行
       }
@@ -661,7 +677,13 @@ class NotifyTaskHandler extends TaskHandler {
   // ── 退避 + 探测（死链自愈上限 <=35s）──────────────────────────────────
   void _scheduleRetry() {
     if (_destroyed || !_running || _backoffTimer != null) return;
+    // 旧连接出错时一并释放订阅并解除建连锁，否则下一次定时重试会直接返回。
+    final token = _sseCancel;
     _sseCancel = null;
+    _connecting = false;
+    _carry = '';
+    token?.cancel('retry');
+    unawaited(_sseSub?.cancel());
     _sseSub = null;
     _attempt += 1;
     final waitMs =
@@ -678,8 +700,10 @@ class NotifyTaskHandler extends TaskHandler {
   /// 距上次事件 >=25s 且探针 200 时，**无论 _sseSub 是否为空**，强掐旧流/在途请求并立即重连。
   Future<void> _probe() async {
     if (_destroyed || !_running) return;
+    if (_waitingForSession) return;
+    final observed = _sseCancel;
     final stale = _now().difference(_lastEventAt) >= kStaleStreamThreshold;
-    if (_sseSub != null && !stale) {
+    if ((_sseSub != null || _connecting) && !stale) {
       return;
     }
     try {
@@ -693,6 +717,9 @@ class NotifyTaskHandler extends TaskHandler {
         code = r.statusCode ?? 0;
       }
       if (_destroyed || !_running) return;
+      // 探测等候期间可能已切线或收到新心跳，不要掐断已经恢复的流。
+      if (_waitingForSession || !identical(observed, _sseCancel)) return;
+      if (_sseSub != null && _now().difference(_lastEventAt) < kStaleStreamThreshold) return;
       if (code == 200) {
         if (_backoffTimer != null || _sseSub == null || stale) {
           _log(stale ? 'SSE 假死 >=25s 且探针通，强掐重连' : '探针成功，立即重连');
@@ -721,6 +748,7 @@ class NotifyTaskHandler extends TaskHandler {
   }
 
   void _reconnectNow() {
+    _waitingForSession = false;
     _forceTearDownConnection();
     if (_running && !_destroyed) unawaited(_connect());
   }

@@ -330,6 +330,22 @@ void main() {
             },
         ];
 
+    test('首页汇总仅请求心情和纪念日，不再拉取历史动态', () async {
+      final queries = <Map<String, String>>[];
+      final adapter = _FakeAdapter((options, _) {
+        queries.add(options.uri.queryParameters);
+        return jsonOk(const []);
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = adapter;
+      final container = ProviderContainer(overrides: [
+        api.dioProvider.overrideWith((ref) async => dio),
+      ]);
+      addTearDown(container.dispose);
+      await container.read(api.recordsProvider.future);
+      expect(queries.single['kind'], 'mood,anniversary');
+    });
+
     test('翻页失败暂停自动请求，重试复用原游标', () async {
       final queries = <Map<String, String>>[];
       final adapter = _FakeAdapter((options, index) {

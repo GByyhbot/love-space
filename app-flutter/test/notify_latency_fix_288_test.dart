@@ -48,6 +48,89 @@ void main() {
     return handler;
   }
 
+  test('建连失败解除重入锁，退避结束自动重试', () async {
+    final handler = buildHandler(NotifiedStore('${tempDir.path}/retry.json'),
+        nowFn: DateTime.now);
+    final stream = StreamController<List<int>>.broadcast();
+    final recovered = Completer<void>();
+    var attempts = 0;
+    handler.connectStreamOverride = (_) async {
+      if (++attempts == 1) throw const SocketException('offline');
+      recovered.complete();
+      return stream.stream;
+    };
+    try {
+      await handler.connectForTest();
+      expect(handler.isConnecting, isFalse);
+      await recovered.future.timeout(kReconnectBase + const Duration(seconds: 2));
+      await Future<void>.delayed(Duration.zero);
+      expect(attempts, 2);
+      expect(handler.hasActiveStream, isTrue);
+    } finally {
+      await handler.onDestroy(DateTime.now(), false);
+      await stream.close();
+    }
+  });
+
+  test('后台探针返回前心跳恢复，不重建健康连接', () async {
+    var now = DateTime.utc(2026, 12, 19);
+    final handler = buildHandler(NotifiedStore('${tempDir.path}/probe.json'),
+        nowFn: () => now);
+    final stream = StreamController<List<int>>.broadcast(sync: true);
+    final probe = Completer<int>();
+    var calls = 0;
+    handler.statusProbeOverride = () => probe.future;
+    handler.connectStreamOverride = (_) async {
+      calls++;
+      return stream.stream;
+    };
+    try {
+      await handler.connectForTest();
+      now = now.add(const Duration(seconds: 26));
+      final pending = handler.probeForTest();
+      stream.add(utf8.encode(': heartbeat\n\n'));
+      probe.complete(200);
+      await pending;
+      expect(calls, 1);
+      expect(handler.hasActiveStream, isTrue);
+    } finally {
+      await handler.onDestroy(now, false);
+      await stream.close();
+    }
+  });
+
+  test('会话失效暂停后台探测，收到新会话后重新建立连接', () async {
+    final handler = buildHandler(NotifiedStore('${tempDir.path}/session.json'),
+        nowFn: DateTime.now);
+    final stream = StreamController<List<int>>.broadcast();
+    var calls = 0;
+    var probes = 0;
+    handler.statusProbeOverride = () async {
+      probes++;
+      return 200;
+    };
+    handler.connectStreamOverride = (_) async {
+      if (++calls == 1) {
+        final request = RequestOptions(path: '/api/events');
+        throw DioException(requestOptions: request,
+            response: Response(requestOptions: request, statusCode: 401));
+      }
+      return stream.stream;
+    };
+    try {
+      await handler.connectForTest();
+      await handler.probeForTest();
+      expect(probes, 0);
+      handler.onReceiveData({'type': 'session', 'token': 'new-session'});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 2);
+      expect(handler.hasActiveStream, isTrue);
+    } finally {
+      await handler.onDestroy(DateTime.now(), false);
+      await stream.close();
+    }
+  });
+
   test('死链自愈：24s 不重连；>=25s 即使 _sseSub 非空也强掐重连；并发 _connect 仅发起 1 条',
       () async {
     var now = DateTime.utc(2026, 11, 29, 12, 0, 0);

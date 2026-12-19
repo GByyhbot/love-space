@@ -72,7 +72,6 @@ class SseClient extends Notifier<SseState> {
   @override
   SseState build() {
     ref.onDispose(_teardown);
-    _lifecycle = AppLifecycleListener(onPause: _pause, onResume: _resume, onDetach: _teardown);
     ref.listen(baseProvider,(prev,next){
       if(next.hasValue && _running && _foreground && state.phase==SsePhase.connected){
         unawaited(_connect());
@@ -81,10 +80,19 @@ class SseClient extends Notifier<SseState> {
     return const SseState(phase: SsePhase.idle);
   }
 
-  void start() {
+  /// 由 UI 壳层传入生命周期，纯网络调用不依赖已初始化的 Flutter 视图。
+  void start({WidgetsBinding? binding}) {
     if (_running || _disposed) return;
     _running = true;
-    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    if (binding != null) {
+      _lifecycle ??= AppLifecycleListener(
+        binding: binding,
+        onPause: _pause,
+        onResume: _resume,
+        onDetach: _pause,
+      );
+    }
+    final lifecycle = binding?.lifecycleState;
     _foreground = lifecycle != AppLifecycleState.paused &&
         lifecycle != AppLifecycleState.hidden;
     _attempt = 0;

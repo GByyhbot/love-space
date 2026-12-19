@@ -1,17 +1,41 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
-import 'dart:ui' show AppLifecycleState;
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/api/route_health.dart';
+import 'package:love_space/core/ui/motion_indexed_stack.dart';
 import 'package:love_space/core/chat/local_video_poster.dart';
 import 'package:love_space/core/sse/sse_client.dart';
 
 void main() {
+  testWidgets('首屏只挂载指定页，访问后保留输入状态', (tester) async {
+    Widget app(int tab) => MaterialApp(
+      home: Scaffold(
+        body: MotionIndexedStack(
+          index: tab,
+          motion: false,
+          lazy: true,
+          children: const [Text('首页'), TextField(), Text('相册')],
+        ),
+      ),
+    );
+    await tester.pumpWidget(app(1));
+    expect(find.text('首页', skipOffstage: false), findsNothing);
+    expect(find.text('相册', skipOffstage: false), findsNothing);
+    await tester.enterText(find.byType(TextField), '保留筛选');
+    await tester.pumpWidget(app(2));
+    expect(find.text('相册'), findsOneWidget);
+    expect(find.byType(TextField, skipOffstage: false), findsOneWidget);
+    await tester.pumpWidget(app(1));
+    expect(find.text('保留筛选'), findsOneWidget);
+  });
+
+
   test('自动选线不等慢线，先失败的探测不会抢占成功结果', () async {
     final slow = Completer<bool>();
     final winner = firstHealthyRoute({
@@ -62,7 +86,7 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       final client = container.read(sseProvider.notifier);
-      client.start();
+      client.start(binding: binding);
       expect(container.read(sseProvider).phase, SsePhase.idle);
       void resume() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);

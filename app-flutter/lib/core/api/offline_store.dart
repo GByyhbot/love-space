@@ -50,6 +50,7 @@ class OfflineStore {
     }
     if (kind == 'trip' ||
         kind == 'post,mood,anniversary' ||
+        kind == 'mood,anniversary' ||
         kind ==
             'mood,note,wish,anniversary,question,habit,quest,ledger,music') {
       return kind;
@@ -127,7 +128,15 @@ class OfflineStore {
           final key = slot(r);
           if (id != null && key != null && transientFailure(e)) {
             if (generations[r] == epoch() && owner != null) offline = true;
-            final data = await get(id, key);
+            var data = await get(id, key);
+            // 升级后首次启动若离线，只从同一会话旧首页缓存提取仍需要的类型。
+            if (data == null && key == 'mood,anniversary') {
+              final old = await get(id, 'post,mood,anniversary');
+              if (old is List) {
+                data = old.where((row) => row is Map &&
+                    (row['kind'] == 'mood' || row['kind'] == 'anniversary')).toList();
+              }
+            }
             if (data != null &&
                 id == await scope() &&
                 generations[r] == epoch()) {

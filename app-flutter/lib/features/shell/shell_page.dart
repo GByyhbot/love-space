@@ -104,12 +104,16 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     };
     super.initState();
     // 认证后启动 SSE（脚手架打底；聊天页阶段直接复用 events 流）
-    Future.microtask(() => ref.read(sseProvider.notifier).start());
+    Future.microtask(() {
+      if (mounted) {
+        ref.read(sseProvider.notifier).start(binding: WidgetsBinding.instance);
+      }
+    });
     // 2.4.5 甲组：进入主框架（已登录态）→ 服务配置注入 + 拉起前台服务 +
     // 生命周期/线路跟随上报 + 消费服务判定结果。登出时 dispose → leaveShell。
     Future.microtask(() async {
       try {
-        await NotifyCoordinator.instance.enterShell(ref);
+        if (mounted) await NotifyCoordinator.instance.enterShell(ref);
       } catch (_) {
         // 通知装配失败绝不影响主链（无权限/插件异常等）
       }
@@ -394,7 +398,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                   topInset: topInset,
                   child: NotificationListener<ScrollNotification>(
                     onNotification: _onTabScroll,
-                    child: MotionIndexedStack(index: _tab, children: pages),
+                    child: MotionIndexedStack(index: _tab, lazy: true, children: pages),
                   ),
                 ),
               ),

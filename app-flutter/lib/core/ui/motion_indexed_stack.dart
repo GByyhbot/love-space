@@ -9,11 +9,15 @@ class MotionIndexedStack extends StatefulWidget {
     required this.index,
     required this.children,
     this.motion = true,
+    this.lazy = false,
   });
 
   final int index;
   final List<Widget> children;
   final bool motion;
+
+  /// 仅推迟尚未访问的页，访问过的页仍由 IndexedStack 保持挂载。
+  final bool lazy;
 
   @override
   State<MotionIndexedStack> createState() => _MotionIndexedStackState();
@@ -27,10 +31,19 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
     value: 1,
   );
   double _direction = 1;
+  final _visited = <int>{};
+
+  @override
+  void initState() {
+    super.initState();
+    _visited.add(widget.index);
+  }
 
   @override
   void didUpdateWidget(covariant MotionIndexedStack oldWidget) {
     super.didUpdateWidget(oldWidget);
+    _visited.removeWhere((i) => i >= widget.children.length);
+    _visited.add(widget.index);
     if (!widget.motion || !context.motionOn) {
       _animation.value = 1;
     } else if (oldWidget.index != widget.index) {
@@ -58,19 +71,22 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
         index: widget.index,
         children: [
           for (final (index, page) in widget.children.indexed)
-            AnimatedBuilder(
-              animation: _animation,
-              child: TickerMode(enabled: index == widget.index, child: page),
-              builder: (_, child) {
-                final progress = motion && index == widget.index
-                    ? Curves.easeOutCubic.transform(_animation.value)
-                    : 1.0;
-                return Transform.translate(
-                  offset: Offset((1 - progress) * 10 * _direction, 0),
-                  child: child,
-                );
-              },
-            ),
+            if (widget.lazy && !_visited.contains(index))
+              const SizedBox.shrink()
+            else
+              AnimatedBuilder(
+                animation: index == widget.index ? _animation : kAlwaysCompleteAnimation,
+                child: TickerMode(enabled: index == widget.index, child: page),
+                builder: (_, child) {
+                  final progress = motion && index == widget.index
+                      ? Curves.easeOutCubic.transform(_animation.value)
+                      : 1.0;
+                  return Transform.translate(
+                    offset: Offset((1 - progress) * 10 * _direction, 0),
+                    child: child,
+                  );
+                },
+              ),
         ],
       ),
     );
