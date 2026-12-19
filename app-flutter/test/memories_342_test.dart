@@ -21,6 +21,22 @@ class _Adapter implements HttpClientAdapter {
       Future<void>? cancelFuture) async {
     requests.add(options);
     final q = options.queryParameters;
+    if (options.path.endsWith('/stories')) {
+      final month = q['month'] ?? '2024-02';
+      final payload = {
+        'month': month, 'months': ['2024-02', '2024-01'],
+        'images': [], 'trips': [],
+        'chapters': [
+          for (final d in ['01', '02'])
+            {
+              'date': '$month-$d', 'title': '故事 $d', 'summary': '1 条动态',
+              'quote': '春天', 'moods': [], 'places': [], 'pictures': [],
+            },
+        ],
+      };
+      return ResponseBody.fromString(jsonEncode(payload), fail ? 500 : 200,
+          headers: {Headers.contentTypeHeader: ['application/json']});
+    }
     if (options.path.endsWith('/annual')) {
       final year = q['year'] ?? 2024;
       final payload = {
@@ -140,5 +156,46 @@ void main() {
     await tester.tap(find.text('暂时无法读取年度回忆，点此重试'));
     await tester.pumpAndSettle();
     expect(find.text('2 天回忆'), findsOneWidget);
+  });
+
+  testWidgets('故事滑动、切换自动相册保留日期、回看原记录', (tester) async {
+    final adapter = _Adapter();
+    await open(tester, adapter);
+    await tester.tap(find.byTooltip('回忆故事与自动相册'));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.last.path, '/api/memories/stories');
+    expect(find.text('故事 01'), findsOneWidget);
+    await tester.drag(find.byType(PageView), const Offset(-650, 0));
+    await tester.pumpAndSettle();
+    expect(find.text('第 2 / 2 天'), findsOneWidget);
+    await tester.tap(find.text('自动相册'));
+    await tester.pumpAndSettle();
+    expect(find.text('这个月还没有共享照片'), findsOneWidget);
+    await tester.tap(find.text('看故事'));
+    await tester.pumpAndSettle();
+    expect(find.text('故事 02'), findsOneWidget);
+    await tester.tap(find.text('回看这一天'));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.last.queryParameters, {'day': '2024-02-02'});
+  });
+
+  testWidgets('故事读取失败可重试，切月后从第一天开始', (tester) async {
+    final adapter = _Adapter();
+    await open(tester, adapter);
+    adapter.fail = true;
+    await tester.tap(find.byTooltip('回忆故事与自动相册'));
+    await tester.pumpAndSettle();
+    adapter.fail = false;
+    await tester.tap(find.text('暂时无法读取故事，点此重试'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('下一天'));
+    await tester.pumpAndSettle();
+    expect(find.text('故事 02'), findsOneWidget);
+    await tester.tap(find.text('2024-02'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('selection-2024-01')));
+    await tester.pumpAndSettle();
+    expect(adapter.requests.last.queryParameters, {'month': '2024-01'});
+    expect(find.text('故事 01'), findsOneWidget);
   });
 }

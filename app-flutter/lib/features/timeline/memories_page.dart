@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
+import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/sse/sse_client.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/selection_sheet.dart';
@@ -12,9 +13,11 @@ import '../auth/auth_state.dart';
 import '../chat/media_bubble_widgets.dart' show MediaImageView;
 import '../home/on_this_day_page.dart' show MemoryRecordTile;
 import '../shell/glass_page_scaffold.dart';
+import 'image_viewer.dart' show ImageViewerPage;
 import 'record_story_sheet.dart';
 
 part 'annual_memories_page.dart';
+part 'memory_stories_page.dart';
 
 class MemoriesPage extends ConsumerStatefulWidget {
   const MemoriesPage({super.key, this.day, this.initialMonth = ''});
@@ -175,6 +178,14 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage>
     return GlassPageScaffold(
       title: widget.day ?? '我们的回忆',
       actions: [
+        if (!_detail)
+          IconButton(
+            tooltip: '回忆故事与自动相册',
+            icon: const Icon(Icons.collections_bookmark_outlined),
+            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => _MemoryStoriesPage(month: _month, place: _place),
+            )),
+          ),
         if (!_detail)
           IconButton(
             tooltip: '双人年度回忆',

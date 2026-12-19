@@ -58,13 +58,15 @@ def _index(c, user_id, today, tz):
         day = date.isoformat()
         group = groups.setdefault(day, {
             'date': day, 'ids': [], 'counts': {}, 'pictures': {}, 'authors': set(),
-            'journeys': [], 'places': {}, 'moods': [], 'titles': {}, 'quote': '',
+            'journeys': [], 'trip_photos': {}, 'places': {}, 'moods': [], 'titles': {}, 'quote': '',
         })
         if kind == 'trip':
             # 旅记按出发日归档。只有到访勾选算一站，不能用照片推断到访。
             visits = [e['name'] for e in body.get('entries', [])
                       if e.get('type') == 'stop' and e.get('done') and e.get('name')
                       and (e.get('day') or 1) <= (today - date).days + 1]
+            if photos:
+                group['trip_photos'][row['id']] = list(dict.fromkeys(photos))
             group['journeys'].append({
                 'id': row['id'], 'date': day, 'title': _brief(body.get('title')),
                 'visits': visits, 'photos': len(set(photos)),
@@ -146,7 +148,34 @@ def _annual(groups, year, today):
     }
 
 
-def page(user_id, month='', day='', before='', offset=0, place='', *, year=None):
+def _stories(c, groups, month, place):
+    # 地点和月筛选沿用每日回忆语义；旅记相册仅引用该旅记的照片。
+    matching = [g for g in groups.values() if not place or place in g['places']]
+    months = list(dict.fromkeys(g['date'][:7] for g in matching))
+    selected = month or (months[0] if months else '')
+    chapters, trips, pictures = [], [], {}
+    for group in reversed(matching):
+        if group['date'][:7] != selected:
+            continue
+        ids = list(group['pictures'])
+        chapters.append(dict(_card(group), pictures=ids))
+        pictures.update(dict.fromkeys(ids))
+        for trip in group['journeys']:
+            photos = group['trip_photos'].get(trip['id'])
+            if photos:
+                trips.append({'id': trip['id'], 'date': trip['date'],
+                              'title': trip['title'], 'pictures': photos})
+    # 仅补充查看器所需的文件类型，不返回原文件名或位置。
+    ids = list(pictures)
+    for start in range(0, len(ids), 500):
+        batch = ids[start:start + 500]
+        marks = ','.join('?' for _ in batch)
+        pictures.update(c.execute(f'SELECT id,mime FROM media WHERE id IN ({marks})', batch))
+    return {'months': months, 'month': selected, 'chapters': chapters, 'trips': trips,
+            'images': [{'id': mid, 'mime': mime} for mid, mime in pictures.items()]}
+
+
+def page(user_id, month='', day='', before='', offset=0, place='', *, year=None, stories=False):
     try:
         for value in (day, before, month + '-01' if month else ''):
             if value and dt.date.fromisoformat(value).isoformat() != value:
@@ -164,6 +193,8 @@ def page(user_id, month='', day='', before='', offset=0, place='', *, year=None)
         today = dt.datetime.now(tz).date()
         key = ('memories', str(db.DATA), user_id, tz.key, today, rev_cache.current_revision(c))
         groups = rev_cache.cached(key, lambda: _index(c, user_id, today, tz))
+        if stories:
+            return _stories(c, groups, month, place)
         if year is not None:
             return _annual(groups, year, today)
         if day:

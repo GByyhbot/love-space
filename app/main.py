@@ -4825,6 +4825,12 @@ def shared_memories(response: Response, month: str = '', day: str = '', before: 
     return memories.page(user['id'], month, day, before, offset, place)
 
 
+@app.get('/api/memories/stories')
+def memory_stories(response: Response, month: str = '', place: str = '', user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return memories.page(user['id'], month=month, place=place, stories=True)
+
+
 @app.get('/api/memories/annual')
 def annual_memories(response: Response, year: int | None = None, user=Depends(current_user)):
     response.headers['Cache-Control'] = 'private, no-store'

@@ -150,3 +150,55 @@ def test_annual_private_records_and_cache(client_a, client_b, backup_space):
 @pytest.mark.parametrize('value', [-1, 10000, 'bad'])
 def test_annual_year_validation(client_a, value):
     assert client_a.get(ANNUAL, params={'year': value}).status_code == 422
+
+
+STORIES = PATH + '/stories'
+
+
+def test_stories_month_order_place_and_trip_photos(client_a, client_b, backup_space):
+    with db.connect() as c:
+        for i in range(6):
+            c.execute("""INSERT INTO media(id,owner,name,mime,size,ext,created)
+                         SELECT ?,id,'private-name','image/png',20,'png',1 FROM users LIMIT 1""",
+                      (f'p{i}',))
+        add(c, date='2023-12-31', content='上一年')
+        for i in range(1, 19):
+            add(c, date=f'2024-02-{i:02}', content='日常', media=['p0'])
+        add(c, 'mood', date='2024-02-19', emoji='🥰')
+        add(c, media=['p0', 'p1', 'p2', 'p3', 'p4'])
+        trip = add(c, 'trip', title='旅行', media=['p4', 'p5'],
+                   entries=[dict(type='stop', done=True, name='湖边')])
+    response = client_a.get(STORIES)
+    assert 'no-store' in response.headers['cache-control']
+    data = response.json()
+    assert data == client_b.get(STORIES).json()
+    assert data['month'] == '2024-02' and data['months'] == ['2024-02', '2023-12']
+    chapters = data['chapters']
+    assert len(chapters) == 20 and chapters[0]['date'] == '2024-02-01'
+    assert chapters[-2]['pictures'] == [] and chapters[-2]['moods'] == ['🥰']
+    assert len(chapters[-1]['covers']) == 3 and len(chapters[-1]['pictures']) == 6
+    assert len(data['images']) == 6 and data['images'][0] == {'id': 'p0', 'mime': 'image/png'}
+    assert data['trips'] == [dict(id=trip, date=DAY, title='旅行', pictures=['p4', 'p5'])]
+    assert 'private-name' not in response.text
+    assert client_a.get(STORIES, params={'place': '湖边'}).json()['chapters'] == chapters[-1:]
+    older = client_a.get(STORIES, params={'month': '2023-12'}).json()
+    assert older['images'] == [] and older['chapters'][0]['quote'] == '上一年'
+    assert client_a.get(STORIES, params={'month': '2024-13'}).status_code == 422
+
+
+def test_stories_disappear_on_lock_and_deletion(client_a, client_b, backup_space):
+    with db.connect() as c:
+        c.execute("""INSERT INTO media(id,owner,name,mime,size,ext,created)
+                     SELECT 'secret',id,'x','image/jpeg',20,'jpg',1 FROM users LIMIT 1""")
+        album = add(c, 'album')
+        add(c, album=album, media=['secret'], album_only=True)
+        trip = add(c, 'trip', title='secret', media=['secret'], entries=[])
+        add(c, 'diary', content='secret')
+        add(c, date='2999-01-01', media=['secret'])
+    assert len(client_a.get(STORIES).json()['images']) == 1
+    with db.connect() as c:
+        c.execute('UPDATE records SET body=? WHERE id=?', (db.dumps({'lock_mode': 'personal'}), album))
+        c.execute('UPDATE records SET deleted=1 WHERE id=?', (trip,))
+    for client in (client_a, client_b):
+        assert client.get(STORIES).json() == {
+            'month': '', 'months': [], 'chapters': [], 'trips': [], 'images': []}
