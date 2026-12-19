@@ -212,6 +212,64 @@ void main() {
     expect(adapter.puts.length, 1);
   });
 
+  for (final entry in const {'home': '家', 'work': '单位'}.entries) {
+    testWidgets('${entry.value}地图选点只保存最后一次确认的坐标', (tester) async {
+      final binding = tester.binding.defaultBinaryMessenger;
+      const config = MethodChannel('cn.iepose.lovespace/amap_config');
+      const channel = MethodChannel('cn.iepose.lovespace/amap_track_view_341');
+      binding.setMockMethodCallHandler(config, (call) async => true);
+      binding.setMockMethodCallHandler(channel, (call) async => true);
+      addTearDown(() {
+        binding.setMockMethodCallHandler(config, null);
+        binding.setMockMethodCallHandler(channel, null);
+      });
+      final adapter = _Adapter((o) async {
+        if (o.path != '/api/peer/places') {
+          return _json(o.path == '/api/peer/settings' ? settingsJson() : {'items': []});
+        }
+        return _json({
+          'home': {'lat': 31, 'lng': 121},
+          'work': null,
+          'center': {'lat': 30, 'lng': 120},
+          'arrival': false,
+          if (o.method == 'PUT') entry.key: (o.data as Map)['point'],
+        });
+      });
+      await pumpPage(tester, makeContainer(adapter));
+      await tester.pumpAndSettle();
+      final tile = find.byKey(Key('peer-place-${entry.key}'));
+      await tester.ensureVisible(tile);
+      await tester.tap(tile);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      final map = tester.widget<AndroidView>(find.byType(AndroidView));
+      expect((map.creationParams as Map)['lat'], entry.key == 'home' ? 31 : 30);
+      map.onPlatformViewCreated!(341);
+      await tester.pump();
+      final save = find.widgetWithText(FilledButton, '保存为${entry.value}');
+      expect(tester.widget<FilledButton>(save).onPressed, isNull);
+      for (final lat in [30.1, 30.2]) {
+        await binding.handlePlatformMessage(
+          channel.name,
+          const StandardMethodCodec().encodeMethodCall(
+            MethodCall('onPlacePicked', {'lat': lat, 'lng': 120.25}),
+          ),
+          (_) {},
+        );
+        await tester.pump();
+      }
+      expect(adapter.puts, isEmpty);
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(adapter.puts.single.path, '/api/peer/places');
+      expect(adapter.puts.single.data, {
+        'kind': entry.key,
+        'point': {'lat': 30.2, 'lng': 120.25},
+      });
+    });
+  }
+
   testWidgets('家和单位分别选点，取消删除不写入，删除家同步关闭提醒', (tester) async {
     final adapter = _Adapter((o) async {
       if (o.path == '/api/peer/places') {

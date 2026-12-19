@@ -483,7 +483,9 @@ Future<void> peerStateCollectionAutoStart({
         DioExceptionType.connectionError,
         DioExceptionType.receiveTimeout,
         DioExceptionType.sendTimeout,
-      }.contains(e.type)) rethrow;
+      }.contains(e.type)) {
+        rethrow;
+      }
       // 冷启动时网络可能还没接通。只重试一次，期间撤销或切换账号立即作废。
       await Future<void>.delayed(const Duration(seconds: 3));
       if (revision != _revision || !await hasPeerConsent()) return;

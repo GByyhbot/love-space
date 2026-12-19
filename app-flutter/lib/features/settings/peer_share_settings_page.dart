@@ -232,7 +232,9 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             value: _arrival!,
             onChanged: busy || _home == null || (!canEnable && !_arrival!) ? null : (on) async {
               if (on && !await _confirmPlace('开启到家提醒？',
-                  '确认离开并返回所选的家后，将自动通知伴侣。关闭提醒会保留地点。', '开启')) return;
+                  '确认离开并返回所选的家后，将自动通知伴侣。关闭提醒会保留地点。', '开启')) {
+                return;
+              }
               await _placesRequest({'kind': 'arrival', 'enabled': on});
             },
           ),

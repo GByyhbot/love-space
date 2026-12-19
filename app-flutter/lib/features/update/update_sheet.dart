@@ -25,7 +25,6 @@ import '../../core/ui/apple_ui.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'update_service.dart';
 import 'update_trace.dart';
-import 'sha256_verifier.dart';
 
 Future<void> showUpdateSheet(
   BuildContext context, {

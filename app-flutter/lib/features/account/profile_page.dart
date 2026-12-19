@@ -19,7 +19,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../../core/api/api_client.dart';
-import '../../core/chat/chat_media.dart' show chatBaseProvider;
 import '../../core/ui/avatar_media.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
