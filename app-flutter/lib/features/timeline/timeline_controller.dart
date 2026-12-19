@@ -22,6 +22,7 @@ class TimelineState {
     this.skeleton = false,
     this.filter = const TimelineFilter(),
     this.error,
+    this.retryReset = true,
   });
   final List<api.Record> posts;
   final bool loading;
@@ -29,6 +30,7 @@ class TimelineState {
   final bool skeleton; // 首屏骨架（仅首次拉取）
   final TimelineFilter filter;
   final String? error;
+  final bool retryReset;
 
   TimelineState copyWith({
     List<api.Record>? posts,
@@ -37,6 +39,7 @@ class TimelineState {
     bool? skeleton,
     TimelineFilter? filter,
     String? error,
+    bool? retryReset,
   }) =>
       TimelineState(
         posts: posts ?? this.posts,
@@ -44,13 +47,15 @@ class TimelineState {
         hasMore: hasMore ?? this.hasMore,
         skeleton: skeleton ?? this.skeleton,
         filter: filter ?? this.filter,
-        error: error,
+        error: loading == true ? null : error ?? this.error,
+        retryReset: retryReset ?? this.retryReset,
       );
 }
 
 class TimelineController extends Notifier<TimelineState> {
   bool _disposed = false;
   bool _loaded = false;
+  bool _refreshPending = false;
   bool _skeletonSeen = false;
   String? _boundUserId;
   (double, String)? _cursor;
@@ -87,9 +92,19 @@ class TimelineController extends Notifier<TimelineState> {
       _loaded = false;
       _cursor = null;
       _activePostClientId = null;
+      _activeDraftClientId = null;
+      _localComments.clear();
+      _optimisticLikes.clear();
+      _refreshPending = false;
       if (!_disposed) state = const TimelineState();
     }
     if (!_loaded) await load(reset: true);
+  }
+
+  /// 进入列表尾部的滚动通知很多，失败后等用户点击重试，保留原游标。
+  Future<void> prefetch() async {
+    if (_disposed || state.error != null) return;
+    await load(reset: false);
   }
 
   /// 拉取（reset=true 首屏/筛选变更/发布后重置；否则游标追加）
@@ -99,6 +114,7 @@ class TimelineController extends Notifier<TimelineState> {
     // 旧请求在途时若直接 return，第二次筛选会被静默丢弃，页面停在上一次
     // 筛选结果（QA4 防抖竞态用例抓到的真实缺陷）。改由 _reqSeq 让旧响应失效。
     if (!reset && (state.loading || !state.hasMore)) return;
+    if (reset) _refreshPending = false;
     final seq = ++_reqSeq;
     final filter = state.filter; // 捕获本次筛选，避免 await 期间被下一次改掉
     state = state.copyWith(loading: true, error: null,
@@ -110,7 +126,7 @@ class TimelineController extends Notifier<TimelineState> {
           queryParameters: buildTimelineQuery(filter, cursor: cursor));
       // 已被更新的筛选覆盖：旧响应不得写 posts / cursor / loading
       if (_disposed || seq != _reqSeq) return;
-      final fetched = parsePostRecords(r.data);
+      final fetched = parsePostRecords(api.readPayload<List>(r));
       final hasMore = fetched.length > timelinePageSize;
       final page = fetched.take(timelinePageSize).toList();
       if (reset) {
@@ -149,14 +165,16 @@ class TimelineController extends Notifier<TimelineState> {
       _skeletonSeen = true;
       if (!_disposed) state = state.copyWith(loading: false, skeleton: false);
     } catch (e) {
-      _skeletonSeen = true;
       // 旧请求的失败也不得把 error 盖到最新一次筛选的界面上
       if (!_disposed && seq == _reqSeq) {
+        _skeletonSeen = true;
         state = state.copyWith(loading: false, skeleton: false,
-            error: api.errorDetail(e));
+            error: api.errorDetail(e), retryReset: reset);
       }
     }
+    if (_disposed || seq != _reqSeq) return;
     _loaded = true;
+    if (_refreshPending) await load(reset: true);
   }
 
   /// 筛选变更：reset 重拉
@@ -175,6 +193,11 @@ class TimelineController extends Notifier<TimelineState> {
 
   /// SSE other（时光 tab 激活时由页面调用）：reset 重拉
   Future<void> resetOnSseOther() async {
+    if (_disposed) return;
+    if (state.loading) {
+      _refreshPending = true;
+      return;
+    }
     if (_loaded) await load(reset: true);
   }
 

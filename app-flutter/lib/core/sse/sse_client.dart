@@ -8,9 +8,10 @@ library;
 
 import 'dart:async';
 import 'dart:convert';
+import 'dart:ui' show AppLifecycleState;
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/widgets.dart' show AppLifecycleListener;
+import 'package:flutter/widgets.dart' show AppLifecycleListener, WidgetsBinding;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../api/api_client.dart';
@@ -62,7 +63,7 @@ class SseClient extends Notifier<SseState> {
   DateTime _lastDataAt = DateTime.now();
   AppLifecycleListener? _lifecycle;
   CancelToken? _cancel;
-  StreamSubscription<List<int>>? _streamSub;
+  StreamSubscription<String>? _streamSub;
   final _eventsController = StreamController<SseEvent>.broadcast();
 
   /// 上层订阅此流获取增量事件（chat/other），据此决定重拉范围
@@ -81,19 +82,21 @@ class SseClient extends Notifier<SseState> {
   }
 
   void start() {
-    if (_running) return;
+    if (_running || _disposed) return;
     _running = true;
-    _disposed = false;
-    _foreground = true;
+    final lifecycle = WidgetsBinding.instance.lifecycleState;
+    _foreground = lifecycle != AppLifecycleState.paused &&
+        lifecycle != AppLifecycleState.hidden;
     _attempt = 0;
-    // 2.5.10：10s 周期死链探测——25s 无任何数据（心跳 5s 应恒有）即轻探
-    // /api/status，成功则掐掉当前悬挂流重连（中转线缓冲 SSE 的兜底）。
-    _watchdog ??= Timer.periodic(const Duration(seconds: 10), (_) => _probe());
-    _connect();
+    if (_foreground) _startForeground();
   }
 
-  /// 死链轻探测：流悬挂（缓冲型中转收不到任何块）时 5s 内探 /api/status，
-  /// 探测成功说明服务器活着而流死了 → 掐流重连。
+  void _startForeground() {
+    _watchdog ??= Timer.periodic(const Duration(seconds: 10), (_) => _probe());
+    unawaited(_connect());
+  }
+
+  /// 心跳持续缺失时重建流，退避期间不额外发请求。
   Future<void> _probe() async {
     if (_disposed || !_running || !_foreground) return;
     if(_backoff?.isActive==true || state.phase==SsePhase.stopped)return;
@@ -102,8 +105,6 @@ class SseClient extends Notifier<SseState> {
       return; // 流活着
     }
     _log('[sse] 25s 无数据，探测重连');
-    _streamSub?.cancel();
-    _streamSub = null;
     _attempt = 0;
     await _connect();
   }
@@ -162,26 +163,32 @@ class SseClient extends Notifier<SseState> {
       if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
       final code = rsp.statusCode ?? 0;
       if (code == 401) {
-        state = const SseState(phase: SsePhase.stopped, lastError: 'HTTP 401');
+        _unauthorized();
         return;
       }
       if (code >= 300) {
         _scheduleRetry('HTTP $code');
         return;
       }
-      _attempt = 0;
       _touch();
       state = const SseState(phase: SsePhase.connected);
       String carry = '';
-      StreamSubscription<List<int>>? sub;
-      sub = rsp.data!.stream.listen((chunk) {
+      StreamSubscription<String>? sub;
+      sub = decodeSseBytes(rsp.data!.stream).listen((chunk) {
         if (_disposed || !_running || !_foreground || cancel.isCancelled) {
           sub?.cancel();
           return;
         }
         _touch();
         // 2.8.5：解析逻辑抽到 parseSseChunk（纯函数、可测），行为不变
-        final parsed = parseSseChunk(carry, utf8.decode(chunk, allowMalformed: true));
+        final parsed = parseSseChunk(carry, chunk);
+        if (parsed.carry.length > 256 * 1024) {
+          _scheduleRetry('SSE 行过长');
+          return;
+        }
+        if (parsed.events.isNotEmpty || chunk.contains(': heartbeat')) {
+          _attempt = 0;
+        }
         carry = parsed.carry;
         for (final e in parsed.events) {
           _eventsController.add(e);
@@ -202,7 +209,7 @@ class SseClient extends Notifier<SseState> {
       }
       if (e.response?.statusCode == 401) {
         // 401 = 会话失效：不重连（全局 401 拦截已触发回登录）
-        state = const SseState(phase: SsePhase.stopped, lastError: '401');
+        _unauthorized();
         return;
       }
       _scheduleRetry(e.message ?? e.toString());
@@ -210,6 +217,14 @@ class SseClient extends Notifier<SseState> {
       if (cancel.isCancelled) return;
       _scheduleRetry(e.toString());
     }
+  }
+
+  void _unauthorized() {
+    _running = false;
+    _watchdog?.cancel();
+    _watchdog = null;
+    _closeStream();
+    state = const SseState(phase: SsePhase.stopped, lastError: 'HTTP 401');
   }
 
   void _scheduleRetry(String reason) {
@@ -224,6 +239,7 @@ class SseClient extends Notifier<SseState> {
   }
 
   void _pause() {
+    if (!_foreground || _disposed) return;
     _foreground = false;
     _watchdog?.cancel();
     _watchdog=null;
@@ -234,15 +250,15 @@ class SseClient extends Notifier<SseState> {
   void _touch() => _lastDataAt = DateTime.now();
 
   void _resume() {
+    // 活动窗口暂时丢失焦点也会收到 resume，不打断健康连接和退避计时。
+    if (_foreground || _disposed) return;
     _foreground = true;
     _attempt = 0;
-    if (_running) {
-      _watchdog ??= Timer.periodic(const Duration(seconds:10),(_)=>_probe());
-      _connect();
-    }
+    if (_running) _startForeground();
   }
 
   void _teardown() {
+    if (_disposed) return;
     _disposed = true;
     _running = false;
     _closeStream();
@@ -252,6 +268,10 @@ class SseClient extends Notifier<SseState> {
     _eventsController.close();
   }
 }
+
+/// 按流解码，中文或 emoji 跨网络包时保留不完整的 UTF-8 字节。
+Stream<String> decodeSseBytes(Stream<List<int>> source) =>
+    const Utf8Decoder(allowMalformed: true).bind(source);
 
 final sseProvider = NotifierProvider<SseClient, SseState>(SseClient.new);
 

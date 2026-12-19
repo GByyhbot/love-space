@@ -330,6 +330,59 @@ void main() {
             },
         ];
 
+    test('翻页失败暂停自动请求，重试复用原游标', () async {
+      final queries = <Map<String, String>>[];
+      final adapter = _FakeAdapter((options, index) {
+        queries.add(options.uri.queryParameters);
+        if (index == 1) return ResponseBody.fromString('{}', 503);
+        return jsonOk(index == 0 ? pageOf(61) : [_recJson('last')]);
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = adapter;
+      final container = ProviderContainer(overrides: [
+        api.dioProvider.overrideWith((ref) async => dio),
+      ]);
+      addTearDown(container.dispose);
+      final controller = container.read(timelineControllerProvider.notifier);
+      await controller.bootstrap('u1');
+      await controller.prefetch();
+      final failed = container.read(timelineControllerProvider);
+      expect(failed.posts, hasLength(60));
+      expect(failed.error, isNotNull);
+      expect(failed.retryReset, isFalse);
+      for (var i = 0; i < 10; i++) {
+        await controller.prefetch();
+      }
+      expect(queries, hasLength(2));
+      await controller.load(reset: failed.retryReset);
+      expect(queries[2], queries[1]);
+      expect(container.read(timelineControllerProvider).posts.last.id, 'last');
+      expect(container.read(timelineControllerProvider).error, isNull);
+    });
+
+    test('首屏请求期间的多条 SSE 合并成一次后续刷新', () async {
+      final gate = Completer<ResponseBody>();
+      final adapter = _GateAdapter(onGet: (_, index) async {
+        if (index == 0) return gate.future;
+        return jsonOk([_recJson('latest')]);
+      });
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = adapter;
+      final container = ProviderContainer(overrides: [
+        api.dioProvider.overrideWith((ref) async => dio),
+      ]);
+      addTearDown(container.dispose);
+      final controller = container.read(timelineControllerProvider.notifier);
+      final first = controller.bootstrap('u1');
+      for (var i = 0; i < 10; i++) {
+        await controller.resetOnSseOther();
+      }
+      gate.complete(jsonOk([_recJson('old')]));
+      await first;
+      expect(adapter.gets, 2);
+      expect(container.read(timelineControllerProvider).posts.single.id, 'latest');
+    });
+
     test('①a 恰好 60 条：hasMore=false，上翻不再发请求', () async {
       final getQueries = <Map<String, String>>[];
       final adapter = _FakeAdapter((options, callIndex) {

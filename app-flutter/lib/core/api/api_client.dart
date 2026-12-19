@@ -565,7 +565,7 @@ final cookieJarProvider = FutureProvider<PersistCookieJar>((_) => createCookieJa
 
 /// 线路选择（三层，预算内收敛）：
 /// ① 快路径：上次成功线路直连验活（多数冷启动只此一步）；
-/// ② 全量并行探测（单条 3s 硬超时，总预算 ≈3s），按优先级取第一个可达；
+/// ② 并行探测（单条 3s 硬超时），自动选线取首个成功结果，保留手动优先；
 /// ③ 全部不可达：回退上次线路或首选，让业务请求自然失败触发「网络连接不上」。
 final offlineStore=OfflineStore(_secureStorage,readSessionToken);
 final routeHealthProvider=Provider<RouteHealth>((ref)=>RouteHealth(AppConfig.effectiveRoutes,_reachable));
@@ -591,14 +591,16 @@ final baseProvider = FutureProvider<String>((ref) async {
   }
   final probes={for(final route in routes)route:route==preferred?first:health.test(route)};
   unawaited(Future.wait(probes.values).then((_)=>health.save()));
-  for(final route in [preferred,...routes.where((s)=>s!=preferred)]){
-    if(await probes[route]!){
-      if(route!=routes.first && (route!=last || health.reason!='手动选线')){
-        health.switched=DateTime.now();
-      }
-      await storeLastRoute(route);
-      return route;
+  final route = await firstHealthyRoute(
+    probes,
+    manual: health.reason == '手动选线' ? last : null,
+  );
+  if (route != null) {
+    if (route != routes.first && (route != last || health.reason != '手动选线')) {
+      health.switched = DateTime.now();
     }
+    if (ref.mounted) await storeLastRoute(route);
+    return route;
   }
   health.allFailed();
   return preferred;

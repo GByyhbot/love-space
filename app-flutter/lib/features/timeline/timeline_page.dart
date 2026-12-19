@@ -70,6 +70,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
     // 焦点和 Android 键盘可见性独立，壳层结合两者判断 Dock 状态。
     _qFocus.addListener(_onSearchFocusChanged);
     Future.microtask(() async {
+      if (!mounted) return;
       final me = ref.read(authProvider.notifier).me;
       await ref.read(timelineControllerProvider.notifier).bootstrap(me?.user.id ?? '');
     });
@@ -110,7 +111,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
   void _onScroll() {
     if (!_scroll.hasClients) return;
     if (_scroll.position.extentAfter < _scroll.position.viewportDimension) {
-      ref.read(timelineControllerProvider.notifier).load(reset: false);
+      ref.read(timelineControllerProvider.notifier).prefetch();
     }
   }
 
@@ -582,6 +583,13 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
               );
             }
             return item;
+          }
+          if (chat.error != null) {
+            return TextButton(
+              onPressed: () => ref.read(timelineControllerProvider.notifier)
+                  .load(reset: chat.retryReset),
+              child: Text(chat.retryReset ? '刷新失败，点此重试' : '加载更多失败，点此重试'),
+            );
           }
           if (!chat.hasMore && chat.posts.isNotEmpty) {
             // G19（必改）：原 Colors.grey 未走主题、夜间不可控；

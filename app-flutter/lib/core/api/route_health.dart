@@ -23,6 +23,34 @@ bool replayable(RequestOptions r) =>
             r.data['client_id'] is String &&
             (r.data['client_id'] as String).isNotEmpty));
 
+/// 优先窗口结束后，自动选线只等第一个成功结果。手动线路仍等其自身探测结束。
+Future<String?> firstHealthyRoute(
+  Map<String, Future<bool>> probes, {
+  String? manual,
+}) async {
+  if (probes.isEmpty) return null;
+  final winner = Completer<String?>();
+  var remaining = probes.length;
+  final checked = <String, Future<bool>>{};
+  for (final entry in probes.entries) {
+    checked[entry.key] = entry.value.then<bool>((ok) => ok,
+        onError: (Object _) => false).then((ok) {
+      remaining--;
+      if (!winner.isCompleted) {
+        if (ok) {
+          winner.complete(entry.key);
+        } else if (remaining == 0) {
+          winner.complete(null);
+        }
+      }
+      return ok;
+    });
+  }
+  final preferred = checked[manual];
+  if (preferred != null && await preferred) return manual;
+  return winner.future;
+}
+
 class RouteHealth {
   RouteHealth(this.routes, this.probe, {DateTime Function()? clock})
     : now = clock ?? DateTime.now;

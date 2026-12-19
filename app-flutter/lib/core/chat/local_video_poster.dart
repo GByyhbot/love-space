@@ -16,11 +16,13 @@ import 'package:path_provider/path_provider.dart';
 const MethodChannel _videoPosterChannel =
     MethodChannel('love_space/video_poster');
 
-/// 内存 LRU 缓存（按 `mid` 索引，最多留最近 48 条）。
+/// 内存 LRU 缓存（按 `mid` 索引，最多 48 条，压缩字节合计不超过 8 MiB）。
 class LocalVideoPosterCache {
   LocalVideoPosterCache._();
 
   static const int _maxEntries = 48;
+  static const int maxBytes = 8 * 1024 * 1024;
+  static int _bytes = 0;
   static const Duration _failedCooldown = Duration(seconds: 45);
   static final LinkedHashMap<String, Uint8List> _entries =
       LinkedHashMap<String, Uint8List>();
@@ -39,13 +41,25 @@ class LocalVideoPosterCache {
 
   static void put(String mid, Uint8List bytes) {
     if (mid.isEmpty || bytes.isEmpty) return;
-    _entries.remove(mid);
-    _entries[mid] = bytes;
+    if (bytes.lengthInBytes > maxBytes) return;
+    final previous = _entries.remove(mid);
+    _bytes -= previous?.lengthInBytes ?? 0;
+    // 子视图可能引用远大于封面本身的缓冲区。
+    final stored = bytes.buffer.lengthInBytes == bytes.lengthInBytes
+        ? bytes : Uint8List.fromList(bytes);
+    _entries[mid] = stored;
+    _bytes += stored.lengthInBytes;
     _failedUntil.remove(mid);
-    while (_entries.length > _maxEntries) {
-      _entries.remove(_entries.keys.first);
+    while (_entries.length > _maxEntries || _bytes > maxBytes) {
+      _bytes -= _entries.remove(_entries.keys.first)!.lengthInBytes;
     }
     revision.value++;
+  }
+
+  static void _markFailed(String mid) {
+    final now = DateTime.now();
+    _failedUntil.removeWhere((_, deadline) => !deadline.isAfter(now));
+    _failedUntil[mid] = now.add(_failedCooldown);
   }
 
   static void clearFailed() => _failedUntil.clear();
@@ -53,6 +67,7 @@ class LocalVideoPosterCache {
   @visibleForTesting
   static void clear() {
     _entries.clear();
+    _bytes = 0;
     _inFlight.clear();
     _failedUntil.clear();
     revision.value++;
@@ -145,11 +160,9 @@ Future<Uint8List?> extractAndCacheRemoteVideoPoster({
       }
       return bytes;
     }
-    LocalVideoPosterCache._failedUntil[mid] =
-        DateTime.now().add(LocalVideoPosterCache._failedCooldown);
+    LocalVideoPosterCache._markFailed(mid);
   } catch (_) {
-    LocalVideoPosterCache._failedUntil[mid] =
-        DateTime.now().add(LocalVideoPosterCache._failedCooldown);
+    LocalVideoPosterCache._markFailed(mid);
   } finally {
     LocalVideoPosterCache._inFlight.remove(mid);
   }
