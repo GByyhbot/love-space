@@ -16,7 +16,7 @@ final _annualProvider = FutureProvider.autoDispose
   });
   final dio = await ref.watch(api.dioProvider.future);
   final response = await dio.get('/api/memories/annual', queryParameters: {
-    if (year != null) 'year': year,
+    'year': ?year,
   });
   return api.readPayload<Map<String, dynamic>>(response);
 });
@@ -88,7 +88,8 @@ class _AnnualMemoriesState extends ConsumerState<_AnnualMemoriesPage>
       body: RefreshIndicator(
         onRefresh: () async {
           try {
-            await ref.refresh(provider.future);
+            ref.invalidate(provider);
+            await ref.read(provider.future);
           } catch (_) {
             // The provider exposes the failure to the retry button below.
           }
