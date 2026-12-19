@@ -21,6 +21,7 @@ import '../../core/ui/page_heading.dart';
 import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
 import 'post_card.dart';
+import 'memories_page.dart';
 import 'timeline_controller.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_tokens.dart';
@@ -156,9 +157,20 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         // 2.4.1 第 9 项：标题行统一引用共享 PageHeading 组件（同字号/间距
         // 共享常量）；第 7 项：删除「记录此刻」按钮（发布统一走 Dock 上滑
         // 抽屉，功能不受影响）。
-        const PageHeading(
+        PageHeading(
           title: '时光慢慢，爱意满满',
           subtitle: '那些一起走过的日子，都在这里。',
+          trailing: IconButton.filledTonal(
+            key: const Key('timeline-memories'),
+            tooltip: '我们的回忆',
+            icon: const Icon(Icons.auto_stories_outlined),
+            onPressed: () {
+              _qFocus.unfocus();
+              Navigator.of(context, rootNavigator: true).push(
+                MaterialPageRoute<void>(builder: (_) => const MemoriesPage()),
+              );
+            },
+          ),
         ),
         _buildFilters(context, me, chat),
         Expanded(

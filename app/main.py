@@ -46,7 +46,7 @@ from . import peer
 from . import peer_agg, peer_home, peer_places
 from . import report_routes
 from . import validation
-from . import rev_cache
+from . import rev_cache, memories
 from . import importers
 from . import period
 from . import music_online, music_repair, music_login, music_lx, lx_runtime
@@ -4816,6 +4816,13 @@ def _calendar_compute(user_id: str, month: str) -> dict:
                 if check['day'].startswith(month):
                     days.setdefault(check['day'][8:10], {}).setdefault('checks', []).append({'author': check['author']})
     return {'month': month, 'days': {k: v for k, v in sorted(days.items())}}
+
+
+@app.get('/api/memories')
+def shared_memories(response: Response, month: str = '', day: str = '', before: str = '',
+                    offset: int = 0, place: str = '', user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return memories.page(user['id'], month, day, before, offset, place)
 
 
 @app.get('/api/on-this-day')

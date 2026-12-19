@@ -40,6 +40,7 @@ Future<void> showRecordStorySheet(
   BuildContext context, {
   required Record record,
   required MeData me,
+  String? badge,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -51,12 +52,14 @@ Future<void> showRecordStorySheet(
     shape: const RoundedRectangleBorder(
         borderRadius:
             BorderRadius.vertical(top: Radius.circular(AppRadius.xl))),
-    builder: (_) => _RecordStorySheet(record: record, me: me),
+    builder: (_) => _RecordStorySheet(record: record, me: me, badge: badge),
   );
 }
 
 class _RecordStorySheet extends ConsumerStatefulWidget {
-  const _RecordStorySheet({required this.record, required this.me});
+  const _RecordStorySheet({required this.record, required this.me, this.badge});
+
+  final String? badge;
 
   final Record record;
   final MeData me;
@@ -265,7 +268,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                   borderRadius: BorderRadius.circular(AppRadius.pill),
                 ),
                 child: Text(
-                  yearsAgo <= 0 ? '今年的今天' : '$yearsAgo 年前的今天',
+                  widget.badge ?? (yearsAgo <= 0 ? '今年的今天' : '$yearsAgo 年前的今天'),
                   style: theme.textTheme.labelSmall?.copyWith(
                       color: theme.colorScheme.primary,
                       fontWeight: FontWeight.w600),

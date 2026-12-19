@@ -90,7 +90,7 @@ class OnThisDayPage extends ConsumerWidget {
                       )),
                 ),
                 for (final r in byYear[year]!)
-                  _OtdEntry(
+                  MemoryRecordTile(
                     record: r,
                     me: me,
                     onTap: me == null
@@ -109,8 +109,12 @@ class OnThisDayPage extends ConsumerWidget {
 }
 
 /// 条目精简卡：作者头像 + 日期行 + 正文摘要（title||content 单行）+ 首图缩略。
-class _OtdEntry extends StatelessWidget {
-  const _OtdEntry({required this.record, required this.me, this.onTap});
+class MemoryRecordTile extends StatelessWidget {
+  const MemoryRecordTile({
+    super.key, required this.record, required this.me, this.onTap, this.prefix,
+  });
+
+  final String? prefix;
 
   final Record record;
   final MeData? me;
@@ -165,7 +169,8 @@ class _OtdEntry extends StatelessWidget {
                 ]),
                 const SizedBox(height: 2),
                 Text(
-                    text.isEmpty ? '一份回忆' : text,
+                    [if (prefix != null) prefix, if (text.isNotEmpty) text
+                    else if (prefix == null) '一份回忆'].join(' · '),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.bodySmall),
