@@ -202,9 +202,14 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     if (stops.isEmpty) return;
     final id = await showModalBottomSheet<String>(
       context: context,
-      useSafeArea: true,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
+      isScrollControlled: true,
+      showDragHandle: false,
+      backgroundColor: Colors.transparent,
+      barrierColor: glassModalBarrier(Theme.of(context).brightness),
+      builder: (ctx) => AppleSheetContainer(
+        title: key == null ? '共同旅行足迹' : '在这里的旅记',
+        subtitle: '共 ${stops.length} 次到访',
+        maxHeightFactor: 0.65,
         child: ListView.builder(
           shrinkWrap: true,
           itemCount: stops.length,
