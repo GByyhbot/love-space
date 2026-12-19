@@ -486,6 +486,11 @@ class _TripPageState extends ConsumerState<TripPage> {
                   icon: const Icon(Icons.public),
                   label: const Text('共同旅行足迹'),
                 ),
+                OutlinedButton.icon(
+                  onPressed: () => context.push('/album/map?trips=1'),
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text('足迹与照片地图'),
+                ),
               ],
                 const SizedBox(height: 12),
                 FilledButton.icon(

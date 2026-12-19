@@ -353,7 +353,10 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
           final album = (extra['album'] as String?) ?? '';
-          return PhotoMapPage(album: album);
+          return PhotoMapPage(
+            album: album,
+            showTrips: state.uri.queryParameters['trips'] == '1',
+          );
         },
       ),
       GoRoute(

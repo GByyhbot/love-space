@@ -84,6 +84,7 @@ class AmapPhotoMapPlatformView(
     private val inFlight = Collections.synchronizedSet(mutableSetOf<String>())
     private var mapView: TextureMapView? = null
     private var aMap: AMap? = null
+    private val tripPins = mutableMapOf<String, Marker>()
     private val markers = mutableListOf<Marker>()
     private val activeRefs = mutableListOf<ClusterMarkerRef>()
     private val clusterIndex = mutableMapOf<String, List<String>>()
@@ -148,7 +149,7 @@ class AmapPhotoMapPlatformView(
                 }
                 map.addOnMapLoadedListener {
                     mapLoaded = true
-                    if (!disposed.get() && markers.isNotEmpty()) {
+                    if (!disposed.get() && (markers.isNotEmpty() || tripPins.isNotEmpty())) {
                         scheduleIdle()
                     }
                 }
@@ -301,8 +302,34 @@ class AmapPhotoMapPlatformView(
                 }
             }
 
+            // Keep visited stops separate from animated photo clusters. The
+            // pin sits below its anchor so a photo above it stays tappable.
+            val visibleStops = mutableSetOf<String>()
+            (params["stops"] as? List<*>)?.forEach { entry ->
+                val stop = entry as? Map<*, *> ?: return@forEach
+                val id = stop["key"] as? String ?: return@forEach
+                val lat = (stop["lat"] as? Number)?.toDouble() ?: return@forEach
+                val lng = (stop["lng"] as? Number)?.toDouble() ?: return@forEach
+                visibleStops.add(id)
+                if (id !in tripPins) {
+                    map.addMarker(
+                        MarkerOptions().position(LatLng(lat, lng))
+                            .icon(BitmapDescriptorFactory.defaultMarker(BitmapDescriptorFactory.HUE_AZURE))
+                            .anchor(0.5f, 0f)
+                    )?.let {
+                        it.setObject(id)
+                        tripPins[id] = it
+                    }
+                }
+            }
+            for (id in tripPins.keys - visibleStops) tripPins.remove(id)?.remove()
+
             map.setOnMarkerClickListener { mk ->
                 val cid = (mk.`object` as? String) ?: ""
+                if (cid in tripPins) {
+                    channel.invokeMethod("onStopTap", cid)
+                    return@setOnMarkerClickListener true
+                }
                 val ids = clusterIndex[cid] ?: emptyList()
                 channel.invokeMethod("onClusterTap", mapOf(
                     "clusterId" to cid,
@@ -501,6 +528,7 @@ class AmapPhotoMapPlatformView(
         fetchPool.shutdownNow()
         inFlight.clear()
         thumbCache.evictAll()
+        tripPins.clear()
         markers.clear()
         activeRefs.clear()
         clusterIndex.clear()

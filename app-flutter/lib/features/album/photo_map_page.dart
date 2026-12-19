@@ -14,6 +14,7 @@ import '../../core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider, mediaUrl;
 import '../../core/theme/glass_tokens.dart' show glassModalBarrier;
 import '../../core/theme/motion.dart';
+import '../../core/together/trip.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
@@ -87,8 +88,44 @@ class PhotoMapData {
   }
 }
 
+class TravelPins {
+  TravelPins(List<Trip> trips) {
+    for (final trip in trips) {
+      for (final stop in trip.ofType('stop')) {
+        final lat = stop['lat'], lng = stop['lng'];
+        if (stop['done'] != true || lat is! num || lng is! num ||
+            !lat.isFinite || !lng.isFinite || lat.abs() > 90 || lng.abs() > 180) {
+          continue;
+        }
+        final key = 'stop:${lat.toDouble()}:${lng.toDouble()}';
+        (visits[key] ??= []).add({
+          'key': key, 'lat': lat, 'lng': lng, 'name': stop['name'],
+          'tripId': trip.id, 'trip': trip.title,
+          'date': tripDate(trip.date(stop['day'])),
+        });
+      }
+    }
+  }
+
+  final visits = <String, List<TripData>>{};
+
+  Map<String, double>? bounds(Map<String, double>? photos) {
+    final box = <String, double>{...?photos};
+    for (final group in visits.values) {
+      for (final axis in ['lat', 'lng']) {
+        final n = (group.first[axis] as num).toDouble();
+        if (n < (box['min_$axis'] ?? double.infinity)) box['min_$axis'] = n;
+        if (n > (box['max_$axis'] ?? double.negativeInfinity)) box['max_$axis'] = n;
+      }
+    }
+    return box.isEmpty ? null : box;
+  }
+}
+
 class PhotoMapPage extends ConsumerStatefulWidget {
-  const PhotoMapPage({super.key, this.album = ''});
+  const PhotoMapPage({super.key, this.album = '', this.showTrips = false});
+
+  final bool showTrips;
 
   /// 进入时的主题相册（空 = 全部照片）。
   final String album;
@@ -107,10 +144,90 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
   MethodChannel? _channel;
   String _lastViewportKey = '';
   int _vpSeq = 0;
+  int _pushSeq = 0;
+  int _viewId = 0;
+  Map<String, double>? _overviewBounds;
+  ProviderSubscription<AsyncValue<List<Trip>>>? _subscription;
+  TravelPins _pins = TravelPins(const []);
+  bool _showTrips = false;
+  bool _waiting = false;
+  bool _tripError = false;
+
+  void _toggleTrips(bool enabled) {
+    _subscription?.close();
+    _subscription = null;
+    setState(() {
+      _showTrips = enabled;
+      _waiting = enabled;
+      _tripError = false;
+      _pins = TravelPins(const []);
+    });
+    if (!enabled) {
+      _refit();
+      return;
+    }
+    _subscription = ref.listenManual(tripsProvider, (_, next) {
+      if (!mounted || !_showTrips) return;
+      setState(() {
+        _waiting = next.isLoading;
+        _tripError = next.hasError;
+        _pins = TravelPins(next.asData?.value ?? const []);
+      });
+      _refit();
+    }, fireImmediately: true);
+  }
+
+  void _detachMap() {
+    _pushSeq++;
+    _viewId++;
+    _channel?.setMethodCallHandler(null);
+    _channel = null;
+    _nativeReady = false;
+  }
+
+  void _refit() {
+    if (!_loading && _overviewTotal == 0 && _pins.visits.isEmpty) {
+      _vpSeq++;
+      _detachMap();
+      return;
+    }
+    final data = _data;
+    if (!_loading && data != null) unawaited(_pushClusters(data, fitCamera: true));
+  }
+
+  Future<void> _openStops(String? key) async {
+    final stops = key == null
+        ? _pins.visits.values.expand((v) => v).toList()
+        : _pins.visits[key] ?? const <TripData>[];
+    if (stops.isEmpty) return;
+    final id = await showModalBottomSheet<String>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: stops.length,
+          itemBuilder: (_, i) {
+            final stop = stops[i];
+            return ListTile(
+              leading: const Icon(Icons.place, color: Colors.blue),
+              title: Text(stop['name']),
+              subtitle: Text("${stop['trip']} · ${stop['date']}"),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () => Navigator.pop(ctx, stop['tripId']),
+            );
+          },
+        ),
+      ),
+    );
+    if (mounted && id != null) await context.push('/together/trips/$id');
+  }
 
   @override
   void initState() {
     super.initState();
+    if (widget.showTrips && widget.album.isEmpty) _toggleTrips(true);
     _load();
   }
 
@@ -128,6 +245,9 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
 
   /// 首次加载 / 点击重整按钮：拉取全貌并自动 fitBounds 聚焦。
   Future<void> _load() async {
+    final request = ++_vpSeq;
+    _detachMap();
+    _nativeError = null;
     _lastViewportKey = '';
     setState(() {
       _loading = true;
@@ -141,16 +261,19 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
       });
       final data =
           r.data is Map ? PhotoMapData.fromJson(r.data as Map) : const PhotoMapData();
-      if (!mounted) return;
+      if (!mounted || request != _vpSeq) return;
       setState(() {
+        _overviewBounds = data.bounds;
         _data = data;
         _overviewTotal = data.totalWithGps;
         _loading = false;
       });
       await _pushClusters(data, fitCamera: true);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || request != _vpSeq) return;
       setState(() {
+        _data = null;
+        _overviewTotal = 0;
         _error = api.errorDetail(e);
         _loading = false;
       });
@@ -204,8 +327,10 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
   Future<void> _pushClusters(PhotoMapData data, {required bool fitCamera}) async {
     final ch = _channel;
     if (ch == null || !_nativeReady) return;
+    final seq = ++_pushSeq;
     final ctx = await _mediaContext();
-    if (!mounted) return;
+    if (!mounted || seq != _pushSeq || ch != _channel) return;
+    final bounds = _pins.bounds(_overviewBounds);
     await ch.invokeMethod('setClusters', {
       'headers': ctx.headers,
       'clusters': [
@@ -220,7 +345,11 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
             'photo_ids': c.photoIds,
           },
       ],
-      if (fitCamera && data.bounds != null) 'fitBounds': data.bounds,
+      'stops': [
+        for (final group in _pins.visits.values)
+          {for (final k in ['key', 'lat', 'lng']) k: group.first[k]},
+      ],
+      if (fitCamera && bounds != null) 'fitBounds': bounds,
     });
   }
 
@@ -282,6 +411,15 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     final cs = theme.colorScheme;
     final shownTotal = _overviewTotal > 0 ? _overviewTotal : (_data?.totalWithGps ?? 0);
     return GlassPageScaffold(
+      actions: [
+        if (widget.album.isEmpty)
+          IconButton(
+            tooltip: _showTrips ? '隐藏旅行足迹' : '显示旅行足迹',
+            icon: Icon(_showTrips ? Icons.place : Icons.place_outlined,
+                color: _showTrips ? Colors.blue : null),
+            onPressed: () => _toggleTrips(!_showTrips),
+          ),
+      ],
       title: '照片地图${shownTotal > 0 ? ' · $shownTotal 张' : ''}',
       body: _loading
           ? Padding(
@@ -291,12 +429,31 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
             )
           : (_error != null && _data == null)
               ? _errorState(cs, theme)
-              : (_overviewTotal == 0 ? _emptyState(cs, theme) : _mapBody(cs)),
+              : Stack(children: [
+                  Positioned.fill(child: _overviewTotal == 0 && _pins.visits.isEmpty
+                      ? _emptyState(cs, theme) : _mapBody(cs)),
+                  if (_showTrips)
+                    Positioned(
+                      top: glassPageTopInset(context) + 8,
+                      left: 12,
+                      right: 12,
+                      child: Center(child: ActionChip(
+                        avatar: const Icon(Icons.place, color: Colors.blue),
+                        label: Text(_waiting ? '正在读取足迹…'
+                            : _tripError ? '足迹加载失败，点此重试'
+                            : _pins.visits.isEmpty ? '暂无带坐标的已到访地点'
+                            : '已到访 ${_pins.visits.length} 处 · 查看旅记'),
+                        onPressed: _tripError ? () => ref.invalidate(tripsProvider)
+                            : _pins.visits.isEmpty ? null : () => _openStops(null),
+                      )),
+                    ),
+                ]),
     );
   }
 
   @override
   void dispose() {
+    _subscription?.close();
     _channel?.setMethodCallHandler(null);
     _channel = null;
     super.dispose();
@@ -306,15 +463,18 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
     if (_nativeError != null || !Platform.isAndroid) {
       return _fallbackNote(cs);
     }
+    final viewId = _viewId;
     return Stack(children: [
       AndroidView(
+        key: ValueKey(viewId),
         viewType: kPhotoMapViewType,
         creationParams: const <String, dynamic>{},
         creationParamsCodec: const StandardMessageCodec(),
         onPlatformViewCreated: (id) {
+          if (!mounted || viewId != _viewId) return;
           final ch = MethodChannel('${kPhotoMapViewType}_$id');
           ch.setMethodCallHandler((call) async {
-            if (!mounted) return null;
+            if (!mounted || ch != _channel) return null;
             if (call.method == 'onMapReady') {
               setState(() => _nativeReady = true);
               final d = _data;
@@ -322,6 +482,8 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
             } else if (call.method == 'onCameraIdle') {
               final args = (call.arguments as Map?) ?? const {};
               unawaited(_onCameraIdle(args));
+            } else if (call.method == 'onStopTap') {
+              unawaited(_openStops(call.arguments as String));
             } else if (call.method == 'onClusterTap') {
               final args = (call.arguments as Map?) ?? const {};
               final cid = (args['clusterId'] ?? '').toString();
