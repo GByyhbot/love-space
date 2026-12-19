@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/sse/sse_client.dart';
 import '../../core/ui/liquid_glass.dart';
+import '../../core/ui/selection_sheet.dart';
 import '../auth/auth_state.dart';
 import '../chat/media_bubble_widgets.dart' show MediaImageView;
 import '../home/on_this_day_page.dart' show MemoryRecordTile;
@@ -104,22 +105,16 @@ class _MemoriesPageState extends ConsumerState<MemoriesPage>
   }
 
   Future<void> _filter(bool byMonth) async {
-    final options = ['', ...(byMonth ? _months : _places)];
+    final options = byMonth ? _months : _places;
     final selected = byMonth ? _month : _place;
-    final result = await showModalBottomSheet<String>(
+    final result = await showSelectionSheet<String>(
       context: context,
-      showDragHandle: true,
-      builder: (ctx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: options.length,
-          itemBuilder: (_, i) => ListTile(
-            title: Text(i == 0 ? (byMonth ? '全部月份' : '全部地点') : options[i]),
-            trailing: options[i] == selected ? const Icon(Icons.check) : null,
-            onTap: () => Navigator.pop(ctx, options[i]),
-          ),
-        ),
-      ),
+      title: byMonth ? '选择月份' : '选择旅记地点',
+      selected: selected,
+      options: [
+        SelectionOption(value: '', label: byMonth ? '全部月份' : '全部地点'),
+        for (final value in options) SelectionOption(value: value, label: value),
+      ],
     );
     if (!mounted || result == null || result == selected) return;
     setState(() {

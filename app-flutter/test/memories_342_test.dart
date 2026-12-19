@@ -86,7 +86,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('旅记地点'));
     await tester.pumpAndSettle();
-    await tester.tap(find.widgetWithText(ListTile, '海边'));
+    await tester.tap(find.byKey(const Key('selection-海边')));
     await tester.pumpAndSettle();
     expect(adapter.requests.last.queryParameters, {'month': '2024-02', 'place': '海边'});
   });
