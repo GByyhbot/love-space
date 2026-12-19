@@ -86,7 +86,7 @@ void main() {
       binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
       binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
       final client = container.read(sseProvider.notifier);
-      client.start(binding: binding);
+      client.startWithLifecycle(binding);
       expect(container.read(sseProvider).phase, SsePhase.idle);
       void resume() {
         binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);

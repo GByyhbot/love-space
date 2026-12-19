@@ -106,7 +106,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     // 认证后启动 SSE（脚手架打底；聊天页阶段直接复用 events 流）
     Future.microtask(() {
       if (mounted) {
-        ref.read(sseProvider.notifier).start(binding: WidgetsBinding.instance);
+        ref.read(sseProvider.notifier).startWithLifecycle(WidgetsBinding.instance);
       }
     });
     // 2.4.5 甲组：进入主框架（已登录态）→ 服务配置注入 + 拉起前台服务 +

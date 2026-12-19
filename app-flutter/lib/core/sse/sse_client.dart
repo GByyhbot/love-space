@@ -81,7 +81,15 @@ class SseClient extends Notifier<SseState> {
   }
 
   /// 由 UI 壳层传入生命周期，纯网络调用不依赖已初始化的 Flutter 视图。
-  void start({WidgetsBinding? binding}) {
+  void startWithLifecycle(WidgetsBinding binding) {
+    _binding = binding;
+    start();
+  }
+
+  WidgetsBinding? _binding;
+
+  void start() {
+    final binding = _binding;
     if (_running || _disposed) return;
     _running = true;
     if (binding != null) {
