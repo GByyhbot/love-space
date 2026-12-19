@@ -188,12 +188,13 @@ void main() {
         reason: 'TA 视角应纯粹只含对方数据');
     await tester.tap(find.text('我').last);
     await tester.pumpAndSettle();
-    // 我的报备：实态 / 队列 / 期望态 / 电池豁免（与设置页同源）
+    // 共享状态和时间对用户可见，调试字段不再显示。
     expect(find.text('我的报备'), findsOneWidget);
-    expect(find.text('运行中'), findsOneWidget);
-    expect(find.text('2 条'), findsOneWidget);
-    expect(find.text('期望开启'), findsOneWidget);
-    expect(find.text('已豁免'), findsOneWidget);
+    expect(find.text('正在共享位置'), findsOneWidget);
+    expect(find.text('最近更新'), findsOneWidget);
+    for (final text in ['采集实态', '状态采集', '待上报队列', '2 条', '期望态', '期望开启', '已豁免']) {
+      expect(find.text(text), findsNothing);
+    }
     // 最近一次上报：相对 + 绝对并列（绝对时间可断言）
     expect(find.textContaining('2026-11-23 14:30'), findsWidgets);
   });
