@@ -311,6 +311,7 @@ class AmapTrackPlatformView(
 
     private val container = MapTouchFrameLayout(context)
     private val channel = MethodChannel(messenger, "${AmapConfigChannel.VIEW_TYPE}_$viewId")
+    private val picking = initialParams?.get("pickPlace") == true
     private val disposed = AtomicBoolean(false)
     private val errorReported = AtomicBoolean(false)
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -374,7 +375,7 @@ class AmapTrackPlatformView(
                     mapLoaded = true
                     mainHandler.removeCallbacks(loadTimeoutRunnable)
                     AmapDiagnostics.recordLoaded()
-                    recenterCamera(map)
+                    if (picking) channel.invokeMethod("onPickerReady", null) else recenterCamera(map)
                 }
                 mapLoadedListener = loaded
                 map.addOnMapLoadedListener(loaded)
@@ -389,7 +390,27 @@ class AmapTrackPlatformView(
                         channel.invokeMethod("onUserDrag", null)
                     }
                 }
-                if (initialParams != null) {
+                if (picking) {
+                    val lat = (initialParams?.get("lat") as? Number)?.toDouble()
+                    val lng = (initialParams?.get("lng") as? Number)?.toDouble()
+                    var pin: com.amap.api.maps.model.Marker? = null
+                    if (lat != null && lng != null) {
+                        val start = LatLng(lat, lng)
+                        map.moveCamera(CameraUpdateFactory.newLatLngZoom(start, 16f))
+                        if (initialParams?.get("saved") == true) {
+                            pin = map.addMarker(MarkerOptions().position(start))
+                        }
+                    }
+                    map.setOnMapClickListener { point ->
+                        if (!disposed.get()) {
+                            if (pin == null) pin = map.addMarker(MarkerOptions().position(point))
+                            else pin?.position = point
+                            channel.invokeMethod("onPlacePicked", mapOf(
+                                "lat" to point.latitude, "lng" to point.longitude
+                            ))
+                        }
+                    }
+                } else if (initialParams != null) {
                     applyTrackData(map, initialParams)
                 }
                 if (!disposed.get()) {
@@ -431,6 +452,7 @@ class AmapTrackPlatformView(
             return
         }
         when (call.method) {
+            "pickerReady" -> result.success(picking && mapLoaded && !errorReported.get())
             "setTrackData" -> {
                 @Suppress("UNCHECKED_CAST")
                 val args = call.arguments as? Map<String, Any?>
@@ -636,6 +658,7 @@ class AmapTrackPlatformView(
             lastSinglePoint = null
 
             try {
+                if (picking) map?.setOnMapClickListener(null)
                 if (loaded != null) {
                     map?.removeOnMapLoadedListener(loaded)
                 }

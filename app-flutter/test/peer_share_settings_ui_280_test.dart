@@ -212,6 +212,39 @@ void main() {
     expect(adapter.puts.length, 1);
   });
 
+  testWidgets('家和单位分别选点，取消删除不写入，删除家同步关闭提醒', (tester) async {
+    final adapter = _Adapter((o) async {
+      if (o.path == '/api/peer/places') {
+        final deleted = o.method == 'PUT';
+        return _json({
+          'home': deleted ? null : {'lat': 31, 'lng': 121},
+          'work': null,
+          'arrival': !deleted,
+        });
+      }
+      return _json(o.path == '/api/peer/settings' ? settingsJson() : {'items': []});
+    });
+    await pumpPage(tester, makeContainer(adapter));
+    await tester.pumpAndSettle();
+    final alert = find.byKey(const Key('peer-home-alert'));
+    final remove = find.byTooltip('删除家的位置');
+    expect(find.byKey(const Key('peer-place-work')), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(alert).value, isTrue);
+    await tester.ensureVisible(remove);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('取消'));
+    await tester.pumpAndSettle();
+    expect(adapter.puts, isEmpty);
+    await tester.tap(remove);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    expect(adapter.puts.single.data, {'kind': 'home', 'delete': true});
+    expect(tester.widget<SwitchListTile>(alert).value, isFalse);
+    expect(tester.widget<SwitchListTile>(alert).onChanged, isNull);
+  });
+
   testWidgets('主动停止必须二次确认', (tester) async {
     final adapter = okAdapter(settingsJson());
     await pumpPage(tester, makeContainer(adapter));

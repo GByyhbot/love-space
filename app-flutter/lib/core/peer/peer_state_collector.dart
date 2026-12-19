@@ -440,17 +440,23 @@ Future<bool> activatePeerSharing(PeerShareSettings settings, String session) asy
   if (revision != _revision) return false;
   if (!await prefs.setString(_consentKey, session)) return false;
   if (revision != _revision) return false;
-  final applied = await applyPeerPolicy(settings.policy, force: true);
-  if (revision != _revision || !applied) return false;
-  final enabled = await syncStateCollection(eventsOn: true);
-  if (revision != _revision) return false;
-  _acceptSamples = enabled;
-  final result = await peerVerifyToggle(true);
-  if (revision != _revision) {
-    if (!_acceptSamples) await peerLogoutReset();
-    return false;
+  var started = false;
+  try {
+    final applied = await applyPeerPolicy(settings.policy, force: true);
+    if (revision != _revision || !applied) return false;
+    final enabled = await syncStateCollection(eventsOn: true);
+    if (revision != _revision || !enabled) return false;
+    _acceptSamples = true;
+    final result = await peerVerifyToggle(true);
+    if (revision != _revision) {
+      if (!_acceptSamples) await peerLogoutReset();
+      return false;
+    }
+    started = result.ok;
+    return started;
+  } finally {
+    if (!started && revision == _revision) await revokePeerConsent();
   }
-  return enabled && result.ok;
 }
 
 /// 只恢复已确认的会话。网络失败、停用、旧版低档设置均不能走恢复路径。
@@ -467,7 +473,23 @@ Future<void> peerStateCollectionAutoStart({
       await stopPeerSharing();
       return;
     }
-    final settings = await fetchPeerSettings(await dio(), requirePolicy: true);
+    final client = await dio();
+    late final PeerShareSettings settings;
+    try {
+      settings = await fetchPeerSettings(client, requirePolicy: true);
+    } on DioException catch (e) {
+      if (!const {
+        DioExceptionType.connectionTimeout,
+        DioExceptionType.connectionError,
+        DioExceptionType.receiveTimeout,
+        DioExceptionType.sendTimeout,
+      }.contains(e.type)) rethrow;
+      // 冷启动时网络可能还没接通。只重试一次，期间撤销或切换账号立即作废。
+      await Future<void>.delayed(const Duration(seconds: 3));
+      if (revision != _revision || !await hasPeerConsent()) return;
+      if (revision != _revision) return;
+      settings = await fetchPeerSettings(client, requirePolicy: true);
+    }
     if (revision != _revision) return;
     if (!fullPeerSharing(settings)) {
       await revokePeerConsent();

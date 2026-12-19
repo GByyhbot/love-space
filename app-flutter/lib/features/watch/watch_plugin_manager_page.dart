@@ -13,10 +13,6 @@ import '../../core/ui/glass_dialog.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/liquid_glass_menu.dart';
 import '../../core/watch/hpp_client_engine.dart';
-import '../../core/chat/chat_media.dart' show chatBaseProvider, mediaCookieHeadersProvider;
-import '../../core/watch/watch_controller.dart';
-import '../../core/watch/watch_health.dart';
-import '../../core/watch/watch_probe.dart';
 import '../../core/watch/watch_api.dart';
 import '../../core/watch/watch_models.dart';
 import '../chat/chat_toast.dart';
@@ -133,74 +129,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
     }
   }
 
-  Future<void> _checkSource({HppPlugin? plugin, CapyProvider? capy}) async {
-    final api = ref.read(watchApiProvider);
-    final health = ref.read(watchHealthProvider);
-    final key = plugin != null ? 'hpp:${plugin.id}' : 'capy:${capy!.key}';
-    var open = true;
-    bool active() => mounted && open;
-    final previous = health.summary(key);
-    Future<Map<String,String>> check() async {
-      if (plugin != null) {
-        return probeHpp(api: api, plugin: plugin, health: health,
-          factory: ref.read(watchVideoFactoryProvider), active: active,
-          proxySession: () async {
-            final base = ref.read(chatBaseProvider.future);
-            final headers = ref.read(mediaCookieHeadersProvider.future);
-            return (base: await base, headers: await headers);
-          });
-      }
-      final clock = Stopwatch()..start();
-      try {
-        final stages = capySummary(await api.checkCapy(capy!));
-        final pass = stages['播放探测'] == '直连媒体流' || stages.containsValue('首片有数据');
-        if (active()) {
-          health.record(key, '服务端探测', pass ? '通过' : '未通过',
-              clock.elapsedMilliseconds, ok: pass);
-        }
-        return {...stages, '总耗时': '${clock.elapsedMilliseconds} ms'};
-      } on CapyCheckUnavailable {
-        return {'后端': '诊断接口不可用，请核对服务版本和片源配置。旧版仍可尝试播放。'};
-      } catch (e) {
-        return {'服务连接': sourceIssue(e).message};
-      }
-    }
-    final result = check();
-    try {
-      await showGlassDialog<void>(
-        context: context,
-        builder: (ctx) => GlassDialog(
-          title: Text('片源诊断 · ${plugin?.name ?? capy!.name}'),
-          content: FutureBuilder<Map<String,String>>(
-            future: result,
-            builder: (context, snapshot) => SingleChildScrollView(
-              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                const Text('本次使用记录', style: TextStyle(fontWeight: FontWeight.bold)),
-                for (final entry in previous.entries) Text('${entry.key} · ${entry.value}'),
-                const Divider(),
-                if (snapshot.hasError) const Text('未能完成诊断，请稍后重试')
-                else if (!snapshot.hasData) ...[
-                  const LinearProgressIndicator(),
-                  const SizedBox(height: 12),
-                  const Text('正在检查首条内容的第一集…'),
-                ] else ...[
-                  for (final entry in snapshot.data!.entries)
-                    Padding(padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Text('${entry.key} · ${entry.value}')),
-                  const SizedBox(height: 8),
-                  Text(plugin == null ? '仅检查服务端结果，不代表手机能正常解码。' : '仅检查播放器初始化，不播放、不改变房间进度。'),
-                ],
-              ]),
-            ),
-          ),
-          actions: [TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('关闭'))],
-        ),
-      );
-    } finally {
-      open = false;
-    }
-  }
-
   Future<void> _showAddSubscriptionDialog() async {
     final urlCtrl = TextEditingController();
     final nameCtrl = TextEditingController();
@@ -252,7 +180,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
 
   Future<void> _showAddCapyDialog() async {
     final nameCtrl = TextEditingController(text: 'Capy');
-    final baseCtrl = TextEditingController(text: 'http://192.168.31.95:8788');
+    final baseCtrl = TextEditingController();
     final tokenCtrl = TextEditingController();
     final ok = await showGlassDialog<bool>(
       context: context,
@@ -503,7 +431,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                       children: [
                         for (final p in filteredPlugins)
                           ListTile(
-                            onTap: p.enabled ? () => _checkSource(plugin: p) : null,
                             leading: server ? null : LiquidGlassPopupMenuButton<String>(
                               icon: const Icon(Icons.tune_rounded),
                               tooltip: '插件选项',
@@ -544,7 +471,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                                   ),
                               ],
                             ),
-                            subtitle: Text('${p.id} · v${p.version}${p.enabled ? ' · 点按诊断' : ''}',
+                            subtitle: Text('${p.id} · v${p.version}',
                                 style: theme.textTheme.bodySmall),
                             trailing: server ? null : Switch(
                               value: p.enabled,
@@ -587,11 +514,6 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                             ),
                           for (final prov in svc.providers)
                             ListTile(
-                              leading: IconButton(
-                                tooltip: '片源诊断',
-                                onPressed: prov.enabled && prov.usable ? () => _checkSource(capy: prov) : null,
-                                icon: const Icon(Icons.monitor_heart_outlined),
-                              ),
                               title: Text(prov.name),
                               subtitle: Text(prov.builtin ? prov.reason : prov.id,
                                   style: theme.textTheme.bodySmall),

@@ -37,13 +37,14 @@ def allowed(c, user_id):
 
 def reliable(point, now):
     acc = point.get('acc')
-    return (not point.get('backfill') and isinstance(acc, (int, float))
+    return (not str(point.get('id', '')).startswith('pl-hb-')
+            and not point.get('backfill') and isinstance(acc, (int, float))
             and 0 < acc <= 50 and 0 <= now - point['ts'] <= MAX_AGE
             and -90 <= point['lat'] <= 90 and -180 <= point['lng'] <= 180)
 
 
 def set_here(c, user_id, now):
-    row = c.execute('SELECT lat,lng,ts,acc,speed,backfill FROM peer_location_points '
+    row = c.execute('SELECT id,lat,lng,ts,acc,speed,backfill FROM peer_location_points '
                     'WHERE user=? AND ts BETWEEN ? AND ? ORDER BY ts DESC LIMIT 1',
                     (user_id, now - MAX_AGE, now)).fetchone()
     if not row or not reliable(dict(row), now) or (row['speed'] or 0) > 2.5:

@@ -43,7 +43,7 @@ from . import asr as asr_mod
 from . import hpp_host, watch_shared
 from . import notice_title
 from . import peer
-from . import peer_agg, peer_home
+from . import peer_agg, peer_home, peer_places
 from . import report_routes
 from . import validation
 from . import rev_cache
@@ -2637,6 +2637,23 @@ def _bump_peer(c):
     c.execute("UPDATE app_state SET value=value+1 WHERE key='peer_revision'")
 
 
+@app.get('/api/peer/places')
+def my_map_places(response: Response, user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    with connect() as c:
+        return peer_places.snapshot(c, user['id'])
+
+
+@app.put('/api/peer/places')
+def edit_map_place(response: Response, body: dict = Body(default=...), user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    with connect() as c:
+        c.execute('BEGIN IMMEDIATE')
+        state = peer_places.change(c, user['id'], body, now())
+        _bump_peer(c)
+        return state
+
+
 @app.get('/api/peer/home')
 def peer_home_get(user=Depends(current_user)):
     with connect() as c:
@@ -2656,7 +2673,7 @@ def peer_home_put(body: dict = Body(default=...), user=Depends(current_user)):
             if not peer_home.set_here(c, user['id'], now()):
                 raise HTTPException(422, '请在家中静止，等待获取准确定位后重试')
         else:
-            peer_home.save(c, user['id'], None)
+            peer_places.change(c, user['id'], {'kind': 'home', 'delete': True}, now())
     return {'enabled': enabled}
 
 
@@ -2732,7 +2749,13 @@ def peer_location(request: Request, body: dict = Body(default=...),
         if samples:
             peer_home.observe(c, user['id'], samples, now())
         latest = body.get('latest')
-        if (isinstance(latest, dict) and isinstance(latest.get('lat'), (int, float))
+        received = now()
+        stamp = latest.get('ts', received) if isinstance(latest, dict) else None
+        try:
+            stamp = min(db.ts_to_sec(stamp), received) if type(stamp) in (int, float) else 0
+        except (ValueError, OverflowError):
+            stamp = 0
+        if (stamp > 0 and isinstance(latest, dict) and isinstance(latest.get('lat'), (int, float))
                 and isinstance(latest.get('lng'), (int, float))
                 and -90 <= latest['lat'] <= 90 and -180 <= latest['lng'] <= 180):
             llat, llng = float(latest['lat']), float(latest['lng'])
@@ -2747,11 +2770,12 @@ def peer_location(request: Request, body: dict = Body(default=...),
                       'lng=excluded.lng,acc=excluded.acc,speed=excluded.speed,'
                       'battery=excluded.battery,charging=excluded.charging,'
                       'net=excluded.net,wifi=excluded.wifi,'
-                      'place_name=excluded.place_name,updated=excluded.updated',
+                      'place_name=excluded.place_name,updated=excluded.updated '
+                      'WHERE excluded.updated >= peer_location_latest.updated',
                       (user['id'], llat, llng,
                        latest.get('acc'), latest.get('speed'),
                        latest.get('battery'), latest.get('charging'),
-                       latest.get('net'), latest.get('wifi'), place_name, now()))
+                       latest.get('net'), latest.get('wifi'), place_name, stamp))
         _bump_peer(c)
     return {'ok': True, 'accepted': accepted}
 
@@ -2887,6 +2911,7 @@ def peer_track(date: str = '', user=Depends(current_user)):
         mine_body = (peer_agg.empty_track()
                      if (not mine_on or mine_halt['halted'])
                      else peer_agg.track_for(c, user['id'], day, my_policy))
+        peer_places.label_stays(c, user['id'], mine_body)
         peer_body = (peer_agg.empty_track()
                      if (not theirs_on or peer_halt['halted'])
                      else peer_agg.track_for(c, pid, day, peer_policy))
@@ -3064,7 +3089,7 @@ def peer_settings_put(body: dict = Body(default=...), user=Depends(current_user)
         saved, changes, _rev = peer.save_settings_with_audit(
             c, user['id'], body or {})
         if not peer_home.allowed(c, user['id']):
-            peer_home.save(c, user['id'], None)
+            peer_places.change(c, user['id'], {'kind': 'arrival', 'enabled': False}, now())
         _bump_peer(c)
     return {**saved, 'changes': [d for _, d in changes]}
 

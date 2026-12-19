@@ -21,6 +21,7 @@ import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'peer_permission_sheet.dart';
+import 'peer_place_picker.dart';
 
 class PeerShareSettingsPage extends ConsumerStatefulWidget {
   const PeerShareSettingsPage({super.key, this.embedded = false});
@@ -41,7 +42,8 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
   bool _running = false;
   PeerPermissionSnapshot _perms = PeerPermissionSnapshot.unavailable;
   bool _consented = false;
-  bool? _home;
+  PlacePoint? _home, _work, _center;
+  bool? _arrival;
   bool _savingHome = false;
 
   @override
@@ -83,7 +85,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     try {
       final dio = await ref.read(api.dioProvider.future);
       final s = await fetchPeerSettings(dio);
-      unawaited(_loadHome());
+      if (mounted) unawaited(_placesRequest());
       List<PeerPolicyAuditItem> audit = const [];
       try {
         audit = await fetchPolicyAudit(dio);
@@ -111,54 +113,132 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     }
   }
 
-  Future<void> _loadHome() async {
-    try {
-      final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.get('/api/peer/home');
-      if (mounted && r.data is Map && r.data['enabled'] is bool) {
-        setState(() => _home = r.data['enabled'] as bool);
-      }
-    } catch (_) {
-      // 旧服务端无此接口，报备授权仍可独立使用。
-    }
-  }
-
-  Future<void> _changeHome(bool enable) async {
-    if (_savingHome || _saving) return;
-    if (enable) {
-      final ok = await showGlassDialog<bool>(
-        context: context,
-        builder: (ctx) => GlassDialog(
-          title: const Text('将当前位置设为家？'),
-          content: const Text('请在家中操作。服务器将保存本机最近的准确位置，确认离开并返回后通知伴侣。关闭提醒会删除家的位置。'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('设为家')),
-          ],
-        ),
-      );
-      if (!mounted || ok != true) return;
-      final authorized = await hasPeerConsent();
-      if (!mounted || !authorized || _saving) return;
-    }
+  Future<void> _placesRequest([Map<String, dynamic>? change]) async {
+    if (_savingHome || (change != null && _saving)) return;
     setState(() => _savingHome = true);
     try {
-      final dio = await ref.read(api.dioProvider.future);
-      final r = await dio.put('/api/peer/home', data: {'enabled': enable});
-      if (r.data is! Map || r.data['enabled'] != enable) {
-        throw StateError('未确认');
+      if (change?['enabled'] == true && !await hasPeerConsent()) {
+        throw StateError('授权已失效');
       }
-      if (mounted) setState(() => _home = enable);
-    } catch (_) {
-      if (mounted) {
+      if (!mounted) return;
+      final dio = await ref.read(api.dioProvider.future);
+      const path = '/api/peer/places';
+      final response = change == null
+          ? await dio.get(path)
+          : await dio.put(path, data: change);
+      final data = response.data;
+      if (data is! Map || data['arrival'] is! bool ||
+          !data.containsKey('home') || !data.containsKey('work')) {
+        throw const FormatException();
+      }
+      final home = PlacePoint.parse(data['home']);
+      final work = PlacePoint.parse(data['work']);
+      final center = PlacePoint.parse(data['center']);
+      if (!mounted) return;
+      setState(() {
+        _home = home;
+        _work = work;
+        _center = center;
+        _arrival = data['arrival'] as bool;
+      });
+      if (change != null) {
         ref.read(chatToastProvider.notifier).show(
-          enable ? '未设置成功，请在家中等待定位更新并检查网络' : '未能删除家的位置，请联网重试',
+          change['delete'] == true ? '地点已删除' : '已保存',
+          tone: ChatToastTone.success,
+        );
+      }
+    } catch (_) {
+      if (mounted && change != null) {
+        ref.read(chatToastProvider.notifier).show(
+          '未能确认保存结果，请刷新后重试',
           tone: ChatToastTone.error,
         );
+        setState(() => _arrival = null);
       }
     } finally {
       if (mounted) setState(() => _savingHome = false);
     }
+  }
+
+  Future<bool> _confirmPlace(String title, String detail, String action) async {
+    final ok = await showGlassDialog<bool>(
+      context: context,
+      builder: (ctx) => GlassDialog(
+        title: Text(title),
+        content: Text(detail),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: Text(action)),
+        ],
+      ),
+    );
+    return mounted && ok == true;
+  }
+
+  Widget _placesCard(PeerShareSettings settings) {
+    final busy = _savingHome || _saving;
+    Widget row(String kind, String label, PlacePoint? saved, IconData icon) {
+      return ListTile(
+        key: Key('peer-place-$kind'),
+        leading: Icon(icon),
+        title: Text(label),
+        subtitle: Text(saved == null ? '在地图上选点' : '已设置 · 在地图上重新选择'),
+        enabled: !busy,
+        onTap: () async {
+          final point = await Navigator.of(context, rootNavigator: true).push<PlacePoint>(
+            MaterialPageRoute(builder: (_) => PeerPlacePicker(
+              label: label, saved: saved, center: _center,
+            )),
+          );
+          if (mounted && point != null) {
+            await _placesRequest({'kind': kind, 'point': point.toJson()});
+          }
+        },
+        trailing: saved == null
+            ? const Icon(Icons.chevron_right)
+            : IconButton(
+                tooltip: '删除$label的位置',
+                icon: const Icon(Icons.delete_outline),
+                onPressed: busy ? null : () async {
+                  if (await _confirmPlace('删除$label的位置？',
+                      kind == 'home' && _arrival == true
+                          ? '删除后会同时关闭到家提醒。' : '删除后可在地图上重新选择。', '删除')) {
+                    await _placesRequest({'kind': kind, 'delete': true});
+                  }
+                },
+              ),
+      );
+    }
+    final canEnable = _consented && fullPeerSharing(settings);
+    return LiquidGlassCard(
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        const ListTile(
+          title: Text('定位守护 · 常用地点'),
+          subtitle: Text('保存在你的账号中，仅在自己的轨迹里标注停留地点。'),
+        ),
+        if (_arrival == null)
+          TextButton(
+            onPressed: busy ? null : () => _placesRequest(),
+            child: Text(busy ? '正在加载地点…' : '无法读取地点，点此刷新'),
+          )
+        else ...[
+          row('home', '家', _home, Icons.home_outlined),
+          row('work', '单位', _work, Icons.business_outlined),
+          SwitchListTile(
+            key: const Key('peer-home-alert'),
+            title: const Text('到家提醒'),
+            subtitle: Text(_home == null ? '请先在地图上设置家'
+                : !canEnable && !_arrival! ? '开启完整报备后可用' : '离开后返回家中时通知伴侣'),
+            value: _arrival!,
+            onChanged: busy || _home == null || (!canEnable && !_arrival!) ? null : (on) async {
+              if (on && !await _confirmPlace('开启到家提醒？',
+                  '确认离开并返回所选的家后，将自动通知伴侣。关闭提醒会保留地点。', '开启')) return;
+              await _placesRequest({'kind': 'arrival', 'enabled': on});
+            },
+          ),
+        ],
+      ]),
+    );
   }
 
   Future<void> _stopLocally() async {
@@ -230,7 +310,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
             );
       final saved = await updatePeerSettings(dio, next);
       savedOnServer = true;
-      if (mounted && saved.policy.globalOff) setState(() => _home = false);
+      if (mounted && saved.policy.globalOff) unawaited(_placesRequest());
       if (mounted) setState(() => _settings = saved);
       final success = enable
           ? await activatePeerSharing(saved, session!)
@@ -289,18 +369,10 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                   _statusStrip(theme, cs, s),
                   const SizedBox(height: Spacing.sm),
                   _sharingActions(s),
-                  if (_home != null && (_home! || (_consented && fullPeerSharing(s))))
-                    LiquidGlassCard(
-                      child: SwitchListTile(
-                        key: const Key('peer-home-alert'),
-                        title: const Text('到家提醒'),
-                        subtitle: Text(_home! ? '返回家中时自动通知伴侣' : '在家中开启，用当前位置设定'),
-                        value: _home!,
-                        onChanged: _savingHome || _saving ? null : _changeHome,
-                      ),
-                    ),
                   const SizedBox(height: Spacing.md),
                   _permissionCenter(theme, cs),
+                  const SizedBox(height: Spacing.md),
+                  _placesCard(s),
                   const SizedBox(height: Spacing.md),
                   _entries(theme, cs),
                   const SizedBox(height: Spacing.md),
@@ -338,9 +410,9 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     } else if (!_consented || !fullPeerSharing(s)) {
       line = '本机未授权完整报备';
     } else if (!_running) {
-      line = '采集未运行 · 重新打开 App 或检查定位权限';
+      line = '定位未启动 · 重新打开 App 或检查定位权限';
     } else {
-      line = '采集中 · 对方能看到你共享的内容';
+      line = '正在共享 · 对方能看到你共享的内容';
     }
     return Container(
       key: const Key('peer-share-status'),

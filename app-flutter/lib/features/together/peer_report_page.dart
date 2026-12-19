@@ -4,9 +4,7 @@
 /// · `GET /api/peer/status` —— 双方 `peer_location_latest` + 对方共享开关；
 /// · `GET /api/peer/track?date=` —— 对方今日报备点数（取当日 points 计数；
 ///   对方 track 关闭或该请求失败 → 该行整行不显示，不冒充 0）；
-/// · 原生 `peer_loc/native` status（采集实态 / 待上报队列）——与设置页验证卡
-///   同源同口径，不另建通道；
-/// · `peerExpectedOn()` / `peerBatteryIgnored()` —— fix6 既有期望态与电池豁免。
+/// · 本机定位服务运行状态。
 ///
 /// 刷新语义：打开拉一次；页内订阅 SSE `peer` 段（第 7 段），到达即**静默**
 /// 重拉（不弹提示、不打断操作）。失败 = 「状态未知」+ 重试；允许灰显上次
@@ -82,9 +80,6 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
 
   /// 我的侧实态（原生单一事实源）+ 期望态 + 电池豁免 + 权限快照。
   bool _running = false;
-  int? _queue;
-  bool _expectedOn = false;
-  bool? _batteryIgnored;
   PeerPermissionSnapshot? _perms;
 
   /// 今日设备状态汇总（2.8.7；`GET /api/peer/state-daily` 当日）。
@@ -293,18 +288,12 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
     }
   }
 
-  /// 我的侧状态：原生 status（running/queue）与 fix6 两项本地状态，读不到给 null。
+  /// 我的侧状态：原生 status（running）。
   Future<void> _loadMine() async {
     final status = await peerVerifyStatus();
-    final expected = await peerExpectedOn();
-    final battery = await peerBatteryIgnored();
     if (!mounted) return;
     setState(() {
       _running = status['running'] == true;
-      final q = status['queue'];
-      _queue = q is int ? q : (q is num ? q.toInt() : null);
-      _expectedOn = expected;
-      _batteryIgnored = battery;
     });
   }
 
@@ -1169,16 +1158,12 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
         child: child,
       );
 
-  /// 状态采集三态：采集中 / 因「报备共享」关闭而暂停 / 采集未运行。
-  ///
-  /// 判定顺序：开关关 > 采集停 > 正常。开关关是最强原因——用户关的是
-  /// 「共享」，采集必须跟着停（服务端 422 是第二道保险）。
   String _stateCollectionText() {
     final d = _data;
     if (d == null) return '未知';
     if (!d.status.mineEventsOn) return '已暂停 · 你关闭了「报备共享」';
-    if (!_running) return '已暂停 · 采集未运行';
-    return '采集中';
+    if (!_running) return '本机定位未启动';
+    return '正在共享位置';
   }
 
   Widget _mineBlock(ThemeData theme, ColorScheme cs, PeerReport d) {
@@ -1205,7 +1190,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
             child: Text(
               d.status.myPolicy.isHalted
                   ? (d.status.myPolicy.globalOff ? '已完全关闭报备' : '已暂停报备')
-                  : '我的报备运行中',
+                  : _stateCollectionText(),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: theme.textTheme.titleSmall
@@ -1287,20 +1272,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           _kv(theme, cs, '我的电量', '${mine!.battery}%'),
         if (myUsage?.screenSec != null)
           _kv(theme, cs, '今日亮屏', durationTextZh(myUsage!.screenSec!)),
-        _kv(theme, cs, '采集实态', _running ? '运行中' : '已停止'),
-        // 2.8.7：状态采集三态（不许黑箱运行）
-        _kv(theme, cs, '状态采集', _stateCollectionText()),
-        _kv(theme, cs, '期望态', _expectedOn ? '期望开启' : '未开启'),
-        _kv(theme, cs, '最近一次上报', _timeLine(mine?.updated)),
-        _kv(theme, cs, '待上报队列', _queue == null ? '未知' : '$_queue 条'),
-        _kv(
-          theme,
-          cs,
-          '电池优化',
-          _batteryIgnored == null
-              ? '未知（通道未注册）'
-              : (_batteryIgnored! ? '已豁免' : '未豁免'),
-        ),
+        _kv(theme, cs, '最近更新', _timeLine(mine?.updated)),
         if (_perms != null &&
             _perms!.channelAvailable &&
             (!_perms!.fine || !_perms!.background)) ...[

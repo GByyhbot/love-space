@@ -14,7 +14,6 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:package_info_plus/package_info_plus.dart';
@@ -26,7 +25,6 @@ import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
 import '../auth/auth_state.dart';
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
-import '../chat/voice_diag.dart';
 import '../settings/settings_widgets.dart'
     show SettingsGlassBar, filledFieldDecoration;
 import '../settings/invite_card.dart';
@@ -215,159 +213,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
     }
   }
 
-  Future<void> _openVoiceDiag() async {
-    final theme = Theme.of(context);
-    final records = ref.read(voiceDiagProvider);
-    final base = ref.read(chatBaseProvider).value;
-    if (records.isEmpty) {
-      ref.read(chatToastProvider.notifier).show(
-          '暂无语音诊断记录，请先去聊天里点一条语音 / 等语音秒数加载',
-          tone: ChatToastTone.info);
-      return;
-    }
-    if (!mounted) return;
-    await showGlassDialog<void>(
-      context: context,
-      builder: (ctx) => GlassDialog(
-        title: const Text('语音诊断'),
-        content: SizedBox(
-          width: double.maxFinite,
-          child: SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                // ── 头部：实际安装包版本 + 当前线路 base ──
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Text('App 版本（实际安装包）：$_appVersionLabel',
-                            style: theme.textTheme.bodySmall),
-                        const SizedBox(height: Spacing.gap),
-                        Text('当前线路 base（原样完整域名）：',
-                            style: theme.textTheme.bodySmall),
-                        SelectableText(
-                            base ?? '(base 未解析)',
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(fontFamily: 'monospace')),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                // ── 最近一次完整异常原文（未截断、未改写）──
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(12),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(children: [
-                          Chip(label: Text(records.first.kind)),
-                          const SizedBox(width: 8),
-                          Expanded(
-                              child: Text(records.first.summary,
-                                  style: theme.textTheme.bodySmall)),
-                        ]),
-                        const SizedBox(height: Spacing.gap),
-                        Text('最近一次完整异常原文（含 HTTP 状态码，未截断）：',
-                            style: theme.textTheme.bodySmall),
-                        const SizedBox(height: 4),
-                        SelectableText(
-                            records.first.exception,
-                            style: theme.textTheme.bodySmall
-                                ?.copyWith(fontFamily: 'monospace')),
-                        const SizedBox(height: Spacing.gap),
-                        Align(
-                          alignment: Alignment.centerRight,
-                          child: TextButton.icon(
-                            onPressed: () async {
-                              await Clipboard.setData(ClipboardData(
-                                  text: records.first.exception));
-                              if (mounted) {
-                                ref.read(chatToastProvider.notifier).show(
-                                    '已复制最近一次异常原文',
-                                    tone: ChatToastTone.success);
-                              }
-                            },
-                            icon: const Icon(Icons.copy, size: 16),
-                            label: const Text('复制异常'),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  '全部失败记录（最新在上）。点「复制」可复制完整原文发给开发者；长按正文也可选择复制。',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-                const SizedBox(height: 12),
-                for (final r in records) ...[
-                  _diagCard(r),
-                  const SizedBox(height: 12),
-                ],
-              ],
-            ),
-          ),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => ref.read(voiceDiagProvider.notifier).clear(),
-            child: const Text('清空记录'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('关闭'),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _diagCard(VoiceDiagRecord r) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(children: [
-              Chip(label: Text(r.kind)),
-              const SizedBox(width: 8),
-              Expanded(
-                  child: Text(r.summary,
-                      style: theme.textTheme.bodySmall)),
-            ]),
-            const SizedBox(height: Spacing.gap),
-            SelectableText(r.detail,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(fontFamily: 'monospace')),
-            const SizedBox(height: Spacing.gap),
-            Align(
-              alignment: Alignment.centerRight,
-              child: TextButton.icon(
-                onPressed: () async {
-                  await Clipboard.setData(ClipboardData(text: r.detail));
-                  if (mounted) {
-                    ref.read(chatToastProvider.notifier).show(
-                        '已复制该条诊断详情', tone: ChatToastTone.success);
-                  }
-                },
-                icon: const Icon(Icons.copy, size: 16),
-                label: const Text('复制'),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -536,45 +381,6 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                 ]),
               ),
             ),
-          const SizedBox(height: 16),
-          // ── 语音诊断（暴露失败原始异常，免去 logcat）──
-          Builder(builder: (ctx) {
-            final records = ref.watch(voiceDiagProvider);
-            final latest = records.isNotEmpty ? records.first : null;
-            return Card(
-              child: ListTile(
-                // 2.4.1 第 5 项⑤：图标收进淡彩圆角方块底座。
-                leading: Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    color: theme.colorScheme.secondaryContainer,
-                    borderRadius: BorderRadius.circular(11),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(Icons.bug_report,
-                      size: 20, color: theme.colorScheme.onSecondaryContainer),
-                ),
-                title: const Text('语音诊断'),
-                subtitle: latest == null
-                    ? const Text('暂无失败记录')
-                    : Text('最近失败：${latest.summary}'),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: _openVoiceDiag,
-                onLongPress: latest == null
-                    ? null
-                    : () async {
-                        await Clipboard.setData(
-                            ClipboardData(text: latest.detail));
-                        if (mounted) {
-                          ref.read(chatToastProvider.notifier).show(
-                              '已复制最近一次诊断详情',
-                              tone: ChatToastTone.success);
-                        }
-                      },
-              ),
-            );
-          }),
           const SizedBox(height: 16),
           // ── 退出登录 ──
           OutlinedButton.icon(

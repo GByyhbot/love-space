@@ -15,7 +15,6 @@ import 'dart:io';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:open_filex/open_filex.dart';
 
@@ -23,7 +22,7 @@ import '../../core/api/api_client.dart' show dioProvider;
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart';
-import '../chat/chat_toast.dart' show chatToastProvider;
+import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import 'update_service.dart';
 import 'update_trace.dart';
 import 'sha256_verifier.dart';
@@ -67,7 +66,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
   CancelToken? _cancel;
   File? _apkFile;
 
-  /// 本次更新的全链路快照（失败时一键复制给排障用）
+  /// 本次更新的全链路快照
   final UpdateTrace _trace = UpdateTrace(
       traceId: DateTime.now().millisecondsSinceEpoch.toRadixString(36));
 
@@ -81,10 +80,6 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
       _cancel?.cancel('sheet closed');
     }
     super.dispose();
-  }
-
-  void _toast(String text) {
-    ref.read(chatToastProvider.notifier).show(text);
   }
 
   Future<void> _startDownload() async {
@@ -114,7 +109,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
           ? widget.release.appVersion
           : _trace.currentVersion;
       if (expected == null) {
-        _failWith('verify', '未获取到安装包校验值（来源：$shaSource）');
+        _failWith('verify', '缺少安装包校验信息，请稍后重试');
         return;
       }
       _cancel = CancelToken();
@@ -154,10 +149,8 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
         _phase = _Phase.readyToInstall;
       });
       await _install();
-    } on PackageVerifyException catch (e) {
-      _failWith('verify',
-          '安装包校验失败（期望 ${shortSha(e.expected)} / 实际 ${shortSha(e.actual)}，'
-          '大小 ${humanSize(e.size)}）');
+    } on PackageVerifyException {
+      _failWith('verify', '安装包校验失败，请重新下载');
     } on DioException catch (e) {
       if (e.type == DioExceptionType.cancel) {
         _cleanupPartial();
@@ -183,7 +176,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
       // 安装界面拉起；用户取消系统安装不报错、不 nag
       Navigator.of(context).pop();
     } else {
-      // 2.8.8 汉化批：界面只说中文；枚举原值留在 Trace（复制诊断信息里可见）
+      // 2.8.8 汉化批：界面只说中文；枚举原值留在 Trace
       _failWith('install', describeInstallResult(result.type.name));
     }
   }
@@ -198,6 +191,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
       ..failedStage = stage
       ..failureReason = text;
     if (!mounted) return;
+    ref.read(chatToastProvider.notifier).show(text, tone: ChatToastTone.error);
     setState(() {
       _phase = _Phase.failed;
       _failureText = text;
@@ -251,27 +245,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
               color: theme.colorScheme.errorContainer.withValues(alpha: 0.5),
               borderRadius: BorderRadius.circular(AppRadius.sm),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(_failureText, style: theme.textTheme.bodySmall),
-                const SizedBox(height: 6),
-                // 一键复制完整 JSON 快照（含脱敏后的 URL 与每次通道尝试）
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: TextButton.icon(
-                    key: const Key('update-copy-diag'),
-                    onPressed: () async {
-                      await Clipboard.setData(
-                          ClipboardData(text: _trace.toPrettyJson()));
-                      if (mounted) _toast('诊断信息已复制');
-                    },
-                    icon: const Icon(Icons.copy_all, size: 16),
-                    label: const Text('复制诊断信息'),
-                  ),
-                ),
-              ],
-            ),
+            child: Text(_failureText, style: theme.textTheme.bodySmall),
           ),
         ],
         if (_phase == _Phase.downloading) ...[
