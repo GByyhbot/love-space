@@ -1,5 +1,6 @@
 """双人回忆只做共享记录的只读索引，详情仍从原记录读取。"""
 import datetime as dt
+from collections import Counter
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import HTTPException
@@ -57,8 +58,17 @@ def _index(c, user_id, today, tz):
         day = date.isoformat()
         group = groups.setdefault(day, {
             'date': day, 'ids': [], 'counts': {}, 'pictures': {}, 'authors': set(),
-            'places': {}, 'moods': [], 'titles': {}, 'quote': '',
+            'journeys': [], 'places': {}, 'moods': [], 'titles': {}, 'quote': '',
         })
+        if kind == 'trip':
+            # 旅记按出发日归档。只有到访勾选算一站，不能用照片推断到访。
+            visits = [e['name'] for e in body.get('entries', [])
+                      if e.get('type') == 'stop' and e.get('done') and e.get('name')
+                      and (e.get('day') or 1) <= (today - date).days + 1]
+            group['journeys'].append({
+                'id': row['id'], 'date': day, 'title': _brief(body.get('title')),
+                'visits': visits, 'photos': len(set(photos)),
+            })
         group['ids'].append(row['id'])
         group['authors'].add(row['author'])
         group['pictures'].update(dict.fromkeys(photos))
@@ -100,7 +110,43 @@ def _card(group):
                 places=places[:3], covers=photos[:3], count=len(group['ids']))
 
 
-def page(user_id, month='', day='', before='', offset=0, place=''):
+def _annual(groups, year, today):
+    years = list(dict.fromkeys(int(day[:4]) for day in groups))
+    if not year:
+        year = years[0] if years else today.year
+    if not 1 <= year <= 9999:
+        raise HTTPException(422, '年份无效')
+    days = [g for day, g in groups.items() if day.startswith(f'{year:04d}-')]
+    months = [0] * 12
+    counts = Counter()
+    moods = Counter()
+    pictures = set()
+    journeys = []
+    visits = Counter()
+    both = 0
+    for group in days:
+        months[int(group['date'][5:7]) - 1] += 1
+        counts.update(group['counts'])
+        moods.update(group['moods'])
+        pictures.update(group['pictures'])
+        both += len(group['authors']) > 1
+        for trip in group['journeys']:
+            visits.update(trip['visits'])
+            journeys.append(dict(trip, visits=len(trip['visits'])))
+    # 同样多的记录优先展示较近的一天，沿用每日卡片与权限口径。
+    highlight = max(days, key=lambda g: len(g['ids']), default=None)
+    return {
+        'year': year, 'years': years, 'months': months, 'days': len(days),
+        'both_days': both, 'photos': len(pictures), 'posts': counts['post'],
+        'moods': counts['mood'], 'anniversaries': counts['anniversary'],
+        'top_moods': [{'emoji': e, 'count': n} for e, n in moods.most_common(3)],
+        'journeys': journeys, 'visits': sum(visits.values()),
+        'top_places': [{'name': p, 'count': n} for p, n in visits.most_common(3)],
+        'highlight': _card(highlight) if highlight else None,
+    }
+
+
+def page(user_id, month='', day='', before='', offset=0, place='', *, year=None):
     try:
         for value in (day, before, month + '-01' if month else ''):
             if value and dt.date.fromisoformat(value).isoformat() != value:
@@ -118,6 +164,8 @@ def page(user_id, month='', day='', before='', offset=0, place=''):
         today = dt.datetime.now(tz).date()
         key = ('memories', str(db.DATA), user_id, tz.key, today, rev_cache.current_revision(c))
         groups = rev_cache.cached(key, lambda: _index(c, user_id, today, tz))
+        if year is not None:
+            return _annual(groups, year, today)
         if day:
             group = groups.get(day)
             if not group:

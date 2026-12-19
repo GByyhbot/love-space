@@ -4825,6 +4825,12 @@ def shared_memories(response: Response, month: str = '', day: str = '', before: 
     return memories.page(user['id'], month, day, before, offset, place)
 
 
+@app.get('/api/memories/annual')
+def annual_memories(response: Response, year: int | None = None, user=Depends(current_user)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    return memories.page(user['id'], year=year if year is not None else 0)
+
+
 @app.get('/api/on-this-day')
 def on_this_day(user=Depends(current_user)):
     """历史上的今天：返回今天月-日匹配的所有可见记录，按年份分组。

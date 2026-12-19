@@ -21,6 +21,7 @@ import '../../core/ui/error_view.dart';
 import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/progress.dart';
 import '../shell/web_chrome.dart' show webSerifStyle;
+import '../timeline/memories_page.dart' show openAnnualMemories;
 import 'home_cards.dart';
 
 /// Web WEEKDAY_LABEL（app.js 顶部）：0=周一 … 6=周日。
@@ -48,6 +49,13 @@ class YearbookPage extends ConsumerWidget {
 
     return GlassPageScaffold(
       title: '今年的我们',
+      actions: [
+        IconButton(
+          tooltip: '双人年度回忆',
+          icon: const Icon(Icons.auto_stories_outlined),
+          onPressed: () => openAnnualMemories(context),
+        ),
+      ],
       body: yb.when(
           loading: () => Padding(
             padding: EdgeInsets.only(top: glassPageTopInset(context)),

@@ -88,3 +88,65 @@ def test_originals_paginate_and_fallback_to_space_day(client_a, backup_space):
                                     {'offset': -1}, {'before': 'oops'}, {'offset': 3}])
 def test_invalid_params(client_a, params):
     assert client_a.get(PATH, params=params).status_code == 422
+
+
+ANNUAL = PATH + '/annual'
+
+
+def test_annual_counts_all_pages_and_trips(client_a, client_b, backup_space):
+    with db.connect() as c:
+        c.execute("""INSERT INTO media(id,owner,name,mime,size,ext,created)
+                     SELECT 'pic',id,'x','image/jpeg',20,'jpg',1 FROM users LIMIT 1""")
+        for i in range(20):
+            add(c, date=f'2024-01-{i+1:02}', media=['pic'])
+        add(c, 'mood', user='lover2', emoji='🥰')
+        add(c, 'anniversary', title='一起')
+        add(c, album_only=True, media=['pic'])
+        add(c, 'trip', title='海边', media=['pic'], entries=[
+            dict(type='stop', name='沙滩', done=True),
+            dict(type='stop', name='沙滩', done=True),
+            dict(type='stop', name='仅照片', photo='pic'),
+            dict(type='stop', name='计划')])
+        add(c, 'trip', date='2024-12-31', title='跨年', entries=[
+            dict(type='stop', name='山顶', day=2, done=True)])
+        add(c, 'trip', title='未出发', entries=[])
+        add(c, date='2023-01-01')
+        add(c, date='2999-01-01')
+    response = client_a.get(ANNUAL)
+    assert 'no-store' in response.headers['cache-control']
+    data = response.json()
+    assert data == client_b.get(ANNUAL).json()
+    assert data['years'] == [2024, 2023] and data['year'] == 2024
+    assert data['months'] == [20, 1] + [0] * 9 + [1]
+    assert data['days'] == 22 and data['both_days'] == 1
+    assert data['photos'] == 1 and data['posts'] == 20
+    assert data['moods'] == data['anniversaries'] == 1
+    assert data['top_moods'] == [{'emoji': '🥰', 'count': 1}]
+    assert data['highlight']['date'] == DAY
+    assert data['visits'] == 3 and len(data['journeys']) == 2
+    assert data['top_places'][0] == {'name': '沙滩', 'count': 2}
+    assert data['journeys'][1]['photos'] == 1
+    assert client_a.get(ANNUAL, params={'year': 2023}).json()['days'] == 1
+
+
+def test_annual_private_records_and_cache(client_a, client_b, backup_space):
+    with db.connect() as c:
+        for kind in ('chat', 'diary', 'draft', 'personal_wish'):
+            add(c, kind, content='不可见')
+        album = add(c, 'album')
+        add(c, album=album, content='不可见')
+        trip = add(c, 'trip', entries=[dict(type='stop', done=True, name='不可见')])
+    assert client_a.get(ANNUAL).json()['days'] == 1
+    with db.connect() as c:
+        c.execute('UPDATE records SET body=? WHERE id=?', (db.dumps({'lock_mode': 'shared'}), album))
+        c.execute('UPDATE records SET deleted=1 WHERE id=?', (trip,))
+    for client in (client_a, client_b):
+        result = client.get(ANNUAL).json()
+        assert result['years'] == [] and result['days'] == 0
+        assert result['journeys'] == [] and result['highlight'] is None
+        assert '不可见' not in str(result)
+
+
+@pytest.mark.parametrize('value', [-1, 10000, 'bad'])
+def test_annual_year_validation(client_a, value):
+    assert client_a.get(ANNUAL, params={'year': value}).status_code == 422
