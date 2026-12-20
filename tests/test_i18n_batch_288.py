@@ -72,7 +72,7 @@ def test_event_fallback_is_chinese_not_english():
 
 @pytest.fixture()
 def client():
-    return TestClient(app)
+    return TestClient(app, base_url='https://testserver')
 
 
 def test_422_short_password_is_chinese_and_no_input_echo(client):

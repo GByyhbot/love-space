@@ -2,7 +2,17 @@
 
 一个**只属于两个人的私密恋爱空间**：发动态、存照片、聊天、听歌、写日记、记纪念日、留惊喜、规划双人旅记、一起看，还有定位守护与情侣报备。手机体验优先，Docker 自行部署，数据完全自己掌握。
 
-当前开发版本 **v3.4.6**（Flutter Android App `3.4.6+346` / 后端 Docker `v3.4.x`）。已完成真液态折射玻璃视觉（Impeller GLSL 着色器）、双人旅记（AI 行程 + 高德地点）、多源在线音乐（网易云 / 酷狗 / 酷我 / LX 无权限 Deno 沙箱 / 扫码与短信登录）、加密相册、自动记账与定位守护全链路落地。
+当前开发版本 **v3.4.7**（Flutter Android App `3.4.7+347` / 后端 Docker `v3.4.x`）。已完成真液态折射玻璃视觉（Impeller GLSL 着色器）、双人旅记（AI 行程 + 高德地点）、多源在线音乐（网易云 / 酷狗 / 酷我 / LX 无权限 Deno 沙箱 / 扫码与短信登录）、加密相册、自动记账与定位守护全链路落地。
+
+### 3.4.7 访问边界与升级检查
+
+**升级前先配置反代和防火墙。** 默认只把 1314 发布到回环地址。原来的双栈公网直连不再支持。应用的五条线路地址保留，公网 IPv6 走 Lucky 的 HTTPS 4019，家中 Wi-Fi 可按下列步骤保留 NAS 直连。
+
+1. 保留当前镜像、配置和可恢复备份。先确认四个 HTTPS 入口的最后一跳，记录应用容器实际看到的代理 IP。若 Docker 转发把普通直连和代理合并为同一网关地址，先改用独立代理网络或独立监听入口，不能把共享网关加进白名单。
+2. 防火墙同时阻止公网 IPv4 和 IPv6 直达后端 1314。需要内网线路时明确设置 `LOVE_BIND_ADDRESS=192.168.31.95`，只允许家庭网段和指定代理访问，调整反代上游为该内网地址。绑定单个内网地址后，本机原来的 127.0.0.1 映射也会改变。容器内部健康检查仍使用自身回环。
+3. 按实测设置 `TRUSTED_PROXY_IPS`。入口代理应校验对外域名，覆盖 `X-Forwarded-Host`（含非默认端口）、`X-Forwarded-Proto`（外部协议）、`X-Real-IP`（真实客户端地址），清理客户端自带的转发头，保留原始 Origin。无 X-Real-IP 时使用 X-Forwarded-For 最后一项。多层代理先在受控代理链内归一化。禁止在 Uvicorn 再次解析这些头。
+4. 逐条检查 Lucky、节点小宝、CloudBase、Cloudflare 的证书、登录、刷新和写入，确认 HTTPS 响应的会话 Cookie 带 Secure。内网直连应能重新登录且不跳转，限可信 Wi-Fi 使用。明文不享受 TLS 保护。通过反代首次初始化必须设置 SETUP_TOKEN。若出现循环重定向或来源校验失败，检查代理来源、协议和端口，暂停切流，不放开公网 1314。
+5. 服务端 HPP 只允许无授权参数的 Deno 执行，缺少运行时时停止插件调用。存储面板统计本地完成的 `.zip.enc` 和旧版 `.zip`，不含异地副本。上线前核对备份字节数并做独立恢复验证。需要回退时恢复旧镜像并保留防火墙和端口限制。
 
 ### 3.4.6 性能与稳定性
 
@@ -183,7 +193,10 @@ flutter test
 |---|---|---|
 | `DATA_DIR` | `/data` | 数据目录（主库 `love.db`、生理期独立库 `period.db`、媒体、备份、密钥），必须持久化 |
 | `SETUP_TOKEN` | 空 | 首次远程初始化口令；使用一次性随机值，初始化完成后删除 |
-| `SECURE_COOKIES` | `true` | 会话 Cookie 仅通过 HTTPS 发送；生产环境保持开启 |
+| `LOVE_BIND_ADDRESS` | `127.0.0.1` | Compose 发布 1314 的宿主机 IP |
+| `TRUSTED_PROXY_IPS` | 空 | 逗号分隔的精确 IPv4 或 IPv6 地址，不支持网段和通配符 |
+| `ALLOWED_HOSTS` | 空 | 额外允许的 HTTPS 来源，逗号分隔的域名，可带端口 |
+| `SECURE_COOKIES` | 已停用 | HTTPS 强制 Secure，只有确认的内网 HTTP 直连例外 |
 | `PUBLIC_URL` | 空 | 对外访问地址（如 `https://love.example.com`），用于通知附带的跳转链接与来源校验 |
 | `MAX_UPLOAD_MB` | `250` | 单文件上传上限 |
 | `LOW_STORAGE_MB` | `1024` | 剩余存储低于该值（MB）时告警 |
@@ -210,12 +223,14 @@ flutter test
 
    ```
    love.example.com {
-       reverse_proxy 127.0.0.1:1314
+       reverse_proxy 127.0.0.1:1314 {
+           header_up X-Real-IP {remote_host}
+       }
    }
    ```
 
-2. 设置 `PUBLIC_URL=https://love.example.com`；`SECURE_COOKIES` 默认开启，重启容器。
-3. **防火墙与网络**：公网只放行 80/443，不要将 1314 明文 HTTP 端口直接暴露到公网；家庭 NAS 远程访问推荐走 HTTPS 反代或 Tailscale/WireGuard。
+2. 设置 `PUBLIC_URL=https://love.example.com`，按升级检查填写 `TRUSTED_PROXY_IPS` 并重新创建容器。
+3. **防火墙与网络**：公网只放行所需 TLS 入口（如 443 或 Lucky 4019）及证书验证端口，不要将 1314 明文 HTTP 端口直接暴露到公网；家庭 NAS 远程访问推荐走 HTTPS 反代或 Tailscale/WireGuard。
 4. **备份**：每日自动备份在 `data/backups/`；可设 `BACKUP_EXTRA_DIR` 异地再存一份。备份包内含 `love.db` 与 `period.db`，恢复时一并还原。重要数据请另做异地副本。
 5. **NAS 音乐目录**：把音频复制到 `data/media/music/` 顶层即可自动扫描入库（启动和每 5 分钟扫描顶层，跳过最近 2 分钟内修改的文件；兼容 `data/music-drop/`）。请勿直接改名或覆盖已入库歌曲。
 
@@ -238,12 +253,12 @@ docker run --rm -v /path/to/target:/target -v $PWD:/src 镜像名 \
 
 ## 本地开发
 
-后端 / Web：
+后端 / Web 测试需安装 Deno 2 并加入 PATH。
 
 ```bash
 python -m venv .venv && . .venv/bin/activate   # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-uvicorn app.main:app --reload --port 8000
+uvicorn app.main:app --reload --port 8000 --no-proxy-headers
 python -m pytest    # 全部测试：API 验收 + 媒体链路 + 安全 + 版本一致性
 ```
 

@@ -5,7 +5,7 @@
    （存放在 DATA/watch-plugins/，适配只读容器根文件系统），默认全量启用，支持单插件启停；
 2. VPN / 代理配置：支持 HTTP / HTTPS / SOCKS5 代理，内置常见海外站点「需代理」与国内直连
    「建议直连」预设，同时支持逐插件覆盖（跟随默认 / 强制走代理 / 强制直连）；
-3. 沙箱调用桥：通过 Node.js 子进程运行 app/hpp_runner.mjs（node:vm 隔离 + 128MB 内存限制），
+3. 沙箱调用桥：通过零权限 Deno 子进程运行 app/hpp_runner.mjs（node:vm 隔离 + 128MB 内存限制），
    用换行分隔 JSON-RPC 处理 hg.http.fetch、hg.storage 与日志；
 4. 签名媒体代理：
    - /api/watch/image?t=...   封面与详情图代理（支持 ResourceRef AES-CBC 原生解密）
@@ -21,7 +21,6 @@ import logging
 import os
 import re
 import shutil
-import subprocess
 import tempfile
 import time
 import uuid
@@ -82,7 +81,6 @@ _COOKIE_JARS_MAX = 32
 _health: dict[str, dict] = {}
 _transport = None  # pytest 注入 httpx.MockTransport
 _hpp_sems: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
-_node_perm_flag: str | None = None
 
 
 def _get_hpp_sem() -> asyncio.Semaphore:
@@ -108,45 +106,16 @@ def _runner_env() -> dict[str, str]:
     return env
 
 
-def _detect_node_perm_flag(node_bin: str) -> str:
-    global _node_perm_flag
-    if _node_perm_flag is not None:
-        return _node_perm_flag
-    for flag in ('--permission', '--experimental-permission'):
-        try:
-            res = subprocess.run(
-                [node_bin, flag, '-e', '0'],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                timeout=3,
-                env=_runner_env(),
-            )
-            if res.returncode == 0:
-                _node_perm_flag = flag
-                return flag
-        except Exception:
-            continue
-    _node_perm_flag = ''
-    return ''
-
-
 def _runner_cmd() -> list[str]:
-    """优先使用零权限 Deno 沙箱（生产容器内置），无 Deno 时降级到启用 --permission 的 Node.js。"""
+    """元数据和插件调用共用同一沙箱，缺少 Deno 时停止执行。"""
     deno_bin = shutil.which('deno')
-    if deno_bin:
-        return [
-            deno_bin, 'run', '--no-prompt', '--no-npm', '--no-config',
-            '--no-lock', '--cached-only', '--no-remote',
-            '--v8-flags=--max-old-space-size=128', str(RUNNER_PATH),
-        ]
-    node_bin = shutil.which('node') or 'node'
-    cmd = [node_bin]
-    perm_flag = _detect_node_perm_flag(node_bin)
-    if perm_flag:
-        # 仅放行读取 runner 脚本自身，禁止读盘、写盘、派生子进程与 Worker
-        cmd.extend([perm_flag, f'--allow-fs-read={RUNNER_PATH}'])
-    cmd.extend(['--max-old-space-size=128', str(RUNNER_PATH)])
-    return cmd
+    if not deno_bin:
+        raise HppError('服务端缺少 Deno，无法安全运行插件', 503, 'SANDBOX_UNAVAILABLE')
+    return [
+        deno_bin, 'run', '--no-prompt', '--no-npm', '--no-config',
+        '--no-lock', '--cached-only', '--no-remote',
+        '--v8-flags=--max-old-space-size=128', str(RUNNER_PATH),
+    ]
 
 
 def plugins_dir() -> Path:

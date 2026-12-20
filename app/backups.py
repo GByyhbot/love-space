@@ -3,6 +3,7 @@ import html
 import json
 import os
 import shutil
+import stat
 import sqlite3
 import tempfile
 import threading
@@ -465,3 +466,20 @@ def _extract_backup(archive, destination, password=''):
         (destination / 'secret.key').write_bytes(decrypt_blob(enc.read_bytes(), password))
         enc.unlink()
         (destination / 'secret.key').chmod(0o600)
+
+
+def backup_bytes(directory: Path) -> int:
+    """统计本地已完成的备份，不跟随链接，允许清理任务并发删除文件。"""
+    if directory.is_symlink() or not directory.is_dir():
+        return 0
+    total = 0
+    for path in directory.iterdir():
+        if not path.name.endswith(('.zip', '.zip.enc')):
+            continue
+        try:
+            info = path.lstat()
+        except FileNotFoundError:
+            continue
+        if stat.S_ISREG(info.st_mode):
+            total += info.st_size
+    return total

@@ -57,4 +57,4 @@ EXPOSE 1314
 HEALTHCHECK --interval=60s --timeout=10s --start-period=30s --retries=3 \
     CMD python -c "import urllib.request;urllib.request.urlopen('http://127.0.0.1:1314/health', timeout=8)" || exit 1
 
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "1314"]
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "1314", "--no-proxy-headers"]

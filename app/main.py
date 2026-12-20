@@ -5,7 +5,6 @@ import datetime as dt
 import hashlib
 import hmac
 import io
-import ipaddress
 import json
 import math
 import logging
@@ -37,6 +36,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
 from . import db
+from .request_context import access
 from . import dramas
 from . import exif_meta
 from . import asr as asr_mod
@@ -193,124 +193,27 @@ def ntfy_server_url():
 # 已下沉到 app/config.py（webpush 要用它，而 main 又 import 了 webpush）
 
 
-# 多线路（不同域名）共用同一后端时，Origin 常被中间层（节点小宝等反代）改写成内网地址；
-# 以 Host / X-Forwarded-Host 命中的「已知线路域名」判定来源即可。写操作另有 X-Love-Space
-# 头把关（跨站表单/请求无法携带自定义头），故这里放宽到一组可信域名是安全的。
-_BUILTIN_TRUSTED_HOSTS = {
-    'love.yangyuhui.xyz', 'love-space.iepose.cn', 'love.350921.xyz',
-    'love-space.yangyuhui.xyz', 'fn.350921.xyz', 'yangyuhui86.top',
-}
-
-
-def _trusted_hosts() -> set:
-    hosts = {h.lower() for h in _BUILTIN_TRUSTED_HOSTS}
-    pu = os.getenv('PUBLIC_URL', '').rstrip('/')
-    if pu:
-        h = urlparse(pu).hostname
-        if h:
-            hosts.add(h.lower())
-    for h in os.getenv('ALLOWED_HOSTS', '').split(','):
-        h = h.strip().lower()
-        if h:
-            hosts.add(h)
-    return hosts
-
-
-def origin_allowed(origin: str, request: Request) -> bool:
-    trusted = _trusted_hosts()
-    forwarded = request.headers.get('x-forwarded-host') or request.headers.get('host', '')
-    req_host = urlparse('//' + forwarded.split(',')[0].strip()).hostname
-    host_hdr = request.headers.get('host', '')
-    host_name = urlparse('//' + host_hdr.split(',')[0].strip()).hostname
-    # 请求经已知线路域名进来（Host / X-Forwarded-Host 命中）→ 放行，不再死磕被改写的 Origin
-    if req_host and req_host.lower() in trusted:
-        return True
-    if host_name and host_name.lower() in trusted:
-        return True
-    if not origin:
-        return True
-    origin_host = urlparse(origin).hostname
-    if not origin_host:
-        return True
-    if origin_host.lower() in trusted:
-        return True
-    if req_host and origin_host.lower() == req_host.lower():
-        return True
-    if host_name and origin_host.lower() == host_name.lower():
-        return True
-    return False
-
-
-def private_host(host: str | None) -> bool:
-    """内网/本机直连判定：私有 IP、回环、链路本地、单段主机名、.local/.lan 等。
-
-    局域网里敲 `http://192.168.31.95:1314` 或手机连同一个 WiFi 打开 nas 名字，
-    属于主人明确要的用法：这类请求放行明文，既不跳公网域名，也不下发 HSTS
-    （HSTS 一旦被浏览器记住，这个地址以后只能走 https，反而打不开）。
-    """
-    if not host:
-        return False
-    h = host.strip().strip('[]').lower()
-    if h.startswith('::ffff:'):  # IPv4-mapped IPv6
-        h = h[7:]
-    if h in {'localhost', 'localhost.localdomain'} or h.endswith(('.local', '.lan', '.internal', '.home')):
-        return True
-    try:
-        ip = ipaddress.ip_address(h)
-    except ValueError:
-        # 不带点的主机名（nas / fnos / love-space）当内网
-        return '.' not in h
-    return ip.is_private or ip.is_loopback or ip.is_link_local
-
-
 @app.middleware('http')
 async def protection(request, call_next):
     public_url = os.getenv('PUBLIC_URL', '').rstrip('/')
-    forwarded_host = request.headers.get('x-forwarded-host') or request.headers.get('host', '')
-    request_host = urlparse('//' + forwarded_host.split(',')[0].strip()).hostname
-    forwarded_proto = request.headers.get('x-forwarded-proto', '').split(',')[0].strip().lower()
-    is_https = forwarded_proto == 'https' or request.url.scheme == 'https'
-    # 内网**明文**直连：不跳公网域名、不发 HSTS。判定看 Host，并在「Host 是域名（非 IP）
-    # 且对端 IP 是内网」时也视为内网——用 DDNS/路由器域名从局域网访问时 Host 不像内网，
-    # 但对端是内网，若不豁免会被 308 甩到公网穿透地址（穿透被封时直接打不开）。
-    # 注意：Host 是纯 IP 时**不**走对端豁免，公网 IP 仍按原规则跳公网域名（见验收测试）。
-    peer_host = request.client.host if request.client else ''
-    peer_private = private_host(peer_host) if peer_host else False
-    host_is_domain = bool(request_host)
-    if host_is_domain:
-        try:
-            ipaddress.ip_address(request_host.strip().strip('[]'))
-            host_is_domain = False
-        except ValueError:
-            pass
-    local_access = (private_host(request_host) or (peer_private and host_is_domain)) and not is_https
-    if public_url.startswith('https://') and request.url.path != '/health':
-        public_host = urlparse(public_url).hostname
-        origin = request.headers.get('origin', '')
-        origin_host = urlparse(origin).hostname if origin else None
-        trusted = _trusted_hosts()
-        host_trusted = bool(
-            (request_host and request_host.lower() in trusted)
-            or (origin_host and origin_host.lower() in trusted))
-        is_public_host = public_host and (
-            host_trusted
-            or any(host and host.lower() == public_host.lower() for host in (request_host, origin_host))
-            or is_https)
-        if public_host and not is_public_host and not local_access:
-            if request.method in {'GET', 'HEAD'}:
-                return RedirectResponse(public_url + request.url.path + (('?' + request.url.query) if request.url.query else ''), status_code=308)
-            return JSONResponse({'detail': '请通过 HTTPS 域名访问恋爱空间'}, status_code=403)
+    try:
+        ctx = access(request)
+        origins = request.headers.getlist('origin')
+        valid_origin = not origins or (len(origins) == 1 and ctx.allows_origin(origins[0]))
+    except ValueError:
+        return JSONResponse({'detail': '请求头或代理配置无效'}, status_code=400)
+    if not ctx.https and not ctx.lan_http and request.scope['path'] != '/health':
+        if public_url.startswith('https://') and request.method in {'GET', 'HEAD'}:
+            suffix = request.url.path + (('?' + request.url.query) if request.url.query else '')
+            return RedirectResponse(public_url + suffix, status_code=308)
+        return JSONResponse({'detail': '请通过 HTTPS 域名访问恋爱空间'}, status_code=403)
     if request.method in {'POST', 'PUT', 'PATCH', 'DELETE'}:
         # /api/proxy 由内置图库的「AI 合成台」调用，那份第三方前端不认识我们自加的
         # X-Love-Space 头；该端点自身要求登录 + 公网目标校验（跨站 JSON POST 会先被
         # CORS 预检拦下，拿不到响应），所以这里不靠这个头给它做防护。
         if request.headers.get('X-Love-Space') != '1' and request.url.path != '/api/proxy':
             return JSONResponse({'detail': '请求校验失败，请刷新页面'}, status_code=403)
-        origin = request.headers.get('origin')
-        if origin and not origin_allowed(origin, request):
-            logging.getLogger('love.space').warning(
-                'origin rejected: origin=%s host=%s xfh=%s', origin,
-                request.headers.get('host', ''), request.headers.get('x-forwarded-host', ''))
+        if not valid_origin:
             return JSONResponse({'detail': '来源校验失败'}, status_code=403)
     result = await call_next(request)
     result.headers['X-Content-Type-Options'] = 'nosniff'
@@ -356,7 +259,7 @@ async def protection(request, call_next):
         # img-src 放通 https：短剧列表的海报在第三方图床（gimg0.baidu.com 等），
         # 经本站转发会把 40 张缩略图也算进隧道流量，直接让浏览器去取更快也更省。
         result.headers['Content-Security-Policy'] = f"default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; {connect_src}; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
-    if public_url.startswith('https://') and not local_access:
+    if ctx.https:
         result.headers['Strict-Transport-Security'] = 'max-age=31536000'
     if request.url.path.startswith('/media/'):
         # 附件统一「可以存、但每次使用都要校验」。三条约束缺一不可：
@@ -770,7 +673,7 @@ def setup(body: Credentials, request: Request, response: Response):
     required = os.getenv('SETUP_TOKEN', '')
     if required and not secrets.compare_digest(required, body.token):
         raise HTTPException(403, '初始化口令不正确')
-    if not required and request.client.host not in {'127.0.0.1', '::1', 'testclient'}:
+    if not required and (access(request).proxied or access(request).peer not in {'127.0.0.1', '::1'}):
         raise HTTPException(403, '请在服务器设置 SETUP_TOKEN 后初始化')
     hashed = password_hash(body.password)
     with connect() as c:
@@ -5187,7 +5090,8 @@ def storage_usage(user=Depends(current_user)):
     # 生理期是独立文件，磁盘占用和记录条数都要算进来，否则看板上的数字对不上
     pdb_size = period.db_path().stat().st_size if period.db_path().is_file() else 0
     pwal_size = period.db_path().with_name('period.db-wal').stat().st_size if period.db_path().with_name('period.db-wal').is_file() else 0
-    backups_size = sum(p.stat().st_size for p in (db.DATA / 'backups').glob('*.zip')) if (db.DATA / 'backups').is_dir() else 0
+    from .backups import backup_bytes
+    backups_size = backup_bytes(db.DATA / 'backups')
     with connect() as c:
         record_count = c.execute('SELECT count(*) FROM records WHERE deleted IS NULL').fetchone()[0] + period.count_active()
         media_count = c.execute('SELECT count(*) FROM media').fetchone()[0]
