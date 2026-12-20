@@ -36,7 +36,7 @@ from starlette.middleware.gzip import GZipMiddleware
 from starlette.staticfiles import NotModifiedResponse
 
 from . import db
-from .request_context import access
+from .request_context import ProxyDenied, access, proxy_rules
 from . import dramas
 from . import exif_meta
 from . import asr as asr_mod
@@ -61,6 +61,7 @@ from .security import PURPOSE_CHANNEL_CONFIG, PURPOSE_POSE_AI, cipher, current_u
 
 @asynccontextmanager
 async def lifespan(app):
+    proxy_rules()  # 配置出错时在启动阶段停止，避免意外放行
     db.init()
     cipher()
     try:
@@ -198,8 +199,14 @@ async def protection(request, call_next):
     public_url = os.getenv('PUBLIC_URL', '').rstrip('/')
     try:
         ctx = access(request)
+        # 在进入下游处理和任何外部请求之前去除代理专用凭据。
+        if 'x-love-proxy-token' in request.headers:
+            raw = request.scope['headers']
+            raw[:] = [(k, v) for k, v in raw if k.lower() != b'x-love-proxy-token']
         origins = request.headers.getlist('origin')
         valid_origin = not origins or (len(origins) == 1 and ctx.allows_origin(origins[0]))
+    except ProxyDenied:
+        return JSONResponse({'detail': '代理认证失败'}, status_code=403, headers={'Cache-Control': 'no-store'})
     except ValueError:
         return JSONResponse({'detail': '请求头或代理配置无效'}, status_code=400)
     if not ctx.https and not ctx.lan_http and request.scope['path'] != '/health':
@@ -431,6 +438,16 @@ def health():
     with connect() as c:
         c.execute('SELECT 1')
     return {'status': 'ok'}
+
+
+@app.get('/api/admin/proxy-status')
+def proxy_status(request: Request, user=Depends(current_user)):
+    """只展示本次请求的最终判定，不回显请求头、凭据或其他线路配置。"""
+    ctx = access(request)
+    if not user['admin'] or not ctx.https:
+        raise HTTPException(403, '仅允许管理员通过 HTTPS 查看')
+    return {'mode': ctx.mode, 'scheme': 'https', 'host': ctx.authority[1],
+            'port': ctx.authority[2], 'peer': ctx.peer, 'client_source': ctx.client_source}
 
 
 @app.get('/api/routes')

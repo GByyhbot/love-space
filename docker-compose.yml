@@ -49,6 +49,8 @@ services:
       HOME: /tmp
       # 公网访问地址（用于来源校验与通知跳转）
       PUBLIC_URL: ${PUBLIC_URL:-https://love-space.iepose.cn}
+      # 共享来源使用独立凭据，不能同时放进纯 IP 信任列表。
+      PROXY_AUTH_RULES: "${PROXY_AUTH_RULES:-}"
       TRUSTED_PROXY_IPS: "${TRUSTED_PROXY_IPS:-}"
       ALLOWED_HOSTS: "${ALLOWED_HOSTS:-}"
       # 首次远程初始化时，在 .env 中设置一次性随机口令；初始化后删除
