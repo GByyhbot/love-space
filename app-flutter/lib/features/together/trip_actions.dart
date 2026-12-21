@@ -67,6 +67,13 @@ extension _TripActions on _TripPageState {
     final remaining = trip.days - day + 1;
     final brief = sharedBrief(trip);
     var includeBrief = travelPlans(trip).any((p) => p['share_ai'] == true);
+    var includeTransit = false, includeFixed = false, style = '常规';
+    final fixed = trip
+        .ofType('stop')
+        .where(
+          (e) =>
+              e['visit']?['locked'] == true || e['visit']?['booking'] == '已订',
+        );
     TripDraft? draft;
     var running = false, open = true;
     var status = '';
@@ -127,6 +134,28 @@ extension _TripActions on _TripPageState {
                       lines: 3,
                       hint: '喜欢自然风景，节奏轻松',
                     ),
+                    _choice('方案', style, [
+                      '常规',
+                      '少走路',
+                      '省钱',
+                      '雨天室内',
+                    ], (v) => set(() => style = v)),
+                    if (trip.body['journey'] != null)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('附带全程和每日交通偏好'),
+                        value: includeTransit,
+                        onChanged: (v) =>
+                            set(() => includeTransit = v ?? false),
+                      ),
+                    if (fixed.isNotEmpty)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('避开固定时段'),
+                        subtitle: const Text('仅发送所选日期内的天序和时间，不含名称、订单号和备注'),
+                        value: includeFixed,
+                        onChanged: (v) => set(() => includeFixed = v ?? false),
+                      ),
                     if (brief.isNotEmpty)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
@@ -172,7 +201,22 @@ extension _TripActions on _TripPageState {
           final preference = [
             if (text.trim().isNotEmpty) text.trim(),
             if (includeBrief && brief.isNotEmpty) brief,
+            if (style != '常规') '方案偏好 $style',
+            if (includeTransit)
+              "交通 ${trip.body['journey']['mode']}，例外日期按本次第几天计算",
+            if (includeTransit)
+              for (var d = day; d < day + n; d++)
+                if (trip.body['journey']['daily']['$d'] != null)
+                  "第 ${d - day + 1} 天 ${trip.body['journey']['daily']['$d']}",
+            if (includeFixed)
+              for (final e in fixed)
+                if (e['day'] >= day && e['day'] < day + n && e['time'] != '')
+                  "第 ${e['day'] - day + 1} 天 ${e['time']} 已固定，停留 ${e['visit']['stay'] ?? 0} 分钟",
           ].join('\n');
+          if (preference.length > 1600) {
+            update('附带的安排过多，请缩短范围或减少偏好');
+            return false;
+          }
           final current = draft;
           final plan =
               current == null ||
@@ -193,7 +237,7 @@ extension _TripActions on _TripPageState {
               active: active,
               progress: update,
               request: (data) async {
-                if (n > 7 || includeBrief) {
+                if (n > 7 || includeBrief || includeTransit || includeFixed) {
                   final dio = await ref.read(api.dioProvider.future);
                   if (!active()) throw const FormatException();
                   final latest = api.readPayload<TripData>(
@@ -263,7 +307,7 @@ extension _TripActions on _TripPageState {
         children: [
           Text(
             ai
-                ? '请核对开放时间和交通安排。不会覆盖已有行程。'
+                ? 'AI 时间与价格为待核实建议，默认只追加。'
                 : '跳过 $skipped 行未识别、重复或超出行程的内容。请核对日期和名称。',
           ),
           if (route.isNotEmpty)
@@ -300,7 +344,7 @@ extension _TripActions on _TripPageState {
               value: selected.contains(row),
               title: Text(row['name']),
               subtitle: Text(
-                '${tripDate(trip.date(row['day']))}  ${row['time']}\n${row['note'] ?? ""}'
+                '${tripDate(trip.date(row['day']))}  ${row['time']}\n${ai ? '${travelMode(trip, row)} · ${_estimateLabel(row)}\n' : ''}${row['note'] ?? ""}'
                     .trim(),
               ),
               onChanged: (v) => set(() {
@@ -345,6 +389,27 @@ extension _TripActions on _TripPageState {
         builder: (ctx) => Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            TextButton(
+              onPressed: () async {
+                final p = await Navigator.of(ctx).push<PlacePoint>(
+                  MaterialPageRoute(
+                    builder: (_) => PeerPlacePicker(
+                      label: '行程地点',
+                      saved: pinned(item)
+                          ? PlacePoint(
+                              (item['lat'] as num).toDouble(),
+                              (item['lng'] as num).toDouble(),
+                            )
+                          : null,
+                    ),
+                  ),
+                );
+                if (p != null && ctx.mounted) {
+                  set(() => coords = '${p.lng},${p.lat}');
+                }
+              },
+              child: const Text('在地图上选点'),
+            ),
             _field('搜索地点（建议带城市）', query, (v) => query = v, limit: 80),
             OutlinedButton.icon(
               onPressed: waiting
@@ -469,7 +534,7 @@ extension _TripActions on _TripPageState {
           : () async {
               final entries = trip.entries.toList();
               for (final (i, id) in ids.indexed) {
-                entries[id] = after[i];
+                entries[id] = {...after[i], 'rank': i};
               }
               return _write(trip, {'entries': entries}, session: scope);
             },

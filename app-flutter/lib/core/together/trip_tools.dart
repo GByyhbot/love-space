@@ -19,13 +19,19 @@ double routeMeters(List<TripData> points) {
 // 固定首站、已到访与定时点，逐段尝试反转，只有总距离缩短才接受。
 List<TripData> shorterRoute(List<TripData> stops) {
   if (stops.length > 80 || !stops.every(pinned)) return stops;
+  bool fixed(TripData e) =>
+      e['done'] == true ||
+      e['time'] != '' ||
+      e['visit']?['locked'] == true ||
+      e['visit']?['booking'] == '已订' ||
+      e['visit']?['kind'] == '返程';
   final out = stops.toList();
   for (var pass = 0; pass < 8; pass++) {
     var changed = false;
     for (var i = 1; i < out.length - 1; i++) {
-      if (out[i]['done'] == true || out[i]['time'] != '') continue;
+      if (fixed(out[i])) continue;
       for (var j = i + 1; j < out.length; j++) {
-        if (out[j]['done'] == true || out[j]['time'] != '') break;
+        if (fixed(out[j])) break;
         double edges(int first, int last) =>
             _distance(out[i - 1], out[first]) +
             (j + 1 < out.length ? _distance(out[last], out[j + 1]) : 0);
@@ -48,8 +54,9 @@ List<TripData> freshStops(Trip trip, Iterable<TripData> rows) {
 
 // 一行一笔，不保存短信原文、订单号、乘客身份等字段。
 TripData? bookingStop(Trip trip, String text) {
-  final match = RegExp(r'(?:(\d{4})[-年/.])?(\d{1,2})[-月/.](\d{1,2})日?(?!\d)')
-      .firstMatch(text);
+  final match = RegExp(
+    r'(?:(\d{4})[-年/.])?(\d{1,2})[-月/.](\d{1,2})日?(?!\d)',
+  ).firstMatch(text);
   if (match == null) return null;
   int? day;
   for (var i = 1; i <= trip.days; i++) {
@@ -62,11 +69,13 @@ TripData? bookingStop(Trip trip, String text) {
     }
   }
   if (day == null) return null;
-  final clock = RegExp(r'(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)')
-      .firstMatch(text);
+  final clock = RegExp(
+    r'(?<!\d)([01]?\d|2[0-3])[:：]([0-5]\d)(?!\d)',
+  ).firstMatch(text);
   final time = clock == null ? '' : '${clock[1]!.padLeft(2, '0')}:${clock[2]}';
-  final hotel = RegExp(r'[\u4e00-\u9fffA-Za-z·]{1,36}(?:酒店|宾馆|民宿|客栈|度假村)')
-      .firstMatch(text);
+  final hotel = RegExp(
+    r'[\u4e00-\u9fffA-Za-z·]{1,36}(?:酒店|宾馆|民宿|客栈|度假村)',
+  ).firstMatch(text);
   final code = RegExp(
     r'(?<![A-Z0-9])([GDCZTKYS]\d{1,4}|[A-Z][A-Z0-9]\d{3,4}|\d[A-Z]\d{3,4})(?![A-Z0-9])',
   ).firstMatch(text.toUpperCase());
@@ -88,6 +97,19 @@ TripData? bookingStop(Trip trip, String text) {
   return {
     'type': 'stop',
     'name': name,
+    'visit': <String, dynamic>{
+      'source': '订单',
+      'booking': '已订',
+      'locked': true,
+      'kind': hotel != null
+          ? '住宿'
+          : name.startsWith('列车')
+          ? '车站'
+          : '机场',
+      if (code != null && hotel == null) 'code': code[0],
+    },
+    if (hotel == null)
+      'leg': <String, dynamic>{'mode': name.startsWith('列车') ? '火车' : '飞机'},
     'time': time,
     'day': day,
     'photo': '',
@@ -127,7 +149,7 @@ String tripReport(Trip trip) {
         .where((e) => e['done'] == true);
     final spent = costs
         .where((e) => e['day'] == day)
-        .fold<int>(0, (s, e) => s + (e['cents'] as int));
+        .fold<int>(0, (s, e) => s + netCost(e));
     if (places.isEmpty && spent == 0) continue;
     lines.add(
       '\n第 $day 天 · ${tripDate(trip.date(day))} · ¥${tripMoney(spent)}',

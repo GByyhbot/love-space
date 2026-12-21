@@ -12,7 +12,10 @@ from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-class TripEntry(BaseModel):
+from .journey import Details, Journey, Leg, Visit, encode_entry, validate_journey
+
+
+class TripEntry(Details):
     model_config = ConfigDict(extra='forbid', strict=True, str_strip_whitespace=True)
     type: Literal['stop', 'pack', 'cost']
     name: str = Field(min_length=1, max_length=80)
@@ -33,6 +36,7 @@ class TripPlan(BaseModel):
     days: int = Field(ge=1, le=366)
     budget: int = Field(default=0, ge=0, le=10_000_000_000)
     revision: int = Field(default=0, ge=0)
+    journey: Journey | None = None
     entries: list[TripEntry] = Field(default_factory=list, max_length=2500)
     media: list[str] = Field(default_factory=list, max_length=30)
 
@@ -88,8 +92,8 @@ def _planning_update(data, previous, user_id):
 
 def _itinerary(body):
     # 打卡、照片、行李、实际花费不改变约定好的路线。
-    return (body['title'], body['date'], body['days'], body.get('budget', 0),
-            [{k: entry.get(k) for k in ('day', 'time', 'name', 'note', 'lat', 'lng')}
+    return (body['title'], body['date'], body['days'], body.get('budget', 0), body.get('journey'),
+            [{k: entry.get(k) for k in ('day', 'time', 'name', 'note', 'lat', 'lng', 'visit', 'leg', 'rank')}
              for entry in body['entries'] if entry['type'] == 'stop'])
 
 
@@ -120,11 +124,13 @@ def clean_trip(data, previous, user_id=None):
             raise HTTPException(422, '花费必须大于零，仅花费可填写金额')
         if entry.type != 'stop' and (entry.photo or entry.time):
             raise HTTPException(422, '照片和时间只能添加到行程地点')
+    validate_journey(trip)
     trip.revision += 1
-    trip.media = list(dict.fromkeys(e.photo for e in trip.entries if e.photo))
+    trip.media = list(dict.fromkeys(mid for e in trip.entries for mid in (e.photo, e.receipt) if mid))
     if len(trip.media) > 30:
         raise HTTPException(422, '每趟旅记最多 30 张照片')
-    result = trip.model_dump()
+    result = trip.model_dump(exclude={'entries'} if trip.journey else {'entries', 'journey'})
+    result['entries'] = [encode_entry(e) for e in trip.entries]
     if previous:
         result['plans'] = previous.get('plans', {})
         result['confirmed'] = previous.get('confirmed', []) if _itinerary(result) == _itinerary(previous) else []
@@ -173,7 +179,7 @@ async def places(query):
                 continue
             lng, lat = map(float, poi['location'].split(','))
             if -90 <= lat <= 90 and -180 <= lng <= 180:
-                options.append(dict(name=poi['name'], address=''.join(
+                options.append(dict(name=poi['name'], adcode=str(poi.get('adcode') or ''), address=''.join(
                     str(poi.get(k) or '') for k in ('cityname', 'adname', 'address')), lat=lat, lng=lng))
         return {'places': options}
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
@@ -287,7 +293,18 @@ def _parse_stops(raw, days):
             if re.fullmatch(r'[0-9]:[0-9]{2}', time):
                 time = '0' + time
             note = row.get('note')
+            # 可选提示异常时仅忽略提示，不允许模型写入付款、凭证或预订状态。
+            def bounded(key, upper, default=0):
+                n = row.get(key)
+                return n if type(n) is int and 0 <= n <= upper else default
+
+            mode = row.get('mode')
+            if mode not in ('步行', '骑行', '自驾', '打车', '公交', '地铁', '高铁', '火车', '飞机', '轮船'):
+                mode = '默认'
             stops.append(TripEntry(type='stop', day=day, time=time, name=row['name'],
+                                   visit=Visit(source='AI', stay=bounded('stay', 1440),
+                                               estimate=bounded('estimate_cents', 10_000_000_000, None)),
+                                   leg=Leg(mode=mode, minutes=bounded('minutes', 10080)),
                                    note='' if note is None else note))
         if any(not stop.time or stop.day > days for stop in stops):
             raise ValueError
@@ -297,7 +314,7 @@ def _parse_stops(raw, days):
     if missing:
         absent = '、'.join(map(str, missing))
         raise HTTPException(502, f'AI 未安排第 {absent} 天，请减少天数分段生成')
-    return {'stops': [s.model_dump() for s in sorted(stops, key=lambda s: (s.day, s.time))]}
+    return {'stops': [encode_entry(s) for s in sorted(stops, key=lambda s: (s.day, s.time))]}
 
 
 async def suggest_trip(query):
@@ -313,6 +330,9 @@ async def suggest_trip(query):
         raise HTTPException(503, '请检查旅记 AI 密钥是否包含多余字符')
     instruction = ('你是双人旅行规划师。仅按用户提供的目的地、天数和偏好设计顺路的日程，'
                    '每天2至4站，地点写城市和具体名称，备注给出实用建议，勿编造预订、票价。'
+                   '可选字段 mode 为到达该站交通方式，minutes 为路程分钟，stay 为停留分钟，'
+                   'estimate_cents 仅在有可靠依据时给出地点双人总费用估值（人民币分整数），未知省略。'
+                   '避开用户已固定的时段，不重复安排已有预订。'
                    '只返回 JSON 对象，格式 {"stops":[{"day":1,"time":"09:00","name":"地名","note":"建议"}]}。'
                    'day 是从1开始的整数，覆盖每一天，时间为24小时制 HH:mm，名称最多80字，备注最多200字。')
     if query.stage == 'outline':

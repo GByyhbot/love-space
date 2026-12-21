@@ -8,7 +8,13 @@ import 'package:flutter/services.dart';
 import '../../core/together/trip.dart';
 
 class TripMap extends StatefulWidget {
-  const TripMap({super.key, required this.points, required this.route});
+  const TripMap({
+    super.key,
+    required this.points,
+    required this.route,
+    this.lines = const [],
+  });
+  final List<TripData> lines;
   final List<TripData> points;
   final bool route;
   @override
@@ -25,8 +31,9 @@ class _TripMapState extends State<TripMap> {
 
   Future<void> _check() async {
     try {
-      final ok = await const MethodChannel('cn.iepose.lovespace/amap_config')
-          .invokeMethod<bool>('hasApiKey');
+      final ok = await const MethodChannel(
+        'cn.iepose.lovespace/amap_config',
+      ).invokeMethod<bool>('hasApiKey');
       if (mounted && ok == true) setState(() => native = true);
     } catch (_) {}
   }
@@ -58,6 +65,7 @@ class _TripMapState extends State<TripMap> {
                   'snapped': true,
                   'markers': markers,
                   'lines': [
+                    ...widget.lines,
                     if (widget.route && pts.length > 1)
                       {
                         'points': markers,
@@ -81,7 +89,12 @@ class _TripMapState extends State<TripMap> {
                         maxScale: 10,
                         child: CustomPaint(
                           size: Size.infinite,
-                          painter: _Sketch(pts, widget.route, color),
+                          painter: _Sketch(
+                            pts,
+                            widget.route,
+                            color,
+                            widget.lines,
+                          ),
                         ),
                       ),
                     ),
@@ -96,15 +109,20 @@ class _TripMapState extends State<TripMap> {
 }
 
 class _Sketch extends CustomPainter {
-  _Sketch(this.rows, this.line, this.color);
+  _Sketch(this.rows, this.line, this.color, this.paths);
+  final List<TripData> paths;
   final List<TripData> rows;
   final bool line;
   final Color color;
   @override
   void paint(Canvas canvas, Size size) {
-    if (rows.isEmpty) return;
-    final xs = rows.map<double>((p) => p['lng'].toDouble()),
-        ys = rows.map<double>((p) => p['lat'].toDouble());
+    final all = [
+      ...rows,
+      for (final path in paths) ...(path['points'] as List).cast<TripData>(),
+    ];
+    if (all.isEmpty) return;
+    final xs = all.map<double>((p) => p['lng'].toDouble()),
+        ys = all.map<double>((p) => p['lat'].toDouble());
     final left = xs.reduce(math.min),
         right = xs.reduce(math.max),
         top = ys.reduce(math.max),
@@ -114,21 +132,41 @@ class _Sketch extends CustomPainter {
       (size.width - 44) / math.max(.00001, (right - left) * factor),
       (size.height - 44) / math.max(.00001, top - bottom),
     );
-    final dots = [
-      for (final p in rows)
-        Offset(
-          size.width / 2 + (p['lng'] - (left + right) / 2) * scale * factor,
-          size.height / 2 + ((top + bottom) / 2 - p['lat']) * scale,
-        ),
-    ];
+    Offset position(TripData p) => Offset(
+      size.width / 2 + (p['lng'] - (left + right) / 2) * scale * factor,
+      size.height / 2 + ((top + bottom) / 2 - p['lat']) * scale,
+    );
+    final dots = rows.map(position).toList();
     final brush = Paint()
       ..color = color
       ..strokeWidth = 2;
-    if (line) {
-      for (var i = 1; i < dots.length; i++) {
-        canvas.drawLine(dots[i - 1], dots[i], brush);
+    void draw(List<Offset> pts, bool dash) {
+      for (var i = 1; i < pts.length; i++) {
+        final a = pts[i - 1], b = pts[i];
+        if (!dash) {
+          canvas.drawLine(a, b, brush);
+          continue;
+        }
+        final length = (b - a).distance;
+        for (double d = 0; d < length; d += 8) {
+          canvas.drawLine(
+            Offset.lerp(a, b, d / length)!,
+            Offset.lerp(a, b, math.min(1.0, (d + 4) / length))!,
+            brush,
+          );
+        }
       }
     }
+
+    if (line) draw(dots, true);
+    for (final path in paths) {
+      brush.color = Color((path['color'] as int).toUnsigned(32));
+      draw(
+        (path['points'] as List).cast<TripData>().map(position).toList(),
+        path['dashed'] == true,
+      );
+    }
+    brush.color = color;
     for (final (i, pt) in dots.indexed) {
       canvas.drawCircle(pt, 12, brush);
       final label = TextPainter(
@@ -151,5 +189,8 @@ class _Sketch extends CustomPainter {
 
   @override
   bool shouldRepaint(_Sketch old) =>
-      old.rows != rows || old.line != line || old.color != color;
+      old.paths != paths ||
+      old.rows != rows ||
+      old.line != line ||
+      old.color != color;
 }

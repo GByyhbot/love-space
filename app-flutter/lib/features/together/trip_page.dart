@@ -11,6 +11,10 @@ import 'package:uuid/uuid.dart';
 import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart';
 import '../../core/together/trip.dart';
+import '../../core/together/journey.dart';
+import '../../core/peer/peer_track_data.dart';
+import '../settings/peer_place_picker.dart';
+import 'amap_track_map.dart' show trackPresentation;
 import '../../core/together/trip_tools.dart';
 import '../../core/together/trip_planning.dart';
 import '../../core/ui/direct_date_picker.dart';
@@ -26,8 +30,17 @@ import 'trip_map.dart';
 
 part 'trip_actions.dart';
 part 'trip_pair.dart';
+part 'trip_editors.dart';
+part 'trip_overview.dart';
+part 'trip_routes.dart';
 
-const _sections = [('stop', '行程'), ('pack', '行李'), ('cost', '花费')];
+const _sections = [
+  ('stop', '行程'),
+  ('map', '地图'),
+  ('cost', '花费'),
+  ('pack', '行李'),
+  ('memory', '回忆'),
+];
 
 class TripPage extends ConsumerStatefulWidget {
   const TripPage({super.key, this.id});
@@ -189,6 +202,15 @@ class _TripPageState extends ConsumerState<TripPage> {
             'date': tripDate(date),
             'days': count,
             'budget': budget,
+            if (trip?.body['journey'] != null)
+              'journey': {
+                ...trip!.body['journey'] as TripData,
+                'daily': {
+                  for (final pair
+                      in (trip.body['journey']['daily'] as Map).entries)
+                    if (int.parse(pair.key) <= count) pair.key: pair.value,
+                },
+              },
             if (trip == null && pack)
               'entries': [
                 for (final label in [
@@ -210,21 +232,35 @@ class _TripPageState extends ConsumerState<TripPage> {
     open = false;
   }
 
-  Future<void> _editEntry(Trip trip, int day, [int? index]) async {
+  Future<void> _editEntry(
+    Trip trip,
+    int day, [
+    int? index,
+    TripData? linked,
+  ]) async {
     final scope = ref.read(api.sessionScopeProvider);
     final old = index == null ? null : trip.entries[index];
-    final type = _section;
+    final type = linked != null ? 'cost' : old?['type'] as String? ?? _section;
+    var target = old?['target'] as String? ?? linked?['uid'] as String?;
+    var transit = old?['transit'] == true,
+        settled = old?['settled'] != false,
+        task = old?['task'] == true;
+    var category = old?['category'] as String? ?? '其他';
+    var payer = old?['payer'] as String? ?? '';
+    var refund = _numberField(old?['refund']) == ''
+        ? ''
+        : tripMoney(old!['refund']);
     final stop = type == 'stop', cost = type == 'cost';
     final label = stop
         ? '地点'
         : cost
         ? '花费'
         : '行李';
-    var name = old?['name'] as String? ?? '';
+    var name = old?['name'] as String? ?? linked?['name'] as String? ?? '';
     var note = old?['note'] as String? ?? '';
     var time = old?['time'] as String? ?? '';
     var amount = cost && old != null ? tripMoney(old['cents']) : '';
-    var photo = old?['photo'] as String? ?? '';
+    var photo = old?[cost ? 'receipt' : 'photo'] as String? ?? '';
     var selectedDay = old?['day'] as int? ?? (type == 'pack' ? 1 : day);
     XFile? file;
     final ok = await showFormSheet(
@@ -269,7 +305,64 @@ class _TripPageState extends ConsumerState<TripPage> {
           ),
           if (stop)
             _field('时间（可不填）', time, (v) => time = v, limit: 5, hint: '09:30'),
-          if (cost) _field('金额（元）', amount, (v) => amount = v, numeric: true),
+          if (type == 'pack')
+            SwitchListTile(
+              title: const Text('出行待办'),
+              value: task,
+              onChanged: (b) => set(() => task = b),
+            ),
+          if (cost) ...[
+            _field('实际支付（元）', amount, (v) => amount = v, numeric: true),
+            _field('已退款（元）', refund, (v) => refund = v, numeric: true),
+            _field('付款人（昵称或共同）', payer, (v) => payer = v, limit: 60),
+            _choice('分类', category, categories, (v) => set(() => category = v)),
+            OutlinedButton(
+              onPressed: () async {
+                final id = await showSelectionSheet<String>(
+                  context: context,
+                  title: '关联行程',
+                  selected: target ?? '',
+                  options: [
+                    const SelectionOption(value: '', label: '独立支出'),
+                    for (final row in trip.ofType('stop'))
+                      SelectionOption(
+                        value: row['uid'],
+                        label:
+                            "第 ${row['day']} 天 · ${row['time']} ${row['name']}",
+                      ),
+                  ],
+                );
+                if (id != null && mounted)
+                  set(() {
+                    target = id.isEmpty ? null : id;
+                    transit = false;
+                  });
+              },
+              child: Text(
+                target == null
+                    ? '关联行程 · 独立支出'
+                    : "关联 · ${trip.entries.firstWhere((r) => r['uid'] == target)['name']}",
+              ),
+            ),
+            if (target != null) ...[
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('属于到达本站的交通费'),
+                value: transit,
+                onChanged: (b) => set(() {
+                  transit = b;
+                  if (b) category = '交通';
+                }),
+              ),
+              SwitchListTile(
+                contentPadding: EdgeInsets.zero,
+                title: const Text('本项目已结清'),
+                subtitle: const Text('分笔付款时仅最后一笔开启，结清后不再预留差额'),
+                value: settled,
+                onChanged: (b) => set(() => settled = b),
+              ),
+            ],
+          ],
           _field(
             '备注（可不填）',
             note,
@@ -278,7 +371,7 @@ class _TripPageState extends ConsumerState<TripPage> {
             lines: 3,
             hint: stop ? '地址、预订信息或此刻的心情' : null,
           ),
-          if (stop)
+          if (stop || cost)
             Row(
               children: [
                 Expanded(
@@ -300,7 +393,9 @@ class _TripPageState extends ConsumerState<TripPage> {
                       file != null
                           ? '已选照片，重新选择'
                           : photo.isEmpty
-                          ? '添加照片'
+                          ? cost
+                                ? '添加支付凭证'
+                                : '添加照片'
                           : '更换照片',
                     ),
                   ),
@@ -325,6 +420,11 @@ class _TripPageState extends ConsumerState<TripPage> {
         final cents = tripCents(amount);
         if (name.trim().isEmpty) {
           _warn('请填写$label名称');
+          return false;
+        }
+        final returned = tripCents(refund);
+        if (cost && (returned == null || returned > (cents ?? 0))) {
+          _warn('退款不能超过支付金额');
           return false;
         }
         if (cost && (cents == null || cents <= 0)) {
@@ -364,7 +464,18 @@ class _TripPageState extends ConsumerState<TripPage> {
             'lat': null,
             'lng': null,
           },
-          if (cost) 'cents': cents,
+          if (type == 'pack') 'task': task,
+          if (stop && old != null && old['day'] != selectedDay) 'rank': null,
+          if (cost) ...{
+            'cents': cents,
+            'refund': returned,
+            'category': category,
+            'target': target,
+            'payer': payer.trim(),
+            'transit': transit,
+            'settled': settled,
+            'receipt': photo,
+          },
         };
         final entries = trip.entries.toList();
         if (index == null) {
@@ -416,7 +527,7 @@ class _TripPageState extends ConsumerState<TripPage> {
         content: Text(
           index == null
               ? '「${trip.title}」的行程、行李和花费会一起移入回收站。'
-              : '这会同步删除双方旅记中的「${trip.entries[index]['name']}」。',
+              : '这会同步删除双方旅记中的「${trip.entries[index]['name']}」。关联支出会保留为独立记录。',
         ),
         actions: [
           TextButton(
@@ -432,7 +543,7 @@ class _TripPageState extends ConsumerState<TripPage> {
       if (await _write(trip, null, session: scope) && mounted) context.pop();
     } else {
       await _write(trip, {
-        'entries': trip.entries.toList()..removeAt(index),
+        'entries': removeJourneyEntry(trip, index),
       }, session: scope);
     }
   }
@@ -517,97 +628,104 @@ class _TripPageState extends ConsumerState<TripPage> {
                   label: const Text('足迹与照片地图'),
                 ),
               ],
-                const SizedBox(height: 12),
-                FilledButton.icon(
-                  onPressed: _busy ? null : () => _editTrip(),
-                  icon: const Icon(Icons.add),
-                  label: const Text('新建旅记'),
+              const SizedBox(height: 12),
+              FilledButton.icon(
+                onPressed: _busy ? null : () => _editTrip(),
+                icon: const Icon(Icons.add),
+                label: const Text('新建旅记'),
+              ),
+              const SizedBox(height: 16),
+              for (final row in list)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 12),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(20),
+                    onTap: () => context.push('/together/trips/${row.id}'),
+                    child: _cover(context, row),
+                  ),
                 ),
-                const SizedBox(height: 16),
-                for (final row in list)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(20),
-                      onTap: () => context.push('/together/trips/${row.id}'),
-                      child: _cover(context, row),
+            ] else if (trip != null) ...[
+              _cover(context, trip),
+              _pairCard(trip),
+              const SizedBox(height: 8),
+              OutlinedButton.icon(
+                onPressed: _busy ? null : () => _tools(trip, day),
+                icon: const Icon(Icons.explore_outlined),
+                label: const Text('旅行工具 · 攻略、路线与回忆'),
+              ),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextButton.icon(
+                      onPressed: _busy ? null : () => _editTrip(trip),
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('编辑旅记'),
                     ),
                   ),
-              ] else if (trip != null) ...[
-                _cover(context, trip),
-                _pairCard(trip),
-                const SizedBox(height: 8),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _tools(trip, day),
-                  icon: const Icon(Icons.explore_outlined),
-                  label: const Text('旅行工具 · 攻略、路线与回忆'),
-                ),
+                  IconButton(
+                    tooltip: '删除旅记',
+                    onPressed: _busy ? null : () => _remove(trip),
+                    icon: Icon(Icons.delete_outline, color: colors.error),
+                  ),
+                ],
+              ),
+              SettingsSegmented<String>(
+                segments: _sections,
+                selected: _section,
+                onChanged: (v) => setState(() => _section = v),
+              ),
+              const SizedBox(height: 12),
+              if (['stop', 'map', 'memory'].contains(_section))
                 Row(
                   children: [
+                    IconButton(
+                      tooltip: '上一天',
+                      onPressed: day == 1
+                          ? null
+                          : () => setState(() => _day = day - 1),
+                      icon: const Icon(Icons.chevron_left),
+                    ),
                     Expanded(
-                      child: TextButton.icon(
-                        onPressed: _busy ? null : () => _editTrip(trip),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('编辑旅记'),
+                      child: TextButton(
+                        onPressed: () async {
+                          final pick = await showSelectionSheet<int>(
+                            context: context,
+                            title: '跳转日期',
+                            selected: day,
+                            options: [
+                              for (var i = 1; i <= trip.days; i++)
+                                SelectionOption(
+                                  value: i,
+                                  label: '第 $i 天  ·  ${tripDate(trip.date(i))}',
+                                ),
+                            ],
+                          );
+                          if (pick != null && mounted) {
+                            setState(() => _day = pick);
+                          }
+                        },
+                        child: Text('第 $day 天  ·  ${tripDate(trip.date(day))}'),
                       ),
                     ),
                     IconButton(
-                      tooltip: '删除旅记',
-                      onPressed: _busy ? null : () => _remove(trip),
-                      icon: Icon(Icons.delete_outline, color: colors.error),
+                      tooltip: '下一天',
+                      onPressed: day == trip.days
+                          ? null
+                          : () => setState(() => _day = day + 1),
+                      icon: const Icon(Icons.chevron_right),
                     ),
                   ],
                 ),
-                SettingsSegmented<String>(
-                  segments: _sections,
-                  selected: _section,
-                  onChanged: (v) => setState(() => _section = v),
-                ),
-                const SizedBox(height: 12),
-                if (_section == 'stop')
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: '上一天',
-                        onPressed: day == 1
-                            ? null
-                            : () => setState(() => _day = day - 1),
-                        icon: const Icon(Icons.chevron_left),
-                      ),
-                      Expanded(
-                        child: TextButton(
-                          onPressed: () async {
-                            final pick = await showSelectionSheet<int>(
-                              context: context,
-                              title: '跳转日期',
-                              selected: day,
-                              options: [
-                                for (var i = 1; i <= trip.days; i++)
-                                  SelectionOption(
-                                    value: i,
-                                    label:
-                                        '第 $i 天  ·  ${tripDate(trip.date(i))}',
-                                  ),
-                              ],
-                            );
-                            if (pick != null && mounted) {
-                              setState(() => _day = pick);
-                            }
-                          },
-                          child: Text(
-                            '第 $day 天  ·  ${tripDate(trip.date(day))}',
-                          ),
-                        ),
-                      ),
-                      IconButton(
-                        tooltip: '下一天',
-                        onPressed: day == trip.days
-                            ? null
-                            : () => setState(() => _day = day + 1),
-                        icon: const Icon(Icons.chevron_right),
-                      ),
-                    ],
-                  ),
+              if (_section == 'map')
+                _JourneyMap(
+                  key: ValueKey('${trip.id}:${trip.body['revision']}:$day'),
+                  page: this,
+                  trip: trip,
+                  day: day,
+                )
+              else if (_section == 'memory')
+                _memoryPanel(trip, day)
+              else ...[
                 if (_section == 'cost') ...[
                   Text(
                     '共花费 ¥${tripMoney(trip.spent)}',
@@ -626,6 +744,7 @@ class _TripPageState extends ConsumerState<TripPage> {
                     ),
                   ],
                   Text('仅在本趟旅记统计，不重复写入共同账本。', style: theme.textTheme.bodySmall),
+                  _costPanel(trip),
                 ],
                 if (_section == 'pack')
                   Text(
@@ -651,13 +770,16 @@ class _TripPageState extends ConsumerState<TripPage> {
                       _ => '这趟旅行还没记录花费。',
                     }, textAlign: TextAlign.center),
                   ),
+                if (_section == 'stop') _dayPanel(trip, day),
                 for (final i in trip.indices(_section, day))
                   _entry(context, trip, i),
-              ] else if (!result.isLoading)
-                const Text('这趟旅记已被移除，返回列表查看其他行程。'),
-            ],
-          ),
+                if (_section == 'pack') _preparation(trip),
+              ],
+            ] else if (!result.isLoading)
+              const Text('这趟旅记已被移除，返回列表查看其他行程。'),
+          ],
         ),
+      ),
     );
   }
 
@@ -749,8 +871,11 @@ class _TripPageState extends ConsumerState<TripPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          if ((entry['photo'] ?? '').toString().isNotEmpty)
-            SizedBox(height: 164, child: _photo((entry['photo'] ?? '').toString())),
+          if ((entry[cost ? 'receipt' : 'photo'] ?? '').toString().isNotEmpty)
+            SizedBox(
+              height: 164,
+              child: _photo(entry[cost ? 'receipt' : 'photo']),
+            ),
           Padding(
             padding: const EdgeInsets.fromLTRB(12, 10, 8, 6),
             child: Row(
@@ -778,7 +903,7 @@ class _TripPageState extends ConsumerState<TripPage> {
                         if (stop || cost)
                           Text(
                             cost
-                                ? '第 ${entry['day']} 天 · ¥${tripMoney(entry['cents'])}'
+                                ? '第 ${entry['day']} 天 · ¥${tripMoney(netCost(entry))}'
                                 : (entry['time'] ?? '').toString().isEmpty
                                 ? '时间待定'
                                 : (entry['time'] ?? '').toString(),
@@ -786,6 +911,8 @@ class _TripPageState extends ConsumerState<TripPage> {
                               color: theme.colorScheme.primary,
                             ),
                           ),
+                        if (cost) Text(_paymentLabel(trip, entry)),
+                        if (entry['task'] == true) const Text('待办'),
                         Text(
                           entry['name'],
                           style: theme.textTheme.titleMedium?.copyWith(
@@ -815,6 +942,7 @@ class _TripPageState extends ConsumerState<TripPage> {
               ],
             ),
           ),
+          if (stop) _stopPanel(trip, index),
           if (stop)
             Wrap(
               children: [

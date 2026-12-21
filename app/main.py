@@ -1471,7 +1471,19 @@ class PersonalWishUnlockInput(BaseModel):
     password: str = Field(min_length=1, max_length=128)
 
 
-from . import trips
+from . import trips, journey_maps
+
+
+@app.post('/api/trips/road')
+async def trip_road(query: journey_maps.Road, request: Request, user=Depends(current_user)):
+    rate_limit(request, 'trip-road', 60, 300)
+    return await journey_maps.road(query)
+
+
+@app.post('/api/trips/weather')
+async def trip_weather(query: journey_maps.Weather, request: Request, user=Depends(current_user)):
+    rate_limit(request, 'trip-weather', 30, 300)
+    return await journey_maps.weather(query)
 
 
 @app.post('/api/trips/plan')
@@ -1506,7 +1518,7 @@ def clean_body(c, kind, data, user_id, previous=None):
         if not isinstance(data.get('lyrics', ''), str) or len(data.get('lyrics', '')) > 30000:
             raise HTTPException(422, '歌词最多 30000 字')
     if kind == 'trip':
-        permitted.update({'days', 'entries', 'budget', 'revision', 'plans', 'confirmed'})
+        permitted.update({'days', 'entries', 'budget', 'revision', 'plans', 'confirmed', 'journey'})
     body = {k: v for k, v in data.items() if k in permitted}
     if 'watch_invite' in body:
         invite = body['watch_invite']

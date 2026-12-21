@@ -1,5 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'package:uuid/uuid.dart';
+
 import '../api/api_client.dart' as api;
 import '../sse/sse_client.dart';
 
@@ -21,10 +23,19 @@ int? tripCents(String value) {
 String tripMoney(int amount) =>
     '${amount ~/ 100}.${(amount % 100).toString().padLeft(2, '0')}';
 
+int netCost(TripData cost) =>
+    (cost['cents'] as int) - (cost['refund'] as int? ?? 0);
+
 class Trip {
   Trip.fromRecord(TripData record)
     : id = record['id'] as String,
-      body = record['body'] as TripData;
+      body = {
+        ...record['body'] as TripData,
+        'entries': [
+          for (final e in (record['body']['entries'] as List).cast<TripData>())
+            if (e['uid'] == null) {...e, 'uid': const Uuid().v4()} else e,
+        ],
+      };
   final String id;
   final TripData body;
   String get title => body['title'];
@@ -37,12 +48,10 @@ class Trip {
   List<TripData> get entries => (body['entries'] as List).cast<TripData>();
   List<TripData> ofType(String type) =>
       entries.where((e) => e['type'] == type).toList();
-  int get spent =>
-      ofType('cost').fold<int>(0, (a, e) => a + (e['cents'] as int));
-  String get cover =>
-      ofType('stop')
-          .map((e) => e['photo'] as String)
-          .firstWhere((p) => p.isNotEmpty, orElse: () => '');
+  int get spent => ofType('cost').fold<int>(0, (a, e) => a + netCost(e));
+  String get cover => ofType('stop')
+      .map((e) => e['photo'] as String)
+      .firstWhere((p) => p.isNotEmpty, orElse: () => '');
   List<int> indices(String type, int day) {
     final list = entries;
     final ids = [
@@ -56,6 +65,12 @@ class Trip {
       final left = list[a], right = list[b];
       final byDay = (left['day'] as int).compareTo(right['day']);
       if (byDay != 0) return byDay;
+      if (type == 'stop' && (left['rank'] != null || right['rank'] != null)) {
+        final order = ((left['rank'] ?? 2501) as int).compareTo(
+          right['rank'] ?? 2501,
+        );
+        if (order != 0) return order;
+      }
       String time(TripData e) => e['time'] == '' ? '99:99' : e['time'];
       final byTime = time(left).compareTo(time(right));
       return byTime == 0 ? a.compareTo(b) : byTime;
