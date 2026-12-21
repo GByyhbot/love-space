@@ -86,6 +86,18 @@ void main() {
       InterceptorsWrapper(
         onRequest: (o, h) {
           requests.add(o);
+          if (o.path == '/api/me') {
+            h.resolve(
+              Response(
+                requestOptions: o,
+                statusCode: 200,
+                data: <String, dynamic>{
+                  'user': {'id': 'member'},
+                },
+              ),
+            );
+            return;
+          }
           if (o.path == '/api/trips/plan') {
             h.resolve(
               Response(
@@ -126,6 +138,19 @@ void main() {
     return requests;
   }
 
+  testWidgets('双方规划在窄屏显示日期和偏好，取消不提交', (tester) async {
+    final requests = await open(tester);
+    await tester.tap(find.textContaining('双人规划'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('最早出发'), findsOneWidget);
+    expect(find.textContaining('最晚返程'), findsOneWidget);
+    expect(find.text('轻松'), findsOneWidget);
+    expect(find.text('想去的地方'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(requests.every((r) => r.method == 'GET'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
   testWidgets('320 宽切日、勾选行李、核对预算', (tester) async {
     final requests = await open(tester);
     await tester.tap(find.byTooltip('下一天'));
@@ -254,6 +279,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('AI 生成攻略'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('剩余 3 天'), findsOneWidget);
+    expect(find.textContaining('预计调用 AI 1 次'), findsOneWidget);
     await tester.tap(find.text('生成预览'));
     await tester.pumpAndSettle();
     await tester.pump(const Duration(seconds: 2));

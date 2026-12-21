@@ -12,6 +12,7 @@ import '../../core/api/api_client.dart' as api;
 import '../../core/chat/chat_media.dart';
 import '../../core/together/trip.dart';
 import '../../core/together/trip_tools.dart';
+import '../../core/together/trip_planning.dart';
 import '../../core/ui/direct_date_picker.dart';
 import '../../core/ui/error_view.dart';
 import '../../core/ui/glass_dialog.dart';
@@ -24,6 +25,7 @@ import '../shell/web_chrome.dart';
 import 'trip_map.dart';
 
 part 'trip_actions.dart';
+part 'trip_pair.dart';
 
 const _sections = [('stop', '行程'), ('pack', '行李'), ('cost', '花费')];
 
@@ -62,7 +64,12 @@ class _TripPageState extends ConsumerState<TripPage> {
       if (!mounted || scope != ref.read(api.sessionScopeProvider)) return false;
       final payload = {
         'kind': 'trip',
-        'body': {...?trip?.body, ...?changes},
+        'body':
+            changes != null &&
+                (changes.containsKey('my_plan') ||
+                    changes.containsKey('confirm'))
+            ? changes
+            : {...?trip?.body, ...?changes},
       };
       if (trip == null) {
         api.readPayload<Map>(
@@ -99,7 +106,10 @@ class _TripPageState extends ConsumerState<TripPage> {
     final key = const Uuid().v4();
     var name = trip?.title ?? '';
     var date = trip?.start ?? DateTime.now();
-    var days = trip?.days.toString() ?? '3';
+    var end =
+        trip?.date(trip.days) ?? DateTime(date.year, date.month, date.day + 2);
+    final overlap = trip == null ? null : commonWindow(travelPlans(trip));
+    var open = true;
     var money = trip == null || trip.budget == 0 ? '' : tripMoney(trip.budget);
     var pack = true;
     await showFormSheet(
@@ -115,23 +125,41 @@ class _TripPageState extends ConsumerState<TripPage> {
             icon: const Icon(Icons.calendar_month_rounded),
             label: Text('出发  ${tripDate(date)}'),
             onPressed: () async {
-              final pick = await showDirectDatePicker(
-                context: context,
-                initialDate: date,
-                firstDate: DateTime(2000),
-                lastDate: DateTime(2100, 12, 31),
-              );
-              if (pick != null && mounted) set(() => date = pick);
+              final pick = await _pickTravelDate(date);
+              if (pick != null && mounted && open) {
+                set(() {
+                  final duration = calendarDays(date, end);
+                  date = pick;
+                  end = DateTime(
+                    date.year,
+                    date.month,
+                    date.day + duration - 1,
+                  );
+                  if (end.year > 2100) end = DateTime(2100, 12, 31);
+                });
+              }
             },
           ),
-          _field(
-            '旅行天数',
-            days,
-            (v) => days = v,
-            limit: 2,
-            numeric: true,
-            hint: '1–90 天',
+          OutlinedButton.icon(
+            icon: const Icon(Icons.event_available_outlined),
+            label: Text('返程  ${tripDate(end)}'),
+            onPressed: () async {
+              final pick = await _pickTravelDate(end, first: date);
+              if (pick != null && mounted && open) set(() => end = pick);
+            },
           ),
+          Text('共 ${calendarDays(date, end)} 天，含出发和返程当天'),
+          if (trip != null) Text(_overlapText(trip)),
+          if (overlap != null)
+            TextButton(
+              onPressed: () => set(() {
+                date = overlap.$1;
+                end = overlap.$2;
+              }),
+              child: const Text('采用双方共同日期'),
+            ),
+          if (trip != null && date != trip.start)
+            const Text('更改出发日会按原来的第几天整体移动已有安排和花费。'),
           _field('预算（元，可不填）', money, (v) => money = v, numeric: true),
           if (trip == null)
             CheckboxListTile(
@@ -144,14 +172,10 @@ class _TripPageState extends ConsumerState<TripPage> {
         ],
       ),
       asyncSave: () async {
-        final count = int.tryParse(days);
+        final count = calendarDays(date, end);
         final budget = tripCents(money);
-        if (name.trim().isEmpty ||
-            count == null ||
-            count < 1 ||
-            count > 90 ||
-            budget == null) {
-          _warn('请填写旅记名、1–90 天和有效预算');
+        if (name.trim().isEmpty || count < 1 || count > 366 || budget == null) {
+          _warn('请检查旅记名和预算，单趟行程最长 366 天');
           return false;
         }
         if (trip != null && trip.entries.any((e) => e['day'] > count)) {
@@ -183,6 +207,7 @@ class _TripPageState extends ConsumerState<TripPage> {
         );
       },
     );
+    open = false;
   }
 
   Future<void> _editEntry(Trip trip, int day, [int? index]) async {
@@ -510,6 +535,7 @@ class _TripPageState extends ConsumerState<TripPage> {
                   ),
               ] else if (trip != null) ...[
                 _cover(context, trip),
+                _pairCard(trip),
                 const SizedBox(height: 8),
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _tools(trip, day),

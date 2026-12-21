@@ -232,4 +232,7 @@ def rate_limit(request, action, limit=20, window=900):
             c.execute('UPDATE auth_attempts SET count=count+1 WHERE key=?', (key,))
     if blocked:
         minutes = max(1, window // 60)
+        if action == 'trip-plan':
+            wait = max(1, min(window + 1, int(row['start'] + window - now()) + 1))
+            raise HTTPException(429, f'规划请求频繁，请 {wait} 秒后再试', headers={'Retry-After': str(wait)})
         raise HTTPException(429, f'尝试过于频繁，请 {minutes} 分钟后再试')

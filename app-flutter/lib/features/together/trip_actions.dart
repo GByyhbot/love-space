@@ -63,7 +63,20 @@ extension _TripActions on _TripPageState {
     final scope = ref.read(api.sessionScopeProvider);
     var destination = trip.title,
         text = '',
-        count = (trip.days - day + 1).clamp(1, 7).toString();
+        count = (trip.days - day + 1).toString();
+    final remaining = trip.days - day + 1;
+    final brief = sharedBrief(trip);
+    var includeBrief = travelPlans(trip).any((p) => p['share_ai'] == true);
+    TripDraft? draft;
+    var running = false, open = true;
+    var status = '';
+    late StateSetter repaint;
+    bool active() =>
+        open && mounted && ref.read(api.sessionScopeProvider) == scope;
+    void update(String message) {
+      if (active()) repaint(() => status = message);
+    }
+
     var rows = <TripData>[];
     var skipped = 0;
     final ok = await showFormSheet(
@@ -71,64 +84,149 @@ extension _TripActions on _TripPageState {
       title: ai ? '从第 $day 天开始规划' : '粘贴行程订单',
       saveLabel: ai ? '生成预览' : '识别预览',
       onSave: (_, _) {},
-      builder: (_) => Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (ai) ...[
-            _field('目的地', destination, (v) => destination = v, limit: 80),
-            _field('天数（最多 7 天）', count, (v) => count = v, numeric: true),
-            _field(
-              '旅行偏好',
-              text,
-              (v) => text = v,
-              limit: 300,
-              lines: 3,
-              hint: '喜欢自然风景，节奏轻松',
-            ),
-            const Text('仅将上面三项发给配置的 AI 服务。请勿填写隐私信息。'),
-          ] else ...[
-            const Text('每行一笔，需包含行程内的日期和车次、航班号或酒店名。仅在本机识别，请先去掉姓名、证件号和订单号。'),
-            _field(
-              '订单文本',
-              text,
-              (v) => text = v,
-              limit: 8000,
-              lines: 6,
-              hint: '06月01日 09:30 G101 北京南→上海虹桥\n06月02日 MU5102\n06月03日 入住湖畔酒店',
-            ),
+      builder: (set) {
+        repaint = set;
+        final n = int.tryParse(count.trim()) ?? 0;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (ai) ...[
+              if (status.isNotEmpty) ...[
+                if (running) const LinearProgressIndicator(),
+                Text(status, style: Theme.of(context).textTheme.titleSmall),
+              ],
+              AbsorbPointer(
+                absorbing: running,
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _field(
+                      '目的地',
+                      destination,
+                      (v) => destination = v,
+                      limit: 80,
+                    ),
+                    _field(
+                      '规划天数（剩余 $remaining 天）',
+                      count,
+                      (v) => set(() => count = v),
+                      numeric: true,
+                    ),
+                    if (n > 0 && n <= remaining)
+                      Text(
+                        '${tripDate(trip.date(day))} 至 ${tripDate(trip.date(day + n - 1))}'
+                        ' · 预计调用 AI ${planCalls(n)} 次，可能产生费用',
+                      ),
+                    if (n > 7 && n <= remaining)
+                      const Text('先规划整体路线，再分段细化。达到频率限制后会等待，关闭窗口将停止后续请求。'),
+                    _field(
+                      '旅行偏好',
+                      text,
+                      (v) => text = v,
+                      limit: 300,
+                      lines: 3,
+                      hint: '喜欢自然风景，节奏轻松',
+                    ),
+                    if (brief.isNotEmpty)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('带上共同预算和已授权的偏好'),
+                        subtitle: Text(brief),
+                        value: includeBrief,
+                        onChanged: (v) => set(() => includeBrief = v ?? false),
+                      ),
+                    const Text(
+                      '发送目的地、天数和偏好。分段时还会发送规划起始日、总路线及本次生成的地点。请勿填写隐私信息。',
+                    ),
+                  ],
+                ),
+              ),
+            ] else ...[
+              const Text('每行一笔，需包含行程内的日期和车次、航班号或酒店名。仅在本机识别，请先去掉姓名、证件号和订单号。'),
+              _field(
+                '订单文本',
+                text,
+                (v) => text = v,
+                limit: 8000,
+                lines: 6,
+                hint:
+                    '06月01日 09:30 G101 北京南→上海虹桥\n06月02日 MU5102\n06月03日 入住湖畔酒店',
+              ),
+            ],
           ],
-        ],
-      ),
+        );
+      },
       asyncSave: () async {
-        if (!mounted || ref.read(api.sessionScopeProvider) != scope) {
+        if (!active() || running) {
           return false;
         }
         if (ai) {
-          final n = int.tryParse(count);
+          final n = int.tryParse(count.trim());
           if (destination.trim().isEmpty ||
               n == null ||
               n < 1 ||
-              n > 7 ||
-              day + n - 1 > trip.days) {
-            _warn('请填写目的地，天数不能超出剩余行程或 7 天');
+              n > remaining) {
+            update('请填写目的地，规划天数不能超过剩余 $remaining 天');
             return false;
           }
+          final preference = [
+            if (text.trim().isNotEmpty) text.trim(),
+            if (includeBrief && brief.isNotEmpty) brief,
+          ].join('\n');
+          final current = draft;
+          final plan =
+              current == null ||
+                  current.destination != destination.trim() ||
+                  current.days != n ||
+                  current.preference != preference
+              ? TripDraft(
+                  destination.trim(),
+                  n,
+                  preference,
+                  tripDate(trip.date(day)),
+                )
+              : current;
+          draft = plan;
+          running = true;
           try {
-            final result = await _request('plan', {
-              'destination': destination.trim(),
-              'preference': text.trim(),
-              'days': n,
-            });
+            final complete = await plan.generate(
+              active: active,
+              progress: update,
+              request: (data) async {
+                if (n > 7 || includeBrief) {
+                  final dio = await ref.read(api.dioProvider.future);
+                  if (!active()) throw const FormatException();
+                  final latest = api.readPayload<TripData>(
+                    await dio.get('/api/records/${trip.id}'),
+                  );
+                  if (!active()) throw const FormatException();
+                  if (latest['body']['revision'] != trip.body['revision']) {
+                    throw StateError('旅记已更新，请关闭后刷新再规划');
+                  }
+                }
+                return _request('plan', data);
+              },
+            );
+            if (!complete) return false;
             rows = freshStops(trip, [
-              for (final row in result['stops'])
-                {
-                  ...Map<String, dynamic>.from(row),
-                  'day': day + (row['day'] as int) - 1,
-                },
+              for (final row in plan.stops)
+                {...row, 'day': day + (row['day'] as int) - 1},
             ]);
           } catch (e) {
-            _warn(api.errorDetail(e));
+            final reason = e is StateError
+                ? e.message
+                : e is FormatException
+                ? '规划结果不完整，请确认后端已更新'
+                : api.errorDetail(e);
+            update(
+              plan.route.isEmpty
+                  ? reason
+                  : '$reason。已保留总路线和 ${plan.completed} 天，保持输入不变再点生成可继续。',
+            );
             return false;
+          } finally {
+            running = false;
+            if (active()) repaint(() {});
           }
         } else {
           final lines = text
@@ -148,10 +246,14 @@ extension _TripActions on _TripPageState {
         return true;
       },
     );
+    open = false;
     if (!mounted || ok != true || ref.read(api.sessionScopeProvider) != scope) {
       return;
     }
     final selected = rows.toSet();
+    final route = draft?.route ?? const <String>[];
+    var page = 0;
+    const batch = 20;
     await showFormSheet(
       context,
       title: '确认行程',
@@ -164,7 +266,35 @@ extension _TripActions on _TripPageState {
                 ? '请核对开放时间和交通安排。不会覆盖已有行程。'
                 : '跳过 $skipped 行未识别、重复或超出行程的内容。请核对日期和名称。',
           ),
-          for (final row in rows)
+          if (route.isNotEmpty)
+            ExpansionTile(
+              title: const Text('查看整体路线'),
+              children: [for (final part in route) ListTile(title: Text(part))],
+            ),
+          if (rows.length > batch)
+            Row(
+              children: [
+                IconButton(
+                  tooltip: '上一批地点',
+                  onPressed: page == 0 ? null : () => set(() => page--),
+                  icon: const Icon(Icons.chevron_left),
+                ),
+                Expanded(
+                  child: Text(
+                    '第 ${page + 1}/${(rows.length + batch - 1) ~/ batch} 页 · 已选 ${selected.length} 站',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+                IconButton(
+                  tooltip: '下一批地点',
+                  onPressed: (page + 1) * batch >= rows.length
+                      ? null
+                      : () => set(() => page++),
+                  icon: const Icon(Icons.chevron_right),
+                ),
+              ],
+            ),
+          for (final row in rows.skip(page * batch).take(batch))
             CheckboxListTile(
               contentPadding: EdgeInsets.zero,
               value: selected.contains(row),
@@ -186,6 +316,10 @@ extension _TripActions on _TripPageState {
       asyncSave: () async {
         if (selected.isEmpty) {
           _warn('请至少勾选一项');
+          return false;
+        }
+        if (selected.length + trip.entries.length > 2500) {
+          _warn('旅记容量不足，请减少勾选的地点');
           return false;
         }
         return _write(trip, {
@@ -396,8 +530,9 @@ extension _TripActions on _TripPageState {
             const SizedBox(height: 10),
             SelectableText(
               report,
-              style: Theme.of(context).textTheme.bodyLarge
-                  ?.copyWith(height: 1.65),
+              style: Theme.of(
+                context,
+              ).textTheme.bodyLarge?.copyWith(height: 1.65),
             ),
             const Divider(),
           ],

@@ -1488,7 +1488,7 @@ async def trip_places(query: trips.PlaceQuery, request: Request, user=Depends(cu
 
 def clean_body(c, kind, data, user_id, previous=None):
     if kind == 'trip':
-        data = trips.clean_trip(data, previous)
+        data = trips.clean_trip(data, previous, user_id)
     if kind not in db.KINDS:
         raise HTTPException(422, '未知记录类型')
     if kind == 'personal_wish':
@@ -1506,7 +1506,7 @@ def clean_body(c, kind, data, user_id, previous=None):
         if not isinstance(data.get('lyrics', ''), str) or len(data.get('lyrics', '')) > 30000:
             raise HTTPException(422, '歌词最多 30000 字')
     if kind == 'trip':
-        permitted.update({'days', 'entries', 'budget', 'revision'})
+        permitted.update({'days', 'entries', 'budget', 'revision', 'plans', 'confirmed'})
     body = {k: v for k, v in data.items() if k in permitted}
     if 'watch_invite' in body:
         invite = body['watch_invite']

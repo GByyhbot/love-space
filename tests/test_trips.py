@@ -201,3 +201,110 @@ def test_trip_ai_upstream_timeout(monkeypatch):
         asyncio.run(trips.suggest_trip(trips.TravelPrompt(destination='杭州', days=1)))
     assert calls == [1] and exc.value.status_code == 504
     assert 'private' not in exc.value.detail
+
+
+def test_travel_pair_planning(client_a, client_b):
+    a = client_a.get('/api/me').json()['user']['id']
+    b = client_b.get('/api/me').json()['user']['id']
+    created = client_a.post('/api/records', json={'kind': 'trip', 'body': BASE})
+    path = '/api/records/' + created.json()['id']
+
+    def put(client, data, expected=200):
+        response = client.put(path, json={'kind': 'trip', 'body': data})
+        assert response.status_code == expected, response.text
+        return response.json().get('body')
+
+    first = {'start': '2027-03-30', 'end': '2027-04-04', 'likes': '看海'}
+    second = {'start': '2027-04-01', 'end': '2027-04-10', 'avoid': '爬山', 'pace': '轻松'}
+    put(client_a, {'my_plan': first, 'base_plan': None})
+    # 两个人同时打开空表单后保存，第二次写入不能抹掉第一人。
+    state = put(client_b, {'my_plan': second, 'base_plan': None})
+    assert set(state['plans']) == {a, b}
+    assert state['plans'][a]['likes'] == '看海' and not state['plans'][a]['share_ai']
+    assert state['plans'][b]['avoid'] == '爬山'
+    put(client_b, {'my_plan': first, 'base_plan': None}, 409)
+    put(client_a, {**state, 'confirmed': [b]}, 409)
+    put(client_b, {**state, 'plans': {}}, 409)
+    put(client_a, {'my_plan': {**first, 'end': '2027-02-30'}, 'base_plan': state['plans'][a]}, 422)
+    first_vote = put(client_a, {'confirm': True, 'revision': state['revision']})
+    assert first_vote['confirmed'] == [a]
+    put(client_b, {'confirm': True, 'revision': state['revision']}, 409)
+    signed = put(client_b, {'confirm': True, 'revision': first_vote['revision']})
+    assert signed['confirmed'] == [a, b]
+    signed['entries'][0]['done'] = True
+    checked = put(client_a, signed)
+    assert checked['confirmed'] == [a, b]
+    unsigned = put(client_b, {'confirm': False, 'revision': checked['revision']})
+    assert unsigned['confirmed'] == [a]
+    # 旧客户端省略新字段时，偏好仍保留。预算变化需要双方重新确认。
+    old = {k: v for k, v in unsigned.items() if k not in ('plans', 'confirmed')}
+    updated = put(client_a, {**old, 'budget': 30000})
+    assert updated['plans'] == state['plans'] and updated['confirmed'] == []
+    outside = put(client_b, {**updated, 'days': 7})
+    put(client_a, {'confirm': True, 'revision': outside['revision']}, 422)
+    assert client_a.delete(path).status_code == 200
+
+
+def test_travel_long_dates(client_a):
+    data = {**BASE, 'days': 366, 'entries': [{'day': 366, 'name': '返程', 'type': 'stop'}]}
+    created = client_a.post('/api/records', json={'kind': 'trip', 'body': data})
+    assert created.status_code == 200
+    path = '/api/records/' + created.json()['id']
+    saved = client_a.get(path).json()['body']
+    for days in (365, 367):
+        assert client_a.put(path, json={'kind': 'trip', 'body': {**saved, 'days': days}}).status_code == 422
+    assert client_a.delete(path).status_code == 200
+
+
+def test_travel_outline_and_segment(monkeypatch):
+    import asyncio
+    import httpx
+    import json
+    from app import trips
+    monkeypatch.setenv('TRIP_AI_URL', 'https://model.invalid/v1')
+    monkeypatch.setenv('TRIP_AI_MODEL', 'm')
+    monkeypatch.setenv('TRIP_AI_KEY', 'test')
+    calls = []
+
+    async def model(self, url, **kw):
+        messages = kw['json']['messages']
+        query = json.loads(messages[1]['content'])
+        calls.append(query)
+        if query['stage'] == 'outline':
+            assert 'days' not in query
+            payload = {'route': ['杭州', '苏州', '上海']}
+        else:
+            assert query['offset'] == 14 and query['previous_stop'] == '苏州站'
+            payload = {'stops': [{'name': '外滩', 'day': 1, 'time': '9:00'}]}
+        return httpx.Response(200, json={'choices': [{'message': {'content': json.dumps(payload)}}]})
+
+    monkeypatch.setattr(trips.httpx.AsyncClient, 'post', model)
+    base = dict(destination='江南', total_days=15, days=1)
+    plan = asyncio.run(trips.suggest_trip(trips.TravelPrompt(**base, stage='outline')))
+    assert plan == {'route': ['杭州', '苏州', '上海']}
+    stops = asyncio.run(trips.suggest_trip(trips.TravelPrompt(
+        **base, stage='segment', route='\n'.join(plan['route']), offset=14, previous_stop='苏州站')))
+    assert stops['stops'][0]['name'] == '外滩'
+    with pytest.raises(trips.HTTPException):
+        asyncio.run(trips.suggest_trip(trips.TravelPrompt(**base, stage='segment', offset=15)))
+    with pytest.raises(trips.HTTPException):
+        trips._parse_outline('{"route":["第一段"]}', 15)
+    assert len(calls) == 2
+
+
+def test_trip_throttle_returns_retry_after():
+    from fastapi import Request, HTTPException
+    from app.db import connect
+    from app.security import rate_limit
+    request = Request({'type': 'http', 'scheme': 'https', 'headers': [(b'host', b'testserver')],
+                       'client': ('192.0.2.96', 1234)})
+    try:
+        for _ in range(6):
+            rate_limit(request, 'trip-plan', 6, 300)
+        with pytest.raises(HTTPException) as limited:
+            rate_limit(request, 'trip-plan', 6, 300)
+        assert limited.value.status_code == 429
+        assert 1 <= int(limited.value.headers['Retry-After']) <= 301
+    finally:
+        with connect() as c:
+            c.execute('DELETE FROM auth_attempts WHERE key=?', ('trip-plan:192.0.2.96',))
