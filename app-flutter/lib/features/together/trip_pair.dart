@@ -79,7 +79,7 @@ extension _TripPair on _TripPageState {
       saveLabel: '保存我的偏好',
       onSave: (_, _) {},
       builder: (set) {
-        final overlap = commonWindow([input(), if (other != null) other]);
+        final overlap = commonWindow([input(), ?other]);
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
