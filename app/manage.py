@@ -13,6 +13,8 @@ def main():
     parser = argparse.ArgumentParser(prog='python -m app.manage', description='恋爱空间管理命令')
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('backup', help='立即创建一份完整备份（数据库+媒体+密钥；设置 BACKUP_PASSWORD 环境变量后自动加密）')
+    verify = sub.add_parser('verify-backup', help='隔离恢复验证加密包，从 BACKUP_PASSWORD 读取口令')
+    verify.add_argument('source', help='待验证的加密备份路径')
     restore = sub.add_parser('restore', help='将备份恢复到一个新的空目录，用于恢复或迁移')
     restore.add_argument('source', help='备份文件路径（zip 或加密的 .enc）')
     restore.add_argument('destination', help='恢复目标目录（必须为空或不存在）')
@@ -32,9 +34,16 @@ def main():
         from .backups import create_backup
         path = create_backup(anchor='manual')
         print('备份完成:', path)
+    elif args.command == 'verify-backup':
+        from .backups import backup_password, verify_backup
+        try:
+            result = verify_backup(args.source, backup_password())
+        except Exception:
+            parser.exit(1, '备份验证失败，请检查文件、口令和临时空间。\n')
+        print(json.dumps(result))
     elif args.command == 'restore':
-        from .backups import restore_backup
-        restore_backup(args.source, args.destination, args.password)
+        from .backups import backup_password, restore_backup
+        restore_backup(args.source, args.destination, args.password or backup_password())
         print('恢复完成:', args.destination)
         print('下一步：停止旧服务，将 DATA_DIR 指向该目录后重新启动。')
     elif args.command == 'backfill-exif':

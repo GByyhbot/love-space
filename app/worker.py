@@ -17,7 +17,7 @@ try:
 except Exception:
     _HEIF_OK = False
 
-from . import db
+from . import db, backup_health
 from . import peer
 from .db import connect, dumps, now
 from . import period
@@ -678,6 +678,8 @@ def _backup_step():
                 db.notice(c, 'backup', f'自动备份失败（{validation.zh_exception_label(exc)}），请检查存储和目录权限',
                           dedupe='backup-failed:' + day)
     _warn_if_backup_stale()
+    with storage_lock:
+        backup_health.retry_one()
 
 
 # ── 维护活性快照（2026-11-25 审计 P2-3）───────────────────────────────

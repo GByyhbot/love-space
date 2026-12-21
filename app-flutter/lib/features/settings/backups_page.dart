@@ -89,9 +89,12 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
       // 成功：重拉列表确认新备份出现（storage 一并重拉，只呈现服务端下发值）
       await _load();
       if (!mounted) return;
-      ref
-          .read(chatToastProvider.notifier)
-          .show('备份已创建：${name ?? ''}', tone: ChatToastTone.success);
+      final current = _backups?.where((b) => b.name == name).firstOrNull;
+      final pending = current?.replica == 'pending';
+      ref.read(chatToastProvider.notifier).show(
+        pending ? '本地已验证，副本待重试' : '备份已创建：${name ?? ''}',
+        tone: pending ? ChatToastTone.error : ChatToastTone.success,
+      );
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -386,7 +389,18 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
             ),
         ],
       ),
-      subtitle: Text('${timelineDateLabel(b.created)} · ${formatBackupSize(b.size)}'),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('${timelineDateLabel(b.created)} · ${formatBackupSize(b.size)}'),
+          Text(
+            b.healthLabel,
+            style: b.replica == 'pending'
+                ? TextStyle(color: Theme.of(context).colorScheme.error)
+                : null,
+          ),
+        ],
+      ),
       trailing: TextButton(
         key: Key('backups-download-${b.name}'),
         onPressed: _downloading != null ? null : () => _download(b),

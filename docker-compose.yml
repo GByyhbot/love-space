@@ -62,6 +62,7 @@ services:
       # Encrypt newly generated full backups when configured.
       BACKUP_PASSWORD: ${BACKUP_PASSWORD:-}
       BACKUP_EXTRA_DIR: ${BACKUP_EXTRA_DIR:-}
+      BACKUP_EXTRA_MARKER: ${BACKUP_EXTRA_MARKER:-}
       RUN_WORKER: ${RUN_WORKER:-true}
       NOTIFY_ALLOWED_PRIVATE_HOSTS: ${NOTIFY_ALLOWED_PRIVATE_HOSTS:-}
       # 在线音乐（默认对接网易云公开接口 + 开源解析，使用后自动下载到音乐库；

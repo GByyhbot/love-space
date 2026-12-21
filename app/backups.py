@@ -10,7 +10,7 @@ import threading
 import zipfile
 from pathlib import Path
 
-from . import db
+from . import db, backup_health
 from .db import connect, dumps, now
 from . import period
 from .serializers import serialize  # 不再走 main，避免 main ↔ backups 循环导入
@@ -208,10 +208,21 @@ def _estimate_backup_bytes(backups_dir: Path) -> int:
                     continue
     except OSError:
         return 2 * 1024 ** 3
-    return media_total + 10 * 1048576 + 50 * 1048576
+    databases = sum(p.stat().st_size for p in db.DATA.glob('*.db*') if p.is_file())
+    # 验证峰值同时存在密文、解密 ZIP、隔离恢复目录和 SQLite 快照。
+    return 3 * media_total + 4 * databases + 60 * 1048576
 
 
 def create_backup(anchor='manual'):
+    try:
+        return _create_backup(anchor)
+    except Exception:
+        if anchor != 'auto':
+            backup_health.alert('manual', '手动备份或恢复验证失败，请检查备份口令、磁盘及媒体原件')
+        raise
+
+
+def _create_backup(anchor):
     """生成一份全量加密备份。
 
     [anchor] 决定这份备份推进哪个门控锚点（2.8.2 锚点分离）：
@@ -230,7 +241,7 @@ def create_backup(anchor='manual'):
             # 没有口令就不备份——静悄悄生成明文包比不备份危险得多。
             raise BackupRefused('未设置 BACKUP_PASSWORD，已跳过本次备份')
         target = db.DATA / 'backups' / ('backup-' + dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S-') + db.uid()[:6] + '.zip')
-        temp_target = target.with_suffix('.partial')
+        target = target.with_name(target.name + '.enc')
         # 空间预检：备份包约等于「数据库 + 全部媒体」的体积，压缩后通常略小。
         # 曾在磁盘写满时留下 33 个 ~1GB 的 .partial 把 31G 吃干（2026-11-07），
         # 所以宁可提前拒绝，也不要写到一半失败。
@@ -240,7 +251,8 @@ def create_backup(anchor='manual'):
             raise BackupRefused(
                 f'磁盘空间不足，已跳过备份：需要约 {need // 1048576}MB，'
                 f'仅剩 {avail // 1048576}MB')
-        with tempfile.TemporaryDirectory(dir=db.DATA / 'tmp') as tmp:
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix='.building-') as tmp:
+            temp_target = Path(tmp) / 'snapshot.partial'
             snapshot = Path(tmp) / 'love.db'
             with connect() as source:
                 destination = sqlite3.connect(snapshot)
@@ -267,7 +279,7 @@ def create_backup(anchor='manual'):
                     # 这一层保证即使有人只拿到包内文件，也解不开私密记录
                     archive.writestr('secret.key.enc',
                                      encrypt_bytes((db.DATA / 'secret.key').read_bytes(), password))
-                    archive.writestr('manifest.json', dumps({'version': MANIFEST_VERSION, 'created': now()}))
+                    archive.writestr('manifest.json', dumps({'version': MANIFEST_VERSION, 'created': now(), 'has_period': has_period}))
                     reader = sqlite3.connect(snapshot)
                     reader.row_factory = sqlite3.Row   # 下面按列名取 zone/mime
                     try:
@@ -298,25 +310,15 @@ def create_backup(anchor='manual'):
                                               compress_type=zipfile.ZIP_STORED)
                 # 口令已在入口校验过，这里必然走加密分支：产物永远是 .zip.enc
                 encrypted = encrypt_file(temp_target, password)
-                encrypted.replace(target.with_name(target.name + '.enc'))
-                target = target.with_name(target.name + '.enc')
                 temp_target.unlink(missing_ok=True)
-                target.chmod(0o600)
-                extra = os.getenv('BACKUP_EXTRA_DIR')
-                if extra:
-                    extra_dir = Path(extra)
-                    extra_dir.mkdir(parents=True, exist_ok=True)
-                    extra_tmp = extra_dir / (target.name + '.partial')
-                    shutil.copyfile(target, extra_tmp)
-                    extra_tmp.replace(extra_dir / target.name)
-                    (extra_dir / target.name).chmod(0o600)
-                for folder in [target.parent] + ([Path(extra)] if extra else []):
-                    for old in sorted(folder.glob('backup-*'), reverse=True)[7:]:
-                        old.unlink()
-                with connect() as c:
-                    if anchor == 'auto':
-                        db.set_setting(c, 'backup_retry_at', 0)
-                    db.set_setting(c, 'last_backup' if anchor == 'auto' else 'last_backup_manual', now())
+                encrypted.chmod(0o600)
+                try:
+                    verify_backup(encrypted, password, expected_key=(db.DATA / 'secret.key').read_bytes())
+                except Exception as exc:
+                    raise BackupRefused('隔离恢复验证失败，本次未发布，请检查备份、密钥及可用空间') from exc
+                sha = backup_health.digest(encrypted)
+                encrypted.replace(target)
+                backup_health.publish(target, sha, anchor)
                 return target
             finally:
                 temp_target.unlink(missing_ok=True)
@@ -378,6 +380,22 @@ def _check_restored_media(conn, destination):
             raise ValueError('备份媒体原件缺失或大小不符：' + mid)
 
 
+def verify_backup(source, password, *, expected_key=None):
+    """在数据卷的私有临时目录中执行真实恢复，退出时清除解密文件。"""
+    source = Path(source)
+    if source.is_symlink() or not source.is_file() or not is_encrypted(source):
+        raise ValueError('校验需要完整加密备份')
+    with storage_lock, tempfile.TemporaryDirectory(dir=db.DATA / 'tmp', prefix='verify-') as tmp:
+        restored = Path(tmp) / 'restored'
+        restore_backup(source, restored, password)
+        key = (restored / 'secret.key').read_bytes()
+        from cryptography.fernet import Fernet
+        Fernet(key)
+        if expected_key is not None and key != expected_key:
+            raise ValueError('恢复密钥不一致')
+        return {'verified': True, 'period': (restored / 'period.db').is_file()}
+
+
 def restore_backup(source, destination, password=''):
     destination = Path(destination).resolve()
     if destination.exists() and any(destination.iterdir()):
@@ -410,6 +428,9 @@ def _restore_into(source, destination, password):
         if conn.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise ValueError('备份数据库完整性检查失败')
         _check_restored_media(conn, destination)
+        # 副本记录只适用于原存储卷。恢复后不能从新实例重放旧的复制任务。
+        if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
+            conn.execute('DELETE FROM settings WHERE key=?', (backup_health.HISTORY,))
         conn.execute('DELETE FROM sessions')
         conn.execute('DELETE FROM invites')
         conn.execute("UPDATE deliveries SET status='failed',error='恢复后暂停历史通知，请按需重试' WHERE status IN ('pending','sending')")
@@ -436,7 +457,12 @@ def _extract_backup(archive, destination, password=''):
     names = set(archive.namelist())
     if 'manifest.json' not in names:
         raise ValueError('不是完整的恋爱空间备份')
-    version = json.loads(archive.read('manifest.json')).get('version')
+    if len(names) != len(archive.infolist()) or archive.getinfo('manifest.json').file_size > 65536:
+        raise ValueError('备份条目重复或清单异常')
+    manifest = json.loads(archive.read('manifest.json'))
+    version = manifest.get('version')
+    if manifest.get('has_period') and 'period.db' not in names:
+        raise ValueError('备份缺少生理期数据库')
     # v1 的包里是裸 secret.key，v2 起改成 secret.key.enc。两种都要能恢复，
     # 否则升级后会发现自己攒的老备份全成废纸。
     if version == 1:

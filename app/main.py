@@ -4986,9 +4986,8 @@ def storage_usage(user=Depends(current_user)):
 def backups(user=Depends(current_user)):
     if not user['admin']:
         raise HTTPException(403, '需要管理员账号')
-    return [{'name': p.name, 'size': p.stat().st_size, 'created': p.stat().st_mtime,
-             'encrypted': p.suffix == '.enc'}
-            for p in sorted((db.DATA / 'backups').glob('backup-*'), reverse=True)]
+    from .backup_health import listing
+    return listing()
 
 
 @app.get('/api/backups/{name}')
@@ -4996,7 +4995,7 @@ def download_backup(name: str, user=Depends(current_user)):
     if not user['admin'] or not re.fullmatch(r'backup-[\w-]+\.zip(\.enc)?', name):
         raise HTTPException(403, '无权访问')
     path = db.DATA / 'backups' / name
-    if not path.is_file():
+    if path.is_symlink() or not path.is_file():
         raise HTTPException(404, '备份不存在')
     return FileResponse(path, filename=name, media_type='application/zip')
 

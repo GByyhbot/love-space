@@ -1,0 +1,45 @@
+# Optional overlay. Merge with docker-compose.yml, never replace a running deployment blindly.
+services:
+  love:
+    ports: !reset []
+    networks:
+      default: {}
+      love-guard-net:
+        ipv4_address: 10.99.0.2
+      love-lan-net:
+        ipv4_address: 10.98.0.2
+    environment:
+      TRUSTED_PROXY_IPS: ""
+      PROXY_AUTH_RULES: "10.99.0.3|love-space.yangyuhui.xyz:4019|${GUARD_LUCKY_TOKEN:?},10.99.0.3|love-space.iepose.cn|${GUARD_IEPOSE_TOKEN:?},10.99.0.3|love.350921.xyz|${GUARD_ECS_TOKEN:?},10.99.0.3|love.yangyuhui.xyz|${GUARD_CF_TOKEN:?}"
+  love-guard:
+    image: ${GUARD_IMAGE:?Set a tested nginx image digest}
+    container_name: love-guard
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:1314:1314"
+      - "192.168.31.95:1314:1314"
+    networks:
+      love-guard-net:
+        ipv4_address: 10.99.0.3
+      love-lan-net:
+        ipv4_address: 10.98.0.3
+    volumes:
+      - ./deploy/guard/default.conf.template:/etc/nginx/templates/default.conf.template:ro
+    environment:
+      NGINX_ENVSUBST_FILTER: "^GUARD_"
+      GUARD_LUCKY_TOKEN: ${GUARD_LUCKY_TOKEN:?}
+      GUARD_IEPOSE_TOKEN: ${GUARD_IEPOSE_TOKEN:?}
+      GUARD_ECS_TOKEN: ${GUARD_ECS_TOKEN:?}
+      GUARD_CF_TOKEN: ${GUARD_CF_TOKEN:?}
+      GUARD_LUCKY_PEER: ${GUARD_LUCKY_PEER:?}
+      GUARD_ECS_PEER: ${GUARD_ECS_PEER:?}
+      GUARD_CF_PEER: ${GUARD_CF_PEER:?}
+networks:
+  love-guard-net:
+    ipam:
+      config:
+        - subnet: 10.99.0.0/24
+  love-lan-net:
+    ipam:
+      config:
+        - subnet: 10.98.0.0/24

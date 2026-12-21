@@ -1,0 +1,57 @@
+# Match the socket peer first. A LAN client cannot select a public line by Host alone.
+map "$remote_addr|$http_host" $line {
+    default reject;
+    "${GUARD_LUCKY_PEER}|love-space.yangyuhui.xyz:4019" lucky;
+    "${GUARD_LUCKY_PEER}|love-space.yangyuhui.xyz" lucky;
+    "${GUARD_ECS_PEER}|love.350921.xyz" ecs;
+    "${GUARD_CF_PEER}|love.yangyuhui.xyz" cf;
+    "192.168.31.95|love-space.iepose.cn" iepose;
+    "192.168.31.95|192.168.31.95:1314" iepose;
+    ~^192\.168\.31\.[0-9]+\|192\.168\.31\.95:1314$ lan;
+}
+map $line $external {
+    default "";
+    lucky love-space.yangyuhui.xyz:4019;
+    iepose love-space.iepose.cn;
+    ecs love.350921.xyz;
+    cf love.yangyuhui.xyz;
+}
+map $line $credential {
+    default "";
+    lucky "${GUARD_LUCKY_TOKEN}";
+    iepose "${GUARD_IEPOSE_TOKEN}";
+    ecs "${GUARD_ECS_TOKEN}";
+    cf "${GUARD_CF_TOKEN}";
+}
+map "$line|$http_origin" $checked_origin {
+    default $http_origin;
+    "iepose|http://192.168.31.95:1314" https://love-space.iepose.cn;
+}
+map $line $scheme_out { default https; lan ""; }
+map $line $endpoint { default 10.99.0.2:1314; lan 10.98.0.2:1314; }
+map $line $source_ip { default 10.99.0.3; lan 10.98.0.3; }
+server {
+    listen 1314 default_server;
+    access_log off;
+    client_max_body_size 0;
+    if ($line = reject) { return 403; }
+    location / {
+        proxy_bind $source_ip;
+        proxy_pass http://$endpoint;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $http_host;
+        proxy_set_header Origin $checked_origin;
+        proxy_set_header X-Love-Proxy-Token $credential;
+        proxy_set_header X-Forwarded-Host $external;
+        proxy_set_header X-Forwarded-Proto $scheme_out;
+        proxy_set_header X-Real-IP "";
+        proxy_set_header X-Real-Proto "";
+        proxy_set_header X-Forwarded-For "";
+        proxy_set_header X-Forwarded-Port "";
+        proxy_set_header Forwarded "";
+        proxy_request_buffering off;
+        proxy_buffering off;
+        proxy_read_timeout 900s;
+    }
+}

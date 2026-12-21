@@ -7,7 +7,7 @@
 ///   `db` 含 love.db + wal + **period.db + period.db-wal** `:2711-2715`；
 ///   `record_count` = 主库未删 + **period.count_active()** `:2718`。
 ///   🔴 客户端**只呈现服务端下发数字，不估算/不补算**（`backups_size` 只
-///   glob `*.zip`、加密产物 `.zip.enc` 的已知缺口由服务端承担，见 U12）。
+///   统计已完成的本地 .zip 与 .zip.enc，不含副本）。
 /// · `GET /api/backups` `:2727-2733` → 仅 admin；`[{name,size,created,encrypted}]`。
 /// · `POST /api/backups` `:2676-2690` → 仅 admin；成功 `{'name':...}`；
 ///   未配 `BACKUP_PASSWORD` → **503 原文**「服务器未配置备份密码，已拒绝
@@ -104,7 +104,7 @@ class StorageUsage {
   /// 服务端 `db` = love.db + love.db-wal + period.db + period.db-wal。
   final num db;
 
-  /// 服务端 `backups`（只 glob `*.zip`，加密 `.zip.enc` 的缺口由服务端承担）。
+  /// 服务端 `backups`（已完成的本地包）。
   final num backups;
 
   final num diskFree;
@@ -153,18 +153,34 @@ class BackupItem {
     required this.size,
     required this.created,
     required this.encrypted,
+    this.verifiedAt,
+    this.replica = 'unknown',
   });
 
   final String name;
   final num size;
   final double created;
   final bool encrypted;
+  final double? verifiedAt;
+  final String replica;
+
+  String get healthLabel {
+    if (verifiedAt == null) return '暂无恢复验证记录';
+    return switch (replica) {
+      'verified' => '恢复验证通过 · 副本已校验',
+      'pending' => '恢复验证通过 · 副本待重试',
+      'disabled' => '恢复验证通过 · 未配置副本',
+      _ => '恢复验证通过',
+    };
+  }
 
   factory BackupItem.fromJson(Map<String, dynamic> j) => BackupItem(
         name: (j['name'] ?? '').toString(),
         size: (j['size'] as num?) ?? 0,
         created: (j['created'] as num?)?.toDouble() ?? 0,
         encrypted: j['encrypted'] == true,
+        verifiedAt: (j['verified_at'] as num?)?.toDouble(),
+        replica: (j['replica'] ?? 'unknown').toString(),
       );
 }
 
@@ -241,7 +257,10 @@ Future<(List<BackupItem>?, String?)> fetchBackups(Dio dio) async {
 /// `writeResponseError` 原文。
 Future<(String?, String?)> createBackup(Dio dio) async {
   try {
-    final r = await dio.post('/api/backups');
+    final r = await dio.post(
+      '/api/backups',
+      options: Options(receiveTimeout: const Duration(minutes: 15)),
+    );
     final err = api.writeResponseError(r);
     if (err != null) return (null, err);
     return ((r.data as Map?)?['name']?.toString(), null);

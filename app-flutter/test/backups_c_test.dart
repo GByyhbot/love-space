@@ -450,6 +450,15 @@ void main() {
       expect(storageUsedPercent(s.diskFree, s.diskTotal), 0);
     });
 
+    test('只有已验证的包显示验证通过，单独显示副本状态', () {
+      BackupItem item(String state, num? stamp) =>
+          BackupItem.fromJson({'replica': state, 'verified_at': stamp});
+      expect(item('verified', null).healthLabel, '暂无恢复验证记录');
+      expect(item('verified', 123).healthLabel, contains('副本已校验'));
+      expect(item('pending', 123).healthLabel, contains('副本待重试'));
+      expect(item('disabled', 123).healthLabel, contains('未配置副本'));
+    });
+
     test('BackupItem.fromJson：name/size/created(double)/encrypted', () {
       final b = BackupItem.fromJson(<String, dynamic>{
         'name': 'backup-20260115.zip.enc',
