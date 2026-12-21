@@ -87,6 +87,8 @@ def test_trip_assistance(client_a, monkeypatch):
 @pytest.mark.parametrize('base,expected', [
     ('https://model.invalid', 'https://model.invalid/v1/chat/completions'),
     ('https://model.invalid/v1/', 'https://model.invalid/v1/chat/completions'),
+    ('https://model.invalid/gateway/v1/?version=1',
+     'https://model.invalid/gateway/v1/chat/completions?version=1'),
     ('https://model.invalid/custom/chat/completions?version=1',
      'https://model.invalid/custom/chat/completions?version=1'),
 ])

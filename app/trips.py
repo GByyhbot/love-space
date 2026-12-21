@@ -115,8 +115,8 @@ def _trip_endpoint(url):
         raise HTTPException(503, '请检查 TRIP_AI_URL，需填写有效的 HTTPS 接口地址') from None
     path = parts.path.rstrip('/')
     # 只补全根地址和常用 /v1 基地址。自定义网关路径及查询参数保持原样。
-    if path in ('', '/v1'):
-        return parts._replace(path='/v1/chat/completions').geturl()
+    if not path or path.endswith('/v1'):
+        return parts._replace(path=(path or '/v1') + '/chat/completions').geturl()
     if path.endswith(('/responses', '/messages')):
         raise HTTPException(503, '旅记 AI 需要 Chat Completions 接口，请检查 TRIP_AI_URL')
     return url

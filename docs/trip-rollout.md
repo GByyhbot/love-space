@@ -8,7 +8,7 @@
 
 | 环境变量 | 用途 |
 | --- | --- |
-| TRIP_AI_URL | 兼容 Chat Completions 的完整 HTTPS 请求地址，例如 https://example.com/v1/chat/completions。仅根地址或 /v1 会自动补齐标准路径，自定义网关需填写完整路径 |
+| TRIP_AI_URL | 兼容 Chat Completions 的完整 HTTPS 请求地址，例如 https://example.com/v1/chat/completions。根地址或以 /v1 结尾的基地址会自动补齐标准路径（保留网关前缀），其他网关需填写完整路径 |
 | TRIP_AI_MODEL | 该服务已开通的文本模型名称 |
 | TRIP_AI_KEY | 模型服务的 Bearer 密钥 |
 | AMAP_WEB_KEY | 高德 Web 服务密钥，供地点关键词搜索使用。Android 地图沿用应用内已有的 SDK 配置 |
