@@ -1,8 +1,7 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
-
-import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
@@ -12,7 +11,37 @@ import 'route_health.dart';
 
 /// Only save bounded, complete summaries. Never combine pages from different snapshots.
 class OfflineStore {
-  OfflineStore(this.storage, this.token);
+  OfflineStore(this.storage, this.token, {DateTime Function()? clock})
+    : _clock = clock ?? DateTime.now;
+
+  final DateTime Function() _clock;
+  static const _maxBytes = 512 * 1024;
+  static const _refresh = Duration(minutes: 10);
+  static const _lifetime = Duration(days: 7);
+  final _writes = <String, Future<void>>{};
+  final _recent = <String, (String, int)>{};
+  final _accepted = <String, int>{};
+  int _serial = 0;
+  int _session = 0;
+
+  void resetSession() {
+    _session++;
+    _accepted.clear();
+    _recent.clear();
+    owner = null;
+    pending = 0;
+    offline = false;
+  }
+
+  // 仅在内存关联首个响应，不将回调写入请求头、日志或快照。
+  static final _finish = Expando<void Function(List<dynamic>)>();
+
+  static void completePages(Response<dynamic> first, List<dynamic> rows) {
+    final finish = _finish[first];
+    _finish[first] = null;
+    finish?.call(rows);
+  }
+
   final FlutterSecureStorage storage;
   final Future<String?> Function() token;
   String? owner;
@@ -37,6 +66,18 @@ class OfflineStore {
     if (r.path == '/api/dashboard') return 'dashboard';
     if (q.containsKey('before') ||
         q.containsKey('cursor') ||
+        q.containsKey('before_id') ||
+        (q['author'] ?? '') != '' ||
+        (q['date'] ?? '') != '' ||
+        (q['exclude'] ?? '') != '' ||
+        !const [null, false, 0, '0', 'false'].contains(q['trash']) ||
+        !const [
+          null,
+          false,
+          0,
+          '0',
+          'false',
+        ].contains(q['include_album_only']) ||
         q.containsKey('q') && q['q'] != '') {
       return null;
     }
@@ -48,6 +89,7 @@ class OfflineStore {
     if (kind == 'album' || kind == 'post' && q['media_type'] == 'video') {
       return 'album_${kind}_${q['limit']}';
     }
+    if ((q['media_type'] ?? '') != '') return null;
     if (kind == 'trip' ||
         kind == 'post,mood,anniversary' ||
         kind == 'mood,anniversary' ||
@@ -64,38 +106,86 @@ class OfflineStore {
     return null;
   }
 
-  Future<void> save(String scope, String key, Object? data) async {
+  Future<void> save(String scope, String key, Object? data) {
+    final id = 'summary_${scope}_$key';
+    final session = _session;
+    final now = _clock().millisecondsSinceEpoch;
+    // 立即序列化，调用方稍后可能合并分页、修改列表或释放响应。
+    String? raw;
+    String? fingerprint;
     try {
-      final raw = jsonEncode([DateTime.now().millisecondsSinceEpoch, data]);
-      final id = 'summary_${scope}_$key';
-      if (raw.length > 512 * 1024) {
-        await storage.delete(key: id);
-        return;
+      if (data != null) {
+        final body = jsonEncode(data);
+        if (body.length <= _maxBytes) {
+          final bytes = utf8.encode(body);
+          if (bytes.length + now.toString().length + 3 <= _maxBytes) {
+            raw = '[$now,$body]';
+            fingerprint = sha256.convert(bytes).toString();
+          }
+        }
       }
-      await storage.write(key: id, value: raw);
-    } catch (_) {}
+    } catch (_) {
+      return Future.value();
+    }
+    // 同一槽位串行，避免较慢的旧写入覆盖新响应。只缓存摘要，不驻留明文。
+    final previous = _writes[id] ?? Future<void>.value();
+    late final Future<void> task;
+    task = previous
+        .then((_) async {
+          if (_session != session) return;
+          final last = _recent[id];
+          if (last != null &&
+              fingerprint == last.$1 &&
+              now >= last.$2 &&
+              now - last.$2 < _refresh.inMilliseconds) {
+            return;
+          }
+          _recent.remove(id);
+          if (raw == null) {
+            await storage.delete(key: id);
+          } else {
+            await storage.write(key: id, value: raw);
+            if (_session == session) {
+              _recent[id] = (fingerprint!, now);
+              if (_recent.length > 64) _recent.remove(_recent.keys.first);
+            }
+          }
+        })
+        .catchError((Object _) {
+          // 离线缓存失败不阻断在线请求，下次相同内容仍然尝试写入。
+        })
+        .whenComplete(() {
+          if (identical(_writes[id], task)) _writes.remove(id);
+        });
+    _writes[id] = task;
+    return task;
   }
 
   Future<Object?> get(String scope, String key) async {
+    final id = 'summary_${scope}_$key';
     try {
-      final raw = await storage.read(key: 'summary_${scope}_$key');
+      await _writes[id];
+      final raw = await storage.read(key: id);
       if (raw == null) return null;
       final pair = jsonDecode(raw) as List;
-      final age = DateTime.now().millisecondsSinceEpoch - (pair.first as int);
-      if (age >= 0 && age < const Duration(days: 7).inMilliseconds) {
-        return pair.last;
-      }
-    } catch (_) {}
+      if (pair.length != 2) return null;
+      final age = _clock().millisecondsSinceEpoch - (pair.first as int);
+      if (age >= 0 && age < _lifetime.inMilliseconds) return pair.last;
+    } catch (_) {
+      // 兼容旧版快照，单个槽位损坏按未命中处理。
+    }
     return null;
   }
 
   void install(Dio dio, int Function() epoch) {
     final identities = Expando<String>();
     final generations = Expando<int>();
+    final orders = Expando<int>();
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (r, h) async {
           generations[r] = epoch();
+          orders[r] = ++_serial;
           if (slot(r) != null) identities[r] = await scope();
           h.next(r);
         },
@@ -105,18 +195,33 @@ class OfflineStore {
           final key = slot(request);
           if (id != null && key != null && generations[request] == epoch()) {
             if (r.statusCode == 200 && r.extra['offline'] != true) {
-              if (key == 'me' && r.data is Map && r.data['user'] is Map) {
-                owner = r.data['user']['id']?.toString();
-                offline = false;
+              final order = orders[request]!;
+              final slotId = '${id}_$key';
+              void accept(Object? data) {
+                if (generations[request] != epoch() ||
+                    order <= (_accepted[slotId] ?? 0)) {
+                  return;
+                }
+                _accepted[slotId] = order;
+                if (key == 'me' && data is Map && data['user'] is Map) {
+                  owner = data['user']['id']?.toString();
+                  offline = false;
+                }
+                unawaited(save(id, key, data));
               }
+
               final limit = request.queryParameters['limit'];
-              if (key != 'timeline' &&
+              if (request.extra['collectRecordPages'] == true &&
+                  r.data is List) {
+                _finish[r] ??= accept;
+              } else if (key != 'timeline' &&
                   limit is int &&
+                  limit > 0 &&
                   r.data is List &&
                   (r.data as List).length >= limit) {
-                unawaited(save(id, key, null));
+                accept(null);
               } else if (r.data is List || r.data is Map) {
-                unawaited(save(id, key, r.data));
+                accept(r.data);
               }
             }
           }
@@ -126,15 +231,24 @@ class OfflineStore {
           final r = e.requestOptions;
           final id = identities[r];
           final key = slot(r);
-          if (id != null && key != null && transientFailure(e)) {
+          if (id != null &&
+              key != null &&
+              generations[r] == epoch() &&
+              transientFailure(e)) {
             if (generations[r] == epoch() && owner != null) offline = true;
             var data = await get(id, key);
             // 升级后首次启动若离线，只从同一会话旧首页缓存提取仍需要的类型。
             if (data == null && key == 'mood,anniversary') {
               final old = await get(id, 'post,mood,anniversary');
               if (old is List) {
-                data = old.where((row) => row is Map &&
-                    (row['kind'] == 'mood' || row['kind'] == 'anniversary')).toList();
+                data = old
+                    .where(
+                      (row) =>
+                          row is Map &&
+                          (row['kind'] == 'mood' ||
+                              row['kind'] == 'anniversary'),
+                    )
+                    .toList();
               }
             }
             if (data != null &&
@@ -163,13 +277,22 @@ class OfflineStore {
 
   String prefix(String user) => 'ledger_${hash(user)}_';
   Future<bool> enqueue(String user, Map<String, dynamic> data) async {
-    if (user.isEmpty || owner != user || data['kind'] != 'ledger') return false;
+    final session = _session;
+    final clientId = data['client_id'];
+    if (user.isEmpty ||
+        owner != user ||
+        data['kind'] != 'ledger' ||
+        clientId is! String ||
+        clientId.trim().isEmpty) {
+      return false;
+    }
     try {
       await storage.write(key: 'queue_${hash(user)}', value: '1');
       await storage.write(
-        key: prefix(user) + data['client_id'],
+        key: prefix(user) + clientId,
         value: jsonEncode(data),
       );
+      if (_session != session || owner != user) return true;
       offline = true;
       pending++;
       return true;
@@ -181,6 +304,8 @@ class OfflineStore {
   Future<int> flush(Dio dio, String user) async {
     if (_syncing || user.isEmpty || user != owner) return 0;
     _syncing = true;
+    final session = _session;
+    bool current() => _session == session && owner == user;
     var done = 0;
     try {
       if (!await storage.containsKey(key: 'queue_${hash(user)}')) return 0;
@@ -189,22 +314,31 @@ class OfflineStore {
               .where((e) => e.key.startsWith(prefix(user)))
               .toList()
             ..sort((a, b) => a.key.compareTo(b.key));
-      if (owner != user) return 0;
+      if (!current()) return 0;
       pending = items.length;
       for (final item in items) {
-        if (owner != user) break;
-        final payload = jsonDecode(item.value);
-        if (payload['kind'] != 'ledger' ||
-            item.key != prefix(user) + payload['client_id']) {
+        if (!current()) break;
+        Object? payload;
+        try {
+          payload = jsonDecode(item.value);
+        } on FormatException {
+          continue; // 保留损坏记录供后续处理，不阻断其他账单。
+        }
+        if (payload is! Map || payload['kind'] != 'ledger') continue;
+        final clientId = payload['client_id'];
+        if (clientId is! String ||
+            clientId.trim().isEmpty ||
+            item.key != prefix(user) + clientId) {
           continue;
         }
         final r = await dio.post('/api/records', data: payload);
-        if (owner != user) break;
+        if (!current()) break;
         if (r.statusCode == 401) break;
         if (r.statusCode == 200 && r.data is Map && r.data['id'] != null) {
           await storage.delete(key: item.key);
+          if (!current()) break;
           done++;
-          pending--;
+          if (pending > 0) pending--;
         }
       }
     } catch (_) {

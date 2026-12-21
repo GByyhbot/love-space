@@ -28,9 +28,7 @@ void Function()? onUnauthorized;
 int _sessionEpoch = 0;
 void bindSessionExpiry(void Function()? handler) {
   ++_sessionEpoch;
-  offlineStore.owner=null;
-  offlineStore.pending=0;
-  offlineStore.offline=false;
+  offlineStore.resetSession();
   onUnauthorized = handler;
 }
 
@@ -175,11 +173,32 @@ Future<Response<dynamic>> allRecordPages(
   Dio dio, {
   required Map<String, dynamic> queryParameters,
 }) async {
+  final session = _sessionEpoch;
+  void checkSession(Response<dynamic> response) {
+    if (session != _sessionEpoch) {
+      throw DioException(
+        requestOptions: response.requestOptions,
+        type: DioExceptionType.cancel,
+        message: '登录会话已变更，请重新加载',
+      );
+    }
+  }
+
   final limit = queryParameters['limit'] as int;
   if (limit < 1 || limit > 1000) throw RangeError.range(limit, 1, 1000);
-  final first = await dio.get('/api/records', queryParameters: queryParameters);
+  final first = await dio.get(
+    '/api/records',
+    queryParameters: queryParameters,
+    options: Options(extra: {'collectRecordPages': true}),
+  );
+  checkSession(first);
   var page = readPayload<List>(first);
-  if (page.length < limit) return first;
+  // 离线结果已是整批，不再根据行数请求下一页。
+  if (first.extra['offline'] == true) return first;
+  if (page.length < limit) {
+    OfflineStore.completePages(first, page);
+    return first;
+  }
   final rows = [...page];
   num? before;
   String? beforeId;
@@ -199,9 +218,11 @@ Future<Response<dynamic>> allRecordPages(
       'before': time,
       'before_id': id,
     });
+    checkSession(next);
     page = readPayload<List>(next);
     rows.addAll(page);
   }
+  OfflineStore.completePages(first, rows);
   first.data = rows;
   return first;
 }
