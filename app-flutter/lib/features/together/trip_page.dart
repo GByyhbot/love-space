@@ -1,3 +1,7 @@
+import 'dart:convert';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb, defaultTargetPlatform;
+import '../../core/together/trip_export.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:dio/dio.dart' show Options;
 import 'package:flutter/material.dart';
@@ -69,6 +73,10 @@ class _TripPageState extends ConsumerState<TripPage> {
     Object? session,
   }) async {
     if (!mounted || _busy) return false;
+    if (trip?.offline == true) {
+      _warn('请联网刷新后再保存，避免覆盖双方更新');
+      return false;
+    }
     final scope = ref.read(api.sessionScopeProvider);
     if (session != null && scope != session) return false;
     setState(() => _busy = true);
@@ -332,11 +340,12 @@ class _TripPageState extends ConsumerState<TripPage> {
                       ),
                   ],
                 );
-                if (id != null && mounted)
+                if (id != null && mounted) {
                   set(() {
                     target = id.isEmpty ? null : id;
                     transit = false;
                   });
+                }
               },
               child: Text(
                 target == null
@@ -458,6 +467,8 @@ class _TripPageState extends ConsumerState<TripPage> {
           'name': name.trim(),
           'note': note.trim(),
           'day': selectedDay,
+          if (stop && old?['visit']?['source'] == 'AI')
+            'visit': {...old!['visit'] as TripData, 'source': '手动'},
           if (stop) 'time': time,
           if (stop) 'photo': photo,
           if (stop && old != null && name.trim() != old['name']) ...{
@@ -608,6 +619,8 @@ class _TripPageState extends ConsumerState<TripPage> {
           ),
           children: [
             if (_busy || result.isLoading) const LinearProgressIndicator(),
+            if (list.any((row) => row.offline))
+              const Text('正在查看离线快照，联网刷新后再编辑。'),
             if (result.hasError)
               AppErrorView(
                 detail: api.errorDetail(result.error!),

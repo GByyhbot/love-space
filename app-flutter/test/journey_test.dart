@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'package:love_space/core/together/trip_export.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/together/trip.dart';
 import 'package:love_space/core/together/journey.dart';
@@ -46,6 +48,30 @@ Trip journey({bool settled = false}) => Trip.fromRecord({
   },
 });
 void main() {
+  test('离线行程转义文本，日历折行，不导出私人备注', () {
+    final t = journey();
+    t.entries[0]['name'] = '<script>西湖</script>\nEND:VEVENT${'杭州' * 20}';
+    t.entries[0]['note'] = 'private';
+    final html = offlineItinerary(t);
+    expect(html, isNot(contains('<script>')));
+    expect(html, isNot(contains('private')));
+    final ics = tripCalendar(t, DateTime.utc(2026));
+    expect(ics, isNot(contains('private')));
+    expect(ics, contains('DTSTART:20270101T090000'));
+    expect(ics, contains('TRIGGER:-PT30M'));
+    expect(ics.split('\r\n').every((l) => utf8.encode(l).length <= 75), isTrue);
+    expect(ics.split('\r\n').where((l) => l == 'END:VEVENT').length, 2);
+  });
+  test('仅允许替换没有锁定、付款、照片和日记的 AI 地点', () {
+    final t = journey();
+    for (final e in t.ofType('stop')) {
+      e['visit'] = {'source': 'AI'};
+    }
+    expect(replaceableSuggestions(t, {1}), [t.entries[1]]);
+    t.entries[1]['diary'] = '记忆';
+    expect(replaceableSuggestions(t, {1}), isEmpty);
+  });
+
   test('交通优先顺序与油费单位', () {
     final t = journey();
     expect(travelMode(t, t.entries[1]), '步行');

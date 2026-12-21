@@ -27,7 +27,7 @@ int netCost(TripData cost) =>
     (cost['cents'] as int) - (cost['refund'] as int? ?? 0);
 
 class Trip {
-  Trip.fromRecord(TripData record)
+  Trip.fromRecord(TripData record, {this.offline = false})
     : id = record['id'] as String,
       body = {
         ...record['body'] as TripData,
@@ -36,6 +36,7 @@ class Trip {
             if (e['uid'] == null) {...e, 'uid': const Uuid().v4()} else e,
         ],
       };
+  final bool offline;
   final String id;
   final TripData body;
   String get title => body['title'];
@@ -109,7 +110,9 @@ final tripsProvider = FutureProvider.autoDispose<List<Trip>>((ref) async {
       .readPayload<List>(response)
       .whereType<TripData>()
       .where((r) => r['kind'] == 'trip')
-      .map(Trip.fromRecord)
+      .map(
+        (r) => Trip.fromRecord(r, offline: response.extra['offline'] == true),
+      )
       .toList();
   list.sort((a, b) => b.start.compareTo(a.start));
   return list;

@@ -279,7 +279,7 @@ extension _TripOverview on _TripPageState {
                   );
                   if (id == null || !ctx.mounted) return;
                   final forecast = await _request('weather', {'city': id});
-                  if (ctx.mounted)
+                  if (ctx.mounted) {
                     set(
                       () => days = [
                         forecast['city'],
@@ -287,6 +287,7 @@ extension _TripOverview on _TripPageState {
                           "${d['date']}  ${d['dayweather']} / ${d['nightweather']}  ${d['nighttemp']}–${d['daytemp']}℃",
                       ],
                     );
+                  }
                 } catch (e) {
                   if (ctx.mounted) _warn(api.errorDetail(e));
                 }
@@ -298,6 +299,33 @@ extension _TripOverview on _TripPageState {
         ),
       ),
     );
+  }
+
+  Future<void> _exportFile(Trip t, bool calendar) async {
+    final data = calendar
+        ? tripCalendar(t, DateTime.now())
+        : offlineItinerary(t);
+    if (data.isEmpty) {
+      _warn('没有可提醒的定时行程或取消截止时间');
+      return;
+    }
+    try {
+      final path = await FilePicker.platform.saveFile(
+        dialogTitle: '保存旅行文件',
+        fileName: "trip-${tripDate(t.start)}.${calendar ? 'ics' : 'html'}",
+        bytes: utf8.encode(data),
+      );
+      if (path != null && mounted) {
+        ref
+            .read(chatToastProvider.notifier)
+            .show(
+              calendar ? '已导出，请在日历中导入并核对提醒' : '已导出，可离线打开并打印',
+              tone: ChatToastTone.success,
+            );
+      }
+    } catch (_) {
+      _warn('未能保存文件，请检查可用空间和目标目录');
+    }
   }
 
   Widget _memoryPanel(Trip t, int day) {
@@ -318,15 +346,31 @@ extension _TripOverview on _TripPageState {
             TextButton(
               onPressed: () async {
                 await Clipboard.setData(ClipboardData(text: tripReport(t)));
-                if (mounted)
+                if (mounted) {
                   ref
                       .read(chatToastProvider.notifier)
                       .show('已复制报告，含花费和到访地点', tone: ChatToastTone.success);
+                }
               },
               child: const Text('复制含花费报告'),
             ),
           ],
         ),
+        if (!kIsWeb &&
+            [
+              TargetPlatform.android,
+              TargetPlatform.iOS,
+            ].contains(defaultTargetPlatform)) ...[
+          OutlinedButton(
+            onPressed: () => _exportFile(t, false),
+            child: const Text('保存可打印的离线行程'),
+          ),
+          OutlinedButton(
+            onPressed: () => _exportFile(t, true),
+            child: const Text('导出日历提醒'),
+          ),
+          const Text('文件含地点名称和时间，请妥善保管。日历按设备本地时间提前 30 分钟提醒，变更后需重新导入。'),
+        ],
         if (rows.isEmpty) const Text('当天没有行程'),
         for (final i in rows)
           ListTile(

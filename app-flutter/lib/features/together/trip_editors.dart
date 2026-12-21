@@ -204,6 +204,7 @@ extension _JourneyEditors on _TripPageState {
           ...e,
           'visit': {
             ...v,
+            if (v['source'] == 'AI') 'source': '手动',
             'kind': kind,
             'stay': duration,
             'estimate': estimate.trim().isEmpty ? null : cost,

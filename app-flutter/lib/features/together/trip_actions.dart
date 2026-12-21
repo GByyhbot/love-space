@@ -74,7 +74,9 @@ extension _TripActions on _TripPageState {
           (e) =>
               e['visit']?['locked'] == true || e['visit']?['booking'] == '已订',
         );
-    TripDraft? draft;
+    var compare = false;
+    TripDraft? draft, second;
+    var alternate = <TripData>[];
     var running = false, open = true;
     var status = '';
     late StateSetter repaint;
@@ -122,7 +124,7 @@ extension _TripActions on _TripPageState {
                     if (n > 0 && n <= remaining)
                       Text(
                         '${tripDate(trip.date(day))} 至 ${tripDate(trip.date(day + n - 1))}'
-                        ' · 预计调用 AI ${planCalls(n)} 次，可能产生费用',
+                        ' · 预计调用 AI ${planCalls(n) * (compare ? 2 : 1)} 次，可能产生费用',
                       ),
                     if (n > 7 && n <= remaining)
                       const Text('先规划整体路线，再分段细化。达到频率限制后会等待，关闭窗口将停止后续请求。'),
@@ -140,6 +142,13 @@ extension _TripActions on _TripPageState {
                       '省钱',
                       '雨天室内',
                     ], (v) => set(() => style = v)),
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('另生成一份备选方案'),
+                      subtitle: const Text('额外调用模型，预览时二选一'),
+                      value: compare,
+                      onChanged: (v) => set(() => compare = v ?? false),
+                    ),
                     if (trip.body['journey'] != null)
                       CheckboxListTile(
                         contentPadding: EdgeInsets.zero,
@@ -213,7 +222,7 @@ extension _TripActions on _TripPageState {
                 if (e['day'] >= day && e['day'] < day + n && e['time'] != '')
                   "第 ${e['day'] - day + 1} 天 ${e['time']} 已固定，停留 ${e['visit']['stay'] ?? 0} 分钟",
           ].join('\n');
-          if (preference.length > 1600) {
+          if (preference.length > (compare ? 1550 : 1600)) {
             update('附带的安排过多，请缩短范围或减少偏好');
             return false;
           }
@@ -230,10 +239,11 @@ extension _TripActions on _TripPageState {
                   tripDate(trip.date(day)),
                 )
               : current;
+          if (plan != current) second = null;
           draft = plan;
           running = true;
           try {
-            final complete = await plan.generate(
+            Future<bool> generate(TripDraft candidate) => candidate.generate(
               active: active,
               progress: update,
               request: (data) async {
@@ -251,7 +261,21 @@ extension _TripActions on _TripPageState {
                 return _request('plan', data);
               },
             );
-            if (!complete) return false;
+            if (!await generate(plan)) return false;
+            alternate = [];
+            if (compare) {
+              final other = second ??= TripDraft(
+                plan.destination,
+                n,
+                '$preference\n提供一条不同的备选路线，优先考虑雨天与低交通成本。',
+                plan.departure,
+              );
+              if (!await generate(other)) return false;
+              alternate = freshStops(trip, [
+                for (final row in other.stops)
+                  {...row, 'day': day + (row['day'] as int) - 1},
+              ]);
+            }
             rows = freshStops(trip, [
               for (final row in plan.stops)
                 {...row, 'day': day + (row['day'] as int) - 1},
@@ -283,6 +307,10 @@ extension _TripActions on _TripPageState {
           );
           skipped = lines.length - rows.length;
         }
+        if (rows.isEmpty && alternate.isNotEmpty) {
+          rows = alternate;
+          alternate = [];
+        }
         if (rows.isEmpty) {
           _warn('没有可追加的安排，请检查日期、格式或重复项');
           return false;
@@ -295,13 +323,19 @@ extension _TripActions on _TripPageState {
       return;
     }
     final selected = rows.toSet();
-    final route = draft?.route ?? const <String>[];
+    final first = rows;
+    var useOther = false;
+    var route = draft?.route ?? const <String>[];
+    final replacements = <TripData>{};
+    final candidates = ai
+        ? replaceableSuggestions(trip, rows.map((r) => r['day'] as int).toSet())
+        : <TripData>[];
     var page = 0;
     const batch = 20;
     await showFormSheet(
       context,
       title: '确认行程',
-      saveLabel: '追加到旅记',
+      saveLabel: candidates.isEmpty ? '追加到旅记' : '应用所选变更',
       onSave: (_, _) {},
       builder: (set) => Column(
         children: [
@@ -310,6 +344,42 @@ extension _TripActions on _TripPageState {
                 ? 'AI 时间与价格为待核实建议，默认只追加。'
                 : '跳过 $skipped 行未识别、重复或超出行程的内容。请核对日期和名称。',
           ),
+          if (alternate.isNotEmpty)
+            SettingsSegmented<bool>(
+              segments: const [(false, '首选方案'), (true, '备选方案')],
+              selected: useOther,
+              onChanged: (value) => set(() {
+                useOther = value;
+                rows = value ? alternate : first;
+                page = 0;
+                route = (value ? second : draft)?.route ?? [];
+                selected
+                  ..clear()
+                  ..addAll(rows);
+                replacements.clear();
+              }),
+            ),
+          if (candidates.isNotEmpty)
+            ExpansionTile(
+              title: Text('同时移除旧 AI 建议 · 已选 ${replacements.length} 站'),
+              subtitle: const Text('只可移除本次有新增安排的日期，已关联消费等记录会保留。'),
+              children: [
+                for (final row in candidates)
+                  CheckboxListTile(
+                    value: replacements.contains(row),
+                    title: Text(
+                      "第 ${row['day']} 天 ${row['time']} · ${row['name']}",
+                    ),
+                    onChanged: (v) => set(() {
+                      if (v == true) {
+                        replacements.add(row);
+                      } else {
+                        replacements.remove(row);
+                      }
+                    }),
+                  ),
+              ],
+            ),
           if (route.isNotEmpty)
             ExpansionTile(
               title: const Text('查看整体路线'),
@@ -362,12 +432,21 @@ extension _TripActions on _TripPageState {
           _warn('请至少勾选一项');
           return false;
         }
-        if (selected.length + trip.entries.length > 2500) {
+        final days = selected.map((e) => e['day']).toSet();
+        if (replacements.any((r) => !days.contains(r['day']))) {
+          _warn('移除旧建议的当天必须至少选择一项新安排');
+          return false;
+        }
+        if (selected.length + trip.entries.length - replacements.length >
+            2500) {
           _warn('旅记容量不足，请减少勾选的地点');
           return false;
         }
         return _write(trip, {
-          'entries': [...trip.entries, ...rows.where(selected.contains)],
+          'entries': [
+            ...trip.entries.where((e) => !replacements.contains(e)),
+            ...rows.where(selected.contains),
+          ],
         }, session: scope);
       },
     );

@@ -70,8 +70,9 @@ class _JourneyMapState extends ConsumerState<_JourneyMap> {
         dio,
         date: tripDate(trip.date(widget.day)),
       );
-      if (mounted && scope == ref.read(api.sessionScopeProvider))
+      if (mounted && scope == ref.read(api.sessionScopeProvider)) {
         track = result;
+      }
     } catch (e) {
       if (mounted) status = '暂时无法读取已共享轨迹';
     } finally {
@@ -129,8 +130,9 @@ class _JourneyMapState extends ConsumerState<_JourneyMap> {
         final start = trip.entries[prev];
         if (!pinned(start)) continue;
         final road = roads[i];
-        if (['自驾', '打车', '步行', '骑行'].contains(travelMode(trip, e)))
+        if (['自驾', '打车', '步行', '骑行'].contains(travelMode(trip, e))) {
           legs.add((prev, i));
+        }
         line(
           road == null ? [start, e] : (road['points'] as List).cast<TripData>(),
           palette[(d - 1) % palette.length],

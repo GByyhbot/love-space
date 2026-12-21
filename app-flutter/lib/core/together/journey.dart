@@ -69,8 +69,9 @@ class JourneyTotals {
         final n = estimateFor(e, transit);
         if (n == null) {
           if (!closed.contains(key) &&
-              (!transit || e['leg'] != null || travelMode(t, e) != '待定'))
+              (!transit || e['leg'] != null || travelMode(t, e) != '待定')) {
             unknown++;
+          }
           continue;
         }
         estimated += n;
@@ -99,8 +100,9 @@ List<TripData> removeJourneyEntry(Trip t, int i) {
 }
 
 int? clockMinutes(String? clock) {
-  if (clock == null || !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(clock))
+  if (clock == null || !RegExp(r'^([01]\d|2[0-3]):[0-5]\d$').hasMatch(clock)) {
     return null;
+  }
   return int.parse(clock.substring(0, 2)) * 60 + int.parse(clock.substring(3));
 }
 
@@ -117,8 +119,9 @@ Map<int, String> scheduleAlerts(Trip t, int day) {
         (end ?? 0) +
         (e['leg']?['minutes'] as int? ?? 0) +
         (e['leg']?['buffer'] as int? ?? 0);
-    if (start != null && end != null && start < need)
+    if (start != null && end != null && start < need) {
       alerts[i] = '时间冲突，至少差 ${need - start} 分钟';
+    }
     if (start != null || end != null) {
       end =
           (start == null || end != null && need > start ? need : start) +
@@ -143,10 +146,29 @@ List<String> journeyReminders(Trip t, DateTime now) {
     if (v?['booking'] == '已取消') continue;
     if (v?['booking'] == '待订') result.add("${e['name']} · 尚未预订");
     final due = DateTime.tryParse(v?['deadline'] ?? '');
-    if (due != null && due.isAfter(now))
+    if (due != null && due.isAfter(now)) {
       result.add("${e['name']} · ${v['deadline']} 前可取消");
-    if (t.date(e['day']) == today && e['done'] != true && e['time'] != '')
+    }
+    if (t.date(e['day']) == today && e['done'] != true && e['time'] != '') {
       result.add("今天 ${e['time']} · ${e['name']}");
+    }
   }
   return result;
+}
+
+// 仅允许显式替换未编辑、未消费的 AI 建议。手动、已订和已执行的数据不可被批量重排覆盖。
+List<TripData> replaceableSuggestions(Trip t, Set<int> days) {
+  final linked = t.ofType('cost').map((e) => e['target']).toSet();
+  return t.ofType('stop').where((e) {
+    final visit = e['visit'];
+    return days.contains(e['day']) &&
+        visit?['source'] == 'AI' &&
+        visit['locked'] != true &&
+        (visit['booking'] ?? '无') == '无' &&
+        e['done'] != true &&
+        !linked.contains(e['uid']) &&
+        e['lat'] == null &&
+        e['rank'] == null &&
+        ['arrived', 'left', 'photo', 'diary'].every((k) => (e[k] ?? '') == '');
+  }).toList();
 }
