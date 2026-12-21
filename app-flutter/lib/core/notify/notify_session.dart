@@ -106,11 +106,13 @@ final class NotifySessionStore {
       final partner = profile['partner'];
       if (id is! String || id.trim().isEmpty || partner is! String) return null;
       final base = await _storage.read(key: SessionKeys.lastRoute);
-      if (base == null || !AppConfig.effectiveRoutes.contains(base))
+      if (base == null || !AppConfig.effectiveRoutes.contains(base)) {
         return null;
+      }
       final token = await _storage.read(key: SessionKeys.token);
-      if (!_valid(token) || profile['binding'] != fingerprint(token!))
+      if (!_valid(token) || profile['binding'] != fingerprint(token!)) {
         return null;
+      }
       if (await _storage.read(key: profileKey) != raw) return null;
       return NotifySession(base, token, id, partner);
     } catch (_) {

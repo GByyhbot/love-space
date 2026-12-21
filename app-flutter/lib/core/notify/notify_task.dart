@@ -243,7 +243,9 @@ class NotifyTaskHandler extends TaskHandler {
     final session = await (readSessionOverride ?? NotifySessionStore.instance.read)();
     if (!_running || _destroyed || generation != _generation || session == null ||
         session.myId != _myId || NotifySessionStore.fingerprint(session.token) == _rejected ||
-        session.token == _token) return;
+        session.token == _token) {
+      return;
+    }
     _applySession(session);
     _dio?.close(force: true);
     _dio = null;
