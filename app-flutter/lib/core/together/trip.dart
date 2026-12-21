@@ -1,7 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import 'package:uuid/uuid.dart';
-
 import '../api/api_client.dart' as api;
 import '../sse/sse_client.dart';
 
@@ -32,8 +30,15 @@ class Trip {
       body = {
         ...record['body'] as TripData,
         'entries': [
-          for (final e in (record['body']['entries'] as List).cast<TripData>())
-            if (e['uid'] == null) {...e, 'uid': const Uuid().v4()} else e,
+          // 旧旅记不带编号。相同版本在两台设备上得到相同的临时编号，保存时一并固化。
+          for (final (index, e)
+              in ((record['body']['entries'] as List?) ?? const [])
+                  .cast<TripData>()
+                  .indexed)
+            if (e['uid'] == null)
+              {...e, 'uid': 'legacy_${record['body']['revision'] ?? 0}_$index'}
+            else
+              e,
         ],
       };
   final bool offline;

@@ -86,3 +86,30 @@ def test_ai_suggestions_are_not_payments():
     raw.update(mode='unknown', stay=True, estimate_cents=-1)
     row = _parse_stops(json.dumps([raw]), 1)['stops'][0]
     assert row['visit']['estimate'] is None and row['visit']['stay'] == 0
+
+
+def test_long_trip_roundtrip_and_partial_edits():
+    rows = [dict(type='stop', uid=f'p{i}', name=f'行程{i}', day=i % 366 + 1,
+                 visit=dict(source='AI', stay=60, estimate=1800), leg=dict(mode='自驾', minutes=30))
+            for i in range(1800)]
+    rows.extend(dict(type='cost', name='支付', target=f'p{i}', cents=2400) for i in range(700))
+    saved = clean_trip(dict(title='跨年旅行', date='2028-01-01', days=366, entries=rows), None)
+    assert clean_trip(saved, saved)['entries'] == saved['entries']
+    with pytest.raises(HTTPException) as err:
+        clean_trip(dict(saved, entries=rows + [dict(type='pack', name='证件')]), saved)
+    assert err.value.status_code == 422
+
+
+def test_actual_changes_keep_confirmation_and_reject_stale_updates():
+    saved = clean_trip(sample(), None)
+    saved = clean_trip(dict(confirm=True, revision=saved['revision']), saved, 'a')
+    stop, payment = saved['entries']
+    actual = dict(saved, entries=[dict(stop, arrived='11:00', done=True, diary='晴'),
+                                  dict(payment, refund=800)])
+    current = clean_trip(actual, saved)
+    assert current['confirmed'] == ['a']
+    with pytest.raises(HTTPException) as err:
+        clean_trip(actual, current)
+    assert err.value.status_code == 409
+    edit = dict(current, entries=[dict(current['entries'][0], leg=dict(mode='步行')), current['entries'][1]])
+    assert clean_trip(edit, current)['confirmed'] == []

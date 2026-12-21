@@ -48,6 +48,25 @@ Trip journey({bool settled = false}) => Trip.fromRecord({
   },
 });
 void main() {
+  test('仅有偏好的旧记录可读取，旧地点两次加载的编号一致', () {
+    final base = <String, dynamic>{
+      'id': 't',
+      'body': <String, dynamic>{'plans': <String, dynamic>{}},
+    };
+    expect(Trip.fromRecord(base).entries, isEmpty);
+    base['body']['entries'] = [
+      <String, dynamic>{'type': 'stop', 'name': 'A'},
+      <String, dynamic>{'type': 'stop', 'name': 'A'},
+    ];
+    final first = Trip.fromRecord(base);
+    expect(
+      first.entries.first['uid'],
+      Trip.fromRecord(base).entries.first['uid'],
+    );
+    expect(first.entries.last['uid'], isNot(first.entries.first['uid']));
+    expect(base['body']['entries'].first['uid'], isNull);
+  });
+
   test('离线行程转义文本，日历折行，不导出私人备注', () {
     final t = journey();
     t.entries[0]['name'] = '<script>西湖</script>\nEND:VEVENT${'杭州' * 20}';

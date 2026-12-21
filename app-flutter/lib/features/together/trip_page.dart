@@ -467,8 +467,14 @@ class _TripPageState extends ConsumerState<TripPage> {
           'name': name.trim(),
           'note': note.trim(),
           'day': selectedDay,
-          if (stop && old?['visit']?['source'] == 'AI')
-            'visit': {...old!['visit'] as TripData, 'source': '手动'},
+          if (stop &&
+              old != null &&
+              old['visit']?['source'] == 'AI' &&
+              (name.trim() != old['name'] ||
+                  note.trim() != old['note'] ||
+                  time != old['time'] ||
+                  selectedDay != old['day']))
+            'visit': {...old['visit'] as TripData, 'source': '手动'},
           if (stop) 'time': time,
           if (stop) 'photo': photo,
           if (stop && old != null && name.trim() != old['name']) ...{
