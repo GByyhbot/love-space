@@ -10,6 +10,7 @@ import 'dart:io';
 import 'dart:async';
 import 'route_health.dart';
 import 'offline_store.dart';
+import 'session_keys.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
 import 'package:dio_cookie_manager/dio_cookie_manager.dart';
@@ -290,7 +291,7 @@ Future<String?> updateSpace(Dio dio, Map<String, dynamic> spaceRaw,
 /// 观测到偶发丢失（2026-11-11 小米 15：5 次恢复成功、1 次 me 401），这里存一份
 /// 正本，冷启动/换线时据此自愈播种——参照旧壳 MainActivity 的 seedCookie 做法。
 const _secureStorage = FlutterSecureStorage();
-const _sessionTokenKey = 'love_session_token';
+const _sessionTokenKey = SessionKeys.token;
 
 Future<void> storeSessionToken(String token) =>
     _secureStorage.write(key: _sessionTokenKey, value: token);
@@ -303,7 +304,7 @@ Future<String?> readSessionToken() =>
 
 /// 上次成功线路的持久化（secure_storage）：冷启动先直连验活走快路径，
 /// 失败才全量并行探测，避免每次冷启动都从头探一遍。
-const _lastRouteKey = 'last_route';
+const _lastRouteKey = SessionKeys.lastRoute;
 
 Future<void> storeLastRoute(String base) =>
     _secureStorage.write(key: _lastRouteKey, value: base);
@@ -608,6 +609,13 @@ final baseProvider = FutureProvider<String>((ref) async {
   if(await first.timeout(const Duration(milliseconds:350),onTimeout:()=>false)){
     unawaited(health.save());
     if(preferred!=routes.first && health.reason!='手动选线')health.switched=DateTime.now();
+    if (last != preferred && ref.mounted) {
+      try {
+        await storeLastRoute(preferred);
+      } catch (_) {
+        // 存储异常不能阻塞已连通的前台线路。
+      }
+    }
     return preferred;
   }
   final probes={for(final route in routes)route:route==preferred?first:health.test(route)};

@@ -1,8 +1,7 @@
 /// 2.4.5 甲组 · 通知装配层（主 isolate）。
 ///
 /// 职责：把前台服务、本地通知、判定结果三者接起来——
-/// · 服务配置注入（线路/会话正本/我与对方，经插件数据通道 saveData，服务
-///   isolate onStart 读同一份——用户无需在服务里再登录）；
+/// · 服务启动时读取安全存储中的账号绑定信息和会话正本；
 /// · 登录成功后拉起服务、退出登录停止（shell_page enter/leave 钩子；未登录
 ///   不空跑）；
 /// · 消费服务 isolate 的判定结果（{type:'notify'}）弹系统通知；
@@ -32,6 +31,7 @@ import 'local_notifications.dart';
 import 'notify_decision.dart' show NotifyItem;
 import 'notify_status.dart' show NotifyDiag, notifyStatusProvider;
 import 'notify_task.dart';
+import 'notify_session.dart';
 
 /// 常驻通知渠道（flutter_foreground_task 专用，与消息渠道严格分开）
 const String kOngoingChannelId = 'love_ongoing';
@@ -91,24 +91,32 @@ class NotifyCoordinator {
       ),
     );
     FlutterForegroundTask.initCommunicationPort();
+    await NotifySessionStore.removeLegacy();
     await ensureInitialized();
     onNotifyItemTap = (item) => instance.handleTap(item);
   }
 
+  int _lifecycleId = 0;
+
   /// 进入主框架（shell_page initState；此时必为已登录态）。
   Future<void> enterShell(WidgetRef ref) async {
+    final generation = ++_lifecycleId;
     // ① 服务配置注入（me 数据源：authProvider.notifier.me）
     final me = ref.read(authProvider.notifier).me;
-    if (me != null) {
-      await syncConfig(me);
-    }
+    final ready = Platform.isAndroid && me != null && await syncConfig(me);
+    if (generation != _lifecycleId) return;
     // ② 权限（已授权则静默；未授权申请一次；拒绝也继续跑——FGS 通知不显示
     // 但连接保活，用户可在设置页再开）
     await requestNotificationPermission();
+    if (generation != _lifecycleId) return;
     // ③ 拉起服务（幂等：running 则 restart 刷新配置）
     if (Platform.isAndroid) {
       try {
-        if (await FlutterForegroundTask.isRunningService) {
+        final running = await FlutterForegroundTask.isRunningService;
+        if (generation != _lifecycleId) return;
+        if (!ready) {
+          if (running) await FlutterForegroundTask.stopService();
+        } else if (running) {
           await FlutterForegroundTask.restartService();
         } else {
           await FlutterForegroundTask.startService(
@@ -119,9 +127,10 @@ class NotifyCoordinator {
           );
         }
       } catch (e) {
-        debugPrint('[notify] 服务拉起失败: $e');
+        debugPrint('[notify] 服务拉起失败: ${e.runtimeType}');
       }
     }
+    if (generation != _lifecycleId) return;
     // ④ 生命周期上报（前后台判定；未收到上报时服务按后台——宁可弹）
     _lifecycle ??= AppLifecycleListener(
       onResume: () {
@@ -157,6 +166,7 @@ class NotifyCoordinator {
 
   /// 离开主框架（shell_page dispose：登出/会话失效）。停服务 + 停上报 + 清后台凭据。
   Future<void> leaveShell() async {
+    final generation = ++_lifecycleId;
     _baseSub?.close();
     _baseSub = null;
     _chatActiveSub?.close();
@@ -165,6 +175,7 @@ class NotifyCoordinator {
     _lifecycle?.dispose();
     _lifecycle = null;
     await clearTaskConfig();
+    if (generation != _lifecycleId) return;
     if (Platform.isAndroid) {
       try {
         await FlutterForegroundTask.stopService();
@@ -172,40 +183,22 @@ class NotifyCoordinator {
     }
   }
 
-  /// 登出/401 清理前台服务持久化通道里的会话凭据，避免 autoRunOnBoot 重启旧账号会话。
+  /// 清理通知绑定，登录凭据的生命周期仍归认证层管理。
   static Future<void> clearTaskConfig() async {
     if (!Platform.isAndroid) return;
-    for (final key in const [
-      kTaskKeyBase,
-      kTaskKeyToken,
-      kTaskKeyMyId,
-      kTaskKeyPartner,
-    ]) {
-      try {
-        await FlutterForegroundTask.removeData(key: key);
-      } catch (_) {}
-    }
+    sendToTask({'type': 'sessionCleared'});
+    await Future.wait([
+      NotifySessionStore.instance.clear(),
+      NotifySessionStore.removeLegacy(),
+    ]);
   }
 
-  /// me 数据（myId/partnerName/会话正本/当前线路）写入服务数据通道。
-  /// 线路与令牌分别取自 baseProvider 当前值与 secure_storage 正本——
-  /// 与主 isolate 同源（提示词第 0 步 3：同一份线路配置、同一份凭据）。
-  static Future<void> syncConfig(MeData me) async {
-    if (!Platform.isAndroid) return;
+  static Future<bool> syncConfig(MeData me) async {
+    if (!Platform.isAndroid) return false;
     final partner = me.users.where((u) => u.id != me.user.id).toList();
-    final partnerName = partner.isNotEmpty ? partner.first.name : '对方';
-    String base = '';
-    try {
-      base = await api.readLastRoute() ?? '';
-    } catch (_) {}
-    String token = '';
-    try {
-      token = await api.readSessionToken() ?? '';
-    } catch (_) {}
-    await FlutterForegroundTask.saveData(key: kTaskKeyBase, value: base);
-    await FlutterForegroundTask.saveData(key: kTaskKeyToken, value: token);
-    await FlutterForegroundTask.saveData(key: kTaskKeyMyId, value: me.user.id);
-    await FlutterForegroundTask.saveData(key: kTaskKeyPartner, value: partnerName);
+    return NotifySessionStore.instance.bind(
+      me.user.id, partner.isNotEmpty ? partner.first.name : '对方',
+    );
   }
 
   static void sendToTask(Map<String, dynamic> msg) {

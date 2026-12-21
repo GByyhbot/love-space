@@ -24,6 +24,7 @@ import '../config.dart';
 import '../../features/notify/notify_models.dart' show NoticeItem;
 import 'local_notifications.dart';
 import 'notified_store.dart';
+import 'notify_session.dart';
 import 'notify_decision.dart';
 import 'notify_latency_log.dart';
 import 'package:flutter/services.dart';
@@ -43,13 +44,6 @@ Future<void> _tryResumeLocation() async {
     );
   }
 }
-
-/// 服务 isolate 配置键（notify_service.dart 侧 FlutterForegroundTask.saveData
-/// 写入，TaskHandler 内 getData 读出）
-const kTaskKeyBase = 'notify_base';
-const kTaskKeyToken = 'notify_token';
-const kTaskKeyMyId = 'notify_myid';
-const kTaskKeyPartner = 'notify_partner';
 
 /// 退避参数：首次 3s、逐次翻倍、上限封顶 30s；探测周期 10s；死链阈值 25s
 const Duration kReconnectBase = Duration(seconds: 3);
@@ -97,6 +91,10 @@ class NotifyTaskHandler extends TaskHandler {
   Dio? _dio;
   StreamSubscription<String>? _sseSub;
   bool _waitingForSession = false;
+  String? _rejected;
+  int _generation = 0;
+  @visibleForTesting
+  Future<NotifySession?> Function()? readSessionOverride;
   CancelToken? _sseCancel;
   Timer? _backoffTimer;
   Timer? _probeTimer;
@@ -166,31 +164,28 @@ class NotifyTaskHandler extends TaskHandler {
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
+    final generation = ++_generation;
     debugPrintSynchronously('[LocationRecovery] dart onStart');
     _running = true;
     _destroyed = false;
+    await NotifySessionStore.removeLegacy();
     _store = await NotifiedStore.loadDefault();
     try {
       await ensureInitialized();
     } catch (_) {}
-    _base = (await FlutterForegroundTask.getData(key: kTaskKeyBase) ?? '')
-        as String;
-    _token = (await FlutterForegroundTask.getData(key: kTaskKeyToken) ?? '')
-        as String;
-    _myId = (await FlutterForegroundTask.getData(key: kTaskKeyMyId) ?? '')
-        as String;
-    _partnerName =
-        (await FlutterForegroundTask.getData(key: kTaskKeyPartner) ?? '对方')
-            as String;
-    final hasSession = _base.isNotEmpty && _token.isNotEmpty && _myId.isNotEmpty;
+    final session = await NotifySessionStore.instance.read();
+    if (_destroyed || generation != _generation) return;
+    final hasSession = session != null;
     debugPrintSynchronously('[LocationRecovery] dart sessionReady=$hasSession');
-    if (!hasSession) {
+    if (session == null) {
+      _shutdown();
       _log('无会话配置，服务自停');
       try {
         await FlutterForegroundTask.stopService();
       } catch (_) {}
       return;
     }
+    _applySession(session);
     _probeTimer = Timer.periodic(kProbeInterval, (_) => _probe());
     _connect();
     // 机制 A：消息链启动后、每次 onStart 都跑一次定位恢复（FGS 被杀复活时拉一把）。
@@ -205,10 +200,11 @@ class NotifyTaskHandler extends TaskHandler {
       case 'foreground':
         _foreground = msg['value'] == true;
         _foregroundAt = _now();
-        if (_foreground && _waitingForSession) _reconnectNow();
+        if (_foreground && _waitingForSession) unawaited(_refreshSession());
       case 'route':
         final newBase = (msg['base'] ?? '').toString();
-        if (newBase.isNotEmpty && newBase != _base) {
+        if (_token.isNotEmpty && !_waitingForSession && AppConfig.effectiveRoutes.contains(newBase) &&
+            newBase != _base) {
           _log('线路切换 → $newBase');
           _base = newBase;
           _dio?.close(force: true);
@@ -216,13 +212,10 @@ class NotifyTaskHandler extends TaskHandler {
           _reconnectNow();
         }
       case 'session':
-        final newToken = (msg['token'] ?? '').toString();
-        if (newToken.isNotEmpty && (newToken != _token || _waitingForSession)) {
-          _token = newToken;
-          _dio?.close(force: true);
-          _dio = null;
-          _reconnectNow();
-        }
+        // 信号不携带凭据，始终复核安全存储。
+        unawaited(_refreshSession());
+      case 'sessionCleared':
+        _shutdown();
       case 'partner':
         final name = (msg['name'] ?? '').toString();
         if (name.isNotEmpty) _partnerName = name;
@@ -233,6 +226,41 @@ class NotifyTaskHandler extends TaskHandler {
             ((msg['keys'] ?? const []) as List).map((e) => e.toString());
         unawaited(_handleNotifyAck(keys, _now().millisecondsSinceEpoch));
     }
+  }
+
+  void _applySession(NotifySession session) {
+    _base = session.base;
+    _token = session.token;
+    _myId = session.myId;
+    _partnerName = session.partner;
+    _rejected = null;
+    _waitingForSession = false;
+  }
+
+  Future<void> _refreshSession() async {
+    if (!_running || _destroyed || _myId.isEmpty) return;
+    final generation = ++_generation;
+    final session = await (readSessionOverride ?? NotifySessionStore.instance.read)();
+    if (!_running || _destroyed || generation != _generation || session == null ||
+        session.myId != _myId || NotifySessionStore.fingerprint(session.token) == _rejected ||
+        session.token == _token) return;
+    _applySession(session);
+    _dio?.close(force: true);
+    _dio = null;
+    _reconnectNow();
+  }
+
+  void _unauthorized() {
+    if (_waitingForSession || _destroyed) return;
+    ++_generation;
+    _waitingForSession = true;
+    _rejected = NotifySessionStore.fingerprint(_token);
+    _token = '';
+    _forceTearDownConnection();
+    _dio?.close(force: true);
+    _dio = null;
+    _setStatus('SSE 401，等待会话刷新', error: '会话失效，等待重新登录');
+    _log('SSE 401，等待会话刷新');
   }
 
   Future<void> _handleNotifyAck(Iterable<String> keys, int showMs) async {
@@ -330,11 +358,7 @@ class NotifyTaskHandler extends TaskHandler {
         );
         if (token.isCancelled || _destroyed || !_running) return;
         if (rsp.statusCode == 401) {
-          token.cancel('unauthorized');
-          _waitingForSession = true;
-          _setStatus('SSE 401，等待会话刷新',
-              error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
-          _log('SSE 401，等待会话刷新');
+          _unauthorized();
           return;
         }
         if ((rsp.statusCode ?? 0) >= 300) {
@@ -365,7 +389,7 @@ class NotifyTaskHandler extends TaskHandler {
         },
         onError: (Object e) {
           if (identical(_sseCancel, token) && !token.isCancelled) {
-            _log('SSE 错误 $e');
+            _log('SSE 错误 ${e.runtimeType}');
             _scheduleRetry();
           }
         },
@@ -377,17 +401,14 @@ class NotifyTaskHandler extends TaskHandler {
         return;
       }
       if (e.response?.statusCode == 401) {
-        _waitingForSession = true;
-        _setStatus('SSE 401，等待会话刷新',
-            error: 'SSE 401（会话失效，等主 isolate 下发新会话）');
-        _log('SSE 401，等待会话刷新');
+        _unauthorized();
         return;
       }
-      _setStatus('SSE 连接失败', error: e.toString());
+      _setStatus('SSE 连接失败', error: e.runtimeType.toString());
       _scheduleRetry();
     } catch (e) {
       if (token.isCancelled) return;
-      _log('SSE 连接异常 $e');
+      _log('SSE 连接异常 ${e.runtimeType}');
       _scheduleRetry();
     } finally {
       if (identical(_sseCancel, token)) {
@@ -471,16 +492,22 @@ class NotifyTaskHandler extends TaskHandler {
     int sseRecvMs = 0,
     int serverEmitMs = 0,
   }) async {
+    if (_destroyed || _waitingForSession) return;
     try {
       List<dynamic>? rawList;
       if (fetchChatOverride != null) {
         rawList = await fetchChatOverride!();
       } else {
-        final r = await _dioFor().get('/api/records', queryParameters: {
+        final client = _dioFor();
+        final r = await client.get('/api/records', queryParameters: {
           'kind': 'chat',
           'limit': 200,
         });
-        if (_destroyed) return;
+        if (_destroyed || !identical(client, _dio)) return;
+        if (r.statusCode == 401) {
+          _unauthorized();
+          return;
+        }
         if (r.statusCode != null && r.statusCode! >= 400) {
           _setStatus('补拉失败 HTTP ${r.statusCode}',
               error: '补拉 /api/records HTTP ${r.statusCode}');
@@ -489,7 +516,7 @@ class NotifyTaskHandler extends TaskHandler {
         }
         rawList = (r.data ?? const []) as List;
       }
-      if (_destroyed || rawList == null) return;
+      if (_destroyed || _waitingForSession || rawList == null) return;
       final pullDoneMs = _now().millisecondsSinceEpoch;
 
       final records = <ChatRecord>[];
@@ -519,8 +546,8 @@ class NotifyTaskHandler extends TaskHandler {
         reasonLabel: '$reason（${records.length} 条）',
       );
     } catch (e) {
-      _setStatus('补拉异常', error: e.toString());
-      _log('聊天补拉失败 $e');
+      _setStatus('补拉异常', error: e.runtimeType.toString());
+      _log('聊天补拉失败 ${e.runtimeType}');
     }
   }
 
@@ -529,13 +556,19 @@ class NotifyTaskHandler extends TaskHandler {
     int sseRecvMs = 0,
     int serverEmitMs = 0,
   }) async {
+    if (_destroyed || _waitingForSession) return;
     try {
       List<dynamic>? rawList;
       if (fetchNoticesOverride != null) {
         rawList = await fetchNoticesOverride!();
       } else {
-        final r = await _dioFor().get('/api/notices');
-        if (_destroyed) return;
+        final client = _dioFor();
+        final r = await client.get('/api/notices');
+        if (_destroyed || !identical(client, _dio)) return;
+        if (r.statusCode == 401) {
+          _unauthorized();
+          return;
+        }
         if (r.statusCode != null && r.statusCode! >= 400) {
           _setStatus('通知拉取失败 HTTP ${r.statusCode}',
               error: '拉取 /api/notices HTTP ${r.statusCode}');
@@ -544,7 +577,7 @@ class NotifyTaskHandler extends TaskHandler {
         }
         rawList = (r.data ?? const []) as List;
       }
-      if (_destroyed || rawList == null) return;
+      if (_destroyed || _waitingForSession || rawList == null) return;
       final pullDoneMs = _now().millisecondsSinceEpoch;
 
       final notices = <NoticeItem>[];
@@ -570,8 +603,8 @@ class NotifyTaskHandler extends TaskHandler {
         reasonLabel: reason,
       );
     } catch (e) {
-      _setStatus('通知拉取异常', error: e.toString());
-      _log('通知拉取失败 $e');
+      _setStatus('通知拉取异常', error: e.runtimeType.toString());
+      _log('通知拉取失败 ${e.runtimeType}');
     }
   }
 
@@ -676,7 +709,7 @@ class NotifyTaskHandler extends TaskHandler {
 
   // ── 退避 + 探测（死链自愈上限 <=35s）──────────────────────────────────
   void _scheduleRetry() {
-    if (_destroyed || !_running || _backoffTimer != null) return;
+    if (_destroyed || !_running || _waitingForSession || _backoffTimer != null) return;
     // 旧连接出错时一并释放订阅并解除建连锁，否则下一次定时重试会直接返回。
     final token = _sseCancel;
     _sseCancel = null;
@@ -755,6 +788,17 @@ class NotifyTaskHandler extends TaskHandler {
 
   @override
   Future<void> onDestroy(DateTime timestamp, bool isTimeout) async {
+    _shutdown();
+  }
+
+  void _shutdown() {
+    ++_generation;
+    _token = '';
+    _base = '';
+    _myId = '';
+    _partnerName = '对方';
+    _rejected = null;
+    _carry = '';
     _destroyed = true;
     _running = false;
     _forceTearDownConnection();

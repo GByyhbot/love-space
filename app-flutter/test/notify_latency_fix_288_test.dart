@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/notify/notified_store.dart';
 import 'package:love_space/core/notify/notify_latency_log.dart';
 import 'package:love_space/core/notify/notify_task.dart';
+import 'package:love_space/core/notify/notify_session.dart';
 
 void main() {
   late Directory tempDir;
@@ -121,7 +122,20 @@ void main() {
       await handler.connectForTest();
       await handler.probeForTest();
       expect(probes, 0);
-      handler.onReceiveData({'type': 'session', 'token': 'new-session'});
+      handler.readSessionOverride = () async =>
+          const NotifySession('https://example.invalid', 'tok-test', 'u1', '对方');
+      handler.onReceiveData({'type': 'session', 'token': 'ignored'});
+      handler.onReceiveData({'type': 'foreground', 'value': true});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 1, reason: '拒绝通道注入和已失效会话');
+      handler.readSessionOverride = () async =>
+          const NotifySession('https://example.invalid', 'new-session', 'u2', '对方');
+      handler.onReceiveData({'type': 'session'});
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 1, reason: '不能跨账号接管旧服务');
+      handler.readSessionOverride = () async =>
+          const NotifySession('https://example.invalid', 'new-session', 'u1', '对方');
+      handler.onReceiveData({'type': 'session'});
       await Future<void>.delayed(Duration.zero);
       expect(calls, 2);
       expect(handler.hasActiveStream, isTrue);
