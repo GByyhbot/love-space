@@ -192,7 +192,7 @@ def _estimate_backup_bytes(backups_dir: Path) -> int:
     """估算一次备份要占多少空间，用于写之前预检。
 
     构成：媒体文件总大小（zip 里基本压不动，图片/视频已是压缩格式）
-    + 数据库（压缩后很小，按 10MB 粗估）+ 50MB 余量兜底。
+    按三份媒体、四份库文件和 60 MiB 余量估算。
     媒体目录扫不出来（权限/不存在）时给个保守的 2GB，宁可拒绝也不写爆磁盘。"""
     media_total = 0
     try:
@@ -251,7 +251,7 @@ def _create_backup(anchor):
             raise BackupRefused(
                 f'磁盘空间不足，已跳过备份：需要约 {need // 1048576}MB，'
                 f'仅剩 {avail // 1048576}MB')
-        with tempfile.TemporaryDirectory(dir=target.parent, prefix='.building-') as tmp:
+        with backup_health.workspace(target.parent, '.building-') as tmp:
             temp_target = Path(tmp) / 'snapshot.partial'
             snapshot = Path(tmp) / 'love.db'
             with connect() as source:
@@ -385,7 +385,7 @@ def verify_backup(source, password, *, expected_key=None):
     source = Path(source)
     if source.is_symlink() or not source.is_file() or not is_encrypted(source):
         raise ValueError('校验需要完整加密备份')
-    with storage_lock, tempfile.TemporaryDirectory(dir=db.DATA / 'tmp', prefix='verify-') as tmp:
+    with storage_lock, backup_health.workspace(db.DATA / 'tmp', 'verify-') as tmp:
         restored = Path(tmp) / 'restored'
         restore_backup(source, restored, password)
         key = (restored / 'secret.key').read_bytes()

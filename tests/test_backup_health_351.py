@@ -129,3 +129,19 @@ def test_declared_period_db_required(tmp_path):
         z.writestr('manifest.json', '{"version":2,"has_period":true}')
     with pytest.raises(ValueError, match='生理期'):
         backups.restore_backup(invalid, tmp_path / 'restore', 'test-only-351')
+
+
+@pytest.mark.skipif(os.name != 'posix', reason='NAS file locks')
+def test_cleanup_after_crash_respects_cli_lease():
+    folder = db.DATA / 'tmp'
+    orphan = folder / 'verify-12345678'
+    orphan.mkdir()
+    (orphan / '.love-backup-lock').touch()
+    (orphan / 'decrypted.zip').touch()
+    other = folder / 'verify-abcdefgh'
+    other.mkdir()
+    with health.workspace(folder, 'verify-') as active:
+        for entry in (orphan, active, other):
+            os.utime(entry, (1, 1))
+        health.cleanup_interrupted()
+        assert not orphan.exists() and other.exists() and os.path.isdir(active)

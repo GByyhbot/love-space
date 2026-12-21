@@ -5,6 +5,8 @@ import logging
 import os
 import re
 import stat
+import shutil
+from contextlib import contextmanager
 import tempfile
 from pathlib import Path
 
@@ -16,6 +18,41 @@ RETRY_SECONDS = 3600
 KEEP = 7
 _NAME = re.compile(r'backup-[\w-]+\.zip(?:\.enc)?')
 _GENERATED = re.compile(r'backup-\d{8}-\d{6}(?:-[a-f0-9]{6})?\.zip(?:\.enc)?')
+
+
+@contextmanager
+def workspace(folder, prefix):
+    # 进程崩溃后内核会释放租约。独立 CLI 与后台线程不能仅依赖进程内 RLock。
+    with tempfile.TemporaryDirectory(dir=folder, prefix=prefix) as tmp:
+        with (Path(tmp) / '.love-backup-lock').open('xb') as lease:
+            if os.name == 'posix':
+                import fcntl
+                fcntl.flock(lease, fcntl.LOCK_EX)
+            yield tmp
+
+
+def cleanup_interrupted():
+    if os.name != 'posix':
+        return
+    import fcntl
+    for folder, prefix in ((db.DATA / 'tmp', 'verify-'), (db.DATA / 'backups', '.building-')):
+        if folder.is_symlink():
+            continue
+        for path in folder.glob(prefix + '*'):
+            try:
+                if (path.is_symlink() or not path.is_dir() or db.now() - path.stat().st_mtime < 3600
+                        or not re.fullmatch(re.escape(prefix) + '[a-z0-9_]{8}', path.name)):
+                    continue
+                marker = path / '.love-backup-lock'
+                if marker.is_symlink() or not marker.is_file():
+                    continue
+                with marker.open('rb') as lease:
+                    fcntl.flock(lease, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    shutil.rmtree(path)
+            except (BlockingIOError, FileNotFoundError):
+                continue
+            except OSError:
+                log.warning('备份临时目录清理失败，请检查权限')
 
 
 def completed(folder):

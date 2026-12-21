@@ -90,7 +90,14 @@ class _BackupsPageState extends ConsumerState<BackupsPage> {
       await _load();
       if (!mounted) return;
       final current = _backups?.where((b) => b.name == name).firstOrNull;
-      final pending = current?.replica == 'pending';
+      if (_error != null || current == null) {
+        ref.read(chatToastProvider.notifier).show(
+          '暂未确认新备份，请刷新列表核对',
+          tone: ChatToastTone.error,
+        );
+        return;
+      }
+      final pending = current.replica == 'pending';
       ref.read(chatToastProvider.notifier).show(
         pending ? '本地已验证，副本待重试' : '备份已创建：${name ?? ''}',
         tone: pending ? ChatToastTone.error : ChatToastTone.success,

@@ -900,6 +900,20 @@ void main() {
       await _drainToast(tester);
     });
 
+    testWidgets('列表没有新备份时提示核对，不显示成功', (tester) async {
+      final store = _Store()..addBackupOnPost = false;
+      final c = await _container(store);
+      final router = _testRouter();
+      await _pump(tester, _app(c, router: router));
+      router.push('/backups');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('backups-now')));
+      await _settleRequests(tester);
+      expect(find.textContaining('暂未确认新备份'), findsOneWidget);
+      expect(find.textContaining('备份已创建'), findsNothing);
+      await _drainToast(tester);
+    });
+
     testWidgets('🔴 在途防重入：POST gate 挂起时连点零叠发，放行后复位',
         (tester) async {
       final store = _Store()..gatingPath = '/api/backups';

@@ -593,6 +593,7 @@ def cleanup():
                 continue
     except OSError:
         pass
+    backup_health.cleanup_interrupted()
     # 备份残包兜底清理：失败的备份会留下 .partial，正常情况下 finally 里已经删了，
     # 但磁盘写满时连 unlink 都可能失败。这里把超过 1 小时的残包一律清掉，
     # 避免 2026-11-07 那种「每个残包近 1GB、堆到 31G 吃满磁盘」的事故重演。
