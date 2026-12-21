@@ -82,3 +82,120 @@ def test_trip_assistance(client_a, monkeypatch):
     assert client_a.post('/api/trips/plan', json=query).status_code == 502
     result = client_a.post('/api/trips/places', json={'keyword': '海边'}).json()['places'][0]
     assert result['lat'] == 36.5 and result['lng'] == 100.2
+
+
+@pytest.mark.parametrize('base,expected', [
+    ('https://model.invalid', 'https://model.invalid/v1/chat/completions'),
+    ('https://model.invalid/v1/', 'https://model.invalid/v1/chat/completions'),
+    ('https://model.invalid/custom/chat/completions?version=1',
+     'https://model.invalid/custom/chat/completions?version=1'),
+])
+def test_trip_ai_single_request(monkeypatch, base, expected):
+    import asyncio
+    import json
+    import httpx
+    from app import trips
+
+    monkeypatch.setenv('TRIP_AI_URL', base)
+    monkeypatch.setenv('TRIP_AI_MODEL', 'test-model')
+    monkeypatch.setenv('TRIP_AI_KEY', 'Bearer secret')
+    calls = []
+
+    async def model(self, url, **kw):
+        calls.append(url)
+        assert kw['headers']['Authorization'] == 'Bearer secret'
+        assert not self.follow_redirects
+        content = json.dumps({'stops': [
+            {'day': '2', 'time': '9：00', 'name': '灵隐寺', 'note': None, 'photo': 'ignored'},
+            {'day': 1, 'time': '12:00', 'name': '西湖', 'done': True},
+        ]})
+        parts = [{'type': 'text', 'text': '<think>规划</think>\n```JSON\n'},
+                 {'type': 'text', 'text': content + '\n```'}]
+        return httpx.Response(200, json={'choices': [{'message': {'content': parts}}]})
+
+    monkeypatch.setattr(trips.httpx.AsyncClient, 'post', model)
+    result = asyncio.run(trips.suggest_trip(trips.TravelPrompt(destination='杭州', days=2)))
+    assert calls == [expected]
+    a, b = result['stops']
+    assert a['day'] == 1
+    assert not a['done'] and not b['photo'] and not b['note']
+    assert b['time'] == '09:00' and b['day'] == 2
+
+
+@pytest.mark.parametrize('status,code,hint', [
+    (401, 'invalid_api_key', '授权'), (403, '', '权限'),
+    (404, 'model_not_found', '模型不可用'), (404, '', '路径'),
+    (429, 'insufficient_quota', '额度'), (429, '', '受限'),
+    (400, '', '兼容性'), (503, '', '暂时不可用'), (200, 'invalid_api_key', '授权'),
+    (302, '', '路径'), (504, '', '超时'),
+])
+def test_trip_ai_safe_provider_errors(status, code, hint):
+    import httpx
+    from app import trips
+    response = httpx.Response(status, json={'error': {'code': code, 'message': 'private-key'}})
+    with pytest.raises(trips.HTTPException) as exc:
+        trips._model_content(response)
+    assert hint in exc.value.detail and 'private-key' not in exc.value.detail
+    assert exc.value.status_code in (502, 504)
+
+
+@pytest.mark.parametrize('body,hint', [
+    ({'choices': []}, '结构'),
+    ({'choices': [{'finish_reason': 'length'}]}, '长度'),
+    ({'choices': [{'message': {'content': None}}]}, '正文'),
+    ({'choices': [{'message': {'refusal': 'private'}}]}, '调整'),
+])
+def test_trip_ai_incomplete_response(body, hint):
+    import httpx
+    from app import trips
+    with pytest.raises(trips.HTTPException) as exc:
+        trips._model_content(httpx.Response(200, json=body))
+    assert hint in exc.value.detail
+
+
+@pytest.mark.parametrize('day,time', [(True, '09:00'), ('-1', '09:00'), (1, '25:00'),
+                                      (1, ''), (2, '10:00'), (1, '12:99')])
+def test_trip_ai_rejects_invalid_stops(day, time):
+    import json
+    from app import trips
+    with pytest.raises(trips.HTTPException):
+        trips._parse_stops(json.dumps([{'name': '西湖', 'day': day, 'time': time}]), 1)
+
+
+def test_trip_ai_missing_day_and_truncated_results():
+    from app import trips
+    raw = '[{"day":1,"time":"9:00","name":"西湖"}]'
+    assert trips._parse_stops(raw, 1)['stops'][0]['time'] == '09:00'
+    with pytest.raises(trips.HTTPException, match='第 2 天'):
+        trips._parse_stops(raw, 2)
+    with pytest.raises(trips.HTTPException):
+        trips._parse_stops(raw[:-1], 1)
+
+
+@pytest.mark.parametrize('url', ['http://model.invalid', 'https://', 'https://model.invalid/v1/responses',
+                                 'https://model.invalid/v1/messages', 'https://user@model.invalid'])
+def test_trip_ai_invalid_endpoint(url):
+    from app import trips
+    with pytest.raises(trips.HTTPException) as exc:
+        trips._trip_endpoint(url)
+    assert exc.value.status_code == 503
+
+
+def test_trip_ai_upstream_timeout(monkeypatch):
+    import asyncio
+    import httpx
+    from app import trips
+    monkeypatch.setenv('TRIP_AI_URL', 'https://model.invalid/v1')
+    monkeypatch.setenv('TRIP_AI_MODEL', 'm')
+    monkeypatch.setenv('TRIP_AI_KEY', 'secret')
+    calls = []
+
+    async def timeout(*args, **kwargs):
+        calls.append(1)
+        raise httpx.ReadTimeout('private request')
+
+    monkeypatch.setattr(trips.httpx.AsyncClient, 'post', timeout)
+    with pytest.raises(trips.HTTPException) as exc:
+        asyncio.run(trips.suggest_trip(trips.TravelPrompt(destination='杭州', days=1)))
+    assert calls == [1] and exc.value.status_code == 504
+    assert 'private' not in exc.value.detail

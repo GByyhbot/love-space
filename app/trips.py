@@ -1,11 +1,13 @@
 """双人旅记共用 records 的鉴权、附件、回收站与同步机制。金额单位为分。"""
-from datetime import date
+import asyncio
 import json
 import os
+import re
+from datetime import date
+from typing import Literal
+from urllib.parse import urlsplit
 
 import httpx
-from typing import Literal
-
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
@@ -103,32 +105,136 @@ async def places(query):
         raise HTTPException(502, '地点搜索暂时不可用，请检查高德服务或手动输入坐标')
 
 
+def _trip_endpoint(url):
+    try:
+        parts = urlsplit(url)
+        if (parts.scheme != 'https' or not parts.hostname or parts.username is not None
+                or parts.fragment or parts.port == 0 or any(c.isspace() for c in url)):
+            raise ValueError
+    except ValueError:
+        raise HTTPException(503, '请检查 TRIP_AI_URL，需填写有效的 HTTPS 接口地址') from None
+    path = parts.path.rstrip('/')
+    # 只补全根地址和常用 /v1 基地址。自定义网关路径及查询参数保持原样。
+    if path in ('', '/v1'):
+        return parts._replace(path='/v1/chat/completions').geturl()
+    if path.endswith(('/responses', '/messages')):
+        raise HTTPException(503, '旅记 AI 需要 Chat Completions 接口，请检查 TRIP_AI_URL')
+    return url
+
+
+def _upstream_error(status, code=''):
+    # 模型原始报错可能带有令牌、请求内容或账户信息，不得直接返回。
+    if code in ('insufficient_quota', 'insufficient_balance') or status == 402:
+        message = 'AI 服务额度不足，请检查账户余额和配额'
+    elif status in (401, 403) or code in ('invalid_api_key', 'authentication_error'):
+        message = 'AI 服务拒绝授权，请检查密钥和模型访问权限'
+    elif code in ('model_not_found', 'invalid_model'):
+        message = 'AI 模型不可用，请检查 TRIP_AI_MODEL 和模型权限'
+    elif status == 429:
+        message = 'AI 服务请求受限，请稍后再试或检查配额'
+    elif status in (408, 504):
+        return HTTPException(504, 'AI 服务响应超时，请减少规划天数后再试')
+    elif status in (404, 405) or 300 <= status < 400:
+        message = 'AI 接口地址或模型不匹配，请检查 Chat Completions 路径和模型名'
+    elif status in (400, 422):
+        message = 'AI 服务拒绝请求，请检查模型名称和 Chat Completions 兼容性'
+    else:
+        message = 'AI 服务暂时不可用，请稍后再试'
+    if status >= 300:
+        message += f'（上游 {status}）'
+    return HTTPException(502, message)
+
+
+def _model_content(response):
+    status = response.status_code
+    try:
+        data = response.json()
+    except (ValueError, RecursionError):
+        if not 200 <= status < 300:
+            raise _upstream_error(status) from None
+        raise HTTPException(502, 'AI 接口未返回 JSON，请检查是否填成了网页地址') from None
+    error = data.get('error') if isinstance(data, dict) else None
+    if error or not 200 <= status < 300:
+        code = (error.get('code') or error.get('type')) if isinstance(error, dict) else ''
+        raise _upstream_error(status, code)
+    try:
+        choice = data['choices'][0]
+        reason = choice.get('finish_reason')
+        if reason == 'length':
+            raise HTTPException(502, 'AI 输出达到长度上限，请减少规划天数或缩短偏好')
+        message = choice['message']
+        if reason == 'content_filter' or message.get('refusal'):
+            raise HTTPException(502, '模型未接受本次规划，请调整目的地或旅行偏好')
+        raw = message['content']
+        if isinstance(raw, list):
+            raw = ''.join(part['text'] for part in raw if part.get('type') == 'text')
+    except (KeyError, TypeError, IndexError, AttributeError):
+        raise HTTPException(502, 'AI 返回结构不匹配，请确认接口支持 Chat Completions') from None
+    if not isinstance(raw, str) or not raw.strip():
+        raise HTTPException(502, '模型未返回行程正文，请检查模型输出设置')
+    return raw
+
+
+def _parse_stops(raw, days):
+    # 兼容思考区块和单个 Markdown 代码块，拒绝拼接多份或截断的行程。
+    raw = re.sub(r'(?is)^<think>.*?</think>', '', raw.lstrip('\ufeff \r\n\t')).strip()
+    if not raw.startswith(('{', '[')) and raw.count('```') == 2:
+        block = re.search(r'```(?:json)?\s*(.*?)```', raw, re.I | re.S)
+        if block:
+            raw = block.group(1)
+    try:
+        payload = json.loads(raw)
+        rows = payload['stops'] if isinstance(payload, dict) else payload
+        if not isinstance(rows, list) or not 1 <= len(rows) <= 6 * days:
+            raise ValueError
+        stops = []
+        for row in rows:
+            day = row['day']
+            if isinstance(day, str) and re.fullmatch(r'[0-9]{1,2}', day.strip()):
+                day = int(day)
+            time = row['time'].strip().replace('：', ':')
+            if re.fullmatch(r'[0-9]:[0-9]{2}', time):
+                time = '0' + time
+            note = row.get('note')
+            stops.append(TripEntry(type='stop', day=day, time=time, name=row['name'],
+                                   note='' if note is None else note))
+        if any(not stop.time or stop.day > days for stop in stops):
+            raise ValueError
+    except (ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        raise HTTPException(502, 'AI 行程格式有误，请重试或减少规划天数') from None
+    missing = sorted(set(range(1, days + 1)) - {stop.day for stop in stops})
+    if missing:
+        absent = '、'.join(map(str, missing))
+        raise HTTPException(502, f'AI 未安排第 {absent} 天，请减少天数分段生成')
+    return {'stops': [s.model_dump() for s in sorted(stops, key=lambda s: (s.day, s.time))]}
+
+
 async def suggest_trip(query):
     key = os.getenv('TRIP_AI_KEY', '').strip()
     url = os.getenv('TRIP_AI_URL', '').strip()
     model = os.getenv('TRIP_AI_MODEL', '').strip()
-    if not (key and url.startswith('https://') and model):
+    if not (key and url and model):
         raise HTTPException(503, '请先在服务端配置旅记 AI 地址、模型和密钥')
+    url = _trip_endpoint(url)
+    if key.lower().startswith('bearer '):
+        key = key[7:].strip()
+    if not key.isascii() or not key.isprintable() or ' ' in key:
+        raise HTTPException(503, '请检查旅记 AI 密钥是否包含多余字符')
     instruction = ('你是双人旅行规划师。仅按用户提供的目的地、天数和偏好设计顺路的日程，'
                    '每天2至4站，地点写城市和具体名称，备注给出实用建议，勿编造预订、票价。'
                    '只返回 JSON 对象，格式 {"stops":[{"day":1,"time":"09:00","name":"地名","note":"建议"}]}。'
-                   'day 从1开始覆盖每一天，时间为24小时制，名称最多80字，备注最多200字。')
+                   'day 是从1开始的整数，覆盖每一天，时间为24小时制 HH:mm，名称最多80字，备注最多200字。')
     try:
-        async with httpx.AsyncClient(timeout=45, follow_redirects=False, trust_env=False) as client:
+        # App 等待 55 秒，为回传错误保留余量。一次点击只发一次计费请求。
+        async with asyncio.timeout(48), httpx.AsyncClient(timeout=45, follow_redirects=False, trust_env=False) as client:
             response = await client.post(url, headers={'Authorization': 'Bearer ' + key},
                                          json={'model': model, 'messages': [
                                              {'role': 'system', 'content': instruction},
                                              {'role': 'user', 'content': query.model_dump_json()}]})
-            response.raise_for_status()
-            raw = response.json()['choices'][0]['message']['content'].strip()
-        payload = json.loads(raw.removeprefix('```json').removeprefix('```').removesuffix('```'))
-        rows = payload['stops']
-        if not isinstance(rows, list) or not 1 <= len(rows) <= 6 * query.days:
-            raise ValueError
-        stops = [TripEntry(type='stop', day=r['day'], time=r['time'], name=r['name'],
-                           note=r.get('note', '')) for r in rows]
-        if {s.day for s in stops} != set(range(1, query.days + 1)) or any(not s.time for s in stops):
-            raise ValueError
-        return {'stops': [s.model_dump() for s in sorted(stops, key=lambda s: (s.day, s.time))]}
-    except (httpx.HTTPError, ValueError, TypeError, KeyError, AttributeError, IndexError):
-        raise HTTPException(502, 'AI 未返回完整有效的行程，请重试或检查模型配置')
+    except (TimeoutError, httpx.TimeoutException):
+        raise HTTPException(504, '等待 AI 服务超时，请减少规划天数后再试') from None
+    except (httpx.InvalidURL, httpx.UnsupportedProtocol):
+        raise HTTPException(503, '请检查旅记 AI 接口地址') from None
+    except httpx.HTTPError:
+        raise HTTPException(502, '服务器无法连接 AI 服务，请检查网络、域名和 HTTPS 证书') from None
+    return _parse_stops(_model_content(response), query.days)
