@@ -12,6 +12,7 @@ from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from fastapi import HTTPException, Request
+from .request_context import access
 from .db import DATA, connect, now
 
 
@@ -168,18 +169,8 @@ def digest_token(token):
 
 
 def cookie_secure(request=None):
-    """会话 cookie 的 Secure 标志按当前访问协议决定。
-
-    公网 https → 带 Secure；局域网明文 http（192.168.x.x:1314）→ 不带。
-    否则浏览器不会在 http 请求里回传 cookie，内网会表现成「登录成功了又跳回登录页」。
-    SECURE_COOKIES=false 仍可整体关闭。
-    """
-    if os.getenv('SECURE_COOKIES', 'true').lower() != 'true':
-        return False
-    if request is None:
-        return True
-    proto = request.headers.get('x-forwarded-proto') or request.url.scheme
-    return proto.split(',')[0].strip().lower() == 'https'
+    """只有确认的局域网 HTTP 直连允许非 Secure Cookie。"""
+    return request is None or not access(request).lan_http
 
 
 def login_session(c, user_id, response, request=None):
@@ -200,22 +191,7 @@ def current_user(request: Request):
 
 
 def client_ip(request):
-    """真实来源 IP。
-
-    优先级 X-Real-IP > X-Forwarded-For 末段 > request.client.host：
-    - X-Real-IP 由 nginx 用 `$remote_addr` **覆盖**写入，客户端伪造的头会被丢掉，所以最可信。
-      前提是 nginx 侧配了 `proxy_set_header X-Real-IP $remote_addr`（否则这个头不存在，自然走下一条）。
-    - X-Forwarded-For 是逐层**追加**的，客户端可以自带一段假地址；只有在确认代理会覆盖
-      而非透传时才可信。取末段是因为我们自己的代理只加这一段。
-    - 部署在反向代理后面时 request.client.host 是网关地址，同住一套宽带的两人会共用一个限流桶。
-    """
-    real = request.headers.get('x-real-ip', '').strip()
-    if real:
-        return real
-    forwarded = request.headers.get('x-forwarded-for', '')
-    if forwarded:
-        return forwarded.split(',')[-1].strip() or 'forwarded'
-    return request.client.host if request.client else 'local'
+    return access(request).client
 
 
 def rate_limit(request, action, limit=20, window=900):

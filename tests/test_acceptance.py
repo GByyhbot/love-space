@@ -68,7 +68,7 @@ def test_lan_plain_http_is_not_redirected(client_a, monkeypatch):
     内网访问形同虚设（公网绕一圈甚至更快被墙）。
     """
     monkeypatch.setenv('PUBLIC_URL', 'https://love.example.com')
-    with TestClient(app, base_url='http://testserver', headers=HEADERS) as c:
+    with TestClient(app, base_url='http://testserver', headers=HEADERS, client=('192.168.31.10', 5000)) as c:
         for h in ('192.168.31.95:1314', 'localhost:1314', '10.0.0.8:1314', '172.20.0.5:1314',
                   '[::1]:1314', 'nas:1314'):
             r = c.get('/', headers={'host': h}, follow_redirects=False)
@@ -81,7 +81,7 @@ def test_lan_plain_http_is_not_redirected(client_a, monkeypatch):
         assert ok.status_code == 200, ok.text
         assert 'secure' not in ok.headers['set-cookie'].lower()
         # 公网域名走 HTTPS 时仍然带 Secure
-        pub = c.post('/api/login', headers={**HEADERS, 'host': 'love.example.com',
+        pub = c.post('https://love.example.com/api/login', headers={**HEADERS, 'host': 'love.example.com',
                                             'x-forwarded-proto': 'https'},
                      json={'username': 'lover1', 'password': PASSWORD})
         assert pub.status_code == 200, pub.text
@@ -397,9 +397,9 @@ def test_tunnel_origin_variants(client_a, client_b, monkeypatch):
     login = lambda **h: client_a.post('/api/login', headers=h, json={'username': 'nobody', 'password': 'wrong-pass-123'})
     # PUBLIC_URL 精确匹配 → 放行（401 是账号错误，说明已过中间件）
     assert login(**{'Origin': 'https://love.example.com'}).status_code == 401
-    # 穿透改写协议+端口，但主机名相同 → 放行
+    # 未受信的转发头不能让异协议、异端口的来源通过
     assert login(**{'Origin': 'http://love.example.com:8443',
-                    'X-Forwarded-Host': 'love.example.com'}).status_code == 401
+                    'X-Forwarded-Host': 'love.example.com'}).status_code == 403
     # 完全陌生的站点仍然拦截
     assert login(**{'Origin': 'https://evil-love.example.com'}).status_code == 403
 

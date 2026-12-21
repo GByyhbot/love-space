@@ -52,20 +52,22 @@ def test_upload_still_accepts_images(client_a):
 def make_request(headers=None, client_host='10.0.0.1'):
     scope = {
         'type': 'http', 'method': 'POST', 'path': '/', 'scheme': 'https',
-        'headers': [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
+        'headers': [(b'host', b'testserver')] + [(k.lower().encode(), v.encode()) for k, v in (headers or {}).items()],
         'client': (client_host, 1234), 'server': ('testserver', 443),
         'query_string': b'', 'root_path': '',
     }
     return Request(scope)
 
 
-def test_client_ip_prefers_x_real_ip():
+def test_client_ip_prefers_x_real_ip(monkeypatch):
     """X-Real-IP 由 nginx 覆盖写入，伪造的 X-Forwarded-For 不该盖过它。"""
+    monkeypatch.setenv('TRUSTED_PROXY_IPS', '10.0.0.1')
     req = make_request({'X-Real-IP': '203.0.113.9', 'X-Forwarded-For': '1.1.1.1, 2.2.2.2'})
     assert client_ip(req) == '203.0.113.9'
 
 
-def test_client_ip_falls_back_to_forwarded_last_hop():
+def test_client_ip_falls_back_to_forwarded_last_hop(monkeypatch):
+    monkeypatch.setenv('TRUSTED_PROXY_IPS', '10.0.0.1')
     req = make_request({'X-Forwarded-For': '1.1.1.1, 203.0.113.9'})
     assert client_ip(req) == '203.0.113.9'
 

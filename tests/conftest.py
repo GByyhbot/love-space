@@ -20,7 +20,7 @@ PASSWORD = 'love-space-123'
 
 @pytest.fixture(scope='session')
 def client_a():
-    with TestClient(app, base_url='https://testserver', headers=HEADERS) as client:
+    with TestClient(app, base_url='https://testserver', headers=HEADERS, client=('127.0.0.1', 5001)) as client:
         r = client.post('/api/setup', headers=HEADERS,
                         json={'username': 'lover1', 'password': PASSWORD, 'name': '小兔'})
         assert r.status_code == 200, r.text

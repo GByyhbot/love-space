@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-MODULES = ['db', 'config', 'security', 'serializers', 'importers', 'backups', 'notifications', 'webpush', 'worker', 'main']
+MODULES = ['db', 'config', 'security', 'serializers', 'importers', 'backups', 'notifications', 'webpush', 'worker', 'http_policy', 'trip_routes', 'proxy_check', 'main']
 
 
 @pytest.mark.parametrize('name', MODULES)

@@ -32,6 +32,9 @@ jobs:
         with:
           python-version: '3.13'
           cache: pip
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.9.9
       - name: 安装系统依赖（ffmpeg）
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: 安装 Python 依赖
