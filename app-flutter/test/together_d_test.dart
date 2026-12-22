@@ -419,8 +419,11 @@ void main() {
       final adapter = _withMe((options, i) {
         if (options.method == 'POST' && options.uri.path == '/api/records') {
           postCount++;
-          return _json(_toolRecord('lNew', 'ledger',
-              body: (options.data['body'] as Map).cast<String, Object>()));
+          return _json({
+            ..._toolRecord('lNew$postCount', 'ledger',
+                body: (options.data['body'] as Map).cast<String, Object>()),
+            'client_id': options.data['client_id'],
+          });
         }
         return _json([]);
       });
@@ -455,6 +458,9 @@ void main() {
       final post2 = adapter.requests.lastWhere(
           (r) => r.method == 'POST' && r.uri.path == '/api/records');
       expect((post2.data['body'] as Map)['amount'], 0.0);
+      expect(post.data['client_id'], isNotEmpty);
+      expect(post2.data['client_id'], isNotEmpty);
+      expect(post2.data['client_id'], isNot(post.data['client_id']));
       await tester.pump(const Duration(seconds: 3));
     });
   });
