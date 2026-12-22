@@ -156,6 +156,29 @@ jobs:
           # 且避免 analyzer 规则漂移导致 CI 与本地结论不一致
           flutter-version: 3.47.9
           cache: true
+      # Flutter SDK 自带的 included build 不继承 app 的仓库，插件门户
+      # 对 Kotlin 依赖会重定向到限流中的 Maven Central。仅在 CI 本次任务生效。
+      - name: 为 Flutter Gradle 工具链补充依赖镜像
+        run: |
+          init_dir="${GRADLE_USER_HOME:-$HOME/.gradle}/init.d"
+          mkdir -p "$init_dir"
+          cat > "$init_dir/love-flutter.gradle" <<'GRADLE'
+          def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          gradle.beforeSettings { settings ->
+              if (settings.settingsDir.path.endsWith('/packages/flutter_tools/gradle')) {
+                  settings.pluginManagement.repositories {
+                      maven { url = mirror }
+                      gradlePluginPortal()
+                  }
+              }
+          }
+          gradle.beforeProject { project ->
+              project.buildscript.repositories.maven { url = project.uri(mirror) }
+              if (project.projectDir.path.endsWith('/packages/flutter_tools/gradle')) {
+                  project.repositories.maven { url = project.uri(mirror) }
+              }
+          }
+          GRADLE
       - run: flutter pub get --enforce-lockfile
       - run: flutter analyze
       - run: flutter test
