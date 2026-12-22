@@ -157,7 +157,9 @@ void main() {
             Response(
               requestOptions: r,
               statusCode: count == 1 ? 503 : 200,
-              data: {'id': 'bill'},
+              data: {
+                'id': 'bill', 'author': 'alice', 'kind': 'ledger', 'client_id': 'one',
+              },
             ),
           );
         },
