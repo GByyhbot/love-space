@@ -760,7 +760,9 @@ class NotifyTaskHandler extends TaskHandler {
       if (_destroyed || !_running) return;
       // 探测等候期间可能已切线或收到新心跳，不要掐断已经恢复的流。
       if (_waitingForSession || generation != _generation ||
-          !identical(observed, _sseCancel)) return;
+          !identical(observed, _sseCancel)) {
+        return;
+      }
       if (_sseSub != null && _now().difference(_lastEventAt) < kStaleStreamThreshold) return;
       if (code == 200) {
         if (_backoffTimer != null || _sseSub == null || stale) {
