@@ -144,7 +144,7 @@ def test_album_only_post_excluded_from_yearbook_and_otd(client_a):
 
 def test_today_scoped_keys_in_source():
     """「今天」键：dashboard 键含当天日期、on-this-day 键含今天月日+年。"""
-    src = open('app/main.py', encoding='utf-8').read()
+    src = open('app/overview_routes.py', encoding='utf-8').read()
     assert "('dashboard', user['id'], today_iso)" in src
     assert "('on-this-day', user['id'], today_md, today_year)" in src
     assert "('yearbook', user['id'], y)" in src
