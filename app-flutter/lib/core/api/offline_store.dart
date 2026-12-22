@@ -185,7 +185,10 @@ class OfflineStore {
         if (session != _session) return null;
       }
       late final Future<String?> read;
-      read = _reads[id] ??= storage.read(key: id).whenComplete(() {
+      read = _reads[id] ??= storage.read(key: id).then<String?>((value) {
+        // 同槽已收到更新或清除请求时，丢弃稍后返回的旧快照。
+        return identical(_reads[id], read) ? value : null;
+      }).whenComplete(() {
         if (identical(_reads[id], read)) _reads.remove(id);
       });
       final raw = await read;

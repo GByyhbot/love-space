@@ -779,7 +779,9 @@ class NotifyTaskHandler extends TaskHandler {
         if (_backoffTimer != null || _sseSub == null || stale) {
           _log(stale ? 'SSE 假死 >=25s 且探针通，强掐重连' : '探针成功，立即重连');
           _forceTearDownConnection();
-          await _connect();
+          // 探测只负责发起重连。等待无限流的响应头会让后续探测一直复用
+          // 同一个未完成的 Future，卡住的建连便无法再次被 25 秒看门狗取消。
+          unawaited(_connect());
         }
       }
     } catch (_) {

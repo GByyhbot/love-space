@@ -281,6 +281,13 @@ class ChatState {
 
 // ── 控制器（发送状态机 + 分页 + SSE 对账）────────────────────────────
 
+/// 满页也要确认游标确实向前移动，防止重复返回同一页时无限预取。
+bool hasOlderChatPage(List<ChatRecord> page, ChatRecord oldest) =>
+    page.length >= chatPageSize &&
+    page.any((record) =>
+        record.created < oldest.created ||
+        (record.created == oldest.created && record.id.compareTo(oldest.id) < 0));
+
 class ChatController extends Notifier<ChatState> {
   bool _disposed = false;
   bool _reconciling = false;
@@ -424,10 +431,8 @@ class ChatController extends Notifier<ChatState> {
   Future<void> loadOlder() async {
     if (_olderFailed!=null && DateTime.now().difference(_olderFailed!)<const Duration(seconds:5))return;
     if (_loadingOlder || !state.hasMoreHistory || _disposed) return;
-    final records =
-        state.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
-    if (records.isEmpty) return;
-    final oldest = records.first;
+    final oldest = state.rows.whereType<ChatRecordRow>().firstOrNull?.record;
+    if (oldest == null) return;
     final epoch = _epoch;
     _loadingOlder = true;
     if (!_disposed) state = state.copyWith(loadingOlder: true);
@@ -436,14 +441,15 @@ class ChatController extends Notifier<ChatState> {
       if (!_active(epoch)) return;
       final older = await fetchOlderChats(dio, oldest);
       if (!_active(epoch)) return;
-      if (older.length < chatPageSize) {
+      _olderFailed = null;
+      if (!hasOlderChatPage(older, oldest)) {
         state = state.copyWith(hasMoreHistory: false);
       }
       _applyMerge(older);
       await _persist(older, const {});
-    } catch (e) {
-      if(_active(epoch)&&transientFailure(e))_olderFailed=DateTime.now();
-      // 上翻失败不打断浏览；下次接近顶部会再触发
+    } catch (_) {
+      // 4xx、解码异常和网络失败都要限速，避免 loadingOlder 重建列表后重复请求。
+      if (_active(epoch)) _olderFailed = DateTime.now();
     } finally {
       if (_active(epoch)) {
         _loadingOlder = false;

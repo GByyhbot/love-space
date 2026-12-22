@@ -61,6 +61,16 @@ void main() {
     expect(vault.reads, 2);
   });
 
+  test('同一会话覆盖快照后，迟到的旧读取不能覆盖新内容', () async {
+    final gate = vault.gate = Completer<String?>();
+    final pending = store.get('a', 'trip');
+    vault.gate = null;
+    await store.save('a', 'trip', [2]);
+    gate.complete(jsonEncode([DateTime.now().millisecondsSinceEpoch, [1]]));
+    expect(await pending, isNull);
+    expect(await store.get('a', 'trip'), [2]);
+  });
+
   test('退出时作废未完成的读取，旧响应不能影响后续读写', () async {
     final gate = vault.gate = Completer<String?>();
     final pending = store.get('a', 'trip');

@@ -28,6 +28,10 @@ TYPED_ZONES = ('chat', 'timeline', 'album', 'private')
 
 
 def media_dir(zone, mime, created):
+    return media_dir_at(DATA, zone, mime, created)
+
+
+def media_dir_at(data_root, zone, mime, created):
     """媒体物理路径**唯一事实源**：音乐原曲平铺，其余为 data/media/<zone>/[type/]<YYYY-MM>。
 
     zone 为空（未归类/上传残留）落 inbox；zone 逐字来自 ZONES，未知值一律
@@ -35,7 +39,8 @@ def media_dir(zone, mime, created):
     旧签名 media_dir(mime, created) 的两参数调用形态必须为零——护栏测试钉死。
     """
     z = zone if zone in ZONES else 'inbox'
-    folder = DATA / 'media' / z
+    # 恢复演练只写入隔离目录，不修改进程的 DATA。
+    folder = data_root / 'media' / z
     if z == 'music' and mime.startswith('audio/'):
         return folder
     month = media_month(created)

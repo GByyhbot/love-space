@@ -297,10 +297,16 @@ def _create_backup(anchor):
                                 raise BackupRefused('媒体原件大小不符，已停止备份：' + m['id'])
                         elif m['attached']:
                             raise BackupRefused('媒体原件缺失，已停止备份：' + m['id'])
-                        if not music and m['preview']:
-                            preview = folder / m['preview']
-                            if preview.is_file() and not preview.is_symlink():
-                                archive.write(preview, 'media/' + m['preview'], compress_type=zipfile.ZIP_STORED)
+                        if not music:
+                            extras = {m['preview']} if m['preview'] else set()
+                            if m['mime'].startswith('video/'):
+                                extras.add(m['id'] + '.preview.jpg')
+                            for name in sorted(extras):
+                                if Path(name).name != name or '\\' in name:
+                                    raise BackupRefused('无效预览文件名')
+                                preview = folder / name
+                                if preview.is_file() and not preview.is_symlink():
+                                    archive.write(preview, 'media/' + name, compress_type=zipfile.ZIP_STORED)
                     bubbles_root = db.DATA / 'bubbles'
                     if bubbles_root.is_dir():
                         for bpath in sorted(bubbles_root.rglob('*')):
@@ -365,18 +371,44 @@ def user_export(user_id):
     return path
 
 
-def _check_restored_media(conn, destination):
-    # 旧包没有独立媒体清单，直接从同一快照的媒体表核对。预览可重建。
+def _prepare_restored_media(conn, destination):
+    """旧包和新包都平铺普通媒体。已定区的记录不会再由启动迁移搬家。"""
     columns = {row[1] for row in conn.execute('PRAGMA table_info(media)')}
     if not {'id', 'ext', 'size'} <= columns:
         return
-    music = "CASE WHEN zone='music' THEN music_file END" if {'zone', 'music_file'} <= columns else 'NULL'
-    where = ' WHERE attached=1' if 'attached' in columns else ''
-    for mid, ext, size, filename in conn.execute(f'SELECT id,ext,size,{music} FROM media' + where):
-        root = destination / 'media'
-        original = root / 'music' / filename if filename else root / (mid + ext)
-        if (not original.resolve().is_relative_to(root) or not original.is_file()
-                or original.stat().st_size != size):
+    has_layout = {'zone', 'mime', 'created'} <= columns
+    root = destination / 'media'
+    rows = conn.cursor()
+    rows.row_factory = sqlite3.Row
+    for row in rows.execute('SELECT * FROM media'):
+        mid = row['id']
+        zone = row['zone'] if has_layout else ''
+        music = row['music_file'] if zone == 'music' and 'music_file' in columns else None
+        original = music or (mid + row['ext'])
+        names = {original}
+        if 'preview' in columns and row['preview']:
+            names.add(row['preview'])
+        if has_layout and row['mime'].startswith('video/'):
+            names.add(mid + '.preview.jpg')
+        for name in names:
+            if not name or Path(name).name != name or name in ('.', '..') or '\\' in name:
+                raise ValueError('备份媒体文件名无效')
+        # 无分区的旧记录留给启动迁移按引用关系分类。命名原曲已在 music 目录。
+        folder = root
+        if zone:
+            folder = db.media_dir_at(destination, zone, row['mime'], row['created'])
+            for name in names:
+                if music and name == original:
+                    continue
+                src, dst = root / name, folder / name
+                if src.is_file():
+                    if dst.exists():
+                        raise ValueError('恢复媒体路径冲突：' + mid)
+                    folder.mkdir(parents=True, exist_ok=True)
+                    src.rename(dst)
+        path = folder / original
+        if ('attached' not in columns or row['attached']) and (
+                not path.is_file() or path.stat().st_size != row['size']):
             raise ValueError('备份媒体原件缺失或大小不符：' + mid)
 
 
@@ -427,7 +459,7 @@ def _restore_into(source, destination, password):
     try:
         if conn.execute('PRAGMA integrity_check').fetchone()[0] != 'ok':
             raise ValueError('备份数据库完整性检查失败')
-        _check_restored_media(conn, destination)
+        _prepare_restored_media(conn, destination)
         # 副本记录只适用于原存储卷。恢复后不能从新实例重放旧的复制任务。
         if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='settings'").fetchone():
             conn.execute('DELETE FROM settings WHERE key=?', (backup_health.HISTORY,))

@@ -908,7 +908,7 @@ def test_backup_and_restore_roundtrip(client_a, client_b, monkeypatch):
         assert c.execute('SELECT count(*) FROM sessions').fetchone()[0] == 0
     assert (target / 'secret.key').is_file()
     assert not (target / 'secret.key.enc').exists()  # 恢复后应还原成裸密钥，供应用直接读取
-    media_files = list((target / 'media').glob('*'))
+    media_files = [p for p in (target / 'media').rglob('*') if p.is_file()]
     assert len(media_files) >= 3  # 原图 + 预览图至少覆盖此前上传的附件
     # 备份保留数量 ≤ 7（现在是 .zip.enc）
     assert len(list((DATA / 'backups').glob('backup-*.zip*'))) <= 7
