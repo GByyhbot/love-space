@@ -1,20 +1,20 @@
 """后端优化回归守卫：批量序列化、可见性单一事实源、导入列表聚合查询。
 
 这些测试不是验证「某个接口能通」，而是钉住四处容易悄悄退化的地方：
-1. main.py 不能重新定义 serialize_many 把 serializers 的 import 遮蔽掉；
+1. record_routes.py 不能重新定义 serialize_many 把 serializers 的 import 遮蔽掉；
 2. SQL 侧可见性条件必须跟着 db.PRIVATE 走，新增私密类型不能漏过滤；
 3. 批量序列化与逐行序列化的结果必须逐字相等（N+1 改造的前提）；
 4. /api/imports 的 last 由相关子查询给出，空批次回空串而不是 null。
 """
 import secrets
 
-from app import db, main, serializers
+from app import db, record_routes, serializers
 
 
-def test_main_reuses_the_single_serializer_implementation():
-    """main 里的名字必须就是 serializers 模块里的同一个对象。"""
-    assert main.serialize is serializers.serialize
-    assert main.serialize_many is serializers.serialize_many
+def test_record_routes_reuses_the_single_serializer_implementation():
+    """record_routes 里的名字必须就是 serializers 模块里的同一个对象。"""
+    assert record_routes.serialize is serializers.serialize
+    assert record_routes.serialize_many is serializers.serialize_many
 
 
 def test_visible_sql_tracks_private_kinds():

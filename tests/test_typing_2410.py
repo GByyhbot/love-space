@@ -11,7 +11,8 @@ import json
 import time
 
 from app import db
-from app.main import _sse_payload, _typing, _typing_lock, _TYPING_TTL
+from app.event_routes import _sse_payload
+from app.interaction_routes import _typing, _typing_lock, _TYPING_TTL
 
 HEADERS = {'X-Love-Space': '1'}
 

@@ -6,7 +6,7 @@ import time
 from starlette.requests import Request
 
 from app import db
-from app.main import events
+from app.event_routes import events
 
 
 def _fake_request(client):

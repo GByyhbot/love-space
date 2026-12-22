@@ -11,7 +11,7 @@ SSE 把它们一起推给客户端，客户端据此决定走快速路径还是�
 3. 载荷在拿不到分类计数时（老签名四段）必须退回"两类都变了"，不许漏。
 """
 from app import db
-from app.main import _sse_payload
+from app.event_routes import _sse_payload
 
 HEADERS = {'X-Love-Space': '1'}
 

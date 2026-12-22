@@ -3,7 +3,7 @@
 两层：
 1. 纯函数层（notice_title.build_title）：每个 kind 的标题模板逐条钉死，
    含摘录截断、媒体占位、period 只报类型、兜底与 kind 中文名；
-2. 接线层（真实 TestClient + 双账号）：确认 main.py 的创建/评论/点赞/打卡/
+2. 接线层（真实 TestClient + 双账号）：确认记录和互动路由的创建/评论/点赞/打卡/
    问答路径确实把明文标题送进了 notices 表，且红线（chat 不解密、PRIVATE
    三 kind 零通知、personal_wish 不带内容）不被破坏。
 """
@@ -68,7 +68,7 @@ def test_period_never_carries_content():
 
 def test_generic_title_string_gone_from_source():
     """旧泛化文案必须从后端源码彻底消失（护栏，不许回退）。"""
-    for path in ('app/main.py', 'app/notice_title.py'):
+    for path in ('app/main.py', 'app/notice_title.py', 'app/record_routes.py', 'app/interaction_routes.py'):
         text = Path(path).read_text(encoding='utf-8')
         assert '你们的空间有了新记录' not in text, path
 

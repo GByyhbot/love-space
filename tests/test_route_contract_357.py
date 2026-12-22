@@ -1,8 +1,9 @@
-"""固定 3.5.6 和 3.5.7 的公开路径、HTTP 方法及登录依赖，防止拆分时遗漏接口。"""
+"""固定三轮路由拆分前的公开路径、HTTP 方法及登录依赖，防止拆分时遗漏接口。"""
 import pytest
 
 from app import channel_routes, import_routes, overview_routes, peer_routes
 from app import album_routes, backup_routes, media_routes, music_routes
+from app import account_routes, space_routes, record_routes, interaction_routes, event_routes
 from app.main import app
 from app.security import current_user
 
@@ -98,12 +99,60 @@ from app.security import current_user
         'GET /api/backups',
         'GET /api/backups/{name}',
     ]),
+    (account_routes.router, [
+        'POST /api/setup',
+        'POST /api/login',
+        'POST /api/logout',
+        'POST /api/invite',
+        'POST /api/join',
+        'GET /api/me',
+    ]),
+    (space_routes.router, [
+        'PUT /api/profile',
+        'PUT /api/space',
+    ]),
+    (space_routes.bubble_router, [
+        'GET /api/bubbles',
+        'GET /api/bubbles/{pack}/{name}',
+    ]),
+    (record_routes.router, [
+        'GET /api/records',
+        'POST /api/records',
+        'POST /api/ledger/parse',
+        'POST /api/ledger/auto',
+        'POST /api/personal-wishes',
+        'POST /api/personal-wishes/{rid}/unlock',
+        'GET /api/records/{rid}',
+        'PUT /api/records/{rid}',
+        'DELETE /api/records/{rid}',
+        'POST /api/records/{rid}/restore',
+        'POST /api/records/{rid}/purge',
+    ]),
+    (interaction_routes.router, [
+        'POST /api/records/{rid}/recall',
+        'POST /api/records/{rid}/pin',
+        'POST /api/typing',
+        'POST /api/records/{rid}/like',
+        'POST /api/records/{rid}/comments',
+        'DELETE /api/comments/{cid}',
+        'POST /api/records/{rid}/answer',
+        'POST /api/records/{rid}/check',
+    ]),
+    (event_routes.router, [
+        'GET /api/notices',
+        'POST /api/notices/read',
+        'DELETE /api/notices/read',
+        'GET /api/events',
+    ]),
 ])
 def test_route_contract(router, expected):
     paths = app.openapi()['paths']
     actual = []
     for route in router.routes:
-        assert any(dep.call is current_user for dep in route.dependant.dependencies), route.path
+        if route.path in {'/api/setup', '/api/login', '/api/join'}:
+            assert not route.dependant.dependencies, route.path
+        else:
+            assert any(dep.call is current_user for dep in route.dependant.dependencies), route.path
         for method in sorted(route.methods):
             actual.append(f'{method} {route.path}')
             assert paths[route.path][method.lower()]['operationId'] == route.unique_id

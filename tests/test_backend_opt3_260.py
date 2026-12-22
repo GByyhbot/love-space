@@ -200,7 +200,8 @@ def test_like_bumps_revision_and_invalidates_yearbook_cache(client_a):
 def test_no_tti_cache_without_full_key_coverage():
     """P10 纪律：新增缓存只允许出现在 rev_cache（rev 键控）；不得有其它模块
     引入「判定输入覆盖不了」的 TTL 缓存。源码级断言。"""
-    for f in ('app/main.py', 'app/db.py'):
+    for f in ('app/main.py', 'app/db.py', 'app/record_rules.py', 'app/record_routes.py',
+              'app/interaction_routes.py', 'app/event_routes.py', 'app/account_routes.py', 'app/space_routes.py'):
         src = open(f, encoding='utf-8').read()
         assert 'lru_cache' not in src, f'{f} 引入 lru_cache 需先证明键完全覆盖'
         assert 'time.time() - cached_at' not in src, f'{f} 出现手写 TTL 缓存'

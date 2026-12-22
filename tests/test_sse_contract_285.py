@@ -8,8 +8,8 @@
 
 ⚠️ 一处如实说明（令文允许按代码实情断言）：
 令文提到「聊天动作不出现在铃铛口径内」。实际代码里事件层签名第 3 段 `unread`
-取的是 `notices` 全量未读（`main.py:2614`，**不含 chat 排除**），而 chat 记录
-确实会 `db.notice(event='chat')` 落库（`main.py:1466` + `db.py:841`）。
+取的是 `notices` 全量未读（`event_routes.py 的 _sse_probe`，**不含 chat 排除**），而 chat 记录
+确实会 `db.notice(event='chat')` 落库（`record_routes.py 的 create_record` + `db.py:841`）。
 也就是说**事件层与「铃铛排除 chat」本就不同构**，排除发生在消费端而非这里。
 本文件按实情断言，不改代码去迎合令文。
 """
@@ -21,7 +21,8 @@ from fastapi.testclient import TestClient
 from starlette.requests import Request
 
 from app import db
-from app.main import app, events, _sse_payload, _sse_probe
+from app.main import app
+from app.event_routes import events, _sse_payload, _sse_probe
 
 
 @pytest.fixture
