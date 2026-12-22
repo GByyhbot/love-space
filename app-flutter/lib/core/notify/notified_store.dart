@@ -89,20 +89,37 @@ class NotifiedStore {
         }
       }
     }
-    if (changed) dirty = true;
+    if (changed) {
+      _revision++;
+      dirty = true;
+    }
     return changed;
   }
 
-  Future<void> save() async {
+  // 同一实例的聊天、通知和主界面确认共用一个写入者。
+  Future<void>? _saving;
+  int _revision = 0;
+
+  Future<void> save() => _saving ??= _writeLatest().whenComplete(() {
+    _saving = null;
+  });
+
+  Future<void> _writeLatest() async {
     try {
       final f = File(_path);
       final tmp = File('${f.path}.tmp');
-      await tmp.writeAsString(jsonEncode({
-        'chat': _chat.toList(),
-        'notice': _notice.toList(),
-      }));
-      await tmp.rename(f.path); // 原子替换：断电不留半截文件
-      dirty = false;
+      while (true) {
+        final revision = _revision;
+        await tmp.writeAsString(jsonEncode({
+          'chat': _chat.toList(),
+          'notice': _notice.toList(),
+        }));
+        await tmp.rename(f.path);
+        if (revision == _revision) {
+          dirty = false;
+          return;
+        }
+      }
     } catch (_) {
       // 落盘失败不崩服务：下次同一事件会重弹一次，可接受
     }

@@ -49,6 +49,129 @@ void main() {
     return handler;
   }
 
+  NotifyTaskHandler noticeHandler(NotifiedStore store) {
+    final handler = buildHandler(store, nowFn: DateTime.now);
+    handler.fetchNoticesOverride = () async => [
+      {
+        'id': 'n1', 'event': 'note', 'title': '留言',
+        'created': DateTime.now().millisecondsSinceEpoch / 1000,
+        'seen': false, 'record_id': 'r1',
+      },
+    ];
+    return handler;
+  }
+
+  const signal = '{"other":true}';
+
+  test('查询亮屏期间退出账号，不再发起旧通知', () async {
+    final store = NotifiedStore('${tempDir.path}/screen.json');
+    final handler = noticeHandler(store);
+    final started = Completer<void>();
+    final screen = Completer<String>();
+    screenInteractiveOverride = () {
+      started.complete();
+      return screen.future;
+    };
+    var calls = 0;
+    handler.showItemOverride = (_) async {
+      calls++;
+      return true;
+    };
+    final pending = handler.handleDataForTest(signal);
+    await started.future.timeout(const Duration(seconds: 2));
+    handler.onReceiveData({'type': 'sessionCleared'});
+    screen.complete('false');
+    await pending;
+    expect(calls, 0);
+    expect(store.contains('notice:n1'), isFalse);
+  });
+
+  test('系统弹窗未完成时收到重复事件只投递一次', () async {
+    final store = NotifiedStore('${tempDir.path}/duplicate.json');
+    final handler = noticeHandler(store);
+    final started = Completer<void>();
+    final result = Completer<bool>();
+    var calls = 0;
+    handler.showItemOverride = (_) {
+      calls++;
+      if (!started.isCompleted) started.complete();
+      return result.future;
+    };
+    final pending = handler.handleDataForTest(signal);
+    await started.future.timeout(const Duration(seconds: 2));
+    await handler.handleDataForTest(signal).timeout(const Duration(seconds: 2));
+    result.complete(true);
+    await pending;
+    expect(calls, 1);
+    expect(store.contains('notice:n1'), isTrue);
+    await handler.onDestroy(DateTime.now(), false);
+  });
+
+  test('服务停止后迟到的失败不回退主界面，迟到的确认不写入', () async {
+    final store = NotifiedStore('${tempDir.path}/late.json');
+    final handler = noticeHandler(store);
+    final started = Completer<void>();
+    final result = Completer<bool>();
+    final messages = <Map<String, dynamic>>[];
+    handler.sendToMainOverride = messages.add;
+    handler.showItemOverride = (_) {
+      started.complete();
+      return result.future;
+    };
+    final pending = handler.handleDataForTest(signal);
+    await started.future.timeout(const Duration(seconds: 2));
+    await handler.onDestroy(DateTime.now(), false);
+    result.complete(false);
+    await pending;
+    handler.onReceiveData({'type': 'notify_ack', 'keys': ['notice:n1']});
+    expect(messages.where((m) => m['type'] == 'notify'), isEmpty);
+    expect(store.contains('notice:n1'), isFalse);
+  });
+
+  test('上一轮补拉迟到不能污染重启后的服务或继续触发未读补拉', () async {
+    final old = NotifiedStore('${tempDir.path}/old.json');
+    final handler = noticeHandler(old);
+    final gate = Completer<List<Map<String, dynamic>>>();
+    handler.fetchChatOverride = () => gate.future;
+    var pulls = 0;
+    handler.fetchNoticesOverride = () async {
+      pulls++;
+      return [];
+    };
+    final pending = handler.handleDataForTest('{"chat":true,"other":true}');
+    await handler.onDestroy(DateTime.now(), false);
+    final next = NotifiedStore('${tempDir.path}/new.json');
+    handler.configureForTest(base: 'https://example.invalid', token: 'new',
+        myId: 'u3', store: next);
+    gate.complete([]);
+    await pending;
+    expect(pulls, 0);
+    await handler.handleDataForTest(signal);
+    expect(pulls, 1);
+    await handler.onDestroy(DateTime.now(), false);
+  });
+
+  test('并发保存期间新增的聊天和通知去重键在重启后都能读回', () async {
+    final path = '${tempDir.path}/seen.json';
+    final store = NotifiedStore(path);
+    store.addAll(['chat:0']);
+    final first = store.save();
+    for (var i = 1; i <= 100; i++) {
+      store.addAll(['notice:$i', 'chat:$i']);
+      expect(store.save(), same(first));
+    }
+    await first;
+    expect(store.dirty, isFalse);
+    final restored = NotifiedStore(path);
+    await restored.load();
+    expect(restored.contains('chat:0'), isTrue);
+    for (var i = 1; i <= 100; i++) {
+      expect(restored.contains('chat:$i'), isTrue);
+      expect(restored.contains('notice:$i'), isTrue);
+    }
+    expect(File('$path.tmp').existsSync(), isFalse);
+  });
+
   test('建连失败解除重入锁，退避结束自动重试', () async {
     final handler = buildHandler(NotifiedStore('${tempDir.path}/retry.json'),
         nowFn: DateTime.now);

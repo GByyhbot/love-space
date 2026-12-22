@@ -94,6 +94,21 @@ class NotifyTaskHandler extends TaskHandler {
   int _sessionChecksLeft = 0;
   String? _rejected;
   int _generation = 0;
+
+  // 连接探测或换线不等于换账号。仅在服务或凭据更替时作废在途通知。
+  int _deliveryEpoch = 0;
+  final _presenting = <String>{};
+
+  bool _active(int epoch) =>
+      epoch == _deliveryEpoch && _running && !_destroyed && !_waitingForSession;
+
+  void _invalidateDelivery() {
+    _deliveryEpoch++;
+    _presenting.clear();
+    _pendingFallbackMeta.clear();
+    _lastUnread = -1;
+  }
+
   @visibleForTesting
   Future<NotifySession?> Function()? readSessionOverride;
   CancelToken? _sseCancel;
@@ -165,13 +180,17 @@ class NotifyTaskHandler extends TaskHandler {
 
   @override
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
+    _shutdown();
     final generation = ++_generation;
     debugPrintSynchronously('[LocationRecovery] dart onStart');
     _probeTimer?.cancel();
     _running = true;
     _destroyed = false;
     await NotifySessionStore.removeLegacy();
-    _store = await NotifiedStore.loadDefault();
+    if (_destroyed || generation != _generation) return;
+    final store = await NotifiedStore.loadDefault();
+    if (_destroyed || generation != _generation) return;
+    _store = store;
     try {
       await ensureInitialized();
     } catch (_) {}
@@ -249,6 +268,7 @@ class NotifyTaskHandler extends TaskHandler {
         session.token == _token) {
       return;
     }
+    _invalidateDelivery();
     _applySession(session);
     _dio?.close(force: true);
     _dio = null;
@@ -258,6 +278,7 @@ class NotifyTaskHandler extends TaskHandler {
   void _unauthorized() {
     if (_waitingForSession || _destroyed) return;
     ++_generation;
+    _invalidateDelivery();
     _waitingForSession = true;
     _sessionChecksLeft = 3;
     _rejected = NotifySessionStore.fingerprint(_token);
@@ -270,12 +291,14 @@ class NotifyTaskHandler extends TaskHandler {
   }
 
   Future<void> _handleNotifyAck(Iterable<String> keys, int showMs) async {
+    final epoch = _deliveryEpoch;
     final store = _store;
-    if (store == null) return;
+    if (store == null || !_active(epoch)) return;
     for (final k in keys) {
-      store.addAll([k]);
+      if (!_active(epoch)) return;
       final meta = _pendingFallbackMeta.remove(k);
       if (meta != null) {
+        store.addAll([k]);
         await appendNotifyLatencyEntry(NotifyLatencyEntry(
           itemId: meta.itemId,
           serverCreatedMs: meta.serverCreatedMs,
@@ -457,6 +480,8 @@ class NotifyTaskHandler extends TaskHandler {
 
   /// 收到 data 帧：解析 {refresh, unread, chat, other, rev, ts}
   Future<void> _handleData(String body) async {
+    final epoch = _deliveryEpoch;
+    if (!_active(epoch)) return;
     Map<String, dynamic> j;
     try {
       j = jsonDecode(body) as Map<String, dynamic>;
@@ -471,6 +496,7 @@ class NotifyTaskHandler extends TaskHandler {
       await _handleChatSignal(
           sseRecvMs: sseRecvMs, serverEmitMs: serverEmitMs);
     }
+    if (!_active(epoch)) return;
     // 信号②：unread 变化（含「读1来1」持平兜底：other/peer=true 或 unread != _lastUnread）
     final unread = (j['unread'] as num?)?.toInt();
     final unreadChanged =
@@ -480,7 +506,7 @@ class NotifyTaskHandler extends TaskHandler {
       await _handleUnreadSignal(
           sseRecvMs: sseRecvMs, serverEmitMs: serverEmitMs);
     }
-    if (unread != null) _lastUnread = unread;
+    if (_active(epoch) && unread != null) _lastUnread = unread;
   }
 
   @visibleForTesting
@@ -488,8 +514,10 @@ class NotifyTaskHandler extends TaskHandler {
 
   /// 重连/启动后主动对账：走与信号相同补拉路径，NotifiedStore 去重防重弹。
   Future<void> _reconcileAfterConnect() async {
+    final epoch = _deliveryEpoch;
     final tsMs = _now().millisecondsSinceEpoch;
     await _handleChatSignal(reason: '重连对账', sseRecvMs: tsMs, serverEmitMs: 0);
+    if (!_active(epoch)) return;
     await _handleUnreadSignal(reason: '重连对账', sseRecvMs: tsMs, serverEmitMs: 0);
   }
 
@@ -498,7 +526,8 @@ class NotifyTaskHandler extends TaskHandler {
     int sseRecvMs = 0,
     int serverEmitMs = 0,
   }) async {
-    if (_destroyed || _waitingForSession) return;
+    final epoch = _deliveryEpoch;
+    if (!_active(epoch)) return;
     try {
       List<dynamic>? rawList;
       if (fetchChatOverride != null) {
@@ -522,7 +551,7 @@ class NotifyTaskHandler extends TaskHandler {
         }
         rawList = (r.data ?? const []) as List;
       }
-      if (_destroyed || _waitingForSession || rawList == null) return;
+      if (!_active(epoch) || rawList == null) return;
       final pullDoneMs = _now().millisecondsSinceEpoch;
 
       final records = <ChatRecord>[];
@@ -552,6 +581,7 @@ class NotifyTaskHandler extends TaskHandler {
         reasonLabel: '$reason（${records.length} 条）',
       );
     } catch (e) {
+      if (!_active(epoch)) return;
       _setStatus('补拉异常', error: e.runtimeType.toString());
       _log('聊天补拉失败 ${e.runtimeType}');
     }
@@ -562,7 +592,8 @@ class NotifyTaskHandler extends TaskHandler {
     int sseRecvMs = 0,
     int serverEmitMs = 0,
   }) async {
-    if (_destroyed || _waitingForSession) return;
+    final epoch = _deliveryEpoch;
+    if (!_active(epoch)) return;
     try {
       List<dynamic>? rawList;
       if (fetchNoticesOverride != null) {
@@ -583,7 +614,7 @@ class NotifyTaskHandler extends TaskHandler {
         }
         rawList = (r.data ?? const []) as List;
       }
-      if (_destroyed || _waitingForSession || rawList == null) return;
+      if (!_active(epoch) || rawList == null) return;
       final pullDoneMs = _now().millisecondsSinceEpoch;
 
       final notices = <NoticeItem>[];
@@ -609,6 +640,7 @@ class NotifyTaskHandler extends TaskHandler {
         reasonLabel: reason,
       );
     } catch (e) {
+      if (!_active(epoch)) return;
       _setStatus('通知拉取异常', error: e.runtimeType.toString());
       _log('通知拉取失败 ${e.runtimeType}');
     }
@@ -628,6 +660,7 @@ class NotifyTaskHandler extends TaskHandler {
     required int serverEmitMs,
     required String reasonLabel,
   }) async {
+    final epoch = _deliveryEpoch;
     final popupKeys = {for (final i in decision.items) i.key};
     final nonPopupSeen =
         decision.seenDelta.where((k) => !popupKeys.contains(k)).toSet();
@@ -635,18 +668,40 @@ class NotifyTaskHandler extends TaskHandler {
 
     if (decision.items.isEmpty) {
       if (_store!.dirty) await _store!.save();
-      _setStatus('$reasonLabel：无待弹');
+      if (_active(epoch)) _setStatus('$reasonLabel：无待弹');
       return;
     }
 
+    final reserved = popupKeys.where(_presenting.add).toSet();
+    if (reserved.isEmpty) return;
+    try {
+      await _present(decision, reserved, epoch, createdMsByKey,
+          sseRecvMs, pullDoneMs, serverEmitMs);
+    } finally {
+      if (epoch == _deliveryEpoch) _presenting.removeAll(reserved);
+    }
+  }
+
+  Future<void> _present(
+    NotifyDecision decision,
+    Set<String> reserved,
+    int epoch,
+    Map<String, int> createdMsByKey,
+    int sseRecvMs,
+    int pullDoneMs,
+    int serverEmitMs,
+  ) async {
     final screenInteractive = await queryScreenInteractive();
     final fallbackItems = <NotifyItem>[];
     final shownChatIds = <int>[];
     var directShown = 0;
 
     for (final item in decision.items) {
+      if (!_active(epoch)) return;
+      if (!reserved.contains(item.key) || _store!.contains(item.key)) continue;
       final showFn = showItemOverride ?? showNotifyItem;
       final shown = await showFn(item);
+      if (!_active(epoch)) return;
       if (shown) {
         directShown += 1;
         _store!.addAll([item.key]);
@@ -682,10 +737,12 @@ class NotifyTaskHandler extends TaskHandler {
       }
     }
 
+    if (!_active(epoch)) return;
     if (shownChatIds.isNotEmpty) {
       _sendToMain({'type': 'chat_shown', 'ids': shownChatIds});
     }
     if (_store!.dirty) await _store!.save();
+    if (!_active(epoch)) return;
     if (fallbackItems.isNotEmpty) {
       _sendItems(fallbackItems);
     }
@@ -739,8 +796,13 @@ class NotifyTaskHandler extends TaskHandler {
   /// 距上次事件 >=25s 且探针 200 时，**无论 _sseSub 是否为空**，强掐旧流/在途请求并立即重连。
   Future<void>? _activeProbe;
 
-  Future<void> _probe() =>
-      _activeProbe ??= _probeOnce().whenComplete(() => _activeProbe = null);
+  Future<void> _probe() {
+    late final Future<void> current;
+    current = _activeProbe ??= _probeOnce().whenComplete(() {
+      if (identical(current, _activeProbe)) _activeProbe = null;
+    });
+    return current;
+  }
 
   Future<void> _probeOnce() async {
     if (_destroyed || !_running) return;
@@ -818,6 +880,11 @@ class NotifyTaskHandler extends TaskHandler {
   }
 
   void _shutdown() {
+    _invalidateDelivery();
+    _activeProbe = null;
+    _waitingForSession = false;
+    _sessionChecksLeft = 0;
+    _foreground = false;
     ++_generation;
     _token = '';
     _base = '';
