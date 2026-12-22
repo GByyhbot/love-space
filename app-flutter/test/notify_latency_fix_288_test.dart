@@ -153,7 +153,10 @@ void main() {
 
     final firstConnGate = Completer<Stream<List<int>>?>();
     final stream1Controller = StreamController<List<int>>();
-    final stream2Controller = StreamController<List<int>>();
+    final listening = Completer<void>();
+    final stream2Controller = StreamController<List<int>>(
+      onListen: () => listening.complete(),
+    );
     addTearDown(() async {
       await stream1Controller.close();
       await stream2Controller.close();
@@ -200,6 +203,8 @@ void main() {
     expect(probeCalls, 1);
     expect(cancelTokens.first.isCancelled, isTrue);
     expect(connectCalls, 2);
+    // 探针只发起重连，等待新流实际订阅后再验证连接状态。
+    await listening.future.timeout(const Duration(seconds: 2));
     expect(handler.hasActiveStream, isTrue);
   });
 

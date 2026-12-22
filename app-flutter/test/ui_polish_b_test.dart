@@ -407,12 +407,22 @@ void main() {
       final usesTokens =
           entry.value.contains('Spacing.') || entry.value.contains('AppRadius.');
       final usesMotion = entry.value.contains('Motion.');
+      // Dart part 共享所属库的 import，必须双向声明。
+      var librarySource = entry.value;
+      final owner = RegExp(r"^part of '([^'/]+\.dart)';", multiLine: true)
+          .firstMatch(entry.value);
+      if (owner != null && (usesTokens || usesMotion)) {
+        final start = entry.key.lastIndexOf(r'\') + 1;
+        final libraryPath = entry.key.substring(0, start) + owner.group(1)!;
+        librarySource = src[libraryPath]!;
+        expect(librarySource, contains("part '${entry.key.substring(start)}';"));
+      }
       if (usesTokens) {
-        expect(entry.value.contains('core/theme/tokens.dart'), isTrue,
+        expect(librarySource.contains('core/theme/tokens.dart'), isTrue,
             reason: '${entry.key} 引用 spacing/radius 令牌但缺 tokens.dart import');
       }
       if (usesMotion) {
-        expect(entry.value.contains('core/theme/motion.dart'), isTrue,
+        expect(librarySource.contains('core/theme/motion.dart'), isTrue,
             reason: '${entry.key} 引用 Motion 令牌但缺 motion.dart import');
       }
     }

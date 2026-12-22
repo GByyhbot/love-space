@@ -113,7 +113,10 @@ void main() {
 
     test('09：气泡双击手势 + 乐观 toggle + 爱心飞行动画接线', () {
       final page = _read('lib/features/chat/messages_page.dart');
-      expect(page.contains('onDoubleTapDown'), isTrue,
+      expect(page, contains("part 'message_rows.dart';"));
+      final rows = _read('lib/features/chat/message_rows.dart');
+      expect(rows, contains("part of 'messages_page.dart';"));
+      expect(rows.contains('onDoubleTapDown'), isTrue,
           reason: '双击落点捕获');
       expect(page.contains('toggleChatLike'), isTrue,
           reason: '复用每记录点赞落库（不自创后端字段）');
