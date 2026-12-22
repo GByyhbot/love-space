@@ -134,7 +134,7 @@ class TogetherController extends Notifier<TogetherState> {
       final err = api.writeResponseError(r);
       if (err != null) return err;
       if (kind == 'ledger' && owner != null && !store.confirmsLedger(r, owner, clientId)) {
-        return queueLedger('未收到有效账单回执，请核对账单后再试');
+        return await queueLedger('未收到有效账单回执，请核对账单后再试');
       }
       await load();
       return null;
