@@ -662,8 +662,10 @@ final dioProvider = FutureProvider<Dio>((ref) async {
   await ensureSessionCookie(jar, base);
   final dio=buildDio(base, jar);
   final health=ref.read(routeHealthProvider);
-  Future<void> publish(String dest) async {
-    if(!ref.mounted || dest==base)return;
+  bool published = false;
+  Future<void> publish(String dest, int revision) async {
+    if (!ref.mounted || dest == base || published || revision != health.revision) return;
+    published = true;
     health.next=dest;
     ref.invalidate(baseProvider);
     try {await storeLastRoute(dest);}catch(_){}
@@ -674,8 +676,14 @@ final dioProvider = FutureProvider<Dio>((ref) async {
     onResponse:(r,h){
       h.next(r);
       if(ref.mounted && r.statusCode==200 && r.requestOptions.baseUrl==base && health.switched!=null){
-        unawaited(health.choose(base,recovery:true).then((dest) async {
-          if(dest!=null && ref.mounted)await publish(dest);
+        final session = starts[r.requestOptions];
+        if (session != _sessionEpoch || published) return;
+        final selection = health.choose(base, recovery: true);
+        final revision = health.revision;
+        unawaited(selection.then((dest) async {
+          if (dest != null && session == _sessionEpoch) {
+            await publish(dest, revision);
+          }
         }));
       }
     },
@@ -686,18 +694,35 @@ final dioProvider = FutureProvider<Dio>((ref) async {
         h.next(e);return;
       }
       try{
-        final dest=await health.choose(base);
-        if(dest!=null && ref.mounted && starts[r]==_sessionEpoch){
-          await ensureSessionCookie(jar,dest);
-          if(!ref.mounted || starts[r]!=_sessionEpoch){h.next(e);return;}
-          if(replayable(r)){
-            final retry=r.copyWith(baseUrl:dest,extra:{...r.extra,'rerouted':true});
-            retry.headers.removeWhere((k,v)=>k.toLowerCase()=='cookie');
-            final result=await dio.fetch<dynamic>(retry);
-            if(starts[r]==_sessionEpoch) await publish(dest);
-            h.resolve(result);return;
+        final selection = health.choose(base);
+        final revision = health.revision;
+        bool current() => ref.mounted && starts[r] == _sessionEpoch &&
+            revision == health.revision && r.cancelToken?.isCancelled != true;
+        final dest = await selection;
+        if (dest != null && current()) {
+          await ensureSessionCookie(jar, dest);
+          if (!current()) {
+            h.next(e);
+            return;
           }
-          await publish(dest);
+          // 无限流由 SSE 自己重建，否则换线通知和通用重放会同时开流。
+          if (replayable(r) && r.path != AppConfig.ssePath) {
+            final retry = r.copyWith(
+              baseUrl: dest,
+              headers: Map<String, dynamic>.of(r.headers)
+                ..removeWhere((k, _) => k.toLowerCase() == 'cookie'),
+              extra: {...r.extra, 'rerouted': true},
+            );
+            final result = await dio.fetch<dynamic>(retry);
+            if (starts[r] != _sessionEpoch || r.cancelToken?.isCancelled == true) {
+              h.next(DioException(requestOptions: r, type: DioExceptionType.cancel));
+              return;
+            }
+            if (result.extra['offline'] != true) await publish(dest, revision);
+            h.resolve(result);
+            return;
+          }
+          await publish(dest, revision);
         }
       }on DioException catch(err){h.next(err);return;}catch(_){}
       h.next(e);

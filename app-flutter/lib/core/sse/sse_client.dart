@@ -53,7 +53,14 @@ class SseState {
   final String? lastError;
 }
 
+Duration sseRetryDelay(int attempt) {
+  final step = (attempt - 1).clamp(0, 4);
+  return Duration(milliseconds: (AppConfig.sseRetryBase.inMilliseconds * (1 << step))
+      .clamp(AppConfig.sseRetryBase.inMilliseconds, AppConfig.sseRetryCap.inMilliseconds));
+}
+
 class SseClient extends Notifier<SseState> {
+  String? _streamBase;
   bool _running = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -73,7 +80,9 @@ class SseClient extends Notifier<SseState> {
   SseState build() {
     ref.onDispose(_teardown);
     ref.listen(baseProvider,(prev,next){
-      if(next.hasValue && _running && _foreground && state.phase==SsePhase.connected){
+      if (next.isLoading || next.hasError || next.value == null) return;
+      if (_running && _foreground && _streamBase != null &&
+          next.value != _streamBase) {
         unawaited(_connect());
       }
     });
@@ -136,6 +145,7 @@ class SseClient extends Notifier<SseState> {
       _cancel!.cancel('sse closed');
     }
     _cancel = null;
+    _streamBase = null;
     unawaited(_streamSub?.cancel());
     _streamSub = null;
   }
@@ -164,6 +174,7 @@ class SseClient extends Notifier<SseState> {
     }
     if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
     try {
+      _streamBase = sse.options.baseUrl;
       final rsp = await sse.get<ResponseBody>(
         AppConfig.ssePath,
         cancelToken: cancel,
@@ -177,6 +188,7 @@ class SseClient extends Notifier<SseState> {
         ),
       );
       if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
+      _streamBase = rsp.requestOptions.baseUrl;
       final code = rsp.statusCode ?? 0;
       if (code == 401) {
         _unauthorized();
@@ -247,8 +259,7 @@ class SseClient extends Notifier<SseState> {
     if (_disposed || !_running || !_foreground) return;
     _closeStream();
     _attempt += 1;
-    final waitMs = (AppConfig.sseRetryBase.inMilliseconds * (1 << _attempt.clamp(0, 4)))
-        .clamp(AppConfig.sseRetryBase.inMilliseconds, AppConfig.sseRetryCap.inMilliseconds);
+    final waitMs = sseRetryDelay(_attempt).inMilliseconds;
     if (kDebugMode) debugPrint('[sse] $reason → 重连 #$_attempt in ${waitMs}ms');
     state = SseState(phase: SsePhase.idle, lastError: reason);
     _backoff = Timer(Duration(milliseconds: waitMs), _connect);

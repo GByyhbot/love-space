@@ -6,6 +6,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 bool transientFailure(Object error) =>
     error is DioException &&
+    error.type != DioExceptionType.cancel &&
+    error.requestOptions.cancelToken?.isCancelled != true &&
     (const {
           DioExceptionType.connectionError,
           DioExceptionType.connectionTimeout,
@@ -15,13 +17,15 @@ bool transientFailure(Object error) =>
         const {502, 503, 504}.contains(error.response?.statusCode));
 
 bool replayable(RequestOptions r) =>
+    r.cancelToken?.isCancelled != true &&
+    r.extra['rerouted'] != true &&
     r.path.startsWith('/api/') &&
     (r.method == 'GET' ||
         (r.method == 'POST' &&
             r.path == '/api/records' &&
             r.data is Map &&
             r.data['client_id'] is String &&
-            (r.data['client_id'] as String).isNotEmpty));
+            (r.data['client_id'] as String).trim().isNotEmpty));
 
 /// 优先窗口结束后，自动选线只等第一个成功结果。手动线路仍等其自身探测结束。
 Future<String?> firstHealthyRoute(
@@ -33,18 +37,19 @@ Future<String?> firstHealthyRoute(
   var remaining = probes.length;
   final checked = <String, Future<bool>>{};
   for (final entry in probes.entries) {
-    checked[entry.key] = entry.value.then<bool>((ok) => ok,
-        onError: (Object _) => false).then((ok) {
-      remaining--;
-      if (!winner.isCompleted) {
-        if (ok) {
-          winner.complete(entry.key);
-        } else if (remaining == 0) {
-          winner.complete(null);
-        }
-      }
-      return ok;
-    });
+    checked[entry.key] = entry.value
+        .then<bool>((ok) => ok, onError: (Object _) => false)
+        .then((ok) {
+          remaining--;
+          if (!winner.isCompleted) {
+            if (ok) {
+              winner.complete(entry.key);
+            } else if (remaining == 0) {
+              winner.complete(null);
+            }
+          }
+          return ok;
+        });
   }
   final preferred = checked[manual];
   if (preferred != null && await preferred) return manual;
@@ -61,10 +66,28 @@ class RouteHealth {
   String reason = '';
   DateTime? switched, checked;
   Future<String?>? _flight;
+  String? _from;
+  bool _recovering = false;
+  int _revision = 0;
+  int get revision => _revision;
+  final _probes = <String, Future<bool>>{};
+
+  void selectManual() {
+    _revision++;
+    _flight = null;
+    next = null;
+    switched = null;
+    checked = null;
+    _unreachable = null;
+    reason = '手动选线';
+    unawaited(save());
+  }
+
   final _history = <String, List<List<int>>>{};
   static const key = 'connection_samples_v1';
 
   Future<void> restore() async {
+    final revision = _revision;
     try {
       final raw = (await SharedPreferences.getInstance()).getString(key);
       if (raw == null) return;
@@ -74,11 +97,22 @@ class RouteHealth {
         if (rows != null) {
           _history.putIfAbsent(
             base,
-            () => rows.map((r) => List<int>.from(r)).toList(),
+            () => rows
+                .whereType<List>()
+                .where(
+                  (row) =>
+                      row.length == 4 &&
+                      row.every((v) => v is int && v >= 0) &&
+                      (row[2] as int) <= (row[1] as int),
+                )
+                .map((r) => List<int>.from(r))
+                .toList(),
           );
         }
       }
-      reason = data['reason'] as String? ?? '';
+      if (revision == _revision && reason.isEmpty) {
+        reason = data['reason'] as String? ?? '';
+      }
     } catch (_) {}
   }
 
@@ -117,7 +151,14 @@ class RouteHealth {
     return '24h 探测 ${(good * 100 / total).round()}% · $good/$total 次$mean';
   }
 
-  Future<bool> test(String base) async {
+  Future<bool> test(String base) => _probes.putIfAbsent(
+    base,
+    () => _test(base).whenComplete(() {
+      _probes.remove(base);
+    }),
+  );
+
+  Future<bool> _test(String base) async {
     final watch = Stopwatch()..start();
     var ok = false;
     try {
@@ -132,7 +173,11 @@ class RouteHealth {
 
   Future<String?> choose(String current, {bool recovery = false}) {
     if (!routes.contains(current)) return Future.value();
-    if (_flight != null) return _flight!;
+    if (_flight != null && current == _from) {
+      // 正常响应触发的首选回切不得消费故障切换的结果。
+      if (recovery == _recovering) return _flight!;
+      if (recovery) return Future.value();
+    }
     final time = now();
     if (_unreachable != null &&
         time.difference(_unreachable!) < const Duration(seconds: 30)) {
@@ -150,26 +195,34 @@ class RouteHealth {
       return Future.value();
     }
     if (recovery) checked = time;
-    return _flight = _select(
-      current,
-      recovery,
-    ).whenComplete(() => _flight = null);
+    _from = current;
+    _recovering = recovery;
+    final revision = ++_revision;
+    return _flight = _select(current, recovery, revision).whenComplete(() {
+      if (revision == _revision) _flight = null;
+    });
   }
 
-  Future<String?> _select(String current, bool recovery) async {
-    final choices = (recovery ? routes.take(1) : routes)
-        .where((s) => s != current && s.startsWith('https://'))
-        .toList();
-    final results = await Future.wait(choices.map(test));
-    final i = results.indexOf(true);
-    if (i < 0) {
+  Future<String?> _select(String current, bool recovery, int revision) async {
+    final probes = {
+      for (final route in recovery ? routes.take(1) : routes)
+        if (route != current && route.startsWith('https://'))
+          route: test(route),
+    };
+    final winner = await firstHealthyRoute(probes);
+    if (_revision != revision) return null;
+    if (winner == null) {
       if (!recovery) allFailed();
-      unawaited(save());
-      return null;
+    } else {
+      _unreachable = null;
+      switched = now();
+      reason = recovery ? '首选线路恢复' : '网络超时或网关不可用';
     }
-    switched = now();
-    reason = recovery ? '首选线路恢复' : '网络超时或网关不可用';
     unawaited(save());
-    return choices[i];
+    // 慢线路仍完成统计，但不阻塞换线，也不能覆盖当前决定。
+    if (winner != null && probes.length > 1) {
+      unawaited(Future.wait(probes.values).then((_) => save()));
+    }
+    return winner;
   }
 }

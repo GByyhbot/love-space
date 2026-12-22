@@ -26,6 +26,8 @@ class OfflineStore {
 
   void resetSession() {
     _session++;
+    _upload?.cancel('session changed');
+    _upload = null;
     _accepted.clear();
     _recent.clear();
     owner = null;
@@ -48,7 +50,16 @@ class OfflineStore {
   final status = ValueNotifier<bool>(false);
   bool get offline => status.value;
   set offline(bool value) => status.value = value;
-  bool _syncing = false;
+  CancelToken? _upload;
+  Future<void> _queueTail = Future<void>.value();
+
+  // 仅串行化本地队列读写，网络上传不能阻塞新账单入队。
+  Future<T> _queue<T>(Future<T> Function() action) {
+    final result = _queueTail.then((_) => action());
+    _queueTail = result.then<void>((_) {}, onError: (Object _) {});
+    return result;
+  }
+
   int pending = 0;
   static String hash(String s) => sha256.convert(utf8.encode(s)).toString();
   Future<String?> scope() async {
@@ -287,35 +298,50 @@ class OfflineStore {
       return false;
     }
     try {
-      await storage.write(key: 'queue_${hash(user)}', value: '1');
-      await storage.write(
-        key: prefix(user) + clientId,
-        value: jsonEncode(data),
-      );
-      if (_session != session || owner != user) return true;
-      offline = true;
-      pending++;
-      return true;
+      final key = prefix(user) + clientId;
+      final encoded = jsonEncode(data);
+      return await _queue(() async {
+        if (session != _session || user != owner) return false;
+        final previous = await storage.read(key: key);
+        if (previous != null && previous != encoded) return false;
+        await storage.write(key: 'queue_${hash(user)}', value: '1');
+        if (previous == null) await storage.write(key: key, value: encoded);
+        if (_session == session && owner == user) {
+          offline = true;
+          if (previous == null) pending++;
+        }
+        return true;
+      });
     } catch (_) {
       return false;
     }
   }
 
   Future<int> flush(Dio dio, String user) async {
-    if (_syncing || user.isEmpty || user != owner) return 0;
-    _syncing = true;
+    if (_upload != null || user.isEmpty || user != owner) return 0;
+    final cancel = CancelToken();
+    _upload = cancel;
     final session = _session;
+    final marker = 'queue_${hash(user)}';
+    final userPrefix = prefix(user);
     bool current() => _session == session && owner == user;
     var done = 0;
     try {
-      if (!await storage.containsKey(key: 'queue_${hash(user)}')) return 0;
-      final items =
-          (await storage.readAll()).entries
-              .where((e) => e.key.startsWith(prefix(user)))
-              .toList()
-            ..sort((a, b) => a.key.compareTo(b.key));
-      if (!current()) return 0;
-      pending = items.length;
+      final items = await _queue(() async {
+        if (!current() || !await storage.containsKey(key: marker)) {
+          return <MapEntry<String, String>>[];
+        }
+        final rows =
+            (await storage.readAll()).entries
+                .where((e) => e.key.startsWith(userPrefix))
+                .toList()
+              ..sort((a, b) => a.key.compareTo(b.key));
+        if (current()) {
+          pending = rows.length;
+          if (rows.isEmpty) await storage.delete(key: marker);
+        }
+        return rows;
+      });
       for (final item in items) {
         if (!current()) break;
         Object? payload;
@@ -331,21 +357,36 @@ class OfflineStore {
             item.key != prefix(user) + clientId) {
           continue;
         }
-        final r = await dio.post('/api/records', data: payload);
-        if (!current()) break;
-        if (r.statusCode == 401) break;
-        if (r.statusCode == 200 && r.data is Map && r.data['id'] != null) {
+        final r = await dio.post(
+          '/api/records',
+          data: payload,
+          cancelToken: cancel,
+        );
+        if (!current() ||
+            r.statusCode == 401 ||
+            r.statusCode == 429 ||
+            (r.statusCode ?? 0) >= 500) {
+          break;
+        }
+        final id = r.data is Map ? r.data['id'] : null;
+        if (r.statusCode != 200 || id is! String || id.trim().isEmpty) continue;
+        await _queue(() async {
+          if (!current() || await storage.read(key: item.key) != item.value) {
+            return;
+          }
+          if (!current()) return;
           await storage.delete(key: item.key);
-          if (!current()) break;
+          if (!current()) return;
           done++;
           if (pending > 0) pending--;
-        }
+          if (pending == 0) await storage.delete(key: marker);
+        });
       }
     } catch (_) {
       // Keep the same client_id on the next verified connection.
     } finally {
-      _syncing = false;
+      if (identical(_upload, cancel)) _upload = null;
     }
-    return done;
+    return current() ? done : 0;
   }
 }

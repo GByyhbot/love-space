@@ -733,10 +733,16 @@ class NotifyTaskHandler extends TaskHandler {
 
   /// 网络恢复 / 死链强切：10s 周期探测 /api/status。
   /// 距上次事件 >=25s 且探针 200 时，**无论 _sseSub 是否为空**，强掐旧流/在途请求并立即重连。
-  Future<void> _probe() async {
+  Future<void>? _activeProbe;
+
+  Future<void> _probe() =>
+      _activeProbe ??= _probeOnce().whenComplete(() => _activeProbe = null);
+
+  Future<void> _probeOnce() async {
     if (_destroyed || !_running) return;
     if (_waitingForSession) return;
     final observed = _sseCancel;
+    final generation = _generation;
     final stale = _now().difference(_lastEventAt) >= kStaleStreamThreshold;
     if ((_sseSub != null || _connecting) && !stale) {
       return;
@@ -753,7 +759,8 @@ class NotifyTaskHandler extends TaskHandler {
       }
       if (_destroyed || !_running) return;
       // 探测等候期间可能已切线或收到新心跳，不要掐断已经恢复的流。
-      if (_waitingForSession || !identical(observed, _sseCancel)) return;
+      if (_waitingForSession || generation != _generation ||
+          !identical(observed, _sseCancel)) return;
       if (_sseSub != null && _now().difference(_lastEventAt) < kStaleStreamThreshold) return;
       if (code == 200) {
         if (_backoffTimer != null || _sseSub == null || stale) {
@@ -771,6 +778,7 @@ class NotifyTaskHandler extends TaskHandler {
   Future<void> probeForTest() => _probe();
 
   void _forceTearDownConnection() {
+    ++_generation;
     final prevCancel = _sseCancel;
     _sseCancel = null;
     prevCancel?.cancel('reconnect');

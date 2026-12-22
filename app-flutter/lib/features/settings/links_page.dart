@@ -266,10 +266,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
 
   Future<void> _useRoute(String base) async {
     final health=ref.read(api.routeHealthProvider);
-    health.reason='手动选线';
-    health.switched=null;
-    health.next=null;
-    health.save();
+    health.selectManual();
     await useLinkRoute(
       base,
       invalidateBase: () => ref.invalidate(api.baseProvider),
