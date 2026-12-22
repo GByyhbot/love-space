@@ -111,19 +111,37 @@ class TogetherController extends Notifier<TogetherState> {
   /// 🔴 段 A（7-C）：`validateAppStatus` 放行 4xx——显式判 `writeResponseError`，
   /// 失败返回 detail 原文且**不 reload**（不刷新假数据，签名沿用 String?）。
   Future<String?> add(String kind, Map<String, dynamic> body) async {
-    if (_disposed) return null;
-    final owner=api.offlineStore.owner;
-    final payload={'kind':kind,'body':body,'client_id':api.newClientId()};
+    if (_disposed) return '页面已关闭，请重新加载';
+    final store = api.offlineStore;
+    final owner = store.owner;
+    final session = store.session;
+    final clientId = api.newClientId();
+    final payload = {'kind': kind, 'body': body, 'client_id': clientId};
+    const expired = '登录会话已变更，请重新加载';
+    bool current() => !_disposed && session == store.session && owner == store.owner;
+    Future<String?> queueLedger(String failure) async {
+      if (owner == null || !current()) return expired;
+      final queued = await store.enqueue(owner, payload);
+      if (!current()) return expired;
+      return queued ? '已离线保存，联网后自动同步' : failure;
+    }
+
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (kind == 'ledger' && (owner == null || !current())) return expired;
       final r = await dio.post('/api/records', data: payload);
+      if (kind == 'ledger' && !current()) return expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
+      if (kind == 'ledger' && owner != null && !store.confirmsLedger(r, owner, clientId)) {
+        return queueLedger('未收到有效账单回执，请核对账单后再试');
+      }
       await load();
       return null;
     } catch (e) {
-      if(kind=='ledger' && owner!=null && transientFailure(e) &&
-          await api.offlineStore.enqueue(owner,payload)){return '已离线保存，联网后自动同步';}
+      if (kind == 'ledger' && transientFailure(e)) {
+        return queueLedger(api.errorDetail(e));
+      }
       return api.errorDetail(e);
     }
   }

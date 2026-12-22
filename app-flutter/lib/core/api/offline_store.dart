@@ -24,6 +24,7 @@ class OfflineStore {
   final _accepted = <String, int>{};
   int _serial = 0;
   int _session = 0;
+  int get session => _session;
 
   void resetSession() {
     _session++;
@@ -309,6 +310,18 @@ class OfflineStore {
     );
   }
 
+  // 在线首发与离线补传共用同一份后端回执契约。
+  bool confirmsLedger(Response<dynamic> response, String user, String clientId) {
+    final ack = response.data;
+    if (response.statusCode != 200 || ack is! Map || response.extra['offline'] == true) {
+      return false;
+    }
+    final id = ack['id'];
+    return id is String && id.trim().isNotEmpty &&
+        ack['kind'] == 'ledger' && ack['author'] == user &&
+        ack['client_id'] == clientId;
+  }
+
   String prefix(String user) => 'ledger_${hash(user)}_';
   Future<bool> enqueue(String user, Map<String, dynamic> data) async {
     final session = _session;
@@ -391,16 +404,7 @@ class OfflineStore {
             (r.statusCode ?? 0) >= 500) {
           break;
         }
-        final ack = r.data;
-        if (r.statusCode != 200 || ack is! Map || r.extra['offline'] == true) {
-          continue;
-        }
-        final id = ack['id'];
-        if (id is! String || id.trim().isEmpty ||
-            ack['kind'] != 'ledger' || ack['author'] != user ||
-            ack['client_id'] != clientId) {
-          continue;
-        }
+        if (!confirmsLedger(r, user, clientId)) continue;
         await _queue(() async {
           if (!current() || await storage.read(key: item.key) != item.value) {
             return;
