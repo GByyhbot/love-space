@@ -91,6 +91,7 @@ class NotifyTaskHandler extends TaskHandler {
   Dio? _dio;
   StreamSubscription<String>? _sseSub;
   bool _waitingForSession = false;
+  int _sessionChecksLeft = 0;
   String? _rejected;
   int _generation = 0;
   @visibleForTesting
@@ -166,6 +167,7 @@ class NotifyTaskHandler extends TaskHandler {
   Future<void> onStart(DateTime timestamp, TaskStarter starter) async {
     final generation = ++_generation;
     debugPrintSynchronously('[LocationRecovery] dart onStart');
+    _probeTimer?.cancel();
     _running = true;
     _destroyed = false;
     await NotifySessionStore.removeLegacy();
@@ -235,6 +237,7 @@ class NotifyTaskHandler extends TaskHandler {
     _partnerName = session.partner;
     _rejected = null;
     _waitingForSession = false;
+    _sessionChecksLeft = 0;
   }
 
   Future<void> _refreshSession() async {
@@ -256,6 +259,7 @@ class NotifyTaskHandler extends TaskHandler {
     if (_waitingForSession || _destroyed) return;
     ++_generation;
     _waitingForSession = true;
+    _sessionChecksLeft = 3;
     _rejected = NotifySessionStore.fingerprint(_token);
     _token = '';
     _forceTearDownConnection();
@@ -740,7 +744,14 @@ class NotifyTaskHandler extends TaskHandler {
 
   Future<void> _probeOnce() async {
     if (_destroyed || !_running) return;
-    if (_waitingForSession) return;
+    if (_waitingForSession) {
+      // 主引擎刷新信号可能早于 401 到达。只查本地安全正本，不用旧凭据联网。
+      if (_sessionChecksLeft > 0) {
+        _sessionChecksLeft--;
+        await _refreshSession();
+      }
+      return;
+    }
     final observed = _sseCancel;
     final generation = _generation;
     final stale = _now().difference(_lastEventAt) >= kStaleStreamThreshold;
@@ -781,6 +792,7 @@ class NotifyTaskHandler extends TaskHandler {
 
   void _forceTearDownConnection() {
     ++_generation;
+    _carry = '';
     final prevCancel = _sseCancel;
     _sseCancel = null;
     prevCancel?.cancel('reconnect');

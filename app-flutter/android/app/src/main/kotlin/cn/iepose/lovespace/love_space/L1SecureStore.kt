@@ -37,7 +37,6 @@ object L1SecureStore {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORM = "AES/GCM/NoPadding"
     private const val GCM_TAG_BITS = 128
-    private const val IV_BYTES = 12
 
     private fun prefs(ctx: Context): SharedPreferences =
         ctx.applicationContext.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
@@ -92,46 +91,53 @@ object L1SecureStore {
         }
     }
 
-    private fun write(ctx: Context, k: String, v: String?): Boolean {
-        if (v == null) {
-            prefs(ctx).edit().remove(k).apply()
-            return true
-        }
+    // 兼容既有三个键，任一字段失败时整组失效，绝不拼接新旧会话。
+    internal fun sealSession(
+        cookie: String?,
+        baseUrl: String?,
+        seal: (String) -> String?,
+    ): Map<String, String>? {
+        if (cookie.isNullOrBlank() || baseUrl.isNullOrBlank()) return null
+        return mapOf(
+            KEY_EXPECTED to (seal("1") ?: return null),
+            KEY_COOKIE to (seal(cookie) ?: return null),
+            KEY_BASE to (seal(baseUrl) ?: return null),
+        )
+    }
+
+    @Synchronized
+    fun saveSession(ctx: Context, cookie: String?, baseUrl: String?) {
+        runCatching {
+            val key = getOrCreateKey()
+            val values = key?.let { secret ->
+                sealSession(cookie, baseUrl) { encrypt(secret, it) }
+            }
+            val editor = prefs(ctx).edit().clear()
+            values?.forEach { (name, value) -> editor.putString(name, value) }
+            editor.apply()
+            if (values == null) android.util.Log.w("L1SecureStore", "recovery unavailable")
+        }.onFailure { clearAll(ctx) }
+    }
+
+    fun readExpectedOn(ctx: Context): Boolean = runCatching {
+        val stored = prefs(ctx).getString(KEY_EXPECTED, null) ?: return false
         val key = getOrCreateKey() ?: return false
-        val enc = encrypt(key, v) ?: return false
-        prefs(ctx).edit().putString(k, enc).apply()
-        return true
-    }
+        decrypt(key, stored) == "1"
+    }.getOrDefault(false)
 
-    private fun read(ctx: Context, k: String): String? {
-        val stored = prefs(ctx).getString(k, null) ?: return null
+    // 同一份偏好快照，只打开一次 Keystore。避免 data class 自动打印凭据。
+    internal class Recovery(val cookie: String?, val base: String?)
+
+    internal fun readSession(ctx: Context): Recovery? {
+        val snapshot = prefs(ctx).all
+        val expected = snapshot[KEY_EXPECTED] as? String ?: return null
         val key = getOrCreateKey() ?: return null
-        return decrypt(key, stored)
+        if (decrypt(key, expected) != "1") return null
+        fun field(name: String) = (snapshot[name] as? String)?.let { decrypt(key, it) }
+        return Recovery(field(KEY_COOKIE), field(KEY_BASE))
     }
 
-    fun writeExpectedOn(ctx: Context, on: Boolean): Boolean =
-        write(ctx, KEY_EXPECTED, if (on) "1" else "0")
-
-    fun writeCookie(ctx: Context, cookie: String): Boolean = write(ctx, KEY_COOKIE, cookie)
-
-    fun writeBaseUrl(ctx: Context, base: String): Boolean = write(ctx, KEY_BASE, base)
-
-    /** 一次性刷新三项（登录态/线路变更/toggle 成功后调用；任一项失败不影响其余）。 */
-    fun writeAll(ctx: Context, expectedOn: Boolean, cookie: String?, baseUrl: String?) {
-        if (!writeExpectedOn(ctx, expectedOn)) {
-            android.util.Log.w("L1SecureStore", "write expected_on failed")
-        }
-        cookie?.let { if (!writeCookie(ctx, it)) android.util.Log.w("L1SecureStore", "write cookie failed") }
-        baseUrl?.let { if (!writeBaseUrl(ctx, it)) android.util.Log.w("L1SecureStore", "write baseUrl failed") }
-    }
-
-    fun readExpectedOn(ctx: Context): Boolean = read(ctx, KEY_EXPECTED) == "1"
-
-    fun readCookie(ctx: Context): String? = read(ctx, KEY_COOKIE)
-
-    fun readBaseUrl(ctx: Context): String? = read(ctx, KEY_BASE)
-
-    /** 登出 / 401 时彻底清空 L1 原生恢复副本（开关态、会话 Cookie、线路地址）。 */
+    @Synchronized
     fun clearAll(ctx: Context) {
         runCatching { prefs(ctx).edit().clear().apply() }
             .onFailure { android.util.Log.w("L1SecureStore", "clearAll failed") }

@@ -195,13 +195,14 @@ object PeerLocNative {
                 LocationRecoveryDiagnostics.recordResumeBranch("already_running")
                 return true
             }
-            if (!L1SecureStore.readExpectedOn(ctx)) {
+            val saved = L1SecureStore.readSession(ctx)
+            if (saved == null) {
                 LocationRecoveryDiagnostics.recordResumeBranch("expected_off")
                 log("resume: expected_on=false, skip")
                 return false
             }
-            val cookie = L1SecureStore.readCookie(ctx)
-            val base = L1SecureStore.readBaseUrl(ctx)
+            val cookie = saved.cookie
+            val base = saved.base
             if (cookie.isNullOrBlank() || base.isNullOrBlank()) {
                 LocationRecoveryDiagnostics.recordResumeBranch("missing_persisted_session")
                 log("resume: missing cookie/base in secure store, skip")
@@ -323,13 +324,10 @@ object PeerLocNative {
                 "toggle" -> {
                     val args = call.arguments() as? Map<*, *>
                     val enable = args?.get("enable") == true
-                    sessionCookie = args?.get("cookie") as? String
-                    baseUrl = args?.get("baseUrl") as? String
-                    val r = toggle(context, enable)
-                    // 凭据/线路变更即刷新安全副本（enable=false 已在 toggle 里落 false）
-                    if (enable && r["ok"] == true) {
-                        L1SecureStore.writeAll(context, expectedOn = true,
-                            cookie = sessionCookie, baseUrl = baseUrl)
+                    val r = synchronized(PeerLocNative) {
+                        sessionCookie = args?.get("cookie") as? String
+                        baseUrl = args?.get("baseUrl") as? String
+                        toggle(context, enable)
                     }
                     result.success(r)
                 }
@@ -444,7 +442,7 @@ object PeerLocNative {
     fun toggle(context: Context, enable: Boolean): Map<String, Any?> {
         if (!enable) {
             stop()
-            L1SecureStore.writeExpectedOn(context, false)
+            L1SecureStore.clearAll(context)
             return mapOf("ok" to true, "reason" to "", "detail" to detailMap(context))
         }
         // 权限系统真实状态分开回报（缺前台/缺后台两种 reason，Dart 对应引导）
@@ -480,7 +478,7 @@ object PeerLocNative {
         start(context)
         val running = collectorRunning()
         if (running) {
-            L1SecureStore.writeAll(context, expectedOn = true, cookie = sessionCookie, baseUrl = baseUrl)
+            L1SecureStore.saveSession(context, sessionCookie, baseUrl)
             LocationWatchdog.ensureScheduled(context)
         }
         val reason = if (running) "" else "采集启动失败（前台服务未运行或被系统拒绝），请重启 App 后重试"

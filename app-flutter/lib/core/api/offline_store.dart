@@ -18,6 +18,7 @@ class OfflineStore {
   static const _maxBytes = 512 * 1024;
   static const _refresh = Duration(minutes: 10);
   static const _lifetime = Duration(days: 7);
+  final _reads = <String, Future<String?>>{};
   final _writes = <String, Future<void>>{};
   final _recent = <String, (String, int)>{};
   final _accepted = <String, int>{};
@@ -28,6 +29,7 @@ class OfflineStore {
     _session++;
     _upload?.cancel('session changed');
     _upload = null;
+    _reads.clear();
     _accepted.clear();
     _recent.clear();
     owner = null;
@@ -168,16 +170,26 @@ class OfflineStore {
         .whenComplete(() {
           if (identical(_writes[id], task)) _writes.remove(id);
         });
+    _reads.remove(id);
     _writes[id] = task;
     return task;
   }
 
   Future<Object?> get(String scope, String key) async {
     final id = 'summary_${scope}_$key';
+    final session = _session;
     try {
-      await _writes[id];
-      final raw = await storage.read(key: id);
-      if (raw == null) return null;
+      // 并发读取共享一次解密。独立解码，调用方修改列表不会污染其他页面。
+      while (_writes.containsKey(id)) {
+        await _writes[id];
+        if (session != _session) return null;
+      }
+      late final Future<String?> read;
+      read = _reads[id] ??= storage.read(key: id).whenComplete(() {
+        if (identical(_reads[id], read)) _reads.remove(id);
+      });
+      final raw = await read;
+      if (session != _session || raw == null) return null;
       final pair = jsonDecode(raw) as List;
       if (pair.length != 2) return null;
       final age = _clock().millisecondsSinceEpoch - (pair.first as int);

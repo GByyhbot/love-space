@@ -97,26 +97,40 @@ final class NotifySessionStore {
   }
 
   Future<NotifySession?> read() async {
-    try {
-      final raw = await _storage.read(key: profileKey);
-      if (raw == null) return null;
-      final profile = jsonDecode(raw);
-      if (profile is! Map) return null;
-      final id = profile['myId'];
-      final partner = profile['partner'];
-      if (id is! String || id.trim().isEmpty || partner is! String) return null;
-      final base = await _storage.read(key: SessionKeys.lastRoute);
-      if (base == null || !AppConfig.effectiveRoutes.contains(base)) {
+    final revision = _revision;
+    for (var attempt = 0; attempt < 3; attempt++) {
+      if (revision != _revision) return null;
+      try {
+        final session = await _readOnce();
+        return revision == _revision ? session : null;
+      } on FormatException {
         return null;
+      } catch (_) {
+        // 仅在安全存储抛错时短暂重试，缺失、已退出和身份不匹配立即停止。
+        if (attempt == 2) return null;
+        await Future<void>.delayed(Duration(milliseconds: 200 << attempt));
       }
-      final token = await _storage.read(key: SessionKeys.token);
-      if (!_valid(token) || profile['binding'] != fingerprint(token!)) {
-        return null;
-      }
-      if (await _storage.read(key: profileKey) != raw) return null;
-      return NotifySession(base, token, id, partner);
-    } catch (_) {
+    }
+    return null;
+  }
+
+  Future<NotifySession?> _readOnce() async {
+    final raw = await _storage.read(key: profileKey);
+    if (raw == null) return null;
+    final profile = jsonDecode(raw);
+    if (profile is! Map) return null;
+    final id = profile['myId'];
+    final partner = profile['partner'];
+    if (id is! String || id.trim().isEmpty || partner is! String) return null;
+    final base = await _storage.read(key: SessionKeys.lastRoute);
+    if (base == null || !AppConfig.effectiveRoutes.contains(base)) {
       return null;
     }
+    final token = await _storage.read(key: SessionKeys.token);
+    if (!_valid(token) || profile['binding'] != fingerprint(token!)) {
+      return null;
+    }
+    if (await _storage.read(key: profileKey) != raw) return null;
+    return NotifySession(base, token, id, partner);
   }
 }
