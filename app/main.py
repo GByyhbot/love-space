@@ -351,8 +351,10 @@ def _ai_proxy_target(raw: str) -> str:
         raise HTTPException(400, '缺少 x-target-url')
     try:
         parts = urlparse(raw)
-        port = parts.port  # 非法端口在这里抛 ValueError
-    except ValueError:
+        port = parts.port
+        if net_guard.origin(raw)[1] != parts.hostname or parts.username is not None:
+            raise ValueError
+    except (ValueError, httpx.InvalidURL):
         raise HTTPException(400, '目标地址无效')
     if parts.scheme not in ('http', 'https') or not parts.hostname:
         raise HTTPException(400, '目标地址无效')
@@ -363,6 +365,8 @@ def _ai_proxy_target(raw: str) -> str:
         infos = socket.getaddrinfo(parts.hostname, port or (443 if parts.scheme == 'https' else 80),
                                    proto=socket.IPPROTO_TCP)
     except OSError:
+        raise HTTPException(400, '目标地址无法解析')
+    if not infos:
         raise HTTPException(400, '目标地址无法解析')
     for info in infos:
         if not net_guard.is_public_ip(info[4][0]):
@@ -382,10 +386,10 @@ async def ai_proxy(request: Request, user=Depends(current_user)):
     try:
         async with httpx.AsyncClient(
                 timeout=httpx.Timeout(300.0, connect=15.0), follow_redirects=False,
-                trust_env=False, proxy=proxy) as client:
+                trust_env=False, transport=net_guard.PublicTransport(proxy=proxy)) as client:
             upstream = await client.post(target, content=body, headers=headers)
     except httpx.HTTPError as exc:
-        logging.getLogger('love.space').warning('ai proxy failed: %s %s', target, exc.__class__.__name__)
+        logging.getLogger('love.space').warning('ai proxy failed: %s %s', urlparse(target).hostname, exc.__class__.__name__)
         return JSONResponse(
             {'error': {'message': f'上游不可达（{exc.__class__.__name__}），请检查网络或 AI_PROXY 设置'}},
             status_code=502)
@@ -395,11 +399,7 @@ async def ai_proxy(request: Request, user=Depends(current_user)):
     host = urlparse(target).hostname or ''
     log = logging.getLogger('love.space')
     if upstream.status_code >= 400:
-        try:
-            detail = ((upstream.json() or {}).get('error') or {}).get('message', '')
-        except Exception:
-            detail = upstream.text[:240]
-        log.warning('ai proxy 失败 %s %s %.1fs %s', upstream.status_code, host, elapsed, (detail or '')[:240])
+        log.warning('ai proxy 失败 %s %s %.1fs', upstream.status_code, host, elapsed)
     else:
         log.warning('ai proxy 成功 %s %s %.1fs %dB', upstream.status_code, host, elapsed, len(upstream.content))
     media = (upstream.headers.get('content-type') or 'application/json').split(';')[0].strip()
@@ -3865,6 +3865,7 @@ async def music_stream(request: Request, u: str = '', provider: str = '', id: st
         timeout=httpx.Timeout(20.0, connect=8.0),
         trust_env=False,
         follow_redirects=True,
+        transport=music_online.music_transport(),
         event_hooks={'response': [net_guard.make_redirect_guard(_validate_music_redirect)]},
     )
     # 封面图片等静态 URL 仅放行真正光栅图片魔数，防止绕过音频校验透传 HTML/JSON

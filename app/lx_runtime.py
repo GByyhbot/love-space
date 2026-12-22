@@ -15,6 +15,8 @@ from pathlib import Path
 
 import httpx
 
+from . import net_guard
+
 log = logging.getLogger('love.lx')
 _ROOT = Path(__file__).parent
 _manifest = json.loads((_ROOT / 'lx_sources.json').read_text('utf8'))
@@ -46,7 +48,7 @@ def _decode(name, raw):
 async def _download(name):
     revision = _manifest['revision']
     url = f'https://raw.githubusercontent.com/pdone/lx-music-source/{revision}/{name}/latest.js'
-    async with httpx.AsyncClient(timeout=8, trust_env=False) as client:
+    async with httpx.AsyncClient(transport=net_guard.PublicTransport(), timeout=8, trust_env=False) as client:
         response = await client.get(url)
         response.raise_for_status()
         return response.content

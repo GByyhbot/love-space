@@ -133,15 +133,17 @@ def _validate_drama_redirect(target_url: str) -> None:
         pass
 
 
-def _client(proxy_url=None, **kw):
+def _client(proxy_url=None, *, capy=False, **kw):
     from . import net_guard
     kw.setdefault('timeout', httpx.Timeout(15.0, connect=8.0))
     kw.setdefault('follow_redirects', True)
     if kw.get('follow_redirects'):
         kw.setdefault('event_hooks', {'response': [net_guard.make_redirect_guard(_validate_drama_redirect)]})
-    if _transport is None and proxy_url:
-        kw['proxy'] = proxy_url
-    return httpx.AsyncClient(trust_env=False, transport=_transport, **kw)
+    try:
+        transport = _transport if _transport is not None else net_guard.watch_transport(proxy_url, capy=capy)
+    except ValueError:
+        raise DramaError('请检查服务端 WATCH_PROXY 配置', 403) from None
+    return httpx.AsyncClient(trust_env=False, transport=transport, **kw)
 
 
 def _with_token(url, token):
@@ -185,14 +187,14 @@ async def _get_json(base, path, provider=None, token=''):
     target = _with_token(base + path, token)
     for attempt in (0, 1):
         try:
-            async with _client() as c:
+            async with _client(capy=True, follow_redirects=False) as c:
                 r = await c.get(target, headers=headers)
         except Exception as exc:                  # 上游没起来 / 网络不通
             last = ('连不上', exc)
             log.warning('drama upstream failed: %s%s (try %s) %s',
                         base, path, attempt + 1, exc)
         else:
-            if r.status_code < 400:
+            if 200 <= r.status_code < 300:
                 try:
                     payload = r.json()
                 except Exception:
@@ -216,19 +218,24 @@ async def _get_json(base, path, provider=None, token=''):
 
 async def _open_media(url, proxy_url=None, *, base='', token='', headers=None, timeout=12):
     """Re-evaluate routing on every hop. Never forward service credentials to a CDN."""
+    service_chain = bool(base)
     for _ in range(6):
         parsed = urlsplit(url)
-        own = bool(base and watch_shared._same_origin(url, base))
+        own = service_chain and watch_shared._same_origin(url, base)
+        service_chain = own
         local = watch_shared.is_private_or_lan_host(url)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None or (local and not own):
             raise DramaError('片源地址无效')
         request_headers = {'User-Agent': HLS_UA, 'Accept-Encoding': 'identity', **(headers or {})}
+        if not own:
+            request_headers = {k: v for k, v in request_headers.items()
+                               if k.lower() not in ('authorization', 'proxy-authorization', 'host')}
         target = url
         if own and token:
             request_headers['Authorization'] = f'Bearer {token}'
             if 'token' not in httpx.URL(url).params:
                 target = _with_token(url, token)
-        client = _client(proxy_url=None if local else proxy_url, follow_redirects=False,
+        client = _client(proxy_url=None if local or own else proxy_url, capy=own, follow_redirects=False,
                          timeout=httpx.Timeout(timeout, connect=8.0))
         try:
             resp = await client.send(client.build_request('GET', target, headers=request_headers), stream=True)

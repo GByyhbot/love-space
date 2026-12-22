@@ -127,7 +127,6 @@ def plugins_dir() -> Path:
 
 def _make_client(proxy_url: str | None = None, timeout: float = 15.0, follow_redirects: bool = True) -> httpx.AsyncClient:
     from . import net_guard
-    resolve_dns = _transport is None and not proxy_url
     kwargs: dict = {
         'trust_env': False,
         'follow_redirects': follow_redirects,
@@ -135,12 +134,15 @@ def _make_client(proxy_url: str | None = None, timeout: float = 15.0, follow_red
     }
     if follow_redirects:
         kwargs['event_hooks'] = {
-            'response': [net_guard.make_redirect_guard(lambda u: assert_public_url(u, resolve_dns=resolve_dns))],
+            'response': [net_guard.make_redirect_guard(assert_public_url)],
         }
     if _transport is not None:
         kwargs['transport'] = _transport
-    elif proxy_url:
-        kwargs['proxy'] = proxy_url
+    else:
+        try:
+            kwargs['transport'] = net_guard.watch_transport(proxy_url)
+        except ValueError:
+            raise HppError('请检查服务端 WATCH_PROXY 配置', 403, 'NETWORK') from None
     return httpx.AsyncClient(**kwargs)
 
 
@@ -757,6 +759,13 @@ def _sniff_image_mime(data: bytes, fallback: str = 'image/jpeg') -> str:
     return fallback
 
 
+async def _media_get(client, url, headers):
+    try:
+        return await client.get(url, headers=headers)
+    except httpx.HTTPError:
+        raise HppError('媒体地址不可用，请检查来源和网络配置', 502, 'NETWORK') from None
+
+
 async def fetch_image(c, token: str) -> tuple[bytes, str]:
     info = _verify_token(PURPOSE_WATCH_IMG, token)
     url = assert_public_url(str(info.get('u') or ''))
@@ -765,7 +774,7 @@ async def fetch_image(c, token: str) -> tuple[bytes, str]:
         proxy_url = load_proxy_config(c).get('effective_proxy_url') or None
     headers = info.get('h') if isinstance(info.get('h'), dict) else {'User-Agent': DEFAULT_UA}
     async with _make_client(proxy_url=proxy_url, timeout=15.0) as client:
-        r = await client.get(url, headers=headers)
+        r = await _media_get(client, url, headers)
     if r.status_code >= 400:
         raise HppError(f'图片加载失败：HTTP {r.status_code}', 502)
     data = _apply_aes_transform(r.content, info.get('tr'))
@@ -1051,7 +1060,7 @@ async def serve_stream(c, token: str, range_header: str = '') -> tuple[str, dict
 
     if fmt == 'hls' or '.m3u8' in url.lower():
         async with _make_client(proxy_url=proxy_url, timeout=20.0) as client:
-            r = await client.get(url, headers=headers)
+            r = await _media_get(client, url, headers)
         if r.status_code >= 400:
             raise HppError(f'播放清单加载失败：HTTP {r.status_code}', 502)
         raw = _apply_aes_transform(r.content[:MAX_PLAYLIST_BYTES], trs.get('playlist'))
@@ -1097,7 +1106,7 @@ async def serve_part(c, token: str, range_header: str = '') -> tuple[str, dict, 
 
     if is_sub or tr:
         async with _make_client(proxy_url=proxy_url, timeout=20.0) as client:
-            r = await client.get(url, headers=headers)
+            r = await _media_get(client, url, headers)
         if r.status_code >= 400:
             raise HppError(f'分片加载失败：HTTP {r.status_code}', 502)
         raw = _apply_aes_transform(r.content, tr)

@@ -192,6 +192,9 @@ def get_netease_cookie() -> str:
             return ''
     if 'netease_cookie' in saved:
         return str(saved.get('netease_cookie') or '').strip()
+    # 服务器配置的账号不能随 App 中临时改写的 API 地址迁移。
+    if get_api_base() != os.getenv('MUSIC_API_BASE', '').strip().rstrip('/'):
+        return ''
     return (os.environ.get('NETEASE_COOKIE') or '').strip()
 
 
@@ -224,6 +227,11 @@ def get_public_config() -> dict:
         'go_music_configured': bool(music_lx.gateway()),
         'server_managed': bool(env_base) and not saved_base,
     }
+
+
+def music_transport():
+    return net_guard.PublicTransport(private_origins=net_guard.configured(
+        'MUSIC_API_BASE', 'MUSIC_GO_API_BASE', 'MUSIC_KUGOU_API_BASE'))
 
 
 def _configured_api_host() -> str:
@@ -262,6 +270,8 @@ def music_url(raw, max_len: int = 700, allow_http_cdn: bool = False) -> str:
         raw = 'https://' + raw[7:]
     try:
         parts = urlparse(raw)
+        if parts.username is not None or parts.port == 0:
+            return ''
     except ValueError:
         return ''
     host = (parts.hostname or '').lower()
@@ -288,10 +298,11 @@ async def _ncm_api_call(
     headers = dict(_NETEASE_HEADERS)
     if cookie:
         headers['Cookie'] = cookie
-        resp = await client.post(url, params=params, json={'cookie': cookie}, headers=headers)
+        resp = await client.post(url, params=params, json={'cookie': cookie}, headers=headers, follow_redirects=False)
         if resp.status_code != 405:
             return resp
-        return await client.get(url, params={**params, 'cookie': cookie}, headers=headers)
+        # 兼容只支持 GET 的服务，Cookie 仅放请求头，避免进入访问日志。
+        return await client.get(url, params=params, headers=headers, follow_redirects=False)
     return await client.get(url, params=params, headers=headers)
 
 
@@ -397,7 +408,7 @@ async def _search_netease_direct(client: httpx.AsyncClient, term: str, limit: in
             resp = await client.post(
                 url,
                 data={'s': term, 'type': '1', 'limit': str(limit), 'offset': '0', 'total': 'true'},
-                headers=headers,
+                headers=headers, follow_redirects=False,
             )
             resp.raise_for_status()
             payload = resp.json()
@@ -669,7 +680,7 @@ async def fetch_lyrics(provider: str, song_id: str = '', title: str = '', artist
             return hit[1]
 
     result = None
-    async with httpx.AsyncClient(timeout=8.0, trust_env=False, follow_redirects=True) as client:
+    async with httpx.AsyncClient(transport=music_transport(), timeout=8.0, trust_env=False, follow_redirects=True) as client:
         if via_go:
             try:
                 lyric = await music_lx.lyrics(client, provider, sid)
@@ -728,6 +739,7 @@ async def check_song_downloadable(
 ) -> dict:
     """实际探测一首歌是否能拉取到有效音频流（非 HTML/404 拦截页）。"""
     async with httpx.AsyncClient(
+        transport=music_transport(),
         timeout=httpx.Timeout(12.0, connect=6.0),
         trust_env=False,
         follow_redirects=True,
@@ -786,7 +798,7 @@ async def search_online_music(q: str, limit: int = 20, source: str = '') -> dict
     used_provider = provider
     last_err = None
     try:
-        async with httpx.AsyncClient(timeout=10.0, trust_env=False, follow_redirects=True) as client:
+        async with httpx.AsyncClient(transport=music_transport(), timeout=10.0, trust_env=False, follow_redirects=True) as client:
             if provider in music_lx.SOURCES:
                 items = await music_lx.search(client, provider, term, limit, music_url, direct=bool(script))
             elif provider == 'meting':
@@ -994,7 +1006,7 @@ async def resolve_audio_candidates(
                     elif u:
                         _add(fallback_candidates, u)
         except Exception as exc:
-            log.debug('self-hosted song url resolve failed: %s', exc)
+            log.debug('self-hosted song url resolve failed: %s', type(exc).__name__)
 
     # /song/url/match 仅返回其他平台的裸链接，无法确认演唱者和版本，跳过。
     # 3. 开源 GDStudio 网易云解析（仅当自建源未拿到完整音频时才请求，避免无谓阻塞）
@@ -1271,9 +1283,10 @@ async def import_song_to_library(
                     detected = fmt
                     return
             except Exception as exc:
-                log.debug('music download candidate failed (%s): %s', url, exc)
+                log.debug('music download candidate failed: %s', type(exc).__name__)
 
     async with httpx.AsyncClient(
+        transport=music_transport(),
         timeout=httpx.Timeout(30.0, connect=10.0),
         trust_env=False,
         follow_redirects=True,

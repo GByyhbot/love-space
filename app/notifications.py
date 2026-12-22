@@ -1,22 +1,21 @@
-import ipaddress
 import json
 import os
 import smtplib
-import socket
 import ssl
 import threading
-import time
 from email.message import EmailMessage
 from urllib.parse import urlparse
 
 import httpx
 
+from . import net_guard
+
 
 def validate_url(url):
     parsed = urlparse(url)
-    if parsed.scheme != 'https' or not parsed.hostname or parsed.username or parsed.password:
+    if parsed.scheme != 'https' or not parsed.hostname or parsed.username is not None:
         raise ValueError('通知地址需要使用 HTTPS，并且不能在地址中包含用户名密码')
-    if parsed.port and parsed.port != 443:
+    if parsed.port not in (None, 443):
         raise ValueError('通知地址需要使用标准 HTTPS 端口')
     return parsed.hostname
 
@@ -62,14 +61,31 @@ _host_cache_lock = threading.Lock()
 _HOST_CACHE_TTL = 0  # 每次投递现解现验，避免 10 分钟 DNS 缓存窗口导致 DNS Rebinding
 
 
-def check_host(host):
-    from . import net_guard
-    allowed = set(filter(None, os.getenv('NOTIFY_ALLOWED_PRIVATE_HOSTS', '').split(',')))
-    if host in allowed:
-        return
-    for info in socket.getaddrinfo(host, None):
-        if not net_guard.is_public_ip(info[4][0]):
-            raise ValueError('通知目的地不是公网地址；自建服务请由管理员配置允许列表')
+def _allowed():
+    return {h.strip().lower().rstrip('.') for h in os.getenv('NOTIFY_ALLOWED_PRIVATE_HOSTS', '').split(',') if h.strip()}
+
+
+def check_host(host, port=None):
+    return net_guard.resolve_public_ips(host, port, allowed_private_hosts=_allowed())
+
+
+class _CheckedSMTP:
+    # 在实际建连时校验并固定地址。smtplib 保留原始 _host，SSL 和 STARTTLS 都按域名验签。
+    def _get_socket(self, host, port, timeout):
+        return super()._get_socket(check_host(host, port)[0], port, timeout)
+
+
+class CheckedSMTP(_CheckedSMTP, smtplib.SMTP):
+    pass
+
+
+class CheckedSMTPSSL(_CheckedSMTP, smtplib.SMTP_SSL):
+    pass
+
+
+def _client():
+    return httpx.Client(transport=net_guard.NotificationTransport(_allowed()),
+                        timeout=15, follow_redirects=False, trust_env=False)
 
 
 def send(kind, config, title, body, event_id):
@@ -77,13 +93,12 @@ def send(kind, config, title, body, event_id):
     url = os.getenv('PUBLIC_URL', '').rstrip('/')
     body = body + ('\n' + url if url else '')
     if kind == 'smtp':
-        check_host(config['host'])
         message = EmailMessage()
         message['Subject'], message['From'], message['To'] = title, config['from'], config['to']
         message['Message-ID'] = f'<{event_id}@love-space.local>'
         message.set_content(body)
         port = int(config['port'])
-        client = smtplib.SMTP_SSL(config['host'], port, timeout=15, context=ssl.create_default_context()) if port == 465 else smtplib.SMTP(config['host'], port, timeout=15)
+        client = CheckedSMTPSSL(config['host'], port, timeout=15, context=ssl.create_default_context()) if port == 465 else CheckedSMTP(config['host'], port, timeout=15)
         with client:
             if port == 587:
                 client.starttls(context=ssl.create_default_context())
@@ -120,19 +135,19 @@ def send(kind, config, title, body, event_id):
         payload = {'msg_type': 'text', 'content': {'text': title + '\n' + body}}
     elif kind == 'ntfy':
         ntfy_url = config['host'].rstrip('/') + '/' + config['topic'].lstrip('/')
-        check_host(urlparse(ntfy_url).hostname)
-        with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+        validate_url(ntfy_url)
+        with _client() as client:
             response = client.post(ntfy_url, data=(title + '\n' + body).encode('utf-8'),
                                    headers={'Title': 'LoveSpace', 'Tags': 'heart', 'Idempotency-Key': event_id})
             response.raise_for_status()
         return
     else:
         endpoint, payload = config['url'], {'id': event_id, 'title': title, 'body': body, 'url': url}
-    check_host(validate_url(endpoint))
+    validate_url(endpoint)
     headers = {'Idempotency-Key': event_id}
     if kind == 'webhook' and config.get('token'):
         headers['Authorization'] = 'Bearer ' + config['token']
-    with httpx.Client(timeout=15, follow_redirects=False, trust_env=False) as client:
+    with _client() as client:
         response = client.post(endpoint, json=payload, headers=headers)
         response.raise_for_status()
         if kind != 'webhook':

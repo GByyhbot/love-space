@@ -133,7 +133,7 @@ def assert_public_url(url: str, *, resolve_dns: bool = False) -> str:
         try:
             net_guard.resolve_public_ips(parsed.hostname, parsed.port)
         except OSError:
-            pass
+            raise HppError('无法解析目标地址', 502, 'NETWORK') from None
         except ValueError:
             raise HppError('不允许访问内网或回环地址', 403, 'NETWORK') from None
     return url

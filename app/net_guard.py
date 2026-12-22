@@ -1,7 +1,9 @@
 """统一外发网络 SSRF 防护与响应内容嗅探助手。"""
 from __future__ import annotations
 
+import asyncio
 import ipaddress
+import os
 import socket
 from urllib.parse import urljoin, urlsplit
 
@@ -55,21 +57,22 @@ def resolve_public_ips(host: str, port: int | None = None, *, allowed_private_ho
     h = (host or '').strip().lower().rstrip('.')
     if not h:
         raise ValueError('目标地址无效')
-    if allowed_private_hosts and h in allowed_private_hosts:
-        return [h]
-    if is_blocked_hostname(h):
+    allowed = bool(allowed_private_hosts and h in allowed_private_hosts)
+    if h in ('localhost', 'localhost.localdomain', 'metadata.google.internal', 'metadata') or h.endswith('.localhost'):
+        raise ValueError('目标地址不可用')
+    if not allowed and is_blocked_hostname(h):
         raise ValueError('目标地址指向内网或保留地址，已拒绝')
     infos = socket.getaddrinfo(h, port, proto=socket.IPPROTO_TCP)
     ips: list[str] = []
     for info in infos:
         addr = info[4][0]
-        if not is_public_ip(addr):
+        if not is_public_ip(addr) and not (allowed and _lan(addr)):
             raise ValueError('目标地址指向内网或保留地址，已拒绝')
         if addr not in ips:
             ips.append(addr)
     if not ips:
         raise ValueError('目标地址无法解析')
-    return ips
+    return sorted(ips, key=lambda ip: ipaddress.ip_address(ip).version)
 
 
 def detect_raster_image_mime(head: bytes) -> str | None:
@@ -96,3 +99,111 @@ def make_redirect_guard(validator):
                 target = urljoin(str(response.request.url), loc)
                 validator(target)
     return _on_response
+
+
+# 只有部署侧声明的服务可以使用私网。例外不包含回环、链路本地或共享地址。
+_LAN = tuple(ipaddress.ip_network(n) for n in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'))
+
+
+def _lan(ip):
+    value = ipaddress.ip_address(ip)
+    if value.version == 6 and value.ipv4_mapped:
+        value = value.ipv4_mapped
+    return any(value in subnet for subnet in _LAN)
+
+
+def origin(value):
+    url = httpx.URL(value)
+    host = url.raw_host.decode('ascii').lower()
+    if (url.scheme not in ('http', 'https') or not host or url.userinfo
+            or '%' in host or '\\' in host or url.port == 0):
+        raise ValueError('外部地址格式不正确')
+    return url.scheme, host, url.port or (443 if url.scheme == 'https' else 80)
+
+
+def configured(*names):
+    result = set()
+    for name in names:
+        value = os.getenv(name, '').strip()
+        if value:
+            try:
+                result.add(origin(value))
+            except (ValueError, httpx.InvalidURL):
+                continue
+    return result
+
+
+def _destination(request, private_origins):
+    try:
+        key = origin(request.url)
+        _, host, port = key
+        allowed = {host.rstrip('.')} if key in private_origins else None
+        return resolve_public_ips(host, port, allowed_private_hosts=allowed)
+    except ValueError as exc:
+        raise httpx.ConnectError('目标地址不符合外发策略', request=request) from exc
+    except OSError as exc:
+        raise httpx.ConnectError('目标地址解析失败', request=request) from exc
+
+
+def _pinned(request, address):
+    # 不改原请求，保留 httpx 的相对跳转、Cookie 域和响应 URL 语义。
+    url = request.url
+    headers = request.headers.copy()
+    headers['host'] = url.netloc.decode('ascii')
+    headers.pop('proxy-authorization', None)
+    return httpx.Request(
+        request.method, url.copy_with(host=address), headers=headers, stream=request.stream,
+        extensions={**request.extensions, 'sni_hostname': url.raw_host.decode('ascii')},
+    )
+
+
+class PublicTransport(httpx.AsyncHTTPTransport):
+    """逐跳检查实际发出的 URL。禁用池内跨域 IP 连接复用，保留 TLS 域名校验。"""
+
+    def __init__(self, *, private_origins=(), proxy=None):
+        self.private_origins = frozenset(private_origins)
+        self.tunnel = bool(proxy and httpx.URL(proxy).scheme in ('http', 'https'))
+        super().__init__(proxy=proxy, trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+
+    async def handle_async_request(self, request):
+        # httpx 在重定向时继承 extensions。外部链接不能借跳转进入已授权服务。
+        current = (request.url.scheme, request.url.netloc)
+        initial = request.extensions.setdefault('love_initial_origin', current)
+        if initial != current:
+            request.extensions['love_initial_origin'] = None
+        permitted = self.private_origins if initial == current else ()
+        timeout = request.extensions.get('timeout', {}).get('connect')
+        try:
+            addresses = await asyncio.wait_for(
+                asyncio.to_thread(_destination, request, permitted), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            raise httpx.ConnectTimeout('目标地址解析超时', request=request) from exc
+        # HTTP CONNECT 由管理员指定的上游解析域名，需在该代理同步限制出站。
+        # httpcore 的 CONNECT 使用目标名验证证书，不能直接以 IP 替换。
+        if self.tunnel and request.url.scheme == 'https':
+            outgoing = _pinned(request, request.url.host)
+            return await super().handle_async_request(outgoing)
+        for index, address in enumerate(addresses[:2]):
+            try:
+                return await super().handle_async_request(_pinned(request, address))
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                if index or len(addresses) == 1:
+                    raise
+
+
+class NotificationTransport(httpx.HTTPTransport):
+    def __init__(self, allowed):
+        self.private_origins = {('https', host, 443) for host in allowed}
+        super().__init__(trust_env=False, limits=httpx.Limits(max_keepalive_connections=0))
+
+    def handle_request(self, request):
+        if request.url.scheme != 'https' or request.url.port not in (None, 443):
+            raise httpx.ConnectError('通知地址需要标准 HTTPS 端口', request=request)
+        address = _destination(request, self.private_origins)[0]
+        return super().handle_request(_pinned(request, address))
+
+
+def watch_transport(proxy=None, *, capy=False):
+    if proxy and proxy != os.getenv('WATCH_PROXY', '').strip():
+        raise ValueError('服务端一起看代理需由管理员在 WATCH_PROXY 中配置')
+    return PublicTransport(private_origins=configured('CAPY_BASE') if capy and not proxy else (), proxy=proxy)

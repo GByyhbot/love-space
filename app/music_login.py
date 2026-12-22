@@ -191,7 +191,7 @@ async def login_status(user=Depends(current_user)):
     if not ncm or not cookie:
         return {'netease': {'logged_in': False, 'nickname': '', 'vip_type': 0, 'vip_label': ''}}
     try:
-        async with httpx.AsyncClient(timeout=8, trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=music_online.music_transport(), timeout=8, trust_env=False, follow_redirects=False) as client:
             resp = await music_online._ncm_api_call(
                 client, ncm, '/user/account', {'timestamp': int(time.time() * 1000)}, cookie,
             )
@@ -209,7 +209,7 @@ async def login_status(user=Depends(current_user)):
                 }}
             return {'netease': {'logged_in': False, 'expired': True, 'nickname': '', 'vip_type': 0, 'vip_label': ''}}
     except Exception as exc:
-        log.warning('netease login status check failed: %s', exc)
+        log.warning('netease login status check failed: %s', type(exc).__name__)
         return {'netease': {'logged_in': False, 'error': '暂时无法核验网易云状态', 'nickname': '', 'vip_type': 0, 'vip_label': ''}}
 
 
@@ -221,10 +221,10 @@ async def login(form: Login, request: Request, user=Depends(current_user)):
     limit, window = {'sms': (1, 60), 'verify': (5, 300), 'qr': (6, 60), 'poll': (60, 60)}[action]
     rate_limit(request, 'music-login-' + action + '-' + user['id'], limit, window)
     try:
-        async with httpx.AsyncClient(timeout=12, trust_env=False, follow_redirects=False) as client:
+        async with httpx.AsyncClient(transport=music_online.music_transport(), timeout=12, trust_env=False, follow_redirects=False) as client:
             return await _login(client, form, user['id'])
     except HTTPException:
         raise
     except Exception as exc:
-        log.warning('music login %s/%s failed: %s', form.platform, form.action, exc)
+        log.warning('music login %s/%s failed: %s', form.platform, form.action, type(exc).__name__)
         raise HTTPException(422, '音乐登录服务暂时不可用，请检查服务器配置或稍后重试') from None
