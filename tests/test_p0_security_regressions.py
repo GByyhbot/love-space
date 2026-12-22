@@ -14,7 +14,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from app import db, hpp_host, main as main_mod
+from app import db, hpp_host, main as main_mod, music_routes
 
 HEADERS = {'X-Love-Space': '1'}
 
@@ -25,9 +25,9 @@ def _png_bytes(color=(120, 180, 210)):
     return buf.getvalue()
 
 
-def test_music_lx_imported_in_main():
-    assert hasattr(main_mod, 'music_lx')
-    assert hasattr(main_mod.music_lx, 'PLATFORMS')
+def test_music_lx_imported_in_music_routes():
+    assert hasattr(music_routes, 'music_lx')
+    assert hasattr(music_routes.music_lx, 'PLATFORMS')
 
 
 def test_pose_ai_history_blocks_partner_private_media_idor(client_a, client_b):

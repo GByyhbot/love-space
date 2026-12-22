@@ -1,4 +1,4 @@
-from app import exif_meta, main as m
+from app import exif_meta, album_routes as m
 
 
 def test_b1_cluster_anchored_to_cover_within_100m(monkeypatch):

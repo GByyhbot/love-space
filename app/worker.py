@@ -17,7 +17,7 @@ try:
 except Exception:
     _HEIF_OK = False
 
-from . import db, backup_health
+from . import db, backup_health, upload_parts
 from . import peer
 from .db import connect, dumps, now
 from . import period
@@ -568,12 +568,7 @@ def cleanup():
         for media in c.execute("SELECT * FROM media WHERE status!='processing' AND created<?", (now() - 30 * 86400,)).fetchall():
             if media['id'] not in used:
                 remove_media(c, media)
-    for path in (db.DATA / 'tmp').glob('resume-*'):
-        try:
-            if path.suffix in {'.part', '.done'} and now() - path.stat().st_mtime > 86400:
-                path.unlink(missing_ok=True)
-        except FileNotFoundError:
-            pass
+    upload_parts.expire()
     for path in (db.DATA / 'tmp').glob('*.zip'):
         if now() - path.stat().st_mtime > 86400:
             path.unlink(missing_ok=True)

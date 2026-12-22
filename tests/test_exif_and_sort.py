@@ -145,7 +145,7 @@ def _item(mid, created, taken_at=None):
 
 def test_sort_upload_ignores_taken_at():
     """硬反例①：默认（upload）口径不偷用拍摄时间——A 拍得早但传得晚，仍排最前。"""
-    from app.main import _photo_sort_key
+    from app.album_routes import _photo_sort_key
 
     a = _item('A', 1000, taken_at=100)      # 2020 年拍的，2026 传（created 大）
     b = _item('B', 900, taken_at=2000)      # 拍得晚，但传得早
@@ -154,7 +154,7 @@ def test_sort_upload_ignores_taken_at():
 
 
 def test_sort_taken_puts_no_time_at_bottom():
-    from app.main import _photo_sort_key
+    from app.album_routes import _photo_sort_key
 
     items = [_item('no1', 5000), _item('t1', 100, taken_at=3000), _item('t2', 200, taken_at=1000)]
     ordered = sorted(items, key=lambda it: _photo_sort_key(it, 'taken'))
@@ -163,7 +163,7 @@ def test_sort_taken_puts_no_time_at_bottom():
 
 def test_cursor_paging_never_breaks_bottom_group():
     """硬反例②：5 有时间 + 5 无时间，limit=3 翻页拼回全序，无重无漏。"""
-    from app.main import _after_cursor, _photo_sort_key
+    from app.album_routes import _after_cursor, _photo_sort_key
 
     items = []
     for i in range(5):
@@ -197,7 +197,7 @@ def test_cursor_paging_never_breaks_bottom_group():
 
 def test_map_excludes_photos_without_gps(monkeypatch):
     """无 GPS 永不进返回集。"""
-    from app import main as m
+    from app import album_routes as m
 
     fake = [
         {**{'id': 'p1'}, 'created': 1.0, 'taken_at': 1.0, 'has_gps': True,
@@ -214,7 +214,7 @@ def test_map_excludes_photos_without_gps(monkeypatch):
 
 def test_map_cluster_counts_conserve(monkeypatch):
     """聚合总数守恒：sum(count) == total_with_gps（bbox 内）。"""
-    from app import main as m
+    from app import album_routes as m
 
     fake = []
     for i in range(7):
@@ -228,7 +228,7 @@ def test_map_cluster_counts_conserve(monkeypatch):
 
 
 def test_map_bbox_filter(monkeypatch):
-    from app import main as m
+    from app import album_routes as m
 
     fake = [
         {'id': 'in', 'created': 1.0, 'taken_at': None, 'has_gps': True,
