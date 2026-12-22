@@ -41,6 +41,7 @@ import '../../core/ui/hold_to_confirm.dart' show HoldToConfirmButton;
 import '../chat/chat_toast.dart' show ChatToastTone, chatToastProvider;
 import '../timeline/image_viewer.dart' show mediaFileExtension;
 import 'album_controller.dart';
+import 'album_rendering.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/theme/motion.dart';
@@ -115,9 +116,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   static const double _swipeThreshold = 80.0;
   static const double _maxScale = 5.0;
 
-  String get _base => ref.watch(chatBaseProvider).value ?? '';
-  Map<String, String>? get _headers =>
-      ref.watch(mediaCookieHeadersProvider).value;
+  final _preloads = AlbumPreloadQueue();
 
   /// 缩放态：放大超过 1× 即视为「已放大」，解锁单指平移、锁翻页/下拉。
   bool get _zoomed => _scale > 1.01;
@@ -133,6 +132,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
     super.initState();
     // 初始索引写入：网格页据此预滚动（首帧前先对齐）
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _photos.isEmpty) return;
       ref.read(albumViewerIndexProvider.notifier).state = _index;
       _preloadNeighbors();
       ref
@@ -143,6 +143,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
 
   @override
   void dispose() {
+    _preloads.cancel();
     _page.dispose();
     _zoom.dispose();
     super.dispose();
@@ -151,15 +152,16 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   /// 相邻预加载：用同一个 CachedNetworkImageProvider（URL + Cookie 头），
   /// 让快速翻页时前后两张已在缓存中，不长时间白屏。
   void _preloadNeighbors() {
-    if (!mounted || _base.isEmpty) return;
-    for (final i in [_index - 1, _index + 1]) {
-      if (i < 0 || i >= _photos.length) continue;
-      final p = _photos[i];
+    _preloads.schedule(_index, _photos.length, (i) {
+      if (!mounted || i >= _photos.length || ModalRoute.of(context)?.isCurrent == false) return;
+      final base = ref.read(chatBaseProvider).value;
+      final headers = ref.read(mediaCookieHeadersProvider).value;
+      if (base == null || base.isEmpty || headers == null) return;
       precacheImage(
-        CachedNetworkImageProvider(mediaUrl(_base, p.id), headers: _headers),
+        CachedNetworkImageProvider(mediaUrl(base, _photos[i].id), headers: headers),
         context,
       ).catchError((_) {});
-    }
+    });
   }
 
   void _onPageChanged(int i) {
@@ -405,6 +407,8 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   @override
   Widget build(BuildContext context) {
     if (_photos.isEmpty) return const SizedBox.shrink();
+    final base = ref.watch(chatBaseProvider).value ?? '';
+    final headers = ref.watch(mediaCookieHeadersProvider).value;
     final meta = ref.watch(
         albumControllerProvider.select((s) => s.recordMeta[_current.recordId]));
     // 仅在确认为相册直传记录时再读当前用户 id，避免未鉴权单元测试拉起 authProvider 定时器
@@ -449,8 +453,8 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
                     itemBuilder: (_, i) => _PhotoPage(
                       key: ValueKey(_photos[i].id),
                       photo: _photos[i],
-                      base: _base,
-                      headers: _headers,
+                      base: base,
+                      headers: headers,
                       zoom: _zoom,
                       active: i == _index,
                       heroEnabled: heroEnabled,

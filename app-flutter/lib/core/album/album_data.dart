@@ -304,19 +304,17 @@ String _monthKeyOfEpoch(double? epoch) {
 
 /// 组内排序（稳定：同键用原序保序）。
 List<PhotoItem> _sortInGroup(List<PhotoItem> src, AlbumSort sort) {
-  final indexed = <int, PhotoItem>{
-    for (var i = 0; i < src.length; i++) i: src[i],
-  };
-  final order = indexed.keys.toList()
+  // 直接用列表下标打破平局，不再为每个月额外构造一份索引表。
+  final order = List<int>.generate(src.length, (i) => i, growable: false)
     ..sort((a, b) {
-      final pa = indexed[a]!, pb = indexed[b]!;
+      final pa = src[a], pb = src[b];
       final ca = sort == AlbumSort.taken ? (pa.takenAt ?? -1) : pa.created;
       final cb = sort == AlbumSort.taken ? (pb.takenAt ?? -1) : pb.created;
       if (ca != cb) return cb.compareTo(ca); // 新在前
       if (pa.created != pb.created) return pb.created.compareTo(pa.created);
       return a.compareTo(b);
     });
-  return [for (final i in order) indexed[i]!];
+  return [for (final i in order) src[i]];
 }
 
 /// 月份标题：yyyy-MM → 「YYYY 年 M 月」；空 → 「还没有填日期」
@@ -480,12 +478,9 @@ List<PhotoItem> mergePhotoVideo(List<PhotoItem> photos, List<PhotoItem> videos,
     for (final p in merged)
       if (p.id.isNotEmpty && seen.add(p.id)) p,
   ];
-  final indexed = <int, PhotoItem>{
-    for (var i = 0; i < deduped.length; i++) i: deduped[i],
-  };
-  final order = indexed.keys.toList()
+  final order = List<int>.generate(deduped.length, (i) => i, growable: false)
     ..sort((a, b) {
-      final pa = indexed[a]!, pb = indexed[b]!;
+      final pa = deduped[a], pb = deduped[b];
       // 2.9.2：upload 锚点 = media.created（绝不用 body.date，修 album_only 沉底 bug）；
       // taken 口径下视频一律按「无拍摄时间」处理（规格裁定 3）。
       if (sort == AlbumSort.taken) {
@@ -497,5 +492,5 @@ List<PhotoItem> mergePhotoVideo(List<PhotoItem> photos, List<PhotoItem> videos,
       if (pa.created != pb.created) return pb.created.compareTo(pa.created);
       return a.compareTo(b); // 稳定：原序（照片在前）
     });
-  return [for (final i in order) indexed[i]!];
+  return [for (final i in order) deduped[i]];
 }

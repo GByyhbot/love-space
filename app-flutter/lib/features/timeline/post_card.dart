@@ -25,6 +25,7 @@ import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/liquid_glass_menu.dart';
 import '../chat/media_bubble_widgets.dart' show SongCardView;
 import 'comment_sheet.dart';
+import 'post_media.dart';
 import 'composer_sheet.dart';
 import 'image_viewer.dart';
 import 'timeline_controller.dart';
@@ -50,13 +51,7 @@ class PostCard extends ConsumerWidget {
         SpaceUser(id: record.author, name: '?', username: '');
     final title = b['title']?.toString() ?? '';
     final content = b['content']?.toString() ?? '';
-    final media = record.media
-        .whereType<Map>()
-        .map((m) => ChatMedia.fromJson(m.cast<String, dynamic>()))
-        .toList();
-    final images = media.where((m) => m.mime.startsWith('image/')).toList();
-    final videos = media.where((m) => m.mime.startsWith('video/')).toList();
-    final voices = media.where((m) => m.mime.startsWith('audio/')).toList();
+    final (:images, :videos, :voices) = ref.watch(postMediaProvider(record.media));
     final liked = record.likes.contains(me.user.id);
 
     // 滚动性能修复：动态卡位于可滚动 ListView.builder 内，禁用逐卡动态实时模糊

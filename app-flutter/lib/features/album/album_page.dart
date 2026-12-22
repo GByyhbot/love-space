@@ -41,6 +41,7 @@ import '../settings/settings_widgets.dart'
     show SettingsSegmented, filledFieldDecoration, showFormSheet;
 import '../timeline/photo_upload_sheet.dart';
 import 'album_controller.dart';
+import 'album_rendering.dart';
 import 'album_cover_tile.dart';
 import 'album_lock_sheets.dart';
 
@@ -843,9 +844,9 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
     final radius = albumThumbRadius(cols);
     final picking = st.coverPickAlbum.isNotEmpty;
     final items = st.items;
-    final photoIndex = <PhotoItem, int>{
-      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
-    };
+    final photoIndex = ref.watch(albumPhotoIndexProvider);
+    final decodeWidth = albumDecodeWidth(MediaQuery.sizeOf(context).width,
+        MediaQuery.devicePixelRatioOf(context), cols);
     final motion = ref.watch(spaceAppearanceProvider).motion;
 
     return [
@@ -884,6 +885,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
                     item: items[i],
                     photoIndexOf: photoIndex[items[i]] ?? -1,
                     photosOnly: st.photos,
+                    decodeWidth: decodeWidth,
                     coverPicking: picking,
                     radius: radius,
                     activeLongPress: _activeLongPressId == items[i].id,
@@ -919,10 +921,10 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
     final cols = st.gridColumns;
     final spacing = cols == 4 ? 3.0 : 4.0;
     final radius = albumThumbRadius(cols);
-    final groups = groupPhotosByMonth(items, sort: st.sort);
-    final photoIndex = <PhotoItem, int>{
-      for (var i = 0; i < st.photos.length; i++) st.photos[i]: i,
-    };
+    final groups = ref.watch(albumMonthsProvider);
+    final photoIndex = ref.watch(albumPhotoIndexProvider);
+    final decodeWidth = albumDecodeWidth(MediaQuery.sizeOf(context).width,
+        MediaQuery.devicePixelRatioOf(context), cols);
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final headerBg = cs.surface.withValues(alpha: 0.96);
@@ -1013,6 +1015,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
                           item: p,
                           photoIndexOf: photoIndex[p] ?? -1,
                           photosOnly: st.photos,
+                          decodeWidth: decodeWidth,
                           coverPicking: picking,
                           radius: radius,
                           activeLongPress: _activeLongPressId == p.id,
@@ -1783,6 +1786,7 @@ class _MonthHeaderDelegate extends SliverPersistentHeaderDelegate {
 class _Thumb extends ConsumerWidget {
   const _Thumb({
     required this.item,
+    required this.decodeWidth,
     required this.photoIndexOf,
     required this.photosOnly,
     required this.coverPicking,
@@ -1792,6 +1796,7 @@ class _Thumb extends ConsumerWidget {
   });
 
   final PhotoItem item;
+  final int decodeWidth;
   final int photoIndexOf;
   final List<PhotoItem> photosOnly;
   final bool coverPicking;
@@ -1805,6 +1810,7 @@ class _Thumb extends ConsumerWidget {
     final headers = ref.watch(mediaCookieHeadersProvider).value;
     if (item.isVideo) {
       return _VideoThumb(
+        decodeWidth: decodeWidth,
         item: item,
         base: base,
         headers: headers,
@@ -1850,11 +1856,7 @@ class _Thumb extends ConsumerWidget {
               CachedNetworkImage(
                 imageUrl: mediaUrl(base, item.id),
                 httpHeaders: headers,
-                memCacheWidth:
-                    (MediaQuery.sizeOf(context).width / 3 *
-                            MediaQuery.devicePixelRatioOf(context))
-                        .round()
-                        .clamp(180, 540),
+                memCacheWidth: decodeWidth,
                 fit: BoxFit.cover,
                 width: double.infinity,
                 height: double.infinity,
@@ -1893,6 +1895,7 @@ class _Thumb extends ConsumerWidget {
 class _VideoThumb extends ConsumerWidget {
   const _VideoThumb({
     required this.item,
+    required this.decodeWidth,
     required this.base,
     required this.headers,
     required this.coverPicking,
@@ -1902,6 +1905,7 @@ class _VideoThumb extends ConsumerWidget {
   });
 
   final PhotoItem item;
+  final int decodeWidth;
   final String base;
   final Map<String, String>? headers;
   final bool coverPicking;
@@ -1914,6 +1918,7 @@ class _VideoThumb extends ConsumerWidget {
     if (localBytes != null) {
       return Image.memory(
         localBytes,
+        cacheWidth: decodeWidth,
         fit: BoxFit.cover,
         width: double.infinity,
         height: double.infinity,
@@ -2009,6 +2014,7 @@ class _VideoThumb extends ConsumerWidget {
                 if (localBytes != null) {
                   return Image.memory(
                     localBytes,
+                    cacheWidth: decodeWidth,
                     fit: BoxFit.cover,
                     width: double.infinity,
                     height: double.infinity,
@@ -2021,11 +2027,7 @@ class _VideoThumb extends ConsumerWidget {
                 return CachedNetworkImage(
                   imageUrl: mediaUrl(base, item.id, preview: false, poster: true),
                   httpHeaders: headers,
-                  memCacheWidth:
-                      (MediaQuery.sizeOf(context).width / 3 *
-                              MediaQuery.devicePixelRatioOf(context))
-                          .round()
-                          .clamp(180, 540),
+                  memCacheWidth: decodeWidth,
                   fit: BoxFit.cover,
                   width: double.infinity,
                   height: double.infinity,
