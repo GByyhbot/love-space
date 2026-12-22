@@ -3,24 +3,18 @@ package cn.iepose.lovespace.love_space
 import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
-import android.app.AppOpsManager
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.usage.UsageEvents
-import android.app.usage.UsageStatsManager
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
-import android.location.Address
-import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.net.ConnectivityManager
-import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
@@ -28,7 +22,6 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
-import android.os.UserManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -39,19 +32,7 @@ import java.io.OutputStreamWriter
 import java.lang.ref.WeakReference
 import java.net.HttpURLConnection
 import java.net.URL
-import java.text.SimpleDateFormat
-import java.util.Calendar
 import java.util.Locale
-import java.util.TimeZone
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
-import kotlin.math.abs
-import kotlin.math.cos
-import kotlin.math.sin
-import kotlin.math.sqrt
-import kotlin.math.atan2
-import kotlin.math.PI
 
 /**
  * 2.8.0 定位守护第 0 步 · 路线 B：原生 LocationManager 三 provider 采集 +
@@ -281,20 +262,17 @@ object PeerLocNative {
     private var activityRef: WeakReference<Activity>? = null
     private var pendingPermResult: MethodChannel.Result? = null
     private var pendingPermCode: Int = 0
-    private var lastStateEmitMs = 0L
-    private var lastUsagePullMs = 0L
-    private var lastUsageEmitMs = 0L
-    private var lastUsageRawCount = 0
-    private var lastPolicySummary = ""
-    private var appOff = false
 
-    // System Geocoder cache (Android OS Geocoder only; WGS84 inputs, throttled)
-    private val geocodeExecutor = Executors.newSingleThreadExecutor()
-    @Volatile private var cachedPlaceName = ""
-    @Volatile private var lastGeocodeLat: Double? = null
-    @Volatile private var lastGeocodeLng: Double? = null
-    @Volatile private var lastGeocodeAtMs = 0L
-    @Volatile private var geocodeInFlight = false
+    private val places = PeerPlaceLookup { log(it) }
+    private val reports = PeerDeviceReports(
+        handler, CHANNEL, { appContext }, { stateMessenger },
+        ::readNet, ::readWifi, ::fatal, { log(it) },
+    )
+    private val sourceCheck = LocationSourceCheck(
+        lock = this,
+        post = { task, delay -> handler.postDelayed(task, delay) },
+        remove = { task -> handler.removeCallbacks(task) },
+    )
 
     // fix7 心跳定时器态
     private var heartbeatReceiver: BroadcastReceiver? = null
@@ -800,12 +778,12 @@ object PeerLocNative {
             "signature" to signatureCheck(ctx),
             "lastFlushAt" to lastFlushWallMs,
             "locationRecovery" to LocationRecoveryDiagnostics.snapshot(lastReceivedAt, lastFlushWallMs),
-            "lastStateEmitAt" to lastStateEmitMs,
-            "lastUsagePullAt" to lastUsagePullMs,
-            "lastUsageEmitAt" to lastUsageEmitMs,
-            "lastUsageRawCount" to lastUsageRawCount,
-            "policySummary" to lastPolicySummary,
-            "policyHalted" to policyHalted,
+            "lastStateEmitAt" to reports.lastStateEmitMs,
+            "lastUsagePullAt" to reports.lastUsagePullMs,
+            "lastUsageEmitAt" to reports.lastUsageEmitMs,
+            "lastUsageRawCount" to reports.lastUsageRawCount,
+            "policySummary" to reports.lastPolicySummary,
+            "policyHalted" to reports.policyHalted,
             // 2.8.10 换源诊断三项（验收要读）
             "locationSource" to readLocationSource(ctx),
             "amapNewFixes" to AmapLocSource.stats()["newFixes"],
@@ -842,19 +820,18 @@ object PeerLocNative {
     private fun armAmapZeroFixWatchdog(context: Context) {
         val ctx = context.applicationContext ?: context
         val delay = AmapLocSource.INTERVAL_MS * 2 + 2_000L
-        handler.postDelayed({
+        sourceCheck.arm(delay) {
             val st = AmapLocSource.stats()
             val fixes = (st["newFixes"] as? Int) ?: 0
             val callbacks = (st["callbacks"] as? Int) ?: 0
-            if (!AmapZeroFixGate.shouldFallback(delay, AmapLocSource.INTERVAL_MS, fixes, callbacks)) return@postDelayed
-            if (!collectorRunning()) return@postDelayed  // 已被用户关掉，不折腾
+            if (!AmapZeroFixGate.shouldFallback(delay, AmapLocSource.INTERVAL_MS, fixes, callbacks)) return@arm
+            if (!collectorRunning()) return@arm  // 已被用户关掉，不折腾
             fatal(ctx, "amap zero-fix fallback: 2 intervals elapsed, fixes=0 callbacks=0")
             log("amap zero-fix -> fallback native")
             writeLocationSource(ctx, SOURCE_NATIVE)
             AmapLocSource.stop()
-            @Suppress("UNCHECKED_CAST")
             start(ctx)
-        }, delay)
+        }
     }
 
     @Synchronized
@@ -862,6 +839,7 @@ object PeerLocNative {
         LocationWatchdog.cancelPointSchedule(context)
         appContext = context.applicationContext
         if (collectorRunning()) return
+        sourceCheck.cancel()
         val reason = startReason(context)
         if (reason != null) {
             log("start denied: $reason")
@@ -992,6 +970,7 @@ object PeerLocNative {
 
     @Synchronized
     fun stop() {
+        sourceCheck.cancel()
         // fix7：先摘闹钟与接收器（任何一条退出路径都必须取消，防泄漏/空转）
         cancelHeartbeat(appContext)
         unregisterHeartbeatReceiver()
@@ -1012,764 +991,43 @@ object PeerLocNative {
         log("stopped (queue cleared, heartbeat alarm cancelled)")
     }
 
-    // ── 2.8.7 自动报备：设备状态采集（电量/网络/解锁/亮屏）─────────────
-    //
-    // 设计约束（详见 docs/auto-report-stage1-design.md §4）：
-    // · 不新增任何 timer / 不建前台服务：全部挂在系统广播与 NetworkCallback 上；
-    // · 采到的样本按阈值/窗口筛完后**只通过 MethodChannel 交给 Dart**，
-    //   由既有文件队列做去重/毒丸/整批保留（不在这里另造一套上行）；
-    // · toggleState(false) 注销全部接收器并清空窗口，**不 flush**（停采就停干净）。
+    // 保留现有原生调用入口和同步边界。
+    @Synchronized
+    fun toggleState(context: Context, enable: Boolean): Map<String, Any?> =
+        reports.toggleState(context, enable)
 
-    private var stateReceiver: BroadcastReceiver? = null
-    private var stateNetCallback: ConnectivityManager.NetworkCallback? = null
-    private var stateEnabled = false
+    fun stateStatus(): Map<String, Any?> =
+        reports.stateStatus()
 
-    private var batEmittedLevel = -1
-    private var batSeenCharging = -1
-    private var batLastEmitMs = 0L
-    private var netLastType = ""
-    /**
-     * 待发的「断网」事件：切网瞬间系统先给 onLost，2.5s 内若新网能力回调到达
-     * 就取消它，避免把一次切换记成「断网→恢复」两条（傍晚批 1-2 采集侧缺陷 2）。
-     */
-    private val pendingNetLostRunnable = Runnable { onNetworkType("none", "") }
-    private var netLastSsid = ""
-    private var netLastEmitMs = 0L
-    private var ssidLastEmitMs = 0L
-    private var unlockWindowStartMs = 0L
-    private var unlockCount = 0
-    private var screenOnAtMs = 0L
-    private var stateEmitted = 0
+    fun hasUsageAccess(ctx: Context): Boolean =
+        reports.hasUsageAccess(ctx)
 
-    private fun nowMs(): Long = System.currentTimeMillis()
+    fun usageStatus(ctx: Context): Map<String, Any?> =
+        reports.usageStatus(ctx)
 
-    /** 状态事件投递给 Dart（入队与冲刷都在 Dart 侧，原生不碰网络）。 */
-    private fun emitState(kind: String, payload: Map<String, Any?>) {
-        val messenger = stateMessenger ?: return
-        val invoke = Runnable {
-            try {
-                MethodChannel(messenger, CHANNEL)
-                    .invokeMethod("onStateSample", mapOf("kind" to kind, "payload" to payload))
-                stateEmitted += 1
-                lastStateEmitMs = nowMs()
-            } catch (e: Exception) {
-                log("emitState failed: ${e.message}") // 投递失败只记日志，不阻断采集
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            invoke.run()
-        } else {
-            handler.post(invoke)
-        }
-    }
+    fun installedApps(ctx: Context): Map<String, Any?> =
+        reports.installedApps(ctx)
+
+    fun openUsageSettings(ctx: Context): Boolean =
+        reports.openUsageSettings(ctx)
 
     @Synchronized
-    fun toggleState(context: Context, enable: Boolean): Map<String, Any?> {
-        val ctx = context.applicationContext ?: context.applicationContext
-        stateRequested = enable
-        if (!enable) {
-            stopStateCollection()
-            return mapOf("ok" to true, "detail" to stateStatus())
-        }
-        // 停用期间开关想开也不采（恢复由 applyPolicy 统一拉起）
-        if (policyHalted) {
-            return mapOf("ok" to false, "reason" to "halted",
-                "detail" to stateStatus())
-        }
-        startStateCollection(ctx)
-        return mapOf("ok" to (stateReceiver != null), "detail" to stateStatus())
-    }
+    fun toggleUsage(ctx: Context, enable: Boolean): Map<String, Any?> =
+        reports.toggleUsage(ctx, enable)
 
-    fun stateStatus(): Map<String, Any?> = mapOf(
-        "enabled" to stateEnabled,
-        "emitted" to stateEmitted,
-        "unlockPending" to unlockCount,
-        "inScreenSession" to (screenOnAtMs > 0L))
+    fun pullUsage(ctx: Context): Map<String, Any?> =
+        reports.pullUsage(ctx)
 
     @Synchronized
-    private fun startStateCollection(ctx: Context) {
-        if (stateReceiver != null) return
-        stateEnabled = true
-        // 新建会话：清闸门基线（否则上次会话的旧值会让首次变化被判成"没变"）
-        batEmittedLevel = -1
-        batSeenCharging = -1
-        batLastEmitMs = 0L
-        netLastType = ""
-        netLastSsid = ""
-        netLastEmitMs = 0L
-        ssidLastEmitMs = 0L
-        unlockWindowStartMs = 0L
-        unlockCount = 0
-        val pm = ctx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-        screenOnAtMs = if (pm?.isInteractive == true) nowMs() else 0L
+    fun applyPolicy(ctx: Context, policy: Map<String, Any?>): Map<String, Any?> =
+        reports.applyPolicy(ctx, policy)
 
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_BATTERY_CHANGED)
-            addAction(Intent.ACTION_USER_PRESENT)
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-        }
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(c: Context?, intent: Intent?) {
-                when (intent?.action) {
-                    Intent.ACTION_BATTERY_CHANGED -> onBattery(intent)
-                    Intent.ACTION_USER_PRESENT -> onUnlock()
-                    Intent.ACTION_SCREEN_ON -> if (screenOnAtMs == 0L) screenOnAtMs = nowMs()
-                    Intent.ACTION_SCREEN_OFF -> onScreenOff()
-                }
-            }
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                ctx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                ctx.registerReceiver(receiver, filter)
-            }
-            stateReceiver = receiver
-            log("state receiver registered")
-        } catch (e: Exception) {
-            log("state receiver register failed: ${e.message}")
-            fatal(ctx, "state receiver register failed: ${e.message}")
-            stateEnabled = false
-            return
-        }
-        // 网络回调：注册后系统会立刻回调一次当前网络 → 首次采样不丢
-        try {
-            val cm = ctx.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-            val cb = object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-                    // 新网已就绪：取消待发的「断网」事件（切网瞬间 onLost 先到是常态）
-                    handler?.removeCallbacks(pendingNetLostRunnable)
-                    onNetwork(caps)
-                }
-                override fun onLost(network: Network) {
-                    // 延迟 2.5s：Wi-Fi↔蜂窝切换时 onLost 总先于新网能力回调，
-                    // 立刻报 none 会吃掉 30s 防抖窗并把切换吞掉。
-                    handler?.removeCallbacks(pendingNetLostRunnable)
-                    handler?.postDelayed(pendingNetLostRunnable, 2500L)
-                }
-            }
-            cm.registerDefaultNetworkCallback(cb)
-            stateNetCallback = cb
-            log("state network callback registered")
-        } catch (e: Exception) {
-            log("network callback register failed: ${e.message}")
-            fatal(ctx, "network callback register failed: ${e.message}")
-        }
-    }
-
-    @Synchronized
-    private fun stopStateCollection() {
-        stateEnabled = false
-        stateReceiver?.let { try { appContext?.unregisterReceiver(it) } catch (_: Exception) {} }
-        stateReceiver = null
-        stateNetCallback?.let {
-            try {
-                val ctx = appContext
-                val cm = ctx?.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-                cm?.unregisterNetworkCallback(it)
-            } catch (_: Exception) {}
-        }
-        handler.removeCallbacks(pendingNetLostRunnable)
-        stateNetCallback = null
-        // 停采清窗口：**不 flush**——不把"停用瞬间"的残值发出去
-        unlockCount = 0
-        unlockWindowStartMs = 0L
-        screenOnAtMs = 0L
-        log("state collection stopped (windows cleared, not flushed)")
-    }
-
-    // ── 应用使用采集（2.8.7 全量）──────────────────────────────────────
-    // 形态：queryEvents 增量游标 + 跨调用保留的「进行中会话」；拉取只发生在
-    // 既有唤醒点（心跳 tick / 熄屏 / Dart 回前台），**没有新定时器、没有 FGS**。
-    // 脱敏在入队之前：命中 policy 的敏感包名 → 哨兵 masked.other。
-
-    private var usageEnabled = false
-    private var usageEmitted = 0
-    private var usageCursorMs = 0L
-    private var usageOpenPkg = ""
-    private var usageOpenStart = 0L
-    private var maskedPkgs: Set<String> = emptySet()
-    private var foldShort = true
-    private var usageFull = true     // usage_level == full/...（非 off）
-    private var appStream = true     // app_level == stream（只有这档发「正在使用」）
-    private var policyHalted = false
-    private var stateRequested = false
-    private var lastNowPkg = ""
-    private var lastNowEmitMs = 0L
-    private var launcherPkg: String? = null
-    private var usageStateLoaded = false
-    private var drainAckInFlight = false
-    private val screenOffSyncRunnable = Runnable {
-        appContext?.let { ctx -> runCatching { syncUsageDays(ctx, days = 1) } }
-    }
-
-    private fun prefs(ctx: Context) =
-        ctx.getSharedPreferences("peer_usage", Context.MODE_PRIVATE)
-
-    private fun loadUsageState(ctx: Context) {
-        val p = prefs(ctx)
-        usageCursorMs = p.getLong("cursor", 0L)
-        usageOpenPkg = p.getString("open_pkg", "") ?: ""
-        usageOpenStart = p.getLong("open_start", 0L)
-        lastNowPkg = p.getString("now_pkg", "") ?: ""
-        lastNowEmitMs = p.getLong("now_ms", 0L)
-        if (p.contains("policy_halted")) {
-            policyHalted = p.getBoolean("policy_halted", false)
-            usageFull = p.getBoolean("policy_usage_full", true)
-            appStream = p.getBoolean("policy_app_stream", true)
-            appOff = p.getBoolean("policy_app_off", false)
-            foldShort = p.getBoolean("policy_fold_short", true)
-            maskedPkgs = p.getStringSet("policy_masked_pkgs", emptySet())?.toSet() ?: emptySet()
-        }
-        usageStateLoaded = true
-    }
-
-    private fun saveUsageState(ctx: Context) {
-        prefs(ctx).edit()
-            .putLong("cursor", usageCursorMs)
-            .putString("open_pkg", usageOpenPkg)
-            .putLong("open_start", usageOpenStart)
-            .putString("now_pkg", lastNowPkg)
-            .putLong("now_ms", lastNowEmitMs)
-            .apply()
-    }
-
-    private fun saveUsagePolicy(ctx: Context) {
-        prefs(ctx).edit()
-            .putBoolean("policy_halted", policyHalted)
-            .putBoolean("policy_usage_full", usageFull)
-            .putBoolean("policy_app_stream", appStream)
-            .putBoolean("policy_app_off", appOff)
-            .putBoolean("policy_fold_short", foldShort)
-            .putStringSet("policy_masked_pkgs", maskedPkgs)
-            .apply()
-    }
-
-    /** `PACKAGE_USAGE_STATS` 是否已授权（AppOps 口径，各 ROM 一致）。 */
-    fun hasUsageAccess(ctx: Context): Boolean = try {
-        val appOps = ctx.getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            appOps.unsafeCheckOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(), ctx.packageName)
-        } else {
-            @Suppress("DEPRECATION")
-            appOps.checkOpNoThrow(
-                AppOpsManager.OPSTR_GET_USAGE_STATS,
-                android.os.Process.myUid(), ctx.packageName)
-        }
-        mode == AppOpsManager.MODE_ALLOWED
-    } catch (e: Exception) {
-        log("usage access check failed: ${e.message}")
-        false
-    }
-
-    fun usageStatus(ctx: Context): Map<String, Any?> = mapOf(
-        "granted" to hasUsageAccess(ctx),
-        "enabled" to usageEnabled,
-        "emitted" to usageEmitted,
-        "cursor" to usageCursorMs)
-
-    /**
-     * 已安装应用清单（敏感清单多选用）：包名 + 名称，只取有启动器入口的应用，
-     * 排除本 App 自己；上限 200 条（够用，且不把通道撑爆）。
-     */
-    fun installedApps(ctx: Context): Map<String, Any?> {
-        val pm = ctx.packageManager
-        val out = mutableListOf<Map<String, String>>()
-        try {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-            val list = pm.queryIntentActivities(intent, 0)
-                .map { it.activityInfo.packageName }
-                .distinct()
-                .filter { it != ctx.packageName }
-                .sorted()
-            for (pkg in list.take(200)) {
-                val label = try {
-                    pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
-                } catch (e: Exception) {
-                    pkg
-                }
-                out.add(mapOf("pkg" to pkg, "label" to label))
-            }
-        } catch (e: Exception) {
-            log("installedApps failed: ${e.message}")
-        }
-        return mapOf("apps" to out)
-    }
-
-    /** 跳系统「使用情况访问」页（授权只能用户自己在系统页点）。 */
-    fun openUsageSettings(ctx: Context): Boolean = try {
-        val intent = Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        ctx.startActivity(intent)
-        true
-    } catch (e: Exception) {
-        log("open usage settings failed: ${e.message}")
-        false
-    }
-
-    @Synchronized
-    fun toggleUsage(ctx: Context, enable: Boolean): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        if (!enable) {
-            usageEnabled = false
-            log("usage collection stopped")
-            return mapOf("ok" to true, "detail" to usageStatus(c))
-        }
-        if (policyHalted) {
-            return mapOf("ok" to false, "reason" to "halted",
-                "detail" to usageStatus(c))
-        }
-        if (!hasUsageAccess(c)) {
-            // 未授权不报错、不弹窗：状态里如实说「未授权」，采集不启动
-            return mapOf("ok" to false, "reason" to "no_permission",
-                "detail" to usageStatus(c))
-        }
-        loadUsageState(c)
-        usageEnabled = true
-        log("usage collection started, cursor=$usageCursorMs")
-        return mapOf("ok" to true, "detail" to usageStatus(c))
-    }
-
-    /** 手动拉一次（Dart 在 App 回前台/进页面时调用）。返回本次投递的会话数。 */
-    fun pullUsage(ctx: Context): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        lastUsagePullMs = nowMs()
-        if (!usageEnabled && !policyHalted && usageFull && !appOff && hasUsageAccess(c)) {
-            loadUsageState(c)
-            usageEnabled = true
-        }
-        val n = drainUsage(c)
-        return mapOf("sessions" to n, "detail" to usageStatus(c))
-    }
-
-    /**
-     * 分档策略下发：启停采集 + 脱敏清单 + 折叠开关 + 定位网格化。
-     *
-     * 停用（global_off / 暂停未到期）→ 停状态与使用采集（**不 flush**）。
-     */
-    @Synchronized
-    fun applyPolicy(ctx: Context, policy: Map<String, Any?>): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        val globalOff = policy["global_off"] == true
-        val until = (policy["paused_until"] as? Number)?.toDouble() ?: 0.0
-        val pausedNow = until > System.currentTimeMillis() / 1000.0
-        policyHalted = globalOff || pausedNow
-
-        @Suppress("UNCHECKED_CAST")
-        val pkgs = (policy["sensitive_pkgs"] as? List<*>) ?: emptyList<Any?>()
-        maskedPkgs = pkgs.mapNotNull { it?.toString() }.filter { it.isNotEmpty() }.toSet()
-        foldShort = policy["fold_short"] != false
-        usageFull = (policy["usage_level"] ?: "full") != "off"
-        appStream = (policy["app_level"] ?: "stream") == "stream"
-        appOff = (policy["app_level"] ?: "stream") == "off"
-        val locLevel = (policy["location_level"] ?: "exact").toString()
-        val netLevel = (policy["network_level"] ?: "ssid").toString()
-        gridStreet = locLevel == "street"
-        lastPolicySummary =
-            "halted=$policyHalted usage=${policy["usage_level"] ?: "full"} app=${policy["app_level"] ?: "stream"} loc=$locLevel net=$netLevel"
-        saveUsagePolicy(c)
-
-        if (policyHalted) {
-            stopStateCollection()
-            usageEnabled = false
-        } else {
-            if (stateRequested) startStateCollection(c)
-            if (usageFull && !appOff && hasUsageAccess(c)) {
-                loadUsageState(c)
-                usageEnabled = true
-            } else {
-                usageEnabled = false
-            }
-        }
-        log("policy applied: halted=$policyHalted masked=${maskedPkgs.size} " +
-            "fold=$foldShort usage=$usageEnabled street=$gridStreet")
-        return mapOf("ok" to true, "halted" to policyHalted,
-            "usage" to usageEnabled, "street" to gridStreet)
-    }
-
-    /** 定位是否处于「仅街区」档（落点前圆整，服务端还会再兜一次）。 */
-    private var gridStreet = false
-
-    /**
-     * 拉一次增量使用事件并批量投递（onUsageBatch）。
-     *
-     * · 只投已闭合会话（`usage.session`）与「正在使用」（`usage.now`）；
-     * · ACK 保护：仅当 Dart 返回 true 确认落盘后才推进 `usageCursorMs`/`usageOpenPkg`，
-     *   避免队列写入前游标先行前进导致永久丢数。
-     */
-    private fun drainUsage(ctx: Context): Int {
-        val c = ctx.applicationContext ?: ctx
-        if (!usageStateLoaded) loadUsageState(c)
-        if (!usageEnabled || policyHalted || !usageFull || appOff || drainAckInFlight) return 0
-        val now = System.currentTimeMillis()
-        val from = if (usageCursorMs > 0) usageCursorMs else now - 6 * 3600_000L
-        val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return 0
-        val events = try {
-            usm.queryEvents(from, now)
-        } catch (e: Exception) {
-            log("queryEvents failed: ${e.message}")
-            null
-        } ?: return 0
-
-        val raw = ArrayList<UsageGates.Raw>()
-        val ev = UsageEvents.Event()
-        while (events.hasNextEvent()) {
-            if (!events.getNextEvent(ev)) break
-            val kind = ev.eventType
-            if (kind != UsageGates.EVENT_RESUMED && kind != UsageGates.EVENT_PAUSED) continue
-            val pkg = ev.packageName ?: continue
-            if (isExcluded(c, pkg)) continue
-            raw.add(UsageGates.Raw(pkg, ev.timeStamp, kind == UsageGates.EVENT_RESUMED))
-        }
-        raw.sortBy { it.ts }
-        lastUsageRawCount = raw.size
-
-        val open = UsageGates.sanitizeOpen(
-            if (usageOpenPkg.isNotEmpty() && usageOpenStart > 0)
-                UsageGates.Open(usageOpenPkg, usageOpenStart) else null, now)
-        val paired = UsageGates.pairIncremental(open, raw)
-
-        val batch = ArrayList<Map<String, Any?>>()
-        for (s in paired.sessions) {
-            val sec = s.durSec
-            if (sec <= 0) continue
-            if (UsageGates.shouldDrop(sec, foldShort)) continue // 端侧折叠：不入队
-            val (pkg, masked) = UsageGates.mask(s.pkg, maskedPkgs)
-            batch.add(mapOf(
-                "kind" to "usage.session",
-                "payload" to mapOf(
-                    "pkg" to pkg,
-                    "app" to if (masked) UsageGates.MASK_APP else labelOf(c, s.pkg),
-                    "masked" to masked,
-                    "start" to s.start / 1000.0,
-                    "end" to s.end / 1000.0,
-                    "dur" to sec,
-                ),
-            ))
-        }
-
-        var nextNowPkg = lastNowPkg
-        var nextNowEmitMs = lastNowEmitMs
-        val running = paired.open
-        if (running != null && appStream) {
-            val (pkg, masked) = UsageGates.mask(running.pkg, maskedPkgs)
-            if (UsageGates.shouldEmitNow(lastNowPkg, lastNowEmitMs, pkg, now)) {
-                batch.add(mapOf(
-                    "kind" to "usage.now",
-                    "payload" to mapOf(
-                        "pkg" to pkg,
-                        "app" to if (masked) UsageGates.MASK_APP else labelOf(c, running.pkg),
-                        "masked" to masked,
-                        "since" to running.start / 1000.0,
-                    ),
-                ))
-                nextNowPkg = pkg
-                nextNowEmitMs = now
-            }
-        }
-
-        val nextOpenPkg = paired.open?.pkg ?: ""
-        val nextOpenStart = paired.open?.start ?: 0L
-        val nextCursorMs = UsageGates.advanceCursor(usageCursorMs, paired.maxTs, now)
-
-        if (batch.isEmpty()) {
-            usageOpenPkg = nextOpenPkg
-            usageOpenStart = nextOpenStart
-            usageCursorMs = nextCursorMs
-            saveUsageState(c)
-            return 0
-        }
-
-        val messenger = stateMessenger ?: return 0
-        drainAckInFlight = true
-        val invoke = Runnable {
-            try {
-                MethodChannel(messenger, CHANNEL).invokeMethod(
-                    "onUsageBatch",
-                    mapOf("items" to batch),
-                    object : MethodChannel.Result {
-                        override fun success(res: Any?) {
-                            drainAckInFlight = false
-                            if (res == true) {
-                                usageOpenPkg = nextOpenPkg
-                                usageOpenStart = nextOpenStart
-                                usageCursorMs = nextCursorMs
-                                lastNowPkg = nextNowPkg
-                                lastNowEmitMs = nextNowEmitMs
-                                usageEmitted += batch.size
-                                lastUsageEmitMs = nowMs()
-                                saveUsageState(c)
-                                log("usage batch acked: ${batch.size}, cursor=$usageCursorMs")
-                            }
-                        }
-
-                        override fun error(code: String, message: String?, details: Any?) {
-                            drainAckInFlight = false
-                            log("usage batch error: $code $message")
-                        }
-
-                        override fun notImplemented() {
-                            drainAckInFlight = false
-                        }
-                    },
-                )
-            } catch (e: Exception) {
-                drainAckInFlight = false
-                log("emitUsageBatch failed: ${e.message}")
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            invoke.run()
-        } else {
-            handler.post(invoke)
-        }
-        return batch.size
-    }
-
-    /**
-     * C1 按日回溯快照同步（7 天回补窗口，按空间时区切日）。
-     * · 双守卫：`isUserUnlocked` 与 `hasUsageAccess`（及 policy 未停用）；
-     * · 不满足守卫或当日事件为空时静默跳过，绝不发空快照覆写服务端历史；
-     * · 带 `-6h` 预读交 `UsageGates.reconstructDay` 重构，经 `onUsageDaySnapshot` 投递 Dart。
-     */
     fun syncUsageDays(
         ctx: Context,
         days: Int = 7,
         tzId: String = "Asia/Shanghai",
-    ): Map<String, Any?> {
-        val c = ctx.applicationContext ?: ctx
-        if (!usageStateLoaded) loadUsageState(c)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
-            val um = c.getSystemService(Context.USER_SERVICE) as? UserManager
-            if (um != null && !um.isUserUnlocked) {
-                return mapOf("ok" to false, "reason" to "locked", "days" to 0)
-            }
-        }
-        if (policyHalted || !usageFull || appOff || !hasUsageAccess(c)) {
-            return mapOf("ok" to false, "reason" to "unavailable", "days" to 0)
-        }
-        val usm = c.getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager
-            ?: return mapOf("ok" to false, "reason" to "no_usm", "days" to 0)
-
-        val tz = TimeZone.getTimeZone(tzId)
-        val dayFmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { timeZone = tz }
-        val cal = Calendar.getInstance(tz).apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val now = System.currentTimeMillis()
-        val count = days.coerceIn(1, 14)
-        val excluded = excludedPkgSet(c)
-        var synced = 0
-
-        for (offset in (count - 1) downTo 0) {
-            val dayCal = (cal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, -offset) }
-            val dayStartMs = dayCal.timeInMillis
-            val nextCal = (dayCal.clone() as Calendar).apply { add(Calendar.DAY_OF_YEAR, 1) }
-            val dayEndMs = nextCal.timeInMillis
-            val queryTo = minOf(dayEndMs, now)
-            if (queryTo <= dayStartMs) continue
-
-            val queryFrom = dayStartMs - 6 * 3600_000L
-            val events = try {
-                usm.queryEvents(queryFrom, queryTo)
-            } catch (e: Exception) {
-                log("syncUsageDays queryEvents failed: ${e.message}")
-                null
-            } ?: continue
-
-            val collected = ArrayList<UsageGates.SystemEvent>()
-            val ev = UsageEvents.Event()
-            var hasInDay = false
-            while (events.hasNextEvent()) {
-                if (!events.getNextEvent(ev)) break
-                val t = ev.eventType
-                if (t == UsageGates.EVENT_RESUMED ||
-                    t == UsageGates.EVENT_PAUSED ||
-                    t == UsageGates.EVENT_STOPPED ||
-                    t == UsageGates.EVENT_SCREEN_INTERACTIVE ||
-                    t == UsageGates.EVENT_SCREEN_NON_INTERACTIVE ||
-                    t == UsageGates.EVENT_KEYGUARD_HIDDEN
-                ) {
-                    val pkg = ev.packageName ?: ""
-                    collected.add(UsageGates.SystemEvent(t, pkg, ev.timeStamp))
-                    if (ev.timeStamp >= dayStartMs) hasInDay = true
-                }
-            }
-            if (!hasInDay) continue
-
-            val dayStr = dayFmt.format(dayCal.time)
-            val snap = UsageGates.reconstructDay(
-                day = dayStr,
-                dayStartMs = dayStartMs,
-                dayEndMs = dayEndMs,
-                nowMs = now,
-                events = collected,
-                excludedPkgs = excluded,
-                sensitivePkgs = maskedPkgs,
-                foldShort = foldShort,
-                labelResolver = { p -> labelOf(c, p) },
-            )
-            if (snap.screenSec <= 0 && snap.unlocks <= 0 && snap.sessions.isEmpty()) {
-                continue // 绝不发空快照
-            }
-            emitUsageDaySnapshot(snap)
-            synced += 1
-        }
-        return mapOf("ok" to true, "days" to synced)
-    }
-
-    private fun excludedPkgSet(ctx: Context): Set<String> {
-        val home = launcherPkg ?: try {
-            val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
-            val ri = ctx.packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)
-            ri?.activityInfo?.packageName
-        } catch (_: Exception) {
-            null
-        }?.also { launcherPkg = it }
-        return buildSet {
-            add(ctx.packageName)
-            add("com.android.systemui")
-            if (!home.isNullOrEmpty()) add(home)
-        }
-    }
-
-    private fun emitUsageDaySnapshot(snap: UsageGates.DaySnapshot) {
-        val messenger = stateMessenger ?: return
-        val payload = mapOf(
-            "day" to snap.day,
-            "snapshot_end" to snap.snapshotEndSec,
-            "screen_sec" to snap.screenSec,
-            "unlocks" to snap.unlocks,
-            "folded_count" to snap.foldedCount,
-            "screen_windows" to snap.screenWindows.map { listOf(it.startSec, it.endSec) },
-            "apps" to snap.apps.map {
-                mapOf("pkg" to it.pkg, "app" to it.app, "sec" to it.sec, "masked" to it.masked)
-            },
-            "sessions" to snap.sessions.map {
-                mapOf(
-                    "pkg" to it.pkg,
-                    "app" to it.app,
-                    "start" to it.startSec,
-                    "end" to it.endSec,
-                    "dur" to it.durSec,
-                    "masked" to it.masked,
-                )
-            },
-        )
-        val invoke = Runnable {
-            try {
-                MethodChannel(messenger, CHANNEL).invokeMethod("onUsageDaySnapshot", payload)
-            } catch (e: Exception) {
-                log("emitUsageDaySnapshot failed: ${e.message}")
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            invoke.run()
-        } else {
-            handler.post(invoke)
-        }
-    }
-
-    /** 自身 / 桌面 launcher / SystemUI 不记（照令文 §2.2 排除项）。 */
-    private fun isExcluded(ctx: Context, pkg: String): Boolean = pkg in excludedPkgSet(ctx)
-
-    /** 应用名（解析不到就用包名，不编名字）。 */
-    private fun labelOf(ctx: Context, pkg: String): String = try {
-        val pm = ctx.packageManager
-        val info = pm.getApplicationInfo(pkg, 0)
-        pm.getApplicationLabel(info).toString()
-    } catch (e: Exception) {
-        pkg
-    }
-
-    /** 电量：Δ≥2%（与**上次已报值**比）或充电翻转才报，60s 防抖。 */
-    private fun onBattery(intent: Intent) {
-        val level = intent.getIntExtra(android.os.BatteryManager.EXTRA_LEVEL, -1)
-        val status = intent.getIntExtra(android.os.BatteryManager.EXTRA_STATUS, -1)
-        val charging = status == android.os.BatteryManager.BATTERY_STATUS_CHARGING ||
-            status == android.os.BatteryManager.BATTERY_STATUS_FULL
-        if (level < 0 || level > 100) return
-
-        val now = nowMs()
-        val chargingFlag = if (charging) 1 else 0
-        val decision = StateGates.battery(
-            level = level, chargingFlag = chargingFlag,
-            emittedLevel = batEmittedLevel, seenCharging = batSeenCharging,
-            lastEmitMs = batLastEmitMs, nowMs = now)
-        batSeenCharging = chargingFlag // 看到即算（翻转判定基线）
-        if (!decision) return
-        batLastEmitMs = now
-        batEmittedLevel = level
-        emitState("state.battery", mapOf("level" to level, "charging" to charging))
-    }
-
-    private fun onNetwork(caps: NetworkCapabilities) {
-        val type = when {
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cell"
-            else -> "none"
-        }
-        val ssid = if (type == "wifi") readWifi() else ""
-        onNetworkType(type, ssid)
-    }
-
-    /** 网络：类型变化即报（30s 防抖），SSID 抖动 5min 冷却。 */
-    private fun onNetworkType(type: String, ssid: String) {
-        val now = nowMs()
-        val decision = StateGates.net(
-            type = type, ssid = ssid,
-            lastType = netLastType, lastSsid = netLastSsid,
-            lastEmitMs = netLastEmitMs, ssidLastEmitMs = ssidLastEmitMs, nowMs = now)
-        // 🔴 基线只在**确实上报**后才前进：被防抖压住就保留旧基线，
-        // 否则「onLost 立刻吃满 30s 窗口 → 新网回调被压 → 基线却已改成新类型」
-        // 会永久丢失这次切换（2.8.7 傍晚批 1-2 采集侧缺陷 3）。
-        if (!decision) return
-        netLastType = type
-        netLastSsid = ssid
-        netLastEmitMs = now
-        if (type == "wifi") ssidLastEmitMs = now
-        emitState("state.net", mapOf("net" to type, "ssid" to ssid))
-    }
-
-    private fun onUnlock() {
-        if (unlockCount == 0) unlockWindowStartMs = nowMs()
-        unlockCount += 1
-        drainUnlockIfDue()
-    }
-
-    private fun onScreenOff() {
-        val started = screenOnAtMs
-        screenOnAtMs = 0L
-        if (started > 0L) {
-            val sec = StateGates.screenSessionSec(started, nowMs())
-            if (sec > 0) emitState("state.screen", mapOf("session_sec" to sec, "on" to false))
-        }
-        drainUnlockIfDue()
-        // 使用会话的唤醒点之一（令文 §2.2：骑既有唤醒点，不新增定时器）
-        appContext?.let { drainUsage(it) }
-        handler.removeCallbacks(screenOffSyncRunnable)
-        handler.postDelayed(screenOffSyncRunnable, 1500L)
-    }
-
-    /** 10 分钟窗口聚合：借解锁/熄屏事件自然触发，不新增定时器。 */
-    private fun drainUnlockIfDue() {
-        if (unlockCount == 0 || unlockWindowStartMs == 0L) return
-        val now = nowMs()
-        if (!StateGates.unlockDue(unlockCount, unlockWindowStartMs, now)) return
-        emitState("state.unlock", mapOf(
-            "count" to unlockCount,
-            "window_sec" to ((now - unlockWindowStartMs) / 1000).toInt()))
-        unlockCount = 0
-        unlockWindowStartMs = 0L
-    }
+    ): Map<String, Any?> =
+        reports.syncUsageDays(ctx, days, tzId)
 
     // ── fix7：静止心跳真定时器（AlarmManager + 动态接收器）──────────────
 
@@ -1874,16 +1132,7 @@ object PeerLocNative {
     private fun onHeartbeatTick() {
         heartbeatArmed = false
         heartbeatTicks++
-        // 兜底：国产 ROM 后台常抑制 NetworkCallback → 心跳时主动读一次当前网络，
-        // 只有真变化才会过防抖（不吃额外事件）
-        if (stateEnabled) {
-            val curNet = readNet()
-            if (curNet in setOf("wifi", "cell", "none")) {
-                onNetworkType(curNet, if (curNet == "wifi") readWifi() else "")
-            }
-        }
-        // 使用会话的唤醒点之二：心跳 tick（既有静止心跳，不新增定时器）
-        appContext?.let { runCatching { drainUsage(it) } }
+        reports.onHeartbeat()
         val ctx = appContext
         val running = collectorRunning()
         val hasHistory = HeartbeatGate.hasHistory(lastAccepted != null, lastSent != null)
@@ -1939,7 +1188,7 @@ object PeerLocNative {
             log("hb tick: cold start without any fix -> skip")
             return
         }
-        val pn = cachedPlaceName
+        val pn = places.cachedPlaceName
         val hbLat: Double
         val hbLng: Double
         if (lockedFix != null) {
@@ -1993,75 +1242,14 @@ object PeerLocNative {
         flush()
     }
 
-    /** Android OS Geocoder reverse lookup on single background thread (no third-party APIs). */
-    private fun maybeGeocodeAsync(ctx: Context, wgsLat: Double, wgsLng: Double) {
-        val now = System.currentTimeMillis()
-        if (geocodeInFlight) return
-        if (!PlaceFormatter.shouldRegeocode(
-                lastGeocodeLat, lastGeocodeLng, lastGeocodeAtMs, wgsLat, wgsLng, now)) {
-            return
-        }
-        if (!Geocoder.isPresent()) return
-        geocodeInFlight = true
-        val appCtx = ctx.applicationContext ?: ctx
-        geocodeExecutor.execute {
-            try {
-                val geocoder = Geocoder(appCtx, Locale.CHINA)
-                var first: Address? = null
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    val latch = CountDownLatch(1)
-                    geocoder.getFromLocation(wgsLat, wgsLng, 1) { list ->
-                        first = list.firstOrNull()
-                        latch.countDown()
-                    }
-                    latch.await(3, TimeUnit.SECONDS)
-                } else {
-                    @Suppress("DEPRECATION")
-                    first = geocoder.getFromLocation(wgsLat, wgsLng, 1)?.firstOrNull()
-                }
-                val addr = first
-                val formatted = if (addr != null) {
-                    PlaceFormatter.formatAddress(
-                        adminArea = addr.adminArea,
-                        locality = addr.locality,
-                        subLocality = addr.subLocality,
-                        thoroughfare = addr.thoroughfare,
-                        featureName = addr.featureName,
-                        addressLine = if (addr.maxAddressLineIndex >= 0) addr.getAddressLine(0) else null,
-                    )
-                } else {
-                    ""
-                }
-                if (formatted.isNotEmpty()) {
-                    cachedPlaceName = formatted
-                }
-                lastGeocodeLat = wgsLat
-                lastGeocodeLng = wgsLng
-                lastGeocodeAtMs = System.currentTimeMillis()
-            } catch (e: Exception) {
-                log("geocode failed (ignored): ${e.message}")
-                lastGeocodeLat = wgsLat
-                lastGeocodeLng = wgsLng
-                lastGeocodeAtMs = System.currentTimeMillis()
-            } finally {
-                geocodeInFlight = false
-            }
-        }
-    }
-
     // ── 采集与判定 ──────────────────────────────────────────────────────
 
     private fun onLocation(location: Location, providerOverride: String? = null) {
         // 同上兜底：定位到达时顺手校准一次网络状态（真变化才会发）
-        if (stateEnabled) {
-            val curNet = readNet()
-            if (curNet in setOf("wifi", "cell", "none")) {
-                onNetworkType(curNet, if (curNet == "wifi") readWifi() else "")
-            }
-        }
+        reports.refreshNetwork()
         receivedCount++
         lastReceivedAt = System.currentTimeMillis()
-        appContext?.let { maybeGeocodeAsync(it, location.latitude, location.longitude) }
+        appContext?.let { places.maybeGeocodeAsync(it, location.latitude, location.longitude) }
         val acc = if (location.hasAccuracy()) location.accuracy.toDouble() else 9999.0
         // 高德点已是 GCJ-02（AmapLocSource 里 WGS84 才转），此处不许再转一次
         val gcj = if (providerOverride == SOURCE_AMAP) {
@@ -2109,7 +1297,7 @@ object PeerLocNative {
                 val f = outcome.fix
                 stillMode = (outcome.state == DebounceState.STATIONARY_LOCKED)
                 if (!stillMode) stillCount = 0
-                val pn = cachedPlaceName
+                val pn = places.cachedPlaceName
                 val point = JSONObject().apply {
                     put("id", "pl-${f.timeMs}")
                     put("ts", f.timeMs.toDouble())
@@ -2145,7 +1333,7 @@ object PeerLocNative {
     private fun enqueue(point: JSONObject) {
         // 「仅街区」档：入队前就把坐标圆整到 0.005°（≈500m）——
         // 端侧先行是隐私优先，服务端还会再兜一次（两道都不许漏）。
-        if (gridStreet) {
+        if (reports.gridStreet) {
             try {
                 point.put("lat", UsageGates.gridRound(point.getDouble("lat")))
                 point.put("lng", UsageGates.gridRound(point.getDouble("lng")))
@@ -2325,283 +1513,6 @@ object PeerLocNative {
     } catch (_: Exception) { ""
     }
 
-    // ── GCJ-02（端上转换，后端入库统一 GCJ-02）──────────────────────────
-
-    private const val A = 6378245.0
-    private const val EE = 0.00669342162296594323
-
-    private fun outOfChina(lat: Double, lng: Double): Boolean =
-        lng < 72.004 || lng > 137.8347 || lat < 0.8293 || lat > 55.8271
-
-    private fun tLat(x: Double, y: Double): Double {
-        var r = -100.0 + 2.0*x + 3.0*y + 0.2*y*y + 0.1*x*y + 0.2*sqrt(abs(x))
-        r += (20.0*sin(6.0*x*PI) + 20.0*sin(2.0*x*PI)) * 2.0/3.0
-        r += (20.0*sin(y*PI) + 40.0*sin(y/3.0*PI)) * 2.0/3.0
-        r += (160.0*sin(y/12.0*PI) + 320.0*sin(y*PI/30.0)) * 2.0/3.0
-        return r
-    }
-    private fun tLng(x: Double, y: Double): Double {
-        var r = 300.0 + x + 2.0*y + 0.1*x*x + 0.1*x*y + 0.1*sqrt(abs(x))
-        r += (20.0*sin(6.0*x*PI) + 20.0*sin(2.0*x*PI)) * 2.0/3.0
-        r += (20.0*sin(x*PI) + 40.0*sin(x/3.0*PI)) * 2.0/3.0
-        r += (150.0*sin(x/12.0*PI) + 300.0*sin(x/30.0*PI)) * 2.0/3.0
-        return r
-    }
-
-    /** WGS-84 → GCJ-02（境外原样返回）。 */
-    fun wgs84ToGcj02(lat: Double, lng: Double): Pair<Double, Double> {
-        if (outOfChina(lat, lng)) return Pair(lat, lng)
-        var dLat = tLat(lng - 105.0, lat - 35.0)
-        var dLng = tLng(lng - 105.0, lat - 35.0)
-        val radLat = lat / 180.0 * PI
-        var magic = sin(radLat)
-        magic = 1 - EE * magic * magic
-        val sqrtMagic = sqrt(magic)
-        dLat = (dLat * 180.0) / ((A * (1 - EE)) / (magic * sqrtMagic) * PI)
-        dLng = (dLng * 180.0) / (A / sqrtMagic * cos(radLat) * PI)
-        return Pair(lat + dLat, lng + dLng)
-    }
-
-    private fun distanceMeters(lat1: Double, lng1: Double, lat2: Double, lng2: Double): Double {
-        val r = 6371000.0
-        val dLat = (lat2 - lat1) * PI / 180.0
-        val dLng = (lng2 - lng1) * PI / 180.0
-        val s = sin(dLat/2)*sin(dLat/2) +
-            cos(lat1*PI/180)*cos(lat2*PI/180)*sin(dLng/2)*sin(dLng/2)
-        return r * 2 * atan2(sqrt(s), sqrt(1 - s))
-    }
-}
-
-/**
- * fix7 静止心跳的**纯决策**（不碰 Android API，JVM 单测直接覆盖）。
- *
- * 抽出来的理由：真正的风险不在四则运算，而在「判定条件写错/漏一条」——
- * 旧实现就是门控写进 onLocation 且 `heartbeat` 变量置后无人消费，导致
- * 去重把心跳点全杀了。把这几条判定集中成纯函数，单测能锁住：
- * · 满窗口才出点（防双发）
- * · 运行中且静止才出点（停止/恢复行进即收摊）
- * · 连续 N 次静止才进 stillMode（且不重复挂表）
- *
- * **不被单测覆盖的部分**（回执已注明）：AlarmManager 在真机 Doze 下是否
- * 准时触发、动态接收器是否收到广播——这两条只能真机 `dumpsys deviceidle`
- * + logcat 实测，JVM 单测无法证明。
- */
-internal object HeartbeatGate {
-    /** 心跳窗口（5 min）。生产侧 `STILL_HEARTBEAT_MS` 引用此值，改参只改这里。 */
-    const val HEARTBEAT_MS = 5 * 60_000L
-
-    /** 连续多少次「位移 <25 m」判定进入静止。 */
-    const val STILL_CONFIRM_TIMES = 3
-
-    /** 锚点已过时最早多久后触发（防立刻连打）。 */
-    const val MIN_ARM_DELAY_MS = 1_000L
-
-    /** 距上次上报是否已满一个心跳窗口（定时器与回调两路共用，先到者为准）。 */
-    fun due(
-        nowElapsed: Long,
-        lastSentAtElapsed: Long,
-        windowMs: Long = HEARTBEAT_MS,
-    ): Boolean = nowElapsed - lastSentAtElapsed >= windowMs
-
-    /** 是否进入静止态（已静止不重复触发，避免重复挂表）。 */
-    fun shouldEnterStill(
-        stillCount: Int,
-        alreadyStill: Boolean,
-        confirmTimes: Int = STILL_CONFIRM_TIMES,
-    ): Boolean = !alreadyStill && stillCount >= confirmTimes
-
-    /** 是否已有可复用定位（acc≤50 入点定位 或 latest 快照）——无历史不挂表。 */
-    fun hasHistory(hasAccepted: Boolean, hasSent: Boolean): Boolean = hasAccepted || hasSent
-
-    /** fix8 持续兜底：只要采集中且已有历史定位就一直挂表（不再要求 stillMode）。 */
-    fun shouldArm(running: Boolean, hasHistory: Boolean): Boolean = running && hasHistory
-
-    /** tick 的退出条件：采集已停（开关关闭 / 422 自愈 / stop）→ 收摊。 */
-    fun shouldEndArm(running: Boolean): Boolean = !running
-
-    /** tick 是否该产点：运行中 + 有历史 + 满窗口（三条全真）。 */
-    fun shouldEmitOnTick(running: Boolean, hasHistory: Boolean, due: Boolean): Boolean =
-        running && hasHistory && due
-
-    /**
-     * 下一次挂表的目标时刻（elapsed）：**恒以 `lastSentAt + 窗口` 为锚点**，
-     * 不按 tick 时刻累加（否则每次 tick 都把下一次推后 5 min，漂移累积）；
-     * 锚点已过去则取 `now + MIN_ARM_DELAY_MS` 立刻补一跳。
-     */
-    fun nextArmAt(
-        nowElapsed: Long,
-        lastSentAtElapsed: Long,
-        windowMs: Long = HEARTBEAT_MS,
-        minDelayMs: Long = MIN_ARM_DELAY_MS,
-    ): Long {
-        val anchor = lastSentAtElapsed + windowMs
-        val earliest = nowElapsed + minDelayMs
-        return if (anchor > earliest) anchor else earliest
-    }
-
-    /**
-     * 心跳点能否入轨迹（acc 口径）：只接受 acc ≤ [accLatestOnlyM] 的来源定位，
-     * 50–100 的定位只许保鲜 latest，不许拿来造轨迹点。
-     */
-    fun heartbeatSourceAllowed(acc: Double, accLatestOnlyM: Double = 50.0): Boolean =
-        acc <= accLatestOnlyM
-}
-
-/**
- * fix8 flush 纯决策（JVM 单测覆盖）：单飞开关与 `accepted` 解析。
- *
- * 单飞的意义：旧实现每次入队 ≥5 条就 spawn 一个上报线程，多个线程取同一批，
- * 各自 2xx 后都累加计数 → 「已报」虚高。这里把「能不能开跑」「收尾要不要补发」
- * 「怎么读 accepted」三条判定抽成纯函数，避免以后再被随手改坏。
- */
-internal object PermissionRequestGate {
-    private const val PERM_FINE = "android.permission.ACCESS_FINE_LOCATION"
-    private const val PERM_BG = "android.permission.ACCESS_BACKGROUND_LOCATION"
-    private const val PERM_POST_NOTIF = "android.permission.POST_NOTIFICATIONS"
-    private const val GRANT = PackageManager.PERMISSION_GRANTED
-
-    /**
-     * B2：按请求码判断系统弹窗实际是否授予所需核心权限。
-     * - 2871（定位）：Android 12+/HyperOS 仅选「大致位置」(coarse only) 时 fine 仍为 DENIED，必须返回 false。
-     * - 2872（后台定位）：须 `ACCESS_BACKGROUND_LOCATION` 授权。
-     * - 2873（通知）：须 `POST_NOTIFICATIONS` 授权。
-     */
-    fun isGranted(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray,
-    ): Boolean {
-        if (grantResults.isEmpty()) return false
-        fun permAt(targetPerm: String, fallbackIdx: Int): Boolean {
-            val idx = permissions.indexOf(targetPerm)
-            val i = if (idx >= 0) idx else fallbackIdx
-            return i in grantResults.indices && grantResults[i] == GRANT
-        }
-        return when (requestCode) {
-            2871 -> permAt(PERM_FINE, 0)
-            2872 -> permAt(PERM_BG, 0)
-            2873 -> permAt(PERM_POST_NOTIF, 0)
-            else -> false
-        }
-    }
-}
-
-internal object FlushGate {
-    /** 无在途请求才允许开跑。 */
-    fun canStart(flushing: Boolean): Boolean = !flushing
-
-    /**
-     * 收尾后是否补发一轮：有尾随请求 **且本次成功** **且仍在采集**。
-     * 失败不补发——无网时立即重试等于空转打点，交给下一个 tick/回调。
-     */
-    fun shouldTailFlush(pending: Boolean, succeeded: Boolean, running: Boolean): Boolean =
-        pending && succeeded && running
-
-    /**
-     * 解析 `POST /api/peer/location` 响应的 `accepted`
-     * （`app/main.py:1852` → `{'ok': True, 'accepted': <int>}`）。
-     *
-     * **刻意不用 `org.json.JSONObject`**：本对象是 JVM 单测的目标，而 android.jar
-     * 在单测里是 Stub——`JSONObject` 未配置 `returnDefaultValues` 时直接抛
-     * `Stub!`、配置后又返回 null，两种情况都会让「解析正确性」在无真机环境下
-     * 根本验证不了（CI 也跑不出结论）。响应形状由本仓后端固定（单个整数键），
-     * 这里按 `"accepted"` 后的数字做严格提取：
-     * 空体 / 非 JSON / 缺字段 / 负数 / 非数字一律 0，绝不抛异常。
-     */
-    fun parseAccepted(body: String?): Int {
-        if (body.isNullOrBlank()) return 0
-        val key = "\"accepted\""
-        val start = body.indexOf(key)
-        if (start < 0) return 0
-        var j = start + key.length
-        // 跳过 `:` 与空白（不同 JSON 序列化器的分隔符风格不同，均容忍）
-        while (j < body.length && (body[j] == ':' || body[j].isWhitespace())) j++
-        val sb = StringBuilder()
-        while (j < body.length) {
-            val c = body[j]
-            if (c == '-' || c.isDigit() || c == '"') {
-                if (c != '"') sb.append(c)
-                j++
-            } else {
-                break
-            }
-        }
-        val n = sb.toString().toIntOrNull() ?: return 0
-        return if (n > 0) n else 0
-    }
-}
-
-/**
- * 2.8.7 状态事件的判定口径（纯函数，JVM 单测可覆盖）。
- *
- * 抽出来的理由：阈值/防抖是这段逻辑里唯一"会算错"的部分，埋在 BroadcastReceiver
- * 里就只能靠真机试；抽成顶层 object 后与 Dart 侧 state_aggregator.dart 一一对应。
- */
-internal object StateGates {
-    const val BATTERY_DELTA = 2
-    const val BATTERY_MIN_INTERVAL_MS = 60_000L
-    const val NET_MIN_INTERVAL_MS = 30_000L
-    const val SSID_COOLDOWN_MS = 5 * 60_000L
-    const val UNLOCK_WINDOW_MS = 10 * 60_000L
-
-    /**
-     * 电量是否该上报。
-     *
-     * 关键：`moved` 与**上次已报值**比（不是上次读数）——逐 1% 的读数如果跟读数
-     * 比永远攒不到 2%；防抖窗口内被压住时也不更新已报值，变化不会丢。
-     */
-    fun battery(
-        level: Int,
-        chargingFlag: Int,
-        emittedLevel: Int,
-        seenCharging: Int,
-        lastEmitMs: Long,
-        nowMs: Long,
-    ): Boolean {
-        if (level < 0 || level > 100) return false
-        val flipped = seenCharging >= 0 && seenCharging != chargingFlag
-        val moved = emittedLevel < 0 || kotlin.math.abs(level - emittedLevel) >= BATTERY_DELTA
-        if (!flipped && !moved) return false
-        if (lastEmitMs > 0L && nowMs - lastEmitMs < BATTERY_MIN_INTERVAL_MS) return false
-        return true
-    }
-
-    /** 网络是否该上报：类型变化即报；纯 SSID 抖动走 5min 冷却；整体 30s 防抖。 */
-    fun net(
-        type: String,
-        ssid: String,
-        lastType: String,
-        lastSsid: String,
-        lastEmitMs: Long,
-        ssidLastEmitMs: Long,
-        nowMs: Long,
-    ): Boolean {
-        if (type !in setOf("wifi", "cell", "none")) return false
-        val first = lastType.isEmpty()
-        val typeChanged = !first && lastType != type
-        val ssidChanged = type == "wifi" && lastSsid.isNotEmpty() && lastSsid != ssid
-        // 从「断网」恢复：必报（否则切网被 30s 防抖吞掉）
-        val recoveredFromNone = lastType == "none" && type != "none"
-        // Wi-Fi 初连时 SSID 常先给空串：空 → 非空必须补发一次真实 SSID
-        val ssidResolved = type == "wifi" && lastType == "wifi" &&
-            lastSsid.isEmpty() && ssid.isNotEmpty()
-        if (!first && !typeChanged && !ssidChanged && !ssidResolved && !recoveredFromNone) {
-            return false
-        }
-        if (ssidChanged && !typeChanged && !recoveredFromNone && ssidLastEmitMs > 0L &&
-            nowMs - ssidLastEmitMs < SSID_COOLDOWN_MS) return false
-        if (!recoveredFromNone && !ssidResolved && lastEmitMs > 0L &&
-            nowMs - lastEmitMs < NET_MIN_INTERVAL_MS) return false
-        return true
-    }
-
-    fun unlockDue(count: Int, windowStartMs: Long, nowMs: Long): Boolean =
-        count > 0 && windowStartMs > 0L && nowMs - windowStartMs >= UNLOCK_WINDOW_MS
-
-    fun screenSessionSec(startedAtMs: Long, nowMs: Long): Int {
-        // 只把负数当「无会话」：0 是合法时间戳（测试与冷启动），用它当哨兵会
-        // 把 0→120s 的真实会话算成 0（本单测第一版就是这么红的）。
-        if (startedAtMs < 0L) return 0
-        return ((nowMs - startedAtMs) / 1000L).toInt()
-    }
+    fun wgs84ToGcj02(lat: Double, lng: Double): Pair<Double, Double> =
+        PeerCoordinates.wgs84ToGcj02(lat, lng)
 }
