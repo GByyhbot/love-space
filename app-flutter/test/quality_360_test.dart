@@ -76,14 +76,14 @@ void main() {
       final routes = AppConfig.effectiveRoutes;
       final tokens = <CancelToken>[];
       final stall = Completer<Stream<List<int>>?>();
-      final handler = NotifyTaskHandler()
-        ..nowOverride = () => now
-        ..sendToMainOverride = (_) {}
-        ..statusProbeOverride = () async => 200
-        ..connectStreamOverride = (token) {
-          tokens.add(token);
-          return tokens.length == 1 ? stall.future : Future.value(null);
-        };
+      final handler = NotifyTaskHandler();
+      handler.nowOverride = () => now;
+      handler.sendToMainOverride = (_) {};
+      handler.statusProbeOverride = () async => 200;
+      handler.connectStreamOverride = (token) {
+        tokens.add(token);
+        return tokens.length == 1 ? stall.future : Future.value(null);
+      };
       handler.configureForTest(base: routes.first, token: 'test', myId: 'a',
           store: NotifiedStore('unused'));
       try {
