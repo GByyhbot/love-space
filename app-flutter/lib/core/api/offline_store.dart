@@ -203,15 +203,20 @@ class OfflineStore {
     return null;
   }
 
+  // 换线属于同一笔读取，不能因二次发起而覆盖稍后启动的刷新。
+  final _orders = Expando<int>();
+  void inheritOrder(RequestOptions original, RequestOptions retry) {
+    _orders[retry] = _orders[original];
+  }
+
   void install(Dio dio, int Function() epoch) {
     final identities = Expando<String>();
     final generations = Expando<int>();
-    final orders = Expando<int>();
     dio.interceptors.add(
       InterceptorsWrapper(
         onRequest: (r, h) async {
           generations[r] = epoch();
-          orders[r] = ++_serial;
+          _orders[r] ??= ++_serial;
           if (slot(r) != null) identities[r] = await scope();
           h.next(r);
         },
@@ -221,7 +226,7 @@ class OfflineStore {
           final key = slot(request);
           if (id != null && key != null && generations[request] == epoch()) {
             if (r.statusCode == 200 && r.extra['offline'] != true) {
-              final order = orders[request]!;
+              final order = _orders[request]!;
               final slotId = '${id}_$key';
               void accept(Object? data) {
                 if (generations[request] != epoch() ||
@@ -257,11 +262,11 @@ class OfflineStore {
           final r = e.requestOptions;
           final id = identities[r];
           final key = slot(r);
-          if (id != null &&
-              key != null &&
+          bool eligible() =>
               generations[r] == epoch() &&
-              transientFailure(e)) {
-            if (generations[r] == epoch() && owner != null) offline = true;
+              transientFailure(e) &&
+              (_orders[r] ?? 0) > (_accepted['${id}_$key'] ?? 0);
+          if (id != null && key != null && eligible()) {
             var data = await get(id, key);
             // 升级后首次启动若离线，只从同一会话旧首页缓存提取仍需要的类型。
             if (data == null && key == 'mood,anniversary') {
@@ -277,9 +282,12 @@ class OfflineStore {
                     .toList();
               }
             }
-            if (data != null &&
-                id == await scope() &&
-                generations[r] == epoch()) {
+            if (id != await scope() || !eligible()) {
+              h.next(e);
+              return;
+            }
+            if (owner != null) offline = true;
+            if (data != null) {
               if (key == 'me' && data is Map && data['user'] is Map) {
                 owner = data['user']['id']?.toString();
               }
@@ -383,8 +391,16 @@ class OfflineStore {
             (r.statusCode ?? 0) >= 500) {
           break;
         }
-        final id = r.data is Map ? r.data['id'] : null;
-        if (r.statusCode != 200 || id is! String || id.trim().isEmpty) continue;
+        final ack = r.data;
+        if (r.statusCode != 200 || ack is! Map || r.extra['offline'] == true) {
+          continue;
+        }
+        final id = ack['id'];
+        if (id is! String || id.trim().isEmpty ||
+            ack['kind'] != 'ledger' || ack['author'] != user ||
+            ack['client_id'] != clientId) {
+          continue;
+        }
         await _queue(() async {
           if (!current() || await storage.read(key: item.key) != item.value) {
             return;

@@ -194,12 +194,72 @@ void main() {
       await store.enqueue('a', {'kind': 'ledger', 'client_id': '2'}),
       isTrue,
     );
-    adapter.reply = (_) async => {'id': 'saved'};
+    adapter.reply = (_) async => {
+      'id': 'saved', 'client_id': '2', 'author': 'a', 'kind': 'ledger',
+    };
     expect(await store.flush(dio, 'a'), 1);
     expect(store.pending, 2);
     expect(vault.data.containsKey('${prefix}0'), isTrue);
     expect(vault.data.containsKey('${prefix}2'), isFalse);
     expect(adapter.requests.single.data['client_id'], '2');
+  });
+
+  test('账单响应丢失、回执串号或缺字段均保留，直到原编号获确认', () async {
+    store.owner = 'a';
+    const receipt = {
+      'id': 'server1', 'author': 'a', 'kind': 'ledger', 'client_id': 'x',
+    };
+    await store.enqueue('a', {'kind': 'ledger', 'client_id': 'x'});
+    adapter.reply = (r) async => disconnected(r);
+    expect(await store.flush(dio, 'a'), 0);
+    for (final bad in [
+      {'id': 'server1'},
+      {...receipt, 'author': 'b'},
+      {...receipt, 'kind': 'chat'},
+      {...receipt, 'client_id': 'y'},
+    ]) {
+      adapter.reply = (_) async => bad;
+      expect(await store.flush(dio, 'a'), 0);
+      expect(store.pending, 1);
+      expect(vault.data.containsKey('${store.prefix('a')}x'), isTrue);
+    }
+    adapter.reply = (_) async => receipt;
+    expect(await store.flush(dio, 'a'), 1);
+    expect(store.pending, 0);
+    expect(adapter.requests.map((r) => r.data['client_id']), everyElement('x'));
+  });
+
+  test('旧请求换线的迟到成功不得覆盖较新的首页快照', () async {
+    adapter.reply = (_) async => {'version': 1};
+    final first = await dio.get('/api/dashboard');
+    adapter.reply = (_) async => {'version': 2};
+    await dio.get('/api/dashboard');
+    final retry = first.requestOptions.copyWith(
+      baseUrl: 'https://backup.invalid', extra: {'rerouted': true},
+    );
+    store.inheritOrder(first.requestOptions, retry);
+    adapter.reply = (_) async => {'version': 1};
+    await dio.fetch<dynamic>(retry);
+    expect(await store.get(scope, 'dashboard'), {'version': 2});
+  });
+
+  test('新请求成功后旧超时不得切回离线状态', () async {
+    store.owner = 'a';
+    final started = Completer<void>();
+    final release = Completer<void>();
+    adapter.reply = (r) async {
+      started.complete();
+      await release.future;
+      return disconnected(r);
+    };
+    final stale = expectLater(dio.get('/api/dashboard'), throwsA(isA<DioException>()));
+    await started.future.timeout(const Duration(seconds: 2));
+    adapter.reply = (_) async => {'version': 2};
+    await dio.get('/api/dashboard');
+    release.complete();
+    await stale;
+    expect(store.offline, isFalse);
+    expect(await store.get(scope, 'dashboard'), {'version': 2});
   });
 
   test('旧会话同步返回后不删除待传记录，不修改新会话数量', () async {
@@ -208,7 +268,7 @@ void main() {
     adapter.reply = (_) async {
       store.resetSession();
       store.owner = 'a';
-      return {'id': 'saved'};
+      return {'id': 'saved', 'client_id': 'x', 'author': 'a', 'kind': 'ledger'};
     };
     expect(await store.flush(dio, 'a'), 0);
     expect(store.pending, 0);

@@ -126,6 +126,71 @@ void main() {
     );
   });
 
+  test('四条 HTTPS 线路中探针成功但请求失败时，下次故障可用其他线路', () async {
+    var now = DateTime.utc(2026);
+    final hits = <String>[];
+    final health = RouteHealth(
+      [primary, backup, relay, 'https://fourth.test', 'http://lan.test'],
+      (base) async {
+        hits.add(base);
+        return base == backup || base == relay;
+      },
+      clock: () => now,
+    );
+    expect(await health.choose(primary), backup);
+    health.replayFailed(backup, health.revision);
+    hits.clear();
+    expect(await health.choose(primary), relay);
+    expect(hits, [relay, 'https://fourth.test']);
+    expect(await health.choose(relay), isNull);
+    now = now.add(const Duration(seconds: 30));
+    expect(await health.choose(relay), backup);
+  });
+
+  test('用户手动选线后迟到的业务失败不得更新冷却', () async {
+    final health = RouteHealth([primary, backup], (_) async => true);
+    expect(await health.choose(primary), backup);
+    final oldRevision = health.revision;
+    health.selectManual();
+    health.replayFailed(backup, oldRevision);
+    expect(health.reason, '手动选线');
+    expect(await health.choose(primary), backup);
+  });
+
+  test('换线只重发一次，保留客户端编号与取消信号，剥离旧 Cookie', () {
+    final token = CancelToken();
+    final original = RequestOptions(
+      path: '/api/records', baseUrl: primary, method: 'POST',
+      headers: {'Cookie': 'old', 'X-Love-Space': '1'},
+      data: {'kind': 'ledger', 'client_id': 'same'},
+      cancelToken: token,
+    );
+    final retry = routeReplay(original, backup)!;
+    expect(retry.baseUrl, backup);
+    expect(retry.data, original.data);
+    expect(retry.headers.containsKey('cookie'), isFalse);
+    expect(retry.headers['X-Love-Space'], '1');
+    expect(original.headers['Cookie'], 'old');
+    expect(retry.cancelToken, same(token));
+    expect(routeReplay(retry, relay), isNull);
+    expect(routeReplay(original, 'http://lan.test'), isNull);
+    token.cancel();
+    expect(routeReplay(original, relay), isNull);
+  });
+
+  test('流式、上传、非幂等写入以及带负载的 GET 不自动重发', () {
+    for (final request in [
+      RequestOptions(path: '/api/events', responseType: ResponseType.stream),
+      RequestOptions(path: '/api/media', method: 'POST', data: FormData()),
+      RequestOptions(path: '/api/records', method: 'POST', data: {'kind': 'chat'}),
+      RequestOptions(path: '/api/records/a', method: 'DELETE'),
+      RequestOptions(path: '/api/records', data: {'x': 1}),
+    ]) {
+      expect(routeReplay(request, backup), isNull);
+    }
+    expect(routeReplay(RequestOptions(path: '/api/me'), backup), isNotNull);
+  });
+
   test('前台消息重试从三秒起步，并封顶三十秒', () {
     expect(
       [for (var n = 1; n <= 7; n++) sseRetryDelay(n).inSeconds],
@@ -194,7 +259,9 @@ void main() {
           if (!started.isCompleted) started.complete();
           await gate.future;
           h.resolve(
-            Response(requestOptions: r, statusCode: 200, data: {'id': id}),
+            Response(requestOptions: r, statusCode: 200, data: {
+              'id': 'server-$id', 'client_id': id, 'author': 'a', 'kind': 'ledger',
+            }),
           );
         },
       ),

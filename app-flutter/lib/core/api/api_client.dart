@@ -628,7 +628,13 @@ final baseProvider = FutureProvider<String>((ref) async {
     if (route != routes.first && (route != last || health.reason != '手动选线')) {
       health.switched = DateTime.now();
     }
-    if (ref.mounted) await storeLastRoute(route);
+    if (ref.mounted) {
+      try {
+        await storeLastRoute(route);
+      } catch (_) {
+        // 选线已成功，写入上次线路失败不应阻塞本次联网。
+      }
+    }
     return route;
   }
   health.allFailed();
@@ -706,19 +712,27 @@ final dioProvider = FutureProvider<Dio>((ref) async {
             return;
           }
           // 无限流由 SSE 自己重建，否则换线通知和通用重放会同时开流。
-          if (replayable(r) && r.path != AppConfig.ssePath) {
-            final retry = r.copyWith(
-              baseUrl: dest,
-              headers: Map<String, dynamic>.of(r.headers)
-                ..removeWhere((k, _) => k.toLowerCase() == 'cookie'),
-              extra: {...r.extra, 'rerouted': true},
-            );
-            final result = await dio.fetch<dynamic>(retry);
+          final retry = r.path == AppConfig.ssePath ? null : routeReplay(r, dest);
+          if (retry != null) {
+            offlineStore.inheritOrder(r, retry);
+            final Response<dynamic> result;
+            try {
+              result = await dio.fetch<dynamic>(retry);
+            } on DioException catch (failure) {
+              if (!published && current() && transientFailure(failure)) {
+                health.replayFailed(dest, revision);
+              }
+              rethrow;
+            }
             if (starts[r] != _sessionEpoch || r.cancelToken?.isCancelled == true) {
               h.next(DioException(requestOptions: r, type: DioExceptionType.cancel));
               return;
             }
-            if (result.extra['offline'] != true) await publish(dest, revision);
+            if (result.extra['offline'] == true) {
+              if (!published && current()) health.replayFailed(dest, revision);
+            } else {
+              await publish(dest, revision);
+            }
             h.resolve(result);
             return;
           }

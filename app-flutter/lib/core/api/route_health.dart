@@ -20,12 +20,28 @@ bool replayable(RequestOptions r) =>
     r.cancelToken?.isCancelled != true &&
     r.extra['rerouted'] != true &&
     r.path.startsWith('/api/') &&
-    (r.method == 'GET' ||
+    r.responseType != ResponseType.stream &&
+    ((r.method == 'GET' && r.data == null) ||
         (r.method == 'POST' &&
             r.path == '/api/records' &&
             r.data is Map &&
             r.data['client_id'] is String &&
-            (r.data['client_id'] as String).trim().isNotEmpty));
+            (r.data['client_id'] as String).trim().isNotEmpty &&
+            (r.data['client_id'] as String).length <= 100));
+
+/// 仅重放可安全重试的请求，目标线路由 CookieManager 重新匹配 Cookie。
+RequestOptions? routeReplay(RequestOptions request, String dest) {
+  if (!replayable(request) || !dest.startsWith('https://') ||
+      dest == request.baseUrl) {
+    return null;
+  }
+  return request.copyWith(
+    baseUrl: dest,
+    headers: Map<String, dynamic>.of(request.headers)
+      ..removeWhere((key, _) => key.toLowerCase() == 'cookie'),
+    extra: {...request.extra, 'rerouted': true},
+  );
+}
 
 /// 优先窗口结束后，自动选线只等第一个成功结果。手动线路仍等其自身探测结束。
 Future<String?> firstHealthyRoute(
@@ -72,7 +88,19 @@ class RouteHealth {
   int get revision => _revision;
   final _probes = <String, Future<bool>>{};
 
+  static const _cooldown = Duration(seconds: 30);
+  final _failedReplays = <String, DateTime>{};
+
+  // 探针成功但实际请求失败。只暂避失败目标，下一次独立请求仍可选择其他线路。
+  void replayFailed(String dest, int revision) {
+    if (revision != _revision || !routes.contains(dest)) return;
+    _failedReplays[dest] = now();
+    switched = null;
+    reason = '备用线路请求失败';
+  }
+
   void selectManual() {
+    _failedReplays.clear();
     _revision++;
     _flight = null;
     next = null;
@@ -180,11 +208,11 @@ class RouteHealth {
     }
     final time = now();
     if (_unreachable != null &&
-        time.difference(_unreachable!) < const Duration(seconds: 30)) {
+        time.difference(_unreachable!) < _cooldown) {
       return Future.value();
     }
     if (switched != null &&
-        time.difference(switched!) < const Duration(seconds: 30)) {
+        time.difference(switched!) < _cooldown) {
       return Future.value();
     }
     if (recovery &&
@@ -204,15 +232,16 @@ class RouteHealth {
   }
 
   Future<String?> _select(String current, bool recovery, int revision) async {
+    _failedReplays.removeWhere((_, failed) => now().difference(failed) >= _cooldown);
     final probes = {
       for (final route in recovery ? routes.take(1) : routes)
-        if (route != current && route.startsWith('https://'))
+        if (route != current && !_failedReplays.containsKey(route) && route.startsWith('https://'))
           route: test(route),
     };
     final winner = await firstHealthyRoute(probes);
     if (_revision != revision) return null;
     if (winner == null) {
-      if (!recovery) allFailed();
+      if (!recovery && probes.isNotEmpty) allFailed();
     } else {
       _unreachable = null;
       switched = now();
