@@ -181,9 +181,10 @@ void main() {
   });
 
   test('Kotlin GCJ-02 与 Dart 实现同公式（结构对拍：关键常数一致）', () {
-    final kt = File('android/app/src/main/kotlin/cn/iepose/lovespace/'
-            'love_space/PeerLocNative.kt')
-        .readAsStringSync();
+    const root = 'android/app/src/main/kotlin/cn/iepose/lovespace/love_space';
+    final entry = File('$root/PeerLocNative.kt').readAsStringSync();
+    expect(entry, contains('PeerCoordinates.wgs84ToGcj02(lat, lng)'));
+    final kt = File('$root/PeerCoordinates.kt').readAsStringSync();
     expect(kt.contains('A = 6378245.0'), isTrue);
     expect(kt.contains('EE = 0.00669342162296594323'), isTrue);
     expect(kt.contains('outOfChina'), isTrue, reason: '境外原样返回口径一致');
