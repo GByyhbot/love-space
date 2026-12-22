@@ -1,10 +1,7 @@
-import importlib
-
 import pytest
 
-from app import db, peer_agg
+from app import db, peer_agg, peer_routes
 
-main = importlib.import_module('app.main')
 HOME = '/api/peer/home'
 LOCATION = '/api/peer/location'
 
@@ -29,12 +26,12 @@ def point(t, lat=31.0, **extras):
 
 def test_arrival_requires_departure_and_two_fixes(client_a, client_b, monkeypatch):
     base = int(db.now()) - 150
-    monkeypatch.setattr(main, 'now', lambda: base)
+    monkeypatch.setattr(peer_routes, 'now', lambda: base)
     assert client_a.put(HOME, json={'enabled': True}).status_code == 422
     client_a.post(LOCATION, json={'points': [point(base)]})
     assert client_a.put(HOME, json={'enabled': True}).json() == {'enabled': True}
     assert client_b.get(HOME).json() == {'enabled': False}
-    monkeypatch.setattr(main, 'now', lambda: base + 150)
+    monkeypatch.setattr(peer_routes, 'now', lambda: base + 150)
     def send(*points):
         assert client_a.post(LOCATION, json={'points': points}).status_code == 200
     def count():
@@ -80,12 +77,12 @@ def test_moving_gap_boundaries(speed, limit):
 
 def test_home_heartbeat_and_explicit_removal(client_a, monkeypatch):
     base = int(db.now()) - 1300
-    monkeypatch.setattr(main, 'now', lambda: base)
+    monkeypatch.setattr(peer_routes, 'now', lambda: base)
     client_a.post(LOCATION, json={'points': [point(base)]})
     assert client_a.put(HOME, json={'enabled': True}).status_code == 200
     for offset, lat in [(60, 31.01), (130, 31.01), (190, 31), (1120, 31)]:
         current = base + offset
-        monkeypatch.setattr(main, 'now', lambda: current)
+        monkeypatch.setattr(peer_routes, 'now', lambda: current)
         assert client_a.post(LOCATION, json={'points': [point(current, lat)]}).status_code == 200
     with db.connect() as c:
         assert c.execute("SELECT count(*) FROM peer_events WHERE type='arrive_place'").fetchone()[0] == 1
