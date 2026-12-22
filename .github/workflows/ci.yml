@@ -166,6 +166,7 @@ jobs:
           def mirror = 'https://maven-central.storage-download.googleapis.com/maven2/'
           gradle.beforeSettings { settings ->
               if (settings.settingsDir.path.endsWith('/packages/flutter_tools/gradle')) {
+                  settings.dependencyResolutionManagement.repositories.maven { url = mirror }
                   settings.pluginManagement.repositories {
                       maven { url = mirror }
                       gradlePluginPortal()
@@ -174,9 +175,6 @@ jobs:
           }
           gradle.beforeProject { project ->
               project.buildscript.repositories.maven { url = project.uri(mirror) }
-              if (project.projectDir.path.endsWith('/packages/flutter_tools/gradle')) {
-                  project.repositories.maven { url = project.uri(mirror) }
-              }
           }
           GRADLE
       - run: flutter pub get --enforce-lockfile
