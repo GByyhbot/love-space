@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:go_router/go_router.dart';
+import 'package:love_space/core/watch/watch_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/chat/chat_media.dart';
@@ -10,6 +12,13 @@ import 'package:love_space/features/watch/watch_browser_page.dart';
 
 class _BrowserApi implements WatchApi {
   final requests = <String, Completer<List<AggregateSearchGroup>>>{};
+  @override
+  Future<WatchMediaDetail> hppDetail(String pluginId, String itemId) async =>
+      const WatchMediaDetail(id: 'show', title: '连播测试', playlists: [
+        WatchPlaylist(id: 'list', label: '正片', episodes: [
+          WatchEpisode(id: 'e', index: 1, label: '选择第一集'),
+        ]),
+      ]);
   int catalogs = 0;
   bool failFirst = false;
   bool plugin = false;
@@ -69,7 +78,66 @@ Future<void> _open(WidgetTester tester, _BrowserApi api) async {
   await tester.pumpAndSettle();
 }
 
+class _SlowRoom extends WatchController {
+  final gate = Completer<void>();
+  int calls = 0;
+  @override
+  Future<void> playHppEpisode({
+    required String pluginId,
+    required WatchMediaDetail detail,
+    required WatchPlaylist playlist,
+    required WatchEpisode episode,
+  }) {
+    calls++;
+    expect(episode.id, 'e');
+    return gate.future;
+  }
+}
+
 void main() {
+  testWidgets('选集后立即回房间，播放迟到不影响再次打开的浏览页', (tester) async {
+    final room = _SlowRoom();
+    final api = _BrowserApi();
+    final router = GoRouter(routes: [
+      GoRoute(path: '/', builder: (_, _) => Consumer(builder: (_, ref, _) {
+        ref.watch(watchControllerProvider);
+        return const Scaffold(body: Text('播放房间'));
+      })),
+      GoRoute(path: '/browse', builder: (_, _) => const WatchBrowserPage()),
+    ]);
+    addTearDown(router.dispose);
+    await tester.pumpWidget(ProviderScope(
+      overrides: [
+        watchControllerProvider.overrideWith(() => room),
+        watchApiProvider.overrideWithValue(api),
+        chatBaseProvider.overrideWith((ref) async => 'https://test.local'),
+        mediaCookieHeadersProvider.overrideWith((ref) async => const <String, String>{}),
+      ],
+      child: MaterialApp.router(routerConfig: router),
+    ));
+    await tester.pumpAndSettle();
+    unawaited(router.push<void>('/browse'));
+    await tester.pumpAndSettle();
+    tester.widget<TextField>(find.byType(TextField)).onSubmitted!('片');
+    api.requests['片']!.complete(const [
+      AggregateSearchGroup(sourceType: 'hpp', key: 'demo', name: '片源', pluginId: 'demo',
+          items: [WatchMediaItem(id: 'show', title: '测试影片')]),
+    ]);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('测试影片'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('选择第一集'));
+    await tester.pumpAndSettle();
+    expect(room.calls, 1);
+    expect(find.text('播放房间'), findsOneWidget);
+    unawaited(router.push<void>('/browse'));
+    await tester.pumpAndSettle();
+    room.gate.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(WatchBrowserPage), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('片源空栏目可重试，不显示无内容的标题', (tester) async {
     final api = _BrowserApi()..plugin = true;
     await _open(tester, api);

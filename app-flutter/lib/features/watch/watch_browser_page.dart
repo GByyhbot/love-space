@@ -312,7 +312,7 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
   }
 
   Future<void> _openHppDetail(String pluginId, WatchMediaItem item) async {
-    await showModalBottomSheet(
+    final selected = await showModalBottomSheet<_Selection>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -320,15 +320,18 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         sourceType: 'hpp',
         pluginId: pluginId,
         item: item,
-        onPlayComplete: () {
-          if (mounted) context.pop();
-        },
       ),
     );
+    if (selected == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final playback = ref.read(watchControllerProvider.notifier).playHppEpisode(
+      pluginId: pluginId, detail: selected.$1, playlist: selected.$2, episode: selected.$3,
+    );
+    context.pop();
+    await playback;
   }
 
   Future<void> _openCapyDetail(String sid, String provider, WatchMediaItem item) async {
-    await showModalBottomSheet(
+    final selected = await showModalBottomSheet<_Selection>(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
@@ -337,11 +340,14 @@ class _WatchBrowserPageState extends ConsumerState<WatchBrowserPage> {
         dramaSrc: sid,
         dramaProvider: provider,
         item: item,
-        onPlayComplete: () {
-          if (mounted) context.pop();
-        },
       ),
     );
+    if (selected == null || !mounted || ModalRoute.of(context)?.isCurrent != true) return;
+    final playback = ref.read(watchControllerProvider.notifier).playCapyEpisode(
+      sid: sid, provider: provider, detail: selected.$1, episode: selected.$3.index,
+    );
+    context.pop();
+    await playback;
   }
 
   @override
@@ -737,6 +743,8 @@ class _PosterCard extends StatelessWidget {
   }
 }
 
+typedef _Selection = (WatchMediaDetail, WatchPlaylist, WatchEpisode);
+
 class _WatchDetailSheet extends ConsumerStatefulWidget {
   const _WatchDetailSheet({
     required this.sourceType,
@@ -744,7 +752,6 @@ class _WatchDetailSheet extends ConsumerStatefulWidget {
     this.dramaSrc = '',
     this.dramaProvider = '',
     required this.item,
-    required this.onPlayComplete,
   });
 
   final String sourceType;
@@ -752,7 +759,6 @@ class _WatchDetailSheet extends ConsumerStatefulWidget {
   final String dramaSrc;
   final String dramaProvider;
   final WatchMediaItem item;
-  final VoidCallback onPlayComplete;
 
   @override
   ConsumerState<_WatchDetailSheet> createState() => _WatchDetailSheetState();
@@ -853,24 +859,9 @@ class _WatchDetailSheetState extends ConsumerState<_WatchDetailSheet> {
                             for (final ep in activePl.episodes)
                               ActionChip(
                                 label: Text(ep.label.isNotEmpty ? ep.label : '第${ep.index}集'),
-                                onPressed: () async {
-                                  Navigator.of(context).pop();
-                                  if (widget.sourceType == 'hpp') {
-                                    await ref.read(watchControllerProvider.notifier).playHppEpisode(
-                                          pluginId: widget.pluginId,
-                                          detail: detail!,
-                                          playlist: activePl,
-                                          episode: ep,
-                                        );
-                                  } else {
-                                    await ref.read(watchControllerProvider.notifier).playCapyEpisode(
-                                          sid: widget.dramaSrc,
-                                          provider: widget.dramaProvider,
-                                          detail: detail!,
-                                          episode: ep.index,
-                                        );
-                                  }
-                                  widget.onPlayComplete();
+                                onPressed: () {
+                                  if (ModalRoute.of(context)?.isCurrent != true) return;
+                                  Navigator.of(context).pop<_Selection>((detail!, activePl, ep));
                                 },
                               ),
                           ],
