@@ -186,12 +186,24 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
       // 进页初始化：缓存秒出 → 首屏对账 → 清未读（Web navigate('messages') 行为）
       await controller.bootstrap(me?.user.id ?? '');
       if (!mounted || ref.read(authProvider.notifier).me?.user.id != me?.user.id) return;
-      await controller.markRead();
+      if (_canMarkRead) await controller.markRead();
     });
     // 回前台补拉：后台期间 SSE 已断开（SseClient 负责重连），先对账一次
-    _lifecycle = AppLifecycleListener(onResume: () {
-      ref.read(chatControllerProvider.notifier).reconcile();
-    });
+    _lifecycle = AppLifecycleListener(onResume: _refreshChat);
+  }
+
+  bool get _canMarkRead => mounted &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(context)?.isCurrent == true &&
+      ref.read(chatPageActiveProvider);
+
+  Future<void> _refreshChat() async {
+    final user = ref.read(authProvider.notifier).me?.user.id;
+    final controller = ref.read(chatControllerProvider.notifier);
+    await controller.reconcile();
+    if (_canMarkRead && user != null && ref.read(authProvider.notifier).me?.user.id == user) {
+      await controller.markRead();
+    }
   }
 
   @override
@@ -493,10 +505,7 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
         if (!_peerTyping) setState(() => _peerTyping = true);
       }
       if (ev?.chat == true) {
-        final ctrl=ref.read(chatControllerProvider.notifier);
-        ctrl.reconcile().then((_){
-          if(mounted && ref.read(chatPageActiveProvider))ctrl.markRead();
-        });
+        unawaited(_refreshChat());
       } else if (ev?.other == true || ev?.refresh == true) {
         // 背景/皮肤在对端变更：me 重拉后 bump 本地时钟刷新排版
         ref

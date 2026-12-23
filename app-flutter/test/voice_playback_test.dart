@@ -69,7 +69,68 @@ class FakePlaybackController extends VoicePlaybackController {
       (mid) async => '/fake/$mid.m4a';
 }
 
+class _LongPlayer extends FakeVoicePlayer {
+  _LongPlayer() : super('long');
+  final ended = Completer<void>();
+  @override
+  Future<void> play() {
+    calls.add('long.play');
+    return ended.isCompleted || calls.where((c) => c == 'long.play').length > 1
+        ? Future<void>.value()
+        : ended.future;
+  }
+}
+
+class _PausedDownload extends FakePlaybackController {
+  _PausedDownload(super.player, super.prober);
+  final started = Completer<void>();
+  final gate = Completer<String?>();
+  @override
+  Future<String?> Function(String mid) get voiceDownloader => (mid) {
+    started.complete();
+    return gate.future;
+  };
+}
+
 void main() {
+  test('长语音不阻塞切换，上一条播放迟到失败不清除新语音', () async {
+    final player = _LongPlayer();
+    final controller = FakePlaybackController(player, FakeVoicePlayer('probe'));
+    final scope = ProviderContainer(overrides: [
+      voicePlaybackProvider.overrideWith(() => controller),
+    ]);
+    addTearDown(scope.dispose);
+    final ctrl = scope.read(voicePlaybackProvider.notifier);
+    await ctrl.toggle('a').timeout(const Duration(seconds: 2));
+    expect(player.ended.isCompleted, isFalse);
+    await ctrl.toggle('b');
+    player.ended.completeError(StateError('late'));
+    await Future<void>.delayed(Duration.zero);
+    expect(scope.read(voicePlaybackProvider).playingMid, 'b');
+    expect(player.calls, containsAllInOrder(['long.play', 'long.stop', 'long.play']));
+  });
+
+  for (final dispose in [false, true]) {
+    test('语音下载期间${dispose ? '销毁页面容器' : '停止'}，迟到文件不会启动播放', () async {
+      final player = FakeVoicePlayer('p');
+      final ctrl = _PausedDownload(player, FakeVoicePlayer('q'));
+      final scope = ProviderContainer(overrides: [
+        voicePlaybackProvider.overrideWith(() => ctrl),
+      ]);
+      final loading = scope.read(voicePlaybackProvider.notifier).toggle('a');
+      await ctrl.started.future;
+      if (dispose) {
+        scope.dispose();
+      } else {
+        addTearDown(scope.dispose);
+        await ctrl.stop();
+      }
+      ctrl.gate.complete('/late.m4a');
+      await loading;
+      expect(player.calls, isEmpty);
+    });
+  }
+
   // ── ① 纯函数 ─────────────────────────────────────────────────────
   group('① voiceChipWidth / voiceDurationText（纯函数）', () {
     test('宽度：0→72、3→85.5、10→117、28→198、30→200、60→200、null→72', () {

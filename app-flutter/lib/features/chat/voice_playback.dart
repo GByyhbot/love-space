@@ -41,7 +41,7 @@ import 'voice_recorder.dart' show voiceDbg;
 /// 由 App 启动时 wiring（main.dart）：`voiceInterruptHook = () => ref.read(songPlaybackProvider.notifier).stop()`。
 Future<void> Function()? voiceInterruptHook;
 
-/// 网络步（resolve/下载/setFilePath/play/stop/seek）统一超时：
+/// 网络步（resolve/下载/setFilePath/stop/seek）统一超时：
 /// 任一步挂起都会让 toggle 的 await 卡住 → finally 永不执行 →
 /// _busy 永久为 true，之后所有点击被静默挡掉（真机现象「点击没有反应」）。
 const Duration _netTimeout = Duration(seconds: 10);
@@ -139,6 +139,9 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   Future<void> _probeChain = Future<void>.value();
   final Map<String, int> _durationCache = <String, int>{};
   bool _busy = false;
+  int _generation = 0;
+  bool _current(int ticket) => ticket == _generation && ref.mounted;
+  final _downloads = <String, Future<String?>>{};
 
   // ── 可注入点（单测换 fake）────────────────────────────────────────
   VoiceAudioPlayer Function() get playerFactory => JustAudioVoicePlayer.new;
@@ -171,12 +174,17 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   }
 
   /// 下载语音到本地缓存并返回路径；命中缓存直接返回，不重复下载。
-  Future<String?> downloadVoiceToCache(String mid) async {
+  Future<String?> downloadVoiceToCache(String mid) =>
+      _downloads.putIfAbsent(mid, () => _download(mid).whenComplete(() {
+        _downloads.remove(mid);
+      }));
+
+  Future<String?> _download(String mid) async {
     final dio = await ref.read(dioProvider.future);
     final dir = await _voiceCacheDir();
     final file = File(
         '${dir.path}${Platform.pathSeparator}$mid.m4a');
-    if (await file.exists()) return file.path; // 命中缓存
+    if (await file.exists() && await file.length() > 0) return file.path;
 
     // 完整下载（Dio 全量 GET，无 Range 流式请求——避开中转线 Range 缺陷）
     final r = await dio
@@ -185,14 +193,21 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
             options: Options(responseType: ResponseType.bytes))
         .timeout(_netTimeout);
     final code = r.statusCode ?? 0;
-    if (code < 200 || code >= 300) {
+    final type = (r.headers.value('content-type') ?? '').toLowerCase();
+    if (code != 200 || type.startsWith('text/') || type.contains('json')) {
       throw VoiceDownloadError(code);
     }
     final bytes = r.data;
     if (bytes == null || bytes.isEmpty) {
       throw VoiceDownloadError(code, '空响应体');
     }
-    await file.writeAsBytes(bytes, flush: true);
+    final tmp = File('${file.path}.${DateTime.now().microsecondsSinceEpoch}.tmp');
+    try {
+      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.rename(file.path);
+    } finally {
+      if (await tmp.exists()) await tmp.delete();
+    }
     await _evictVoiceCache(dir);
     return file.path;
   }
@@ -250,6 +265,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   }
 
   void _teardown() {
+    ++_generation;
     _statusSub?.cancel();
     _statusSub = null;
     _player?.dispose();
@@ -265,6 +281,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   Future<void> toggle(String mid) async {
     if (_busy) return;
     _busy = true;
+    final ticket = ++_generation;
     try {
       final cur = state.playingMid;
       if (cur == mid) {
@@ -278,7 +295,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
         voiceDbg('vp toggle interrupt from=$cur to=$mid');
         await _reset();
       }
-      await _playFromStart(mid);
+      if (_current(ticket)) await _playFromStart(mid, ticket);
     } finally {
       _busy = false;
     }
@@ -286,6 +303,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
 
   /// 停止并复位（离开聊天页 / 开始录音时调用）
   Future<void> stop() async {
+    ++_generation;
     voiceDbg('vp stop enter mid=${state.playingMid}');
     await _reset();
   }
@@ -294,18 +312,20 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   /// durationRev 必须保留——它承载时长缓存版本，复位不能丢掉 chip 刷新信号。
   Future<void> _reset() async {
     state = VoicePlaybackState(durationRev: state.durationRev);
+    final ticket = _generation;
     final p = _player;
     if (p == null) return;
     try {
       // stop/seek 也守超时：挂起同样会卡住调用方的 busy（toggle/stop）
       await p.stop().timeout(_netTimeout);
+      if (!_current(ticket)) return;
       await p.seek(Duration.zero).timeout(_netTimeout);
     } catch (e) {
       voiceDbg('vp reset error e=$e');
     }
   }
 
-  Future<void> _playFromStart(String mid) async {
+  Future<void> _playFromStart(String mid, int ticket) async {
     // 2.4.12 条目五：播语音先停歌曲（与歌曲引擎互斥，反向由 song 引擎停语音）
     try {
       await voiceInterruptHook?.call();
@@ -313,22 +333,27 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       // 互斥钩子失败不应阻断语音播放
     }
     // 抬到 try 外：catch 里记录诊断需要 url
+    if (!_current(ticket)) return;
     String? url;
     try {
       url = await urlResolver(mid).timeout(_netTimeout);
+      if (!_current(ticket)) return;
       if (url == null) {
         voiceDbg('vp play no-url mid=$mid');
         return;
       }
       // 先下载到本地缓存，再播本地文件（不直接拉远程流）
       final file = await voiceDownloader(mid).timeout(_netTimeout);
+      if (!_current(ticket)) return;
       if (file == null) {
         voiceDbg('vp play no-file mid=$mid');
         return;
       }
       final p = _ensurePlayer();
       final d = await p.setFilePath(file, tagId: mid).timeout(_netTimeout);
+      if (!_current(ticket)) return;
       await p.seek(Duration.zero).timeout(_netTimeout);
+      if (!_current(ticket)) return;
       // 状态先行置为播放（图标/波形即时切换），再驱动真实播放
       state = VoicePlaybackState(
         playingMid: mid,
@@ -337,17 +362,20 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
         durationRev: state.durationRev,
       );
       voiceDbg('vp play begin mid=$mid sec=${d?.inSeconds} file=$file');
-      await p.play().timeout(_netTimeout);
-      voiceDbg('vp play started mid=$mid');
+      // just_audio 的 play Future 在暂停或结束时才完成，不能用加载超时限制语音长度。
+      unawaited(p.play().catchError((Object error) {
+        if (_current(ticket) && state.playingMid == mid) _playError(mid, url, error);
+      }));
     } catch (e) {
-      voiceDbg('vp play error mid=$mid e=$e');
-      _recordDiag('play', mid, url, e);
-      // 加载失败回复位态（图标回未播放），并给 UI 明确反馈——
-      // 静默失败在用户视角就是「点击没有反应」（Web 版同款 toast）
-      state = VoicePlaybackState(durationRev: state.durationRev);
-      ref.read(chatToastProvider.notifier)
-          .show('语音播放失败，请稍后再试', tone: ChatToastTone.error);
+      if (_current(ticket)) _playError(mid, url, e);
     }
+  }
+
+  void _playError(String mid, String? url, Object error) {
+    _recordDiag('play', mid, url, error);
+    state = VoicePlaybackState(durationRev: state.durationRev);
+    ref.read(chatToastProvider.notifier)
+        .show('语音播放失败，请稍后再试', tone: ChatToastTone.error);
   }
 
   VoiceAudioPlayer _ensurePlayer() {
@@ -379,12 +407,14 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
   }
 
   Future<int?> _probeOnce(String mid) async {
+    if (!ref.mounted) return null;
     final cached = _durationCache[mid];
     if (cached != null) return cached;
     // 抬到 try 外：catch 里记录诊断需要 url
     String? url;
     try {
-      url = await urlResolver(mid);
+      url = await urlResolver(mid).timeout(_netTimeout);
+      if (!ref.mounted) return null;
       if (url == null) {
         voiceDbg('vp prefetch skip mid=$mid (no url)');
         return null;
@@ -395,9 +425,11 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
         voiceDbg('vp prefetch no-file mid=$mid');
         return null;
       }
+      if (!ref.mounted) return null;
       final prober = _ensureProber();
       voiceDbg('vp prefetch begin mid=$mid file=$file');
       final d = await prober.setFilePath(file, tagId: mid).timeout(_netTimeout);
+      if (!ref.mounted) return null;
       final sec = d?.inSeconds ?? 0;
       _durationCache[mid] = sec;
       voiceDbg('vp prefetch done mid=$mid sec=$sec');
@@ -411,6 +443,7 @@ class VoicePlaybackController extends Notifier<VoicePlaybackState> {
       return sec;
     } catch (e) {
       voiceDbg('vp prefetch error mid=$mid e=$e');
+      if (!ref.mounted) return null;
       _recordDiag('prefetch', mid, url, e);
       return null;
     }

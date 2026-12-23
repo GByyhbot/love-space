@@ -303,6 +303,13 @@ class ChatController extends Notifier<ChatState> {
   DateTime? _olderFailed;
   final _sendingClientIds = <String>{};
 
+  // 服务端以 (author, client_id) 幂等，不能用对方的记录确认本机待发。
+  bool _mine(ChatRecord record) =>
+      record.clientId.isNotEmpty && record.author.isNotEmpty && record.author == _boundUserId;
+
+  bool _confirmed(String clientId) => state.rows.whereType<ChatRecordRow>().any(
+      (row) => _mine(row.record) && row.record.clientId == clientId);
+
   int _epoch = 0;
   bool _active(int epoch) => !_disposed && epoch == _epoch;
 
@@ -369,7 +376,12 @@ class ChatController extends Notifier<ChatState> {
         // 读库期间实时消息和新发送可能已经到达，内存中的同一行优先。
         final live = state.rows.whereType<ChatRecordRow>().map((r) => r.record);
         final merged = mergeChats(cached, live.toList()).merged;
-        final confirmed = merged.map((r) => r.clientId).toSet();
+        final confirmed = merged.where(_mine).map((r) => r.clientId).toSet();
+        final stale = pending.map((p) => p.clientId).where(confirmed.contains).toSet();
+        for (final id in stale) {
+          _payloads.remove(id);
+          _retryable.remove(id);
+        }
         final unsent = {
           for (final row in [...restored, ...state.rows.whereType<ChatPendingRow>()])
             if (!confirmed.contains(row.clientId)) row.clientId: row,
@@ -378,6 +390,11 @@ class ChatController extends Notifier<ChatState> {
           rows: [...merged.map(ChatRecordRow.new), ...unsent.values],
           cacheLoaded: true,
         );
+        // 上次可能在写入记录后、删除待发前退出。即使已超出最新页也要清理。
+        for (final id in stale) {
+          if (!_active(epoch)) return;
+          await store.deletePending(id);
+        }
       } catch (_) {
         // 缓存读失败不阻塞聊天页：直接走网络对账
       }
@@ -445,8 +462,9 @@ class ChatController extends Notifier<ChatState> {
       if (!hasOlderChatPage(older, oldest)) {
         state = state.copyWith(hasMoreHistory: false);
       }
+      final pending = state.rows.whereType<ChatPendingRow>().map((p) => p.clientId).toSet();
       _applyMerge(older);
-      await _persist(older, const {});
+      await _persist(older, pending);
     } catch (_) {
       // 4xx、解码异常和网络失败都要限速，避免 loadingOlder 重建列表后重复请求。
       if (_active(epoch)) _olderFailed = DateTime.now();
@@ -779,11 +797,14 @@ class ChatController extends Notifier<ChatState> {
       if (!_active(epoch)) return;
       final record = await sendChatBody(dio, body, clientId);
       if (!_active(epoch)) return;
+      if (_confirmed(clientId)) return;
       await _finalizeSuccess(clientId, record);
     } catch (e) {
-      if (!_active(epoch)) return;
+      // 实时对账可能已收到记录，迟到的超时不能再标红或提示失败。
+      if (!_active(epoch) || _confirmed(clientId)) return;
       _setRetry(clientId,e);
       await _failPending(clientId, phase);
+      if (!_active(epoch) || _confirmed(clientId)) return;
       rethrow;
     } finally {
       if (_active(epoch)) _sendingClientIds.remove(clientId);
@@ -906,6 +927,7 @@ class ChatController extends Notifier<ChatState> {
   }
 
   Future<void> _failPending(String clientId, ChatPendingPhase phase) async {
+    final epoch = _epoch;
     if (!_disposed) {
       final rows = [...state.rows];
       final idx =
@@ -921,6 +943,7 @@ class ChatController extends Notifier<ChatState> {
           .firstOrNull;
       if (row == null) return;
       final store = await ref.read(chatPersistenceProvider.future);
+      if (!_active(epoch) || _confirmed(clientId)) return;
       await store.upsertPending(ChatPending(
         clientId: clientId,
         content: row.content,
@@ -935,22 +958,21 @@ class ChatController extends Notifier<ChatState> {
     } catch (_) {}
   }
 
-  /// 进入聊天页清未读：本地角标清零 + POST /api/notices/read?event=chat
-  /// （Web navigate('messages') 的行为；失败静默，下次进页再试）。
-  /// 🔴 段 A：显式判 4xx/5xx 但**保持静默**——角标链路高频调用（每次进页都
-  /// 发），失败弹 toast 会骚扰；本地角标已清零、下次进页/SSE me 重拉会再播种，
-  /// 服务端未读数不受影响，故失败不提示、不重试、不假成功（留痕于此注释）。
+  /// 对账成功且服务器接受已读请求后才清零。请求期间新增的角标留待下一轮。
   Future<void> markRead() async {
     if (_disposed || _syncFailed || _reconciling) return;
     if(_reading){_readAgain=true;return;}
     final epoch=_epoch;
     _reading=true;
-    ref.read(chatUnreadProvider.notifier).clear();
+    final unread = ref.read(chatUnreadProvider);
     try {
       final dio=await ref.read(dioProvider.future);
       if(!_active(epoch))return;
       final r=await dio.post('/api/notices/read',queryParameters:{'event':'chat'});
-      if(writeResponseError(r)!=null)return;
+      if (!_active(epoch) || writeResponseError(r) != null) return;
+      if (ref.read(chatUnreadProvider) == unread) {
+        ref.read(chatUnreadProvider.notifier).clear();
+      }
     }catch(_){}finally{
       if(_active(epoch)){
         _reading=false;
@@ -967,13 +989,14 @@ class ChatController extends Notifier<ChatState> {
     final records =
         state.rows.whereType<ChatRecordRow>().map((r) => r.record).toList();
     final result = mergeChats(records, incoming);
-    for(final id in result.confirmedClientIds){
+    final confirmed = incoming.where(_mine).map((r) => r.clientId).toSet();
+    for (final id in confirmed) {
       _payloads.remove(id);
       _retryable.remove(id);
     }
     final pendings = state.rows
         .whereType<ChatPendingRow>()
-        .where((p) => !result.confirmedClientIds.contains(p.clientId))
+        .where((p) => !confirmed.contains(p.clientId))
         .toList();
     state = state.copyWith(
       rows: [...result.merged.map(ChatRecordRow.new), ...pendings],
@@ -985,6 +1008,7 @@ class ChatController extends Notifier<ChatState> {
     try {
       final store = await ref.read(chatPersistenceProvider.future);
       final confirmed = records
+          .where(_mine)
           .map((r) => r.clientId)
           .where((c) => c.isNotEmpty)
           .toSet()

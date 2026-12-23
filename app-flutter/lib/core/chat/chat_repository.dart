@@ -77,7 +77,12 @@ Future<ChatRecord> sendChatBody(
       type: DioExceptionType.badResponse,
     );
   }
-  return ChatRecord.fromJson((r.data as Map).cast<String, dynamic>());
+  final record = ChatRecord.fromJson((r.data as Map).cast<String, dynamic>());
+  if (record.id.trim().isEmpty ||
+      (record.clientId.isNotEmpty && record.clientId != clientId)) {
+    throw const FormatException('消息回执无效，请刷新后重试');
+  }
+  return record;
 }
 
 /// 对账合并结果：merged 为 created 升序、按 id 去重的完整列表；

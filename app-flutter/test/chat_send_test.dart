@@ -18,7 +18,7 @@ import 'package:love_space/core/chat/chat_state.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
   _FakeAdapter(this.handler);
-  final ResponseBody Function(RequestOptions options) handler;
+  final FutureOr<ResponseBody> Function(RequestOptions options) handler;
   final List<RequestOptions> posts = [];
 
   @override
@@ -105,8 +105,135 @@ Future<(String, ChatState)> _sendFailing(ProviderContainer container) async {
   return (state.rows.whereType<ChatPendingRow>().single.clientId, state);
 }
 
+ProviderContainer _scope(_MemStore store, _FakeAdapter adapter) {
+  final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))..httpClientAdapter = adapter;
+  final scope = ProviderContainer(overrides: [
+    dioProvider.overrideWith((ref) async => dio),
+    chatPersistenceProvider.overrideWith((ref) async => store),
+  ]);
+  addTearDown(scope.dispose);
+  return scope;
+}
+
+Map<String, dynamic> _message(String author, String client) => {
+  'id': 'server-$author', 'author': author, 'created': 1, 'updated': 1,
+  'client_id': client, 'body': {'content': '已收到'},
+};
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+
+  test('实时对账已确认消息，原发送随后超时不再报错或重发', () async {
+    final store = _MemStore();
+    final started = Completer<String>();
+    final reply = Completer<ResponseBody>();
+    final adapter = _FakeAdapter((o) async {
+      if (o.method == 'POST') {
+        started.complete((o.data as Map)['client_id'] as String);
+        return reply.future;
+      }
+      return jsonOk([if (started.isCompleted) _message('u1', await started.future)]);
+    });
+    final scope = _scope(store, adapter);
+    final ctrl = scope.read(chatControllerProvider.notifier);
+    await ctrl.bootstrap('u1');
+    final sending = ctrl.send('已收到');
+    final id = await started.future;
+    await ctrl.reconcile();
+    reply.completeError(TimeoutException('late'));
+    await sending;
+    await ctrl.retry(id);
+    expect(adapter.posts, hasLength(1));
+    expect(store.pendings, isEmpty);
+    expect(scope.read(chatControllerProvider).rows.single, isA<ChatRecordRow>());
+  });
+
+  test('对方的同名 client_id 不会清掉自己的待发消息', () async {
+    final store = _MemStore();
+    store.pendings['id'] = const ChatPending(
+      clientId: 'id', content: '待发', createdAt: 2, failed: true,
+    );
+    final scope = _scope(store, _FakeAdapter((_) => jsonOk([_message('u2', 'id')])));
+    await scope.read(chatControllerProvider.notifier).bootstrap('u1');
+    expect(store.pendings.keys, contains('id'));
+    expect(scope.read(chatControllerProvider).rows.whereType<ChatPendingRow>(), hasLength(1));
+  });
+
+  test('重启清理已落盘的本人消息，不重发旧附件', () async {
+    final store = _MemStore();
+    store.records.add(ChatRecord.fromJson(_message('u1', 'id')));
+    store.pendings['id'] = const ChatPending(
+      clientId: 'id', content: '已收到', createdAt: 1, mediaIds: ['m1'],
+    );
+    final adapter = _FakeAdapter((_) => jsonOk([]));
+    final scope = _scope(store, adapter);
+    await scope.read(chatControllerProvider.notifier).bootstrap('u1');
+    expect(store.pendings, isEmpty);
+    expect(adapter.posts, isEmpty);
+  });
+
+  test('上传完成后进程中断，恢复复用已上传附件和消息编号', () async {
+    final store = _MemStore();
+    store.pendings['id'] = const ChatPending(
+      clientId: 'id', content: '照片', createdAt: 1,
+      phase: ChatPendingPhase.upload, mediaIds: ['m1'],
+      mediaFiles: [ChatLocalFile(path: '/missing.jpg', name: 'photo.jpg')],
+    );
+    final adapter = _FakeAdapter((o) =>
+        o.method == 'GET' ? jsonOk([]) : jsonOk(_message('u1', 'id')));
+    final scope = _scope(store, adapter);
+    await scope.read(chatControllerProvider.notifier).bootstrap('u1');
+    final sent = adapter.posts.single;
+    expect(sent.path, '/api/records');
+    expect(sent.data['client_id'], 'id');
+    expect(sent.data['body']['media'], ['m1']);
+    expect(store.pendings, isEmpty);
+  });
+
+  for (final invalid in [<String, dynamic>{}, _message('u1', 'wrong')]) {
+    test('无效回执不能丢待发记录 ${invalid['client_id']}', () async {
+      final store = _MemStore();
+      final scope = _scope(store, _FakeAdapter((o) => jsonOk(o.method == 'GET' ? [] : invalid)));
+      final ctrl = scope.read(chatControllerProvider.notifier);
+      await ctrl.bootstrap('u1');
+      await expectLater(ctrl.send('保留'), throwsFormatException);
+      expect(store.pendings.values.single.failed, isTrue);
+      expect(scope.read(chatControllerProvider).rows.single, isA<ChatPendingRow>());
+    });
+  }
+
+  test('已读失败保留角标，重试成功再清零', () async {
+    var fail = true;
+    final scope = _scope(_MemStore(), _FakeAdapter((o) =>
+        o.method == 'GET' ? jsonOk([]) : fail ? _post422() : jsonOk({})));
+    final ctrl = scope.read(chatControllerProvider.notifier);
+    await ctrl.bootstrap('u1');
+    scope.read(chatUnreadProvider.notifier).set(3);
+    await ctrl.markRead();
+    expect(scope.read(chatUnreadProvider), 3);
+    fail = false;
+    await ctrl.markRead();
+    expect(scope.read(chatUnreadProvider), 0);
+  });
+
+  test('已读请求途中新增角标不被旧回执清空', () async {
+    final started = Completer<void>();
+    final reply = Completer<ResponseBody>();
+    final scope = _scope(_MemStore(), _FakeAdapter((o) {
+      if (o.method == 'GET') return jsonOk([]);
+      started.complete();
+      return reply.future;
+    }));
+    final ctrl = scope.read(chatControllerProvider.notifier);
+    await ctrl.bootstrap('u1');
+    scope.read(chatUnreadProvider.notifier).set(1);
+    final reading = ctrl.markRead();
+    await started.future;
+    scope.read(chatUnreadProvider.notifier).set(2);
+    reply.complete(jsonOk({}));
+    await reading;
+    expect(scope.read(chatUnreadProvider), 2);
+  });
 
   test('发送失败：标红未发出 + pending 落盘', () async {
     final store = _MemStore();
