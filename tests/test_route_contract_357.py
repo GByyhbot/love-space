@@ -124,6 +124,7 @@ from app.security import current_user
         'POST /api/personal-wishes/{rid}/unlock',
         'GET /api/records/{rid}',
         'PUT /api/records/{rid}',
+        'DELETE /api/trips/{rid}/revisions/{revision}',
         'DELETE /api/records/{rid}',
         'POST /api/records/{rid}/restore',
         'POST /api/records/{rid}/purge',
