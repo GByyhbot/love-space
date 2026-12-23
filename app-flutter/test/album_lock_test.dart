@@ -1,4 +1,5 @@
 // 加密相册单测与 Widget 回归守卫（共享加密 + 个人私密 + 系统生物识别）。
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -12,6 +13,8 @@ import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import 'package:love_space/features/album/album_page.dart';
+import 'package:love_space/features/album/album_controller.dart';
+import 'package:love_space/features/album/album_privacy_gate.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _FakeAdapter implements HttpClientAdapter {
@@ -50,6 +53,7 @@ class _FakeBiometric implements AlbumBiometricChannel {
   );
   BiometricAuthResult nextResult = const BiometricAuthResult(ok: true, code: 'ok');
   int authCalls = 0;
+  Completer<BiometricAuthResult>? pending;
 
   @override
   Future<BiometricAvailability> checkAvailability() async => availability;
@@ -61,6 +65,7 @@ class _FakeBiometric implements AlbumBiometricChannel {
     String negativeButtonText = '使用相册密码',
   }) async {
     authCalls++;
+    if (pending != null) return pending!.future;
     return nextResult;
   }
 }
@@ -68,6 +73,67 @@ class _FakeBiometric implements AlbumBiometricChannel {
 void main() {
   setUp(() {
     SharedPreferences.setMockInitialValues({});
+  });
+
+  testWidgets('应用隐藏后迟到的生物识别回调不能重新解锁', (tester) async {
+    final bio = _FakeBiometric()..pending = Completer<BiometricAuthResult>();
+    final scope = ProviderContainer(overrides: [
+      albumBiometricChannelProvider.overrideWithValue(bio),
+    ]);
+    addTearDown(scope.dispose);
+    final lock = scope.read(albumLockProvider.notifier);
+    final attempt = lock.authenticateBiometric(AlbumLockMode.shared);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    bio.pending!.complete(const BiometricAuthResult(ok: true));
+    expect((await attempt).ok, isFalse);
+    expect(scope.read(albumLockProvider).unlockedScopes, isEmpty);
+  });
+
+  testWidgets('隐藏后清空私密网格和二级预览，短暂 inactive 不撤销验证', (tester) async {
+    final adapter = _FakeAdapter((o) {
+      if (o.queryParameters['kind'] == 'album') {
+        return _json([{
+          'id': 'secret', 'kind': 'album', 'author': 'u1',
+          'body': {'title': '秘密', 'lock_mode': 'personal'},
+        }]);
+      }
+      if (o.uri.path == '/api/photos' && o.queryParameters['album'] == 'secret') {
+        return _json([{'id': 'p1', 'mime': 'image/jpeg'}]);
+      }
+      return _json([]);
+    });
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))..httpClientAdapter = adapter;
+    final scope = ProviderContainer(overrides: [
+      api.dioProvider.overrideWith((ref) async => dio),
+      albumBiometricChannelProvider.overrideWithValue(_FakeBiometric()),
+    ]);
+    addTearDown(scope.dispose);
+    final ctrl = scope.read(albumControllerProvider.notifier);
+    await scope.read(albumLockProvider.notifier).authenticateBiometric(AlbumLockMode.personal);
+    final selection = ctrl.selectAlbum('secret');
+    await tester.pumpAndSettle();
+    await selection;
+    expect(scope.read(albumControllerProvider).photos, hasLength(1));
+    await tester.pumpWidget(UncontrolledProviderScope(
+      container: scope,
+      child: const MaterialApp(home: AlbumPrivacyGate(
+        albumId: 'secret', child: Text('私密原图'),
+      )),
+    ));
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    await tester.pump();
+    expect(find.text('私密原图'), findsOneWidget);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    expect(scope.read(albumControllerProvider).photos, isEmpty);
+    expect(scope.read(albumControllerProvider).selectedAlbum, isEmpty);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(find.text('私密原图'), findsNothing);
+    expect(find.textContaining('相册已锁定'), findsOneWidget);
   });
 
   group('① 数据层：加密相册模型与视频隐藏过滤', () {

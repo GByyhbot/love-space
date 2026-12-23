@@ -10,6 +10,7 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:isolate';
 
@@ -58,6 +59,25 @@ Future<bool?> showPhotoUploadSheet(
   );
 }
 
+/// 同一弹窗内，相册与有序附件共同确定一次提交。改动后再改回来也能复用原编号。
+class AlbumSubmissions {
+  final _ids = <String, String>{};
+
+  String idFor(String? album, List<String> media) =>
+      _ids.putIfAbsent(jsonEncode([album ?? '', media]), newChatClientId);
+
+  bool accepts(Object? response, String? album, List<String> media) {
+    if (response is! Map || response['kind'] != 'post' ||
+        response['id'] is! String || (response['id'] as String).trim().isEmpty ||
+        response['client_id'] != idFor(album, media)) return false;
+    final body = response['body'];
+    if (body is! Map || body['album_only'] != true ||
+        (body['album'] ?? '') != (album ?? '')) return false;
+    final saved = body['media'];
+    return saved is List && jsonEncode(saved) == jsonEncode(media.toSet().toList());
+  }
+}
+
 class PhotoUploadSheet extends ConsumerStatefulWidget {
   const PhotoUploadSheet({super.key, this.initialAlbum});
 
@@ -76,9 +96,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
   bool _uploading = false;
   String? _error;
 
-  /// client_id 幂等：sheet 存续期固定一个 id，失败重试复用；
-  /// 关闭重开（sheet 重建）= 新 id，与 composer 语义一致。
-  late final String _clientId = newChatClientId();
+  final _submissions = AlbumSubmissions();
 
   @override
   void initState() {
@@ -267,7 +285,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
       Object? firstError;
       StackTrace? firstStack;
       Future<void> worker() async {
-        while (cursor < pendingIndices.length) {
+        while (mounted && cursor < pendingIndices.length) {
           final idx = pendingIndices[cursor++];
           final m = _media[idx];
           if (mounted) {
@@ -340,10 +358,14 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         (_) => worker(),
       );
       await Future.wait(workers);
+      if (!mounted) return;
       if (firstError != null) {
         Error.throwWithStackTrace(firstError!, firstStack!);
       }
       final uploadedIds = ids.whereType<String>().toList(growable: false);
+      if (uploadedIds.length != _media.length || uploadedIds.isEmpty) {
+        throw const MediaValidationError('附件尚未全部上传，请重试');
+      }
       // 发布：kind=post，body 只含 media+album（正文空）+ album_only=true
       // （2.4.2 传照片专属标记：服务端按它把记录从一切动态列表里滤掉，
       // 只留相册；正常发动态绝不带此键——差异由 settings_242 护栏钉死）、
@@ -355,7 +377,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
           if (_album != null && _album!.isNotEmpty) 'album': _album,
           'album_only': true,
         },
-        'client_id': _clientId,
+        'client_id': _submissions.idFor(_album, uploadedIds),
       });
       if ((r.statusCode ?? 500) >= 400) {
         final data = r.data;
@@ -368,6 +390,9 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
         return;
       }
       if (!mounted) return;
+      if (writeResponseError(r) != null || !_submissions.accepts(r.data, _album, uploadedIds)) {
+        throw const MediaValidationError('未能确认相册保存结果，请保持选择不变并重试');
+      }
       _toast('已上传到相册', tone: ChatToastTone.success);
       Navigator.of(context).pop(true);
     } catch (e) {
@@ -471,7 +496,7 @@ class _PhotoUploadSheetState extends ConsumerState<PhotoUploadSheet> {
                             SelectionOption(value: a.id, label: a.title),
                         ],
                       );
-                      if (picked != null) {
+                      if (mounted && picked != null && !_uploading) {
                         setState(() => _album = picked);
                       }
                     },

@@ -18,6 +18,7 @@ import '../../core/together/trip.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/theme/typography.dart';
 import '../../core/ui/apple_ui.dart' show AppleSheetContainer;
+import 'album_privacy_gate.dart';
 import 'album_controller.dart' show albumPhotoRevisionProvider;
 
 /// B1 照片地图（合并补令一裁定：小米相册式缩略图标记 + 真实坐标锚定 + 缩放联动）。
@@ -366,15 +367,19 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
       await _openViewer(photos, 0);
       return;
     }
+    final albumId = widget.album;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       showDragHandle: false,
       backgroundColor: Colors.transparent,
       barrierColor: glassModalBarrier(Theme.of(context).brightness),
-      builder: (_) => PhotoClusterSheet(
-        photos: photos,
-        onTap: (i) => _openViewer(photos, i),
+      builder: (_) => AlbumPrivacyGate(
+        albumId: albumId,
+        child: PhotoClusterSheet(
+          photos: photos,
+          onTap: (i) => _openViewer(photos, i),
+        ),
       ),
     );
   }

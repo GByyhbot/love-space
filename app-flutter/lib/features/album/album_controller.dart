@@ -6,6 +6,8 @@
 /// · SSE other 且相册 tab 激活 → reset 重拉（对齐 Web refresh）。
 library;
 
+import 'dart:async';
+import '../../core/album/album_lock_service.dart';
 import 'package:dio/dio.dart' show Response;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：StateProvider 移到 legacy 入口（官方保留兼容，行为不变）
@@ -140,6 +142,14 @@ class AlbumController extends Notifier<AlbumState> {
     _loaded = false;
     _skeletonSeen = false;
     _metaInflight.clear();
+    ref.listen(albumLockProvider, (_, locks) {
+      if (_disposed || state.selectedAlbum.isEmpty) return;
+      final album = state.albums.where((a) => a.id == state.selectedAlbum).firstOrNull;
+      if (album != null && !locks.isUnlocked(album.lockMode)) {
+        // 同步撤下网格并使旧分页响应失效，不依赖网络成功。
+        unawaited(selectAlbum(''));
+      }
+    });
     ref.onDispose(() => _disposed = true);
     return const AlbumState();
   }
@@ -221,6 +231,12 @@ class AlbumController extends Notifier<AlbumState> {
           queryParameters: {'kind': 'album', 'limit': 200});
       if (_disposed || seq != _reqSeq) return;
       final albums = parseAlbumRecords(api.readPayload<List>(albumsR));
+      final selected = albums.where((a) => a.id == album).firstOrNull;
+      if (selected != null && !ref.read(albumLockProvider).isUnlocked(selected.lockMode)) {
+        state = state.copyWith(albums: albums);
+        await selectAlbum('');
+        return;
+      }
       final videosR = await api.allRecordPages(dio, queryParameters: {
         'kind': 'post',
         'media_type': 'video',
@@ -228,6 +244,10 @@ class AlbumController extends Notifier<AlbumState> {
         'limit': 1000,
       });
       if (_disposed || seq != _reqSeq) return; // 旧响应失效
+      if (selected != null && !ref.read(albumLockProvider).isUnlocked(selected.lockMode)) {
+        await selectAlbum('');
+        return;
+      }
       final photos = page.items;
       final videos = parseVideos(api.readPayload<List>(videosR));
       final lockedIds = {

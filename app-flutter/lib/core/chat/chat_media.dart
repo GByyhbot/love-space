@@ -114,13 +114,14 @@ Future<String> uploadChatMedia(
   final form = FormData.fromMap(fields);
   final r = await dio.post('/api/media', data: form,
       onSendProgress: (sent, total) {
-    if (onProgress != null && total > 0) onProgress(sent / total);
+    if (onProgress != null && total > 0 && sent < total) onProgress(sent / total);
   });
   final err = writeResponseError(r);
   if (err != null) throw MediaValidationError(err);
-  final rawId = ((r.data ?? const {}) as Map)['id'];
-  final id = rawId == null ? '' : rawId.toString().trim();
+  final rawId = r.data is Map ? r.data['id'] : null;
+  final id = rawId is String ? rawId.trim() : '';
   if (id.isEmpty) throw const MediaValidationError('上传响应缺少媒体 ID');
+  onProgress?.call(1);
   return id;
 }
 
@@ -160,11 +161,11 @@ Future<String> uploadChatMediaFile(
         }
         if (pos == size) {
           final id = status['id'];
-          if (id is! String || id.isEmpty) {
+          if (id is! String || id.trim().isEmpty) {
             throw const MediaValidationError('续传回执无效，请重试');
           }
           onProgress?.call(1);
-          return id;
+          return id.trim();
         }
         offset = pos;
         if (offset > 0) {
@@ -193,12 +194,15 @@ Future<String> uploadChatMediaFile(
            (next<=offset && ++rewinds>1)){throw const MediaValidationError('分片进度异常，请重试');}
         offset=next;
         retries=0;
-        onProgress?.call(offset/size);
-        if(offset==size){
-          final id=chunk['id'];
-          if(id is! String || id.isEmpty)throw const MediaValidationError('上传响应缺少媒体 ID');
-          return id;
+        if (offset == size) {
+          final id = chunk['id'];
+          if (id is! String || id.trim().isEmpty) {
+            throw const MediaValidationError('上传响应缺少媒体 ID');
+          }
+          onProgress?.call(1);
+          return id.trim();
         }
+        onProgress?.call(offset / size);
       }on DioException catch(e){
         if(!transientFailure(e)||++retries>2)rethrow;
         await Future<void>.delayed(Duration(seconds:retries));
@@ -214,13 +218,14 @@ Future<String> uploadChatMediaFile(
   final form = FormData.fromMap(fields);
   final r = await dio.post('/api/media', data: form,
       onSendProgress: (sent, total) {
-    if (onProgress != null && total > 0) onProgress(sent / total);
+    if (onProgress != null && total > 0 && sent < total) onProgress(sent / total);
   });
   final err = writeResponseError(r);
   if (err != null) throw MediaValidationError(err);
-  final rawId = ((r.data ?? const {}) as Map)['id'];
-  final id = rawId == null ? '' : rawId.toString().trim();
+  final rawId = r.data is Map ? r.data['id'] : null;
+  final id = rawId is String ? rawId.trim() : '';
   if (id.isEmpty) throw const MediaValidationError('上传响应缺少媒体 ID');
+  onProgress?.call(1);
   return id;
 }
 

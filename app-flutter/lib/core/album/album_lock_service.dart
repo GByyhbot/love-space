@@ -7,6 +7,7 @@
 library;
 
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -205,6 +206,9 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     ref.watch(api.sessionScopeProvider);
     ++_epoch;
     _disposed = false;
+    // 系统验证面板可能只触发 inactive。等应用真正不可见再撤销解锁和在途验证。
+    final lifecycle = AppLifecycleListener(onHide: lockAll);
+    ref.onDispose(lifecycle.dispose);
     ref.onDispose(() => _disposed = true);
     return const AlbumLockState();
   }

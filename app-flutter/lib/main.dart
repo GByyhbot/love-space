@@ -33,6 +33,7 @@ import 'features/settings/settings_home_page.dart';
 import 'features/settings/space_info_page.dart';
 import 'features/settings/settings_state.dart';
 import 'features/album/album_viewer_page.dart';
+import 'features/album/album_privacy_gate.dart';
 import 'features/album/photo_map_page.dart';
 import 'features/auth/auth_state.dart';
 import 'features/auth/login_page.dart';
@@ -353,9 +354,12 @@ final routerProvider = Provider<GoRouter>((ref) {
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
           final album = (extra['album'] as String?) ?? '';
-          return PhotoMapPage(
-            album: album,
-            showTrips: state.uri.queryParameters['trips'] == '1',
+          return AlbumPrivacyGate(
+            albumId: album,
+            child: PhotoMapPage(
+              album: album,
+              showTrips: state.uri.queryParameters['trips'] == '1',
+            ),
           );
         },
       ),
@@ -368,11 +372,14 @@ final routerProvider = Provider<GoRouter>((ref) {
               const <PhotoItem>[];
           final index = (extra['index'] as int?) ?? 0;
           final albumId = (extra['albumId'] as String?) ?? '';
-          final viewer = AlbumViewerPage(
-            photos: photos,
-            initialIndex: index,
+          final viewer = AlbumPrivacyGate(
             albumId: albumId,
-            thumbnailRadius: (extra['thumbnailRadius'] as num?)?.toDouble() ?? 14,
+            child: AlbumViewerPage(
+              photos: photos,
+              initialIndex: index,
+              albumId: albumId,
+              thumbnailRadius: (extra['thumbnailRadius'] as num?)?.toDouble() ?? 14,
+            ),
           );
           if (!context.motionOn) {
             return NoTransitionPage(key: state.pageKey, child: viewer);

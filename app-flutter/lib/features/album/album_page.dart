@@ -41,6 +41,7 @@ import '../settings/settings_widgets.dart'
     show SettingsSegmented, filledFieldDecoration, showFormSheet;
 import '../timeline/photo_upload_sheet.dart';
 import 'album_controller.dart';
+import 'album_privacy_gate.dart';
 import 'album_rendering.dart';
 import 'album_cover_tile.dart';
 import 'album_lock_sheets.dart';
@@ -1949,59 +1950,62 @@ class _VideoThumb extends ConsumerWidget {
         onTap: coverPicking
             ? null
             : () => Navigator.of(context).push(MaterialPageRoute<void>(
-                  builder: (pctx) => VideoPlayerPage(
-                    mid: item.id,
-                    canDelete: item.recordId.isEmpty
-                        ? null
-                        : () async {
-                            final myUserId =
-                                ref.read(albumCurrentUserIdProvider);
-                            final meta = await ref
-                                .read(albumControllerProvider.notifier)
-                                .ensureRecordMeta(item.recordId);
-                            return canDeleteAlbumPhoto(meta, myUserId);
-                          },
-                    onDelete: item.recordId.isEmpty
-                        ? null
-                        : () async {
-                            final meta = ref
-                                .read(albumControllerProvider)
-                                .recordMeta[item.recordId];
-                            final msg = (meta?.mediaCount ?? 1) > 1
-                                ? '这个视频与同批直传的共 ${meta!.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
-                                : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
-                            final confirmed = await showGlassDialog<bool>(
-                              context: pctx,
-                              builder: (dctx) => GlassDialog(
-                                title: const Text('删除视频'),
-                                content: Text(msg),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.of(dctx).pop(false),
-                                    child: const Text('取消'),
-                                  ),
-                                  HoldToConfirmButton(
-                                    onConfirm: () =>
-                                        Navigator.of(dctx).pop(true),
-                                  ),
-                                ],
-                              ),
-                            );
-                            if (confirmed != true || !pctx.mounted) {
-                              return false;
-                            }
-                            final err = await ref
-                                .read(albumControllerProvider.notifier)
-                                .deleteAlbumOnlyPhoto(item.recordId);
-                            if (!pctx.mounted) return false;
-                            ref.read(chatToastProvider.notifier).show(
-                                err ?? '已移入回收站（可在回收站随时恢复）',
-                                tone: err == null
-                                    ? ChatToastTone.success
-                                    : ChatToastTone.error);
-                            return err == null;
-                          },
+                  builder: (pctx) => AlbumPrivacyGate(
+                    albumId: item.album,
+                    child: VideoPlayerPage(
+                      mid: item.id,
+                      canDelete: item.recordId.isEmpty
+                          ? null
+                          : () async {
+                              final myUserId =
+                                  ref.read(albumCurrentUserIdProvider);
+                              final meta = await ref
+                                  .read(albumControllerProvider.notifier)
+                                  .ensureRecordMeta(item.recordId);
+                              return canDeleteAlbumPhoto(meta, myUserId);
+                            },
+                      onDelete: item.recordId.isEmpty
+                          ? null
+                          : () async {
+                              final meta = ref
+                                  .read(albumControllerProvider)
+                                  .recordMeta[item.recordId];
+                              final msg = (meta?.mediaCount ?? 1) > 1
+                                  ? '这个视频与同批直传的共 ${meta!.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
+                                  : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
+                              final confirmed = await showGlassDialog<bool>(
+                                context: pctx,
+                                builder: (dctx) => GlassDialog(
+                                  title: const Text('删除视频'),
+                                  content: Text(msg),
+                                  actions: [
+                                    TextButton(
+                                      onPressed: () =>
+                                          Navigator.of(dctx).pop(false),
+                                      child: const Text('取消'),
+                                    ),
+                                    HoldToConfirmButton(
+                                      onConfirm: () =>
+                                          Navigator.of(dctx).pop(true),
+                                    ),
+                                  ],
+                                ),
+                              );
+                              if (confirmed != true || !pctx.mounted) {
+                                return false;
+                              }
+                              final err = await ref
+                                  .read(albumControllerProvider.notifier)
+                                  .deleteAlbumOnlyPhoto(item.recordId);
+                              if (!pctx.mounted) return false;
+                              ref.read(chatToastProvider.notifier).show(
+                                  err ?? '已移入回收站（可在回收站随时恢复）',
+                                  tone: err == null
+                                      ? ChatToastTone.success
+                                      : ChatToastTone.error);
+                              return err == null;
+                            },
+                    ),
                   ),
                 )),
         child: ClipRRect(

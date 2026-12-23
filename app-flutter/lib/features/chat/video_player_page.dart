@@ -70,7 +70,7 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
         );
       }
       _controller = created;
-      await created.initialize();
+      await created.initialize().timeout(const Duration(seconds: 25));
       if (!mounted) {
         if (identical(_controller, created)) {
           _controller = null;
@@ -81,12 +81,11 @@ class _VideoPlayerPageState extends ConsumerState<VideoPlayerPage> {
       await created.play();
       if (mounted) setState(() {});
     } catch (e) {
-      if (!mounted && created != null && identical(_controller, created)) {
+      if (created != null && identical(_controller, created)) {
         _controller = null;
         try {
           await created.dispose();
         } catch (_) {}
-        return;
       }
       if (mounted) setState(() => _error = '视频加载失败，稍后再试');
     }
