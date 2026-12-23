@@ -83,10 +83,6 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final images=PaintingBinding.instance.imageCache;
   images.maximumSizeBytes=80*1024*1024;
-  final shaderReady=LiquidGlassShader.init();
-  try {
-    await NotifyCoordinator.platformInit();
-  } catch (_) {}
   // 2.4.14：audio_service 原生架构（旧桥接包已移除——其
   // 「接管全局 platform + 只许单 AudioPlayer」模型与本 App 多 player 不兼容）。
   // 歌曲专用 handler 持全 App 唯一歌曲 player，通知/锁屏广播为单一事实源；
@@ -95,6 +91,42 @@ Future<void> main() async {
   // 重试策略全在 UI/服务层显式做，provider 层再自动重试会推迟错误呈现、
   // 并放大后端压力 → 这里显式关掉，保持 2.x 语义（返回 null = 不重试）。
   final container = ProviderContainer(retry: (_, _) => null);
+  await prepareStartup(
+    shader: LiquidGlassShader.init,
+    notifications: NotifyCoordinator.platformInit,
+    audio: () => _initAudio(container),
+  );
+  voiceInterruptHook = () => container.read(songPlaybackProvider.notifier).stop();
+  // 2.5.9 裁定⑥：static 回调（onTaskData）写 provider 用
+  NotifyCoordinator.notifyStatusContainer = container;
+  runApp(UncontrolledProviderScope(container: container, child: const LoveApp()));
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    void alert(String text) => container.read(chatToastProvider.notifier)
+        .show(text, tone: ChatToastTone.error);
+    if (container.read(audioInitStatusProvider).error != null) {
+      alert('系统播放器启动失败，锁屏播放控制可能不可用');
+    }
+    unawaited(peerStateCollectionAutoStart(
+      dio: () => container.read(api.dioProvider.future),
+      onFailure: alert,
+    ));
+  });
+}
+
+/// 三项初始化相互独立。首帧前仍等待通知冷启动信息、音频接线及着色器加载。
+Future<void> prepareStartup({
+  required Future<void> Function() shader,
+  required Future<void> Function() notifications,
+  required Future<void> Function() audio,
+}) async {
+  await Future.wait<void>([
+    Future<void>.sync(shader),
+    Future<void>.sync(notifications).catchError((Object _) {}),
+    Future<void>.sync(audio),
+  ]);
+}
+
+Future<void> _initAudio(ProviderContainer container) async {
   // 2.4.15：init 成败与错误原文必须落盘可见（设置页「关于」区渲染），
   // 禁止裸 catch 吞错——2.4.14 真机「零媒体会话零报错」即吞错所致。
   try {
@@ -120,23 +152,8 @@ Future<void> main() async {
     container.read(audioInitStatusProvider.notifier).state =
         AudioInitStatus(error: e.toString());
   }
-  voiceInterruptHook = () => container.read(songPlaybackProvider.notifier).stop();
-  // 2.5.9 裁定⑥：static 回调（onTaskData）写 provider 用
-  NotifyCoordinator.notifyStatusContainer = container;
-  await shaderReady;
-  runApp(UncontrolledProviderScope(container: container, child: const LoveApp()));
-  WidgetsBinding.instance.addPostFrameCallback((_) {
-    void alert(String text) => container.read(chatToastProvider.notifier)
-        .show(text, tone: ChatToastTone.error);
-    if (container.read(audioInitStatusProvider).error != null) {
-      alert('系统播放器启动失败，锁屏播放控制可能不可用');
-    }
-    unawaited(peerStateCollectionAutoStart(
-      dio: () => container.read(api.dioProvider.future),
-      onFailure: alert,
-    ));
-  });
 }
+
 /// 认证驱动的路由重定向：checking → splash；out → /login；authed → 主框架。
 final routerProvider = Provider<GoRouter>((ref) {
   final notifier = ValueNotifier(0);
@@ -762,19 +779,19 @@ class LoveApp extends ConsumerWidget {
     // 🔴 段 D：ThemeData 真的吃到 space.theme / custom_color。
     // spaceAppearanceProvider / appearancePrefsProvider 任一变化都会让
     // MaterialApp 立刻重建（Riverpod 驱动），主题色 + 夜间模式正确叠加。
-    final appearance = ref.watch(spaceAppearanceProvider);
+    final appearance = ref.watch(effectiveAppearanceProvider);
     final lightSeed = themeSeedColor(
-      appearance.effectiveTheme,
-      appearance.effectiveCustomColor,
+      appearance.theme,
+      appearance.color,
     );
     final darkSeed = themeSeedColor(
-      appearance.effectiveTheme,
-      appearance.effectiveCustomColor,
+      appearance.theme,
+      appearance.color,
       dark: true,
     );
     final themeMode = ref.watch(appThemeModeProvider);
     final fontScale = ref.watch(appFontScaleProvider);
-    final motion = appearance.effectiveMotion;
+    final motion = appearance.motion;
 
     return MaterialApp.router(
       title: '恋爱空间',

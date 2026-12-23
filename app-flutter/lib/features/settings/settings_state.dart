@@ -350,6 +350,16 @@ final spaceAppearanceProvider =
       SpaceAppearanceNotifier.new,
     );
 
+/// 根组件仅依赖实际显示的三项。未读数、头像等变化无需重新生成两套 ThemeData。
+final effectiveAppearanceProvider = Provider((ref) {
+  final value = ref.watch(spaceAppearanceProvider);
+  return (
+    theme: value.effectiveTheme,
+    color: value.effectiveCustomColor,
+    motion: value.effectiveMotion,
+  );
+});
+
 /// 主题色 seed（供 `main.dart` 生成 light/dark `ThemeData`）。
 final themeSeedProvider = Provider<Color>((ref) {
   final a = ref.watch(spaceAppearanceProvider);

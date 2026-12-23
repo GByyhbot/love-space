@@ -15,7 +15,8 @@ import 'package:go_router/go_router.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 
 import '../auth/auth_state.dart';
-import '../../core/api/api_client.dart' show dioProvider,offlineStore,recordsProvider,dashboardProvider;
+import '../../core/api/refresh_batch.dart';
+import '../../core/api/api_client.dart' show dioProvider,offlineStore,recordsProvider,dashboardProvider,sessionScopeProvider;
 import '../together/together_controller.dart';
 import '../../core/chat/chat_repository.dart' show fetchLatestChats;
 import '../../core/chat/chat_state.dart';
@@ -58,6 +59,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
   int _tab = 0;
   bool _drawerOpen = false;
   String _lastBannerChatId = '';
+  late final _banners = RefreshBatch(_showInAppChatBanner);
 
   /// 各 Tab 的滚动收起进度（0.0 = 顶部展开，1.0 = 滚过页头后紧凑标题淡入顶栏）。
   /// 通过 [_activeCollapse] 局部驱动顶栏，避免滚动期间触发整棵 ShellPage 重建。
@@ -225,12 +227,17 @@ class _ShellPageState extends ConsumerState<ShellPage> {
   }
 
   Future<void> _showInAppChatBanner() async {
+    if (!mounted || ref.read(chatPageActiveProvider)) return;
+    final scope = ref.read(sessionScopeProvider);
+    bool current() => mounted && ref.read(sessionScopeProvider) == scope &&
+        !ref.read(chatPageActiveProvider);
     final me = ref.read(authProvider.notifier).me;
     if (me == null) return;
     try {
       final dio = await ref.read(dioProvider.future);
+      if (!current()) return;
       final latest = await fetchLatestChats(dio, limit: 1);
-      if (!mounted || ref.read(chatPageActiveProvider) || latest.isEmpty) return;
+      if (!current() || latest.isEmpty) return;
       final r = latest.first;
       if (r.author == me.user.id || r.id == _lastBannerChatId) return;
       _lastBannerChatId = r.id;
@@ -244,7 +251,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
             avatarId: sender?.avatar ?? '',
             avatarSlotPrefix: 'avatar:${sender?.id ?? r.author}',
             onTap: () {
-              if (mounted && !ref.read(chatPageActiveProvider)) {
+              if (current()) {
                 context.push('/messages');
               }
             },
@@ -256,6 +263,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
 
   @override
   void dispose() {
+    _banners.clear();
     onAppResumedReload = null;
     _activeCollapse.dispose();
     // 2.4.5 甲组：退出主框架（登出/会话失效被 redirect 走）→ 停服务（未登录不空跑）
@@ -280,7 +288,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     ref.listen(sseEventsProvider, (prev, next) {
       if (next.value?.chat == true && !ref.read(chatPageActiveProvider)) {
         ref.read(authProvider.notifier).reload();
-        _showInAppChatBanner();
+        _banners.request();
       }
     });
     // 2.5.9 条目二时机②：SSE 每次（重）连接成功 → 补一次 reload，

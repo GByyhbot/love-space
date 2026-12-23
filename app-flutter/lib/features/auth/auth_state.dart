@@ -8,6 +8,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/api/json_number.dart';
 import '../../core/api/api_client.dart';
+import '../../core/api/refresh_batch.dart';
 import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
 import '../../core/chat/chat_db.dart' show chatCacheOwnerProvider;
@@ -95,8 +96,10 @@ enum AuthMode { login, setup, join }
 class AuthNotifier extends Notifier<AuthPhase> {
   MeData? me;
   int _bootstrapSeq = 0;
+  late final _reloads = RefreshBatch(_bootstrap);
 
   void _endSession() {
+    _reloads.clear();
     ++_bootstrapSeq;
     if (me != null) {
       bindSessionExpiry(_endSession);
@@ -109,7 +112,11 @@ class AuthNotifier extends Notifier<AuthPhase> {
 
   @override
   AuthPhase build() {
-    ref.onDispose(() => bindSessionExpiry(null));
+    ref.onDispose(() {
+      ++_bootstrapSeq;
+      _reloads.clear();
+      bindSessionExpiry(null);
+    });
     bindSessionExpiry(_endSession);
     unawaited(_bootstrap());
     return AuthPhase.checking;
@@ -213,9 +220,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   }
 
   /// 已登录态下重新拉取 me（space/profile 变更后刷新全局状态）
-  Future<void> reload() async {
-    await _bootstrap();
-  }
+  Future<void> reload() => _reloads.request();
 
   /// 从响应体提取服务端中文文案（validateStatus<500 时 4xx 走正常响应）
   /// 2.8.8 汉化批：列表型 detail 走统一中文化（`responseDetail` 已含该逻辑），
@@ -323,6 +328,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   }
 
   Future<void> logout() async {
+    _reloads.clear();
     ++_bootstrapSeq;
     try {
       final dio = await ref.read(dioProvider.future);
