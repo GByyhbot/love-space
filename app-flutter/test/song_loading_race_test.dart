@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:just_audio/just_audio.dart';
@@ -49,7 +50,66 @@ class _DelayedPlayer implements AudioPlayer {
   dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
 }
 
+class _InterruptedPlayer extends _DelayedPlayer {
+  final started = Completer<void>();
+  final firstLoad = Completer<Duration?>();
+  @override
+  Future<Duration?> setAudioSource(
+    AudioSource source, {
+    bool preload = true,
+    int? initialIndex,
+    Duration? initialPosition,
+  }) async {
+    if (started.isCompleted) return const Duration(minutes: 1);
+    started.complete();
+    return firstLoad.future;
+  }
+}
+
 void main() {
+  const tracks = [
+    SongItem(title: '甲', artist: '', mid: 'a'),
+    SongItem(title: '乙', artist: '', mid: 'b'),
+    SongItem(title: '丙', artist: '', mid: 'c'),
+  ];
+  for (final mode in MusicMode.values) {
+    test('预取遵循播放模式 $mode，顺序末尾和单曲循环不预取', () async {
+      final handler = SongAudioHandler(player: _DelayedPlayer());
+      final resolved = <String>[];
+      handler.observe((item) async {
+        resolved.add(item.mid);
+        return '${item.mid}.mp3';
+      });
+      handler.setMode(mode);
+      await handler.load(tracks.last, items: tracks, index: 2, queueMode: true);
+      if (mode == MusicMode.shuffle) {
+        await handler.skipToNext();
+        expect(resolved[1], resolved[2]);
+        expect(resolved.toSet(), hasLength(3));
+      } else {
+        expect(resolved, ['c', if (mode == MusicMode.repeatAll) 'a']);
+      }
+      await handler.stopPlayback();
+    });
+  }
+
+  test('同曲重新加载成功后旧请求失败不能删除当前缓存', () async {
+    final dir = await Directory.systemTemp.createTemp('song365');
+    addTearDown(() => dir.delete(recursive: true));
+    final file = await File('${dir.path}/song.mp3').writeAsBytes([1]);
+    final player = _InterruptedPlayer();
+    final handler = SongAudioHandler(player: player);
+    handler.observe((_) async => file.path);
+    final first = handler.load(tracks.first, items: tracks, index: 0, queueMode: false);
+    await player.started.future;
+    await handler.skipToQueueItem(0);
+    player.firstLoad.completeError(StateError('interrupted'));
+    await first;
+    expect(handler.error, isNull);
+    expect(await file.readAsBytes(), [1]);
+    await handler.stopPlayback();
+  });
+
   test('加载期间从锁屏暂停，加载完成保持暂停直到主动播放', () async {
     final player = _DelayedPlayer();
     final handler = SongAudioHandler(player: player);

@@ -290,17 +290,19 @@ class SongAudioHandler extends BaseAudioHandler {
       if (_playWhenReady) unawaited(resume());
       _prefetchNext(request);
     } catch (e) {
+      if (request != _generation) return;
       if (resolvedFile != null) {
         unawaited(evictSongCacheFile(resolvedFile));
       }
-      if (request == _generation) _fail(e);
+      _fail(e);
     }
   }
 
-  /// 后台静默预缓存队列下一首库内歌曲，切歌时 0ms 秒开。
+  /// 只预取自然播完后真正会播放的下一首库内歌曲。
   void _prefetchNext(int request) {
     if (!_queue.queueMode || _queue.items.length <= 1 || _resolve == null) return;
-    final nextIdx = _queue.index + 1 < _queue.items.length ? _queue.index + 1 : 0;
+    final nextIdx = _queue.onEnd();
+    if (nextIdx == null) return;
     final nextItem = _queue.items[nextIdx];
     if (nextItem.mid.isEmpty || nextItem.sameAs(current!)) return;
     unawaited(() async {
