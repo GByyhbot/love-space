@@ -101,14 +101,22 @@ void main() {
   });
 
   testWidgets('通知页退出后列表迟到，不再通过已销毁的 ref 刷新角标', (tester) async {
-    await tester.pumpWidget(UncontrolledProviderScope(
-      container: container,
+    // 在 widget 测试的虚拟时钟内创建依赖与请求闸门。
+    gate.complete();
+    gate = Completer<void>();
+    started = Completer<void>();
+    await tester.pumpWidget(ProviderScope(
+      overrides: [api.dioProvider.overrideWith((ref) async => dio)],
       child: const MaterialApp(home: NoticesPage()),
     ));
-    await tester.pump();
+    for (var i = 0; i < 10 && !started.isCompleted; i++) {
+      await tester.pump(const Duration(milliseconds: 10));
+    }
+    expect(started.isCompleted, isTrue);
     expect(requests.single.path, '/api/notices');
     await tester.pumpWidget(const SizedBox.shrink());
     gate.complete();
+    await tester.pump(const Duration(milliseconds: 50));
     await tester.pumpAndSettle();
     expect(requests, hasLength(1));
     expect(tester.takeException(), isNull);

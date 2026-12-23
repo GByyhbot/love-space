@@ -121,7 +121,7 @@ void main() {
     await tester.tap(find.byKey(const Key('notice-card-n2')));
     await tester.pumpAndSettle();
     expect(find.text('STUB-PERIOD'), findsOneWidget);
-    expect(env.readCalls, contains(''), reason: '无 rid 时按空 record_id 标已读');
+    expect(env.readCalls, ['/api/notices/n2/read'], reason: '只标记选中的经期提醒');
     router.dispose();
   });
 
@@ -134,7 +134,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('这一刻的故事'), findsNothing);
     expect(find.text('连接与提醒'), findsOneWidget);
-    expect(env.readCalls, contains(''), reason: '跳转后标已读');
+    expect(env.readCalls, ['/api/notices/n3/read'], reason: '只标记选中的系统提醒');
     router.dispose();
   });
 
@@ -315,6 +315,11 @@ class _FakeAdapter implements HttpClientAdapter {
     }
     if (method == 'GET' && path.startsWith('/api/records/')) {
       return _json(record);
+    }
+    if (method == 'POST' && path.startsWith('/api/notices/') &&
+        path.endsWith('/read') && path != '/api/notices/read') {
+      readCalls.add(path);
+      return _json(<String, dynamic>{'ok': true});
     }
     if (method == 'POST' && path == '/api/notices/read') {
       // record_id 走 query（notify_api.dart:114-116），非 body
