@@ -10,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/album/album_data.dart';
 import 'package:love_space/core/album/album_lock_service.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
+import 'package:love_space/core/api/offline_store.dart' show OfflineStore;
 import 'package:love_space/core/chat/chat_media.dart'
     show chatBaseProvider, mediaCookieHeadersProvider;
 import 'package:love_space/features/album/album_page.dart';
@@ -72,17 +73,83 @@ class _FakeBiometric implements AlbumBiometricChannel {
 
 void main() {
   setUp(() {
+    api.offlineStore.owner = 'u1';
     SharedPreferences.setMockInitialValues({});
+  });
+  tearDown(() => api.offlineStore.owner = null);
+
+  testWidgets('旧设备开关不授予权限，必须先验证密码，再绑定本机和账号', (tester) async {
+    SharedPreferences.setMockInitialValues({'album_lock_bio_personal': true});
+    final bio = _FakeBiometric();
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+      ..httpClientAdapter = _FakeAdapter((o) => _json({
+        'personal_configured': true, 'shared_configured': true, 'ok': true,
+      }));
+    final c = ProviderContainer(overrides: [
+      api.dioProvider.overrideWith((ref) async => dio),
+      albumBiometricChannelProvider.overrideWithValue(bio),
+    ]);
+    addTearDown(c.dispose);
+    const mode = AlbumLockMode.personal;
+    final lock = c.read(albumLockProvider.notifier);
+    await tester.runAsync(() async {
+      await lock.refreshStatus();
+      expect((await lock.authenticateBiometric(mode)).ok, isFalse);
+      expect(await lock.setBiometricEnabled(mode, true), isFalse);
+      expect(bio.authCalls, 0);
+      expect(await lock.verifyPassword(mode, 'fixture'), isNull);
+      expect(await lock.setBiometricEnabled(mode, true), isTrue);
+      lock.lockAll();
+      expect((await lock.authenticateBiometric(mode)).ok, isTrue);
+      expect((await lock.authenticateBiometric(AlbumLockMode.shared)).ok, isFalse);
+      api.offlineStore.owner = 'u2';
+      c.invalidate(api.sessionScopeProvider);
+      final other = c.read(albumLockProvider.notifier);
+      await other.refreshStatus();
+      expect((await other.authenticateBiometric(mode)).ok, isFalse);
+      expect(c.read(albumLockProvider).unlockedScopes, isEmpty);
+      expect(bio.authCalls, 2);
+    });
+  });
+
+  testWidgets('缺失成功标志或作用域不匹配时不解锁', (tester) async {
+    for (final data in [
+      {'ok': false, 'personal_configured': true},
+      {'ok': true, 'shared_configured': true},
+      {'personal_configured': true},
+    ]) {
+      final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+        ..httpClientAdapter = _FakeAdapter((o) => _json(data));
+      final c = ProviderContainer(overrides: [
+        api.dioProvider.overrideWith((ref) async => dio),
+      ]);
+      addTearDown(c.dispose);
+      final lock = c.read(albumLockProvider.notifier);
+      final result = lock.setPassword(AlbumLockMode.personal, password: 'fixture');
+      await tester.pumpAndSettle();
+      expect(await result, isNotNull);
+      expect(c.read(albumLockProvider).unlockedScopes, isEmpty);
+    }
   });
 
   testWidgets('应用隐藏后迟到的生物识别回调不能重新解锁', (tester) async {
+    SharedPreferences.setMockInitialValues({
+      'album_lock_bio_shared_${OfflineStore.hash('u1')}': true,
+    });
     final bio = _FakeBiometric()..pending = Completer<BiometricAuthResult>();
+    final dio = Dio(BaseOptions(baseUrl: 'https://test.local'))
+      ..httpClientAdapter = _FakeAdapter((_) => _json({'shared_configured': true}));
     final scope = ProviderContainer(overrides: [
+      api.dioProvider.overrideWith((ref) async => dio),
       albumBiometricChannelProvider.overrideWithValue(bio),
     ]);
     addTearDown(scope.dispose);
     final lock = scope.read(albumLockProvider.notifier);
+    final refresh = lock.refreshStatus();
+    await tester.pumpAndSettle();
+    await refresh;
     final attempt = lock.authenticateBiometric(AlbumLockMode.shared);
+    expect(bio.authCalls, 1);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
     tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
@@ -94,6 +161,7 @@ void main() {
 
   testWidgets('隐藏后清空私密网格和二级预览，短暂 inactive 不撤销验证', (tester) async {
     final adapter = _FakeAdapter((o) {
+      if (o.uri.path == '/api/album-lock/verify') return _json({'ok': true});
       if (o.queryParameters['kind'] == 'album') {
         return _json([{
           'id': 'secret', 'kind': 'album', 'author': 'u1',
@@ -112,7 +180,10 @@ void main() {
     ]);
     addTearDown(scope.dispose);
     final ctrl = scope.read(albumControllerProvider.notifier);
-    await scope.read(albumLockProvider.notifier).authenticateBiometric(AlbumLockMode.personal);
+    final verify = scope.read(albumLockProvider.notifier)
+        .verifyPassword(AlbumLockMode.personal, 'fixture');
+    await tester.pumpAndSettle();
+    expect(await verify, isNull);
     final selection = ctrl.selectAlbum('secret');
     await tester.pumpAndSettle();
     await selection;
@@ -228,11 +299,11 @@ void main() {
       // 加密相册显示锁徽标
       expect(find.byKey(const Key('album-lock-badge-a_shared')), findsOneWidget);
 
-      // 点进共享加密相册 → 弹密码解锁层且提供系统指纹或人脸快捷钮
+      // 点进共享加密相册 → 未开启生物识别时只显示密码验证
       await tester.tap(find.text('共享秘密'));
       await tester.pumpAndSettle();
       expect(find.text('解锁「共享秘密」'), findsOneWidget);
-      expect(find.byKey(const Key('album-lock-bio-btn')), findsOneWidget);
+      expect(find.byKey(const Key('album-lock-bio-btn')), findsNothing);
 
       // 输入正确密码并点「解锁」
       await tester.enterText(
@@ -263,7 +334,9 @@ void main() {
 
     testWidgets('本机已开启指纹/人脸时，点加密相册直接调起系统生物识别并解锁',
         (tester) async {
-      SharedPreferences.setMockInitialValues({'album_lock_bio_personal': true});
+      SharedPreferences.setMockInitialValues({
+        'album_lock_bio_personal_${OfflineStore.hash('u1')}': true,
+      });
       final bio = _FakeBiometric();
       final adapter = _FakeAdapter((o) {
         if (o.uri.path == '/api/album-lock/status') {

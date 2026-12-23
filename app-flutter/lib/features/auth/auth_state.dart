@@ -97,12 +97,13 @@ class AuthNotifier extends Notifier<AuthPhase> {
   MeData? me;
   int _bootstrapSeq = 0;
   late final _reloads = RefreshBatch(_bootstrap);
+  Future<void>? _cleanup;
 
   void _endSession() {
     _reloads.clear();
     ++_bootstrapSeq;
     if (me != null) {
-      bindSessionExpiry(_endSession);
+      bindSessionExpiry(forceOut);
       ref.invalidate(sessionScopeProvider);
     }
     ref.read(chatCacheOwnerProvider.notifier).state = '';
@@ -117,7 +118,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
       _reloads.clear();
       bindSessionExpiry(null);
     });
-    bindSessionExpiry(_endSession);
+    bindSessionExpiry(forceOut);
     unawaited(_bootstrap());
     return AuthPhase.checking;
   }
@@ -141,10 +142,12 @@ class AuthNotifier extends Notifier<AuthPhase> {
         // 下方 ref.read/invalidate 与 me 赋值全部跳过。
         if (!current()) return false;
         stage = '解析 me 响应';
-        if (r.statusCode == 401) await clearSessionToken();
-        if(!current())return false;
+        if (r.statusCode == 401) {
+          forceOut();
+          return false;
+        }
         if (r.statusCode != 200) {
-          if (r.statusCode != 401 && me != null) return true;
+          if (me != null) return true;
           return false;
         }
         final j = r.data as Map<String, dynamic>;
@@ -156,7 +159,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
         final space = (j['space'] as Map?)?.cast<String, dynamic>() ?? const <String, dynamic>{};
         // 冷启动时工具页可能正在同一会话下预取，不要清掉首批响应。
         if (state == AuthPhase.out || (me != null && me!.user.id != user.id)) {
-          bindSessionExpiry(_endSession);
+          bindSessionExpiry(forceOut);
           ref.invalidate(sessionScopeProvider);
         }
         offlineStore.owner=user.id;
@@ -204,7 +207,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
       if(me!=null){ ++_bootstrapSeq; return; }
       _endSession();
     } catch (e) {
-      debugPrint('[bootstrap] ${sw.elapsed} 失败：[$stage] $e → 登录页');
+      debugPrint('[bootstrap] ${sw.elapsed} 失败：[$stage] ${e.runtimeType} → 登录页');
       if (!current()) return;
       if(me!=null){ ++_bootstrapSeq; return; }
       _endSession();
@@ -214,7 +217,8 @@ class AuthNotifier extends Notifier<AuthPhase> {
   /// 网络兜底重试（登录页「重试连接」入口）：不必重输密码，
   /// 重新走一遍 bootstrap（上次线路快路径 → 全量探测 → me 验活）。
   Future<void> retryBootstrap() async {
-    if (state == AuthPhase.checking) return;
+    if (_cleanup != null) await _cleanup;
+    if (!ref.mounted || state == AuthPhase.checking) return;
     state = AuthPhase.checking;
     await _bootstrap();
   }
@@ -238,6 +242,8 @@ class AuthNotifier extends Notifier<AuthPhase> {
     String? token,
   }) async {
     try {
+      if (_cleanup != null) await _cleanup;
+      if (!ref.mounted) return '页面已关闭，请重新登录';
       final dio = await ref.read(dioProvider.future);
       final data = <String, dynamic>{'username': username, 'password': password};
       if (name != null && name.isNotEmpty) data['name'] = name;
@@ -339,44 +345,44 @@ class AuthNotifier extends Notifier<AuthPhase> {
       writeResponseError(r);
     } catch (_) {}
     if (!ref.mounted) return; // 3.x：登出期间容器可能已销毁，别再碰 ref/state
-    _endSession();
-    unawaited(clearHomeScreenWidget());
-    unawaited(NotifyCoordinator.clearTaskConfig());
-    unawaited(peerLogoutReset());
-    unawaited(reportOutbox.clear());
-    // 🔴 P0-1 ② 换号隐私：根 ProviderScope 跨登录存活、NotifierProvider 非
-    // autoDispose，私密列表缓存会带到下一个账号。登出即作废 personal 控制器
-    // （timeline 已有 _boundUserId 换号重置；together/聊天态是共享或瞬态数据，
-    // 不承载 PRIVATE 记录，无需 invalidate）。
-    // 7-C 确认：PersonalState.wishes（个人心愿）也在同一个 Notifier 里，
-    // 本 invalidate 会把 records / trash / wishes 三路 state 一并归零；
-    // 重新登录后 build() 的 userChanged 兜底 + bootstrap 会重拉三路列表。
-    // personal 控制器经 personalCurrentUserProvider 依赖 authProvider，
-    // 用 ref.invalidate 会触发 Riverpod CircularDependencyError（依赖环断言）；
-    // 走 ref.container.invalidate 由容器层作废，绕过该断言但效果相同。
-    ref.container.invalidate(personalControllerProvider);
-    // 客户端侧不留痕：清全部线路 jar 记录 + secure_storage 正本
-    try {
-      final jar = await ref.read(cookieJarProvider.future);
-      await clearSessionEverywhere(jar);
-    } catch (_) {}
+    await _clearLocalSession();
   }
 
-  /// 401 全局回调入口（api_client.onUnauthorized 由 build 里注册）。
-  /// 会话已失效：token 正本一并清掉，避免下次启动拿死 token 播种。
-  void forceOut() {
+  /// 退出、改密和服务端确认的会话失效共用一条清理路径。
+  void forceOut() => unawaited(_clearLocalSession());
+
+  Future<void> _clearLocalSession() {
+    return _cleanup ??= _clean().whenComplete(() => _cleanup = null);
+  }
+
+  Future<void> _clean() async {
+    final jar = ref.read(cookieJarProvider.future);
     _endSession();
-    unawaited(clearHomeScreenWidget());
-    unawaited(NotifyCoordinator.clearTaskConfig());
-    unawaited(peerLogoutReset());
-    unawaited(reportOutbox.clear());
-    clearSessionToken();
-    unawaited(
-      ref
-          .read(cookieJarProvider.future)
-          .then((jar) => clearSessionEverywhere(jar))
-          .catchError((_) {}),
-    );
+    ref.container.invalidate(personalControllerProvider);
+    ref.invalidate(mediaCookieHeadersProvider);
+
+    Future<void> clearCredentials() async {
+      try {
+        await clearSessionEverywhere(await jar);
+      } catch (_) {
+        // 即便 Cookie 容器未能初始化，也要清除安全存储中的登录凭据。
+        await clearSessionToken();
+      }
+    }
+
+    // 不让单个原生通道异常跳过其他清理。新登录须等清理结束。
+    try {
+      await Future.wait<void>([
+        clearCredentials(),
+        clearHomeScreenWidget(),
+        NotifyCoordinator.clearTaskConfig(),
+        peerLogoutReset(),
+        reportOutbox.clear(),
+      ]);
+    } catch (error) {
+      debugPrint('[session] cleanup failed: ${error.runtimeType}');
+    }
+    if (ref.mounted) ref.invalidate(mediaCookieHeadersProvider);
   }
 }
 

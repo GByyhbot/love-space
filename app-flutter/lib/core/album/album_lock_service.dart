@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../api/api_client.dart' as api;
+import '../api/offline_store.dart' show OfflineStore;
 import 'album_data.dart';
 
 const _kBioSharedPrefKey = 'album_lock_bio_shared';
@@ -200,11 +201,24 @@ class AlbumLockController extends Notifier<AlbumLockState> {
 
   int _epoch = 0;
   int _refreshSeq = 0;
+  int _biometricSeq = 0;
+  String? _bioOwner;
+
+  // 旧设备级开关不包含所有者，升级后须用相册密码重新开启。
+  String? _preferenceKey(AlbumLockMode scope) {
+    final owner = api.offlineStore.owner;
+    if (owner == null || owner.isEmpty || !scope.isLocked) return null;
+    final prefix = scope == AlbumLockMode.shared
+        ? _kBioSharedPrefKey
+        : _kBioPersonalPrefKey;
+    return '${prefix}_${OfflineStore.hash(owner)}';
+  }
 
   @override
   AlbumLockState build() {
     ref.watch(api.sessionScopeProvider);
     ++_epoch;
+    _bioOwner = null;
     _disposed = false;
     // 系统验证面板可能只触发 inactive。等应用真正不可见再撤销解锁和在途验证。
     final lifecycle = AppLifecycleListener(onHide: lockAll);
@@ -219,14 +233,16 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     final seq = ++_refreshSeq;
     var sharedConfigured = state.sharedConfigured;
     var personalConfigured = state.personalConfigured;
-    var bioShared = state.biometricSharedEnabled;
-    var bioPersonal = state.biometricPersonalEnabled;
+    var bioShared = false;
+    var bioPersonal = false;
+    final sharedKey = _preferenceKey(AlbumLockMode.shared);
+    final personalKey = _preferenceKey(AlbumLockMode.personal);
     var avail = state.availability;
 
     try {
       final prefs = await SharedPreferences.getInstance();
-      bioShared = prefs.getBool(_kBioSharedPrefKey) ?? false;
-      bioPersonal = prefs.getBool(_kBioPersonalPrefKey) ?? false;
+      bioShared = sharedKey != null && prefs.getBool(sharedKey) == true;
+      bioPersonal = personalKey != null && prefs.getBool(personalKey) == true;
     } catch (_) {}
 
     try {
@@ -243,7 +259,9 @@ class AlbumLockController extends Notifier<AlbumLockState> {
       }
     } catch (_) {}
 
-    if (_disposed || epoch != _epoch || seq != _refreshSeq) return;
+    if (_disposed || epoch != _epoch || seq != _refreshSeq ||
+        sharedKey != _preferenceKey(AlbumLockMode.shared)) return;
+    _bioOwner = api.offlineStore.owner;
     state = state.copyWith(
       loaded: true,
       sharedConfigured: sharedConfigured,
@@ -277,21 +295,21 @@ class AlbumLockController extends Notifier<AlbumLockState> {
         if (d is Map && d['detail'] != null) return d['detail'].toString();
         return '设置失败，请重试';
       }
-      final m = r.data is Map ? r.data as Map : const {};
-      if (!_disposed) {
-        state = state.copyWith(
-          loaded: true,
-          sharedConfigured: m['shared_configured'] == true
-              ? true
-              : (scope == AlbumLockMode.shared ? true : state.sharedConfigured),
-          personalConfigured: m['personal_configured'] == true
-              ? true
-              : (scope == AlbumLockMode.personal
-                  ? true
-                  : state.personalConfigured),
-          unlockedScopes: {...state.unlockedScopes, scope},
-        );
+      final m = r.data;
+      final field = scope == AlbumLockMode.shared
+          ? 'shared_configured'
+          : 'personal_configured';
+      if (r.statusCode != 200 || m is! Map || m['ok'] != true ||
+          m[field] != true || r.extra['offline'] == true) {
+        return '未收到有效的密码设置回执，请刷新后核对';
       }
+      ++_refreshSeq;
+      state = state.copyWith(
+        loaded: true,
+        sharedConfigured: m['shared_configured'] == true || state.sharedConfigured,
+        personalConfigured: m['personal_configured'] == true || state.personalConfigured,
+        unlockedScopes: {...state.unlockedScopes, scope},
+      );
       return null;
     } catch (e) {
       return api.errorDetail(e);
@@ -316,7 +334,7 @@ class AlbumLockController extends Notifier<AlbumLockState> {
         return '验证失败，请重试';
       }
       final m = r.data is Map ? r.data as Map : const {};
-      if (m['ok'] == true) {
+      if (r.statusCode == 200 && m['ok'] == true && r.extra['offline'] != true) {
         if (!_disposed) {
           state = state.copyWith(
             unlockedScopes: {...state.unlockedScopes, scope},
@@ -335,7 +353,13 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     AlbumLockMode scope, {
     String? albumTitle,
   }) async {
+    if (_disposed || _bioOwner != api.offlineStore.owner || !state.isConfigured(scope) ||
+        !state.isBiometricEnabled(scope) || _preferenceKey(scope) == null) {
+      return const BiometricAuthResult(ok: false, code: 'negative');
+    }
     final epoch = _epoch;
+    final seq = ++_biometricSeq;
+    final key = _preferenceKey(scope);
     final res = await ref.read(albumBiometricChannelProvider).authenticate(
           title: albumTitle != null && albumTitle.isNotEmpty
               ? '解锁「$albumTitle」'
@@ -343,7 +367,8 @@ class AlbumLockController extends Notifier<AlbumLockState> {
           subtitle: '使用系统${state.availability.label}验证身份',
           negativeButtonText: '使用相册密码',
         );
-    if (_disposed || epoch != _epoch) {
+    if (_disposed || epoch != _epoch || seq != _biometricSeq ||
+        key != _preferenceKey(scope) || !state.isBiometricEnabled(scope)) {
       return const BiometricAuthResult(ok: false, code: 'canceled');
     }
     if (res.ok && scope.isLocked) {
@@ -355,25 +380,40 @@ class AlbumLockController extends Notifier<AlbumLockState> {
   }
 
   /// 开关本机系统生物识别快捷解锁（按作用域独立保存）。
-  Future<void> setBiometricEnabled(AlbumLockMode scope, bool enabled) async {
-    if (!scope.isLocked) return;
-    if (!_disposed) {
+  Future<bool> setBiometricEnabled(AlbumLockMode scope, bool enabled) async {
+    final key = _preferenceKey(scope);
+    if (_disposed || key == null) return false;
+    final epoch = _epoch;
+    final seq = ++_biometricSeq;
+    bool current() => !_disposed && epoch == _epoch &&
+        seq == _biometricSeq && key == _preferenceKey(scope);
+    try {
+      if (enabled) {
+        if (!state.isUnlocked(scope) || !state.isConfigured(scope) ||
+            !state.availability.available) return false;
+        final result = await ref.read(albumBiometricChannelProvider).authenticate(
+          title: '开启${scope.scopeTitle}快捷解锁',
+          subtitle: '使用系统${state.availability.label}验证身份',
+          negativeButtonText: '取消',
+        );
+        if (!current() || !result.ok) return false;
+      }
+      final prefs = await SharedPreferences.getInstance();
+      if (!current()) return false;
+      ++_refreshSeq;
+      if (!await prefs.setBool(key, enabled) || !current()) return false;
+      ++_refreshSeq;
+      _bioOwner = api.offlineStore.owner;
       state = state.copyWith(
         biometricSharedEnabled: scope == AlbumLockMode.shared
-            ? enabled
-            : state.biometricSharedEnabled,
+            ? enabled : state.biometricSharedEnabled,
         biometricPersonalEnabled: scope == AlbumLockMode.personal
-            ? enabled
-            : state.biometricPersonalEnabled,
+            ? enabled : state.biometricPersonalEnabled,
       );
+      return true;
+    } catch (_) {
+      return false;
     }
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final key = scope == AlbumLockMode.shared
-          ? _kBioSharedPrefKey
-          : _kBioPersonalPrefKey;
-      await prefs.setBool(key, enabled);
-    } catch (_) {}
   }
 
   /// 手动立即上锁某个作用域（退出加密相册后再次进入需重新验证）。

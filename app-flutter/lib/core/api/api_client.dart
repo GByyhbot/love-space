@@ -1,7 +1,7 @@
 /// 共享网络基础设施：CookieJar（唯一实例）→ Dio（拦截器定版）→ 线路选择。
 /// auth_probe 实验结论直接落地（方案 v2 阶段 0 → 阶段 1）：
 /// · 写请求统一注入 X-Love-Space: 1（缺头 403）
-/// · PersistCookieJar 落盘 → App 重启免登录
+/// · 仅从安全存储恢复登录，CookieJar 只驻留内存
 /// · 401 → 清会话回登录（全局回调由认证层注册）
 /// · Dio 显式 DIRECT 代理（开发机 HTTP_PROXY 环境变量坑，真机默认即直连）
 library;
@@ -299,9 +299,7 @@ Future<String?> updateSpace(Dio dio, Map<String, dynamic> spaceRaw,
   return writeResponseError(r);
 }
 
-/// 会话 token 的加密落盘（secure_storage）：CookieJar 的 per-host 文件在真机上
-/// 观测到偶发丢失（2026-11-11 小米 15：5 次恢复成功、1 次 me 401），这里存一份
-/// 正本，冷启动/换线时据此自愈播种——参照旧壳 MainActivity 的 seedCookie 做法。
+/// 安全存储是登录令牌唯一的持久来源，冷启动时恢复到内存。
 const _secureStorage = FlutterSecureStorage();
 const _sessionTokenKey = SessionKeys.token;
 
@@ -326,8 +324,10 @@ Future<String?> readLastRoute() => _secureStorage.read(key: _lastRouteKey);
 /// 把会话 token 播种到全部线路域名（参照旧壳 shareSessionToAll/seedCookie）。
 /// 五条线路同一后端、同一 sessions 表，token 跨域通用；明文内网线路不带
 /// Secure（cookie 带了 Secure 就不会随 http 请求发送，切过去等于没登录）。
-Future<void> seedSessionToAllRoutes(PersistCookieJar jar, String token) async {
+Future<void> seedSessionToAllRoutes(CookieJar jar, String token) async {
+  final session = _sessionEpoch;
   for (final base in AppConfig.effectiveRoutes) {
+    if (session != _sessionEpoch) return;
     final uri = Uri.parse('$base/');
     final cookie = Cookie(AppConfig.sessionCookieName, token)
       ..path = '/'
@@ -340,8 +340,9 @@ Future<void> seedSessionToAllRoutes(PersistCookieJar jar, String token) async {
 
 /// 冷启动/换线自愈：确保 jar 里有会话 cookie。
 /// ① 当前线路已有 → 直接返回；② 从其它线路的 jar 记录里找回（换线场景）；
-/// ③ 从 secure_storage 正本恢复（jar 文件偶发丢失场景）。找回后全线路重播。
-Future<void> ensureSessionCookie(PersistCookieJar jar, String base) async {
+/// ③ 从 secure_storage 正本恢复（冷启动）。找回后全线路重播。
+Future<void> ensureSessionCookie(CookieJar jar, String base) async {
+  final session = _sessionEpoch;
   final uri = Uri.parse('$base/');
   final existing = await jar.loadForRequest(uri);
   if (existing.any((c) => c.name == AppConfig.sessionCookieName)) return;
@@ -359,17 +360,18 @@ Future<void> ensureSessionCookie(PersistCookieJar jar, String base) async {
     if (token != null) break;
   }
   token ??= await readSessionToken();
-  if (token == null || token.isEmpty) return;
+  if (session != _sessionEpoch || token == null || token.isEmpty) return;
   await seedSessionToAllRoutes(jar, token);
 }
 
 /// 登出：清全部线路的 jar 记录 + secure_storage 正本（服务端 /api/logout 删
 /// sessions 行并 delete_cookie，这里负责客户端侧不留痕）。
-Future<void> clearSessionEverywhere(PersistCookieJar jar) async {
-  for (final base in AppConfig.effectiveRoutes) {
-    await jar.delete(Uri.parse('$base/'), true);
-  }
-  await clearSessionToken();
+Future<void> clearSessionEverywhere(CookieJar jar) async {
+  // 包含不再使用的历史线路。清理其中一项失败不能阻断另一项。
+  await Future.wait<void>([
+    Future<void>.sync(jar.deleteAll),
+    Future<void>.sync(clearSessionToken),
+  ]);
 }
 
 /// 带直连代理覆写的适配器（见 auth-plan.md：Dart 默认 findProxyFromEnvironment
@@ -384,10 +386,19 @@ IOHttpClientAdapter directAdapter() {
   return adapter;
 }
 
-Future<PersistCookieJar> createCookieJar() async {
-  final dir = await getApplicationDocumentsDirectory();
-  final store = '${dir.path}${Platform.pathSeparator}.cookies';
-  return PersistCookieJar(ignoreExpires: true, storage: FileStorage(store));
+Future<CookieJar> createCookieJar({Directory? documents}) async {
+  // 旧版文件缓存不再读取。只清理应用自己的旧 Cookie 目录，不跟随符号链接。
+  try {
+    final dir = documents ?? await getApplicationDocumentsDirectory();
+    final path = '${dir.path}${Platform.pathSeparator}.cookies';
+    if (await FileSystemEntity.type(path, followLinks: false) ==
+        FileSystemEntityType.directory) {
+      await Directory(path).delete(recursive: true);
+    }
+  } on Exception {
+    // 不回退到文件存储，下次启动再清理。
+  }
+  return CookieJar();
 }
 
 /// 全局状态码策略：4xx 也走「成功 Response」分支（不抛 DioException）。
@@ -406,7 +417,7 @@ Future<PersistCookieJar> createCookieJar() async {
 bool validateAppStatus(int? status) => status != null && status < 500 &&
     !const {301, 302, 303, 307, 308}.contains(status);
 
-Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
+Dio buildDio(String baseUrl, CookieJar jar, {bool authHeader = true}) {
   final dio = Dio(BaseOptions(
     baseUrl: baseUrl,
     followRedirects: false,
@@ -429,8 +440,12 @@ Dio buildDio(String baseUrl, PersistCookieJar jar, {bool authHeader = true}) {
         (r.requestOptions.uri.origin == Uri.parse(baseUrl).origin ||
          (r.requestOptions.extra['rerouted']==true && AppConfig.effectiveRoutes.contains(r.requestOptions.uri.origin))) &&
         data is Map && data['detail'] == '请先登录') {
-      unawaited(clearSessionToken().catchError((Object _){}));
-      onUnauthorized?.call();
+      final expire = onUnauthorized;
+      if (expire != null) {
+        expire();
+      } else {
+        unawaited(clearSessionEverywhere(jar).catchError((Object _) {}));
+      }
     }
   }
 
@@ -595,7 +610,7 @@ String errorDetail(Object? e) {
 }
 
 /// CookieJar（App 全局唯一实例；ApiClient 与 SSE 共用）
-final cookieJarProvider = FutureProvider<PersistCookieJar>((_) => createCookieJar());
+final cookieJarProvider = FutureProvider<CookieJar>((_) => createCookieJar());
 
 /// 线路选择（三层，预算内收敛）：
 /// ① 快路径：上次成功线路直连验活（多数冷启动只此一步）；

@@ -279,8 +279,11 @@ String bubbleSkinUrl(String base, String packName) =>
 /// video_player 的 httpHeaders / just_audio 的 headers 全走这里。
 /// 换线兜底：auth bootstrap 每次确定线路后 invalidate 重建（见 auth_state）。
 final mediaCookieHeadersProvider = FutureProvider<Map<String, String>>((ref) async {
-  final jar = await ref.watch(cookieJarProvider.future);
-  final base = await ref.watch(baseProvider.future);
+  ref.watch(sessionScopeProvider);
+  final jarReady = ref.watch(cookieJarProvider.future);
+  final baseReady = ref.watch(baseProvider.future);
+  final jar = await jarReady;
+  final base = await baseReady;
   final cookies = await jar.loadForRequest(Uri.parse('$base/'));
   final pairs = cookies
       .where((c) => c.name.isNotEmpty && c.value.isNotEmpty)

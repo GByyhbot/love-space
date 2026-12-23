@@ -133,7 +133,7 @@ Future<bool> showUnlockAlbumSheet(
                   return null;
                 },
               ),
-              if (avail.available) ...[
+              if (st.isBiometricEnabled(scope)) ...[
                 const SizedBox(height: Spacing.sm),
                 OutlinedButton.icon(
                   key: const Key('album-lock-bio-btn'),
@@ -197,9 +197,7 @@ Future<bool> showSetAlbumLockPasswordSheet(
   final formKey = GlobalKey<FormState>();
   final st = ref.read(albumLockProvider);
   final avail = st.availability;
-  var enableBio = avail.available
-      ? (isChange ? st.isBiometricEnabled(scope) : true)
-      : false;
+  var enableBio = isChange && st.isBiometricEnabled(scope);
   var obscure = true;
 
   final submitted = await showFormSheet(
@@ -324,8 +322,14 @@ Future<bool> showSetAlbumLockPasswordSheet(
             .show(err, tone: ChatToastTone.error);
         return false;
       }
-      if (avail.available) {
-        await ctrl.setBiometricEnabled(scope, enableBio);
+      if (avail.available && enableBio != st.isBiometricEnabled(scope)) {
+        final saved = await ctrl.setBiometricEnabled(scope, enableBio);
+        if (!context.mounted) return false;
+        if (!saved) {
+          ref.read(chatToastProvider.notifier).show(
+              '密码已保存，快捷解锁设置未更新', tone: ChatToastTone.warning);
+          return true;
+        }
       }
       if (!context.mounted) return false;
       ref.read(chatToastProvider.notifier).show(
@@ -391,17 +395,23 @@ Future<void> showAlbumLockSettingsSheet(
                         theme.textTheme.bodySmall?.copyWith(color: cs.outline),
                   ),
                   value: st.isBiometricEnabled(scope),
-                  onChanged: avail.available
+                  onChanged: avail.available && configured
                       ? (v) async {
-                          if (v) {
-                            final bio = await cref
-                                .read(albumLockProvider.notifier)
-                                .authenticateBiometric(scope);
-                            if (!bio.ok) return;
+                          if (v && !st.isUnlocked(scope)) {
+                            final ok = await ensureAlbumLockUnlocked(
+                              cctx, cref, scope: scope, forceVerify: true,
+                            );
+                            if (!cctx.mounted || !ok) return;
                           }
-                          await cref
+                          if (!cctx.mounted) return;
+                          final saved = await cref
                               .read(albumLockProvider.notifier)
                               .setBiometricEnabled(scope, v);
+                          if (cctx.mounted && !saved) {
+                            cref.read(chatToastProvider.notifier).show(
+                              '快捷解锁设置未更新，请重试', tone: ChatToastTone.warning,
+                            );
+                          }
                         }
                       : null,
                 ),

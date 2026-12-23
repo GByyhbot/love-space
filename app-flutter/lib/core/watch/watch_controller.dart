@@ -255,7 +255,7 @@ class WatchController extends Notifier<WatchRoomState> {
         }
       }
     } catch (e) {
-      if (kDebugMode) debugPrint('[watch] sync error: $e');
+      if (kDebugMode) debugPrint('[watch] sync error: ${e.runtimeType}');
     }
   }
 
@@ -783,7 +783,7 @@ class WatchController extends Notifier<WatchRoomState> {
         if (source != _srcSeq || write != _writeSeq) return;
         state = state.copyWith(remote: st);
       } catch (e) {
-        if (kDebugMode) debugPrint('[watch] put error: $e');
+        if (kDebugMode) debugPrint('[watch] put error: ${e.runtimeType}');
       }
       return;
     }
@@ -795,7 +795,7 @@ class WatchController extends Notifier<WatchRoomState> {
         if (source != _srcSeq || write != _writeSeq) return;
         state = state.copyWith(remote: st);
       } catch (e) {
-        if (kDebugMode) debugPrint('[watch] debounced put error: $e');
+        if (kDebugMode) debugPrint('[watch] debounced put error: ${e.runtimeType}');
       }
     });
   }
