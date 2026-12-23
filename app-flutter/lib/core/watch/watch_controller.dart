@@ -74,16 +74,40 @@ class WatchRoomState {
     return remote.displayName;
   }
 
-  bool get hasPrevEpisode =>
-      (remote.sourceType == 'hpp' && episodes.isNotEmpty && currentEpisodeIdx > 0) ||
-      (remote.sourceType == 'capy' && remote.dramaEp > 1);
+  bool get hasEpisodeCursor =>
+      currentEpisodeIdx >= 0 && currentEpisodeIdx < episodes.length;
 
-  bool get hasNextEpisode =>
-      (remote.sourceType == 'hpp' &&
-          episodes.isNotEmpty &&
-          currentEpisodeIdx >= 0 &&
-          currentEpisodeIdx < episodes.length - 1) ||
-      (remote.sourceType == 'capy' && remote.dramaId.isNotEmpty);
+  bool get hasPrevEpisode => hasEpisodeCursor
+      ? currentEpisodeIdx > 0
+      : remote.sourceType == 'capy' && episodes.isEmpty && remote.dramaEp > 1;
+
+  bool get hasNextEpisode => hasEpisodeCursor
+      ? currentEpisodeIdx + 1 < episodes.length
+      : remote.sourceType == 'capy' && episodes.isEmpty && remote.dramaId.isNotEmpty;
+
+  // 同一部剧的远端换集复用目录，跨片、跨插件或跨播放列表时丢弃旧目录。
+  WatchRoomState follow(WatchState next, {required bool waiting}) {
+    final sameList = remote.sourceType == next.sourceType &&
+        ((next.sourceType == 'hpp' &&
+                remote.pluginId == next.pluginId &&
+                remote.itemId == next.itemId &&
+                remote.playlistId == next.playlistId) ||
+            (next.sourceType == 'capy' &&
+                remote.dramaSrc == next.dramaSrc &&
+                remote.dramaProvider == next.dramaProvider &&
+                remote.dramaId == next.dramaId));
+    final list = sameList ? episodes : const <WatchEpisode>[];
+    return copyWith(
+      remote: next,
+      waitingJoin: waiting,
+      episodes: list,
+      currentEpisodeIdx: list.indexWhere((ep) => next.sourceType == 'hpp'
+          ? ep.id == next.episodeId
+          : ep.index == next.dramaEp),
+      servers: const [],
+      currentServerId: '',
+    );
+  }
 
   WatchRoomState copyWith({
     WatchState? remote,
@@ -122,7 +146,6 @@ class WatchRoomState {
 
 class WatchController extends Notifier<WatchRoomState> {
   DateTime _muteUntil = DateTime.fromMillisecondsSinceEpoch(0);
-  String _expectKey = '';
   bool _firstSync = true;
   int _srcSeq = 0;
   int _syncSeq = 0;
@@ -137,7 +160,6 @@ class WatchController extends Notifier<WatchRoomState> {
     ref.watch(sessionScopeProvider);
     _firstSync = true;
     _advancingEpisode = false;
-    _expectKey = '';
     _muteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     ref.onDispose(_teardown);
     return const WatchRoomState();
@@ -151,13 +173,12 @@ class WatchController extends Notifier<WatchRoomState> {
     return ++_srcSeq;
   }
 
-  int _beginSelection(WatchState next) {
+  int _beginSelection() {
     final seq = _changeSource();
     _selecting = true;
-    _expectKey = next.sourceKey;
     _disposeController();
     state = state.copyWith(clearController: true, clearLocal: true,
-        loading: true, clearError: true);
+        loading: true, clearError: true, servers: const [], currentServerId: '');
     return seq;
   }
 
@@ -197,22 +218,21 @@ class WatchController extends Notifier<WatchRoomState> {
       _firstSync = false;
 
       if (!st.hasRemoteSource) {
-        state = state.copyWith(remote: st, waitingJoin: false);
-        return;
-      }
-
-      final key = st.sourceKey;
-      final curKey = state.remote.sourceKey;
-      state = state.copyWith(remote: st);
-
-      if (key != curKey && key != _expectKey && !state.isLocal) {
-        if (wasFirst && st.playing) {
-          state = state.copyWith(waitingJoin: true);
+        if (state.remote.hasRemoteSource || _boundController != null) {
+          _changeSource();
+          _disposeController();
         }
-        await _mountFromState(st, autoplay: st.playing && !wasFirst);
+        state = WatchRoomState(remote: st, playbackRate: state.playbackRate);
         return;
       }
-      _expectKey = '';
+
+      if (st.sourceKey != state.remote.sourceKey) {
+        final waiting = st.playing && (wasFirst || state.waitingJoin);
+        state = state.follow(st, waiting: waiting);
+        await _mountFromState(st, autoplay: st.playing && !waiting);
+        return;
+      }
+      state = state.copyWith(remote: st);
 
       final vc = state.controller;
       if (vc == null || !vc.value.isInitialized || _isMuted) return;
@@ -287,7 +307,7 @@ class WatchController extends Notifier<WatchRoomState> {
               reason: reason,
             );
         if (seq != _srcSeq) return;
-        servers = pb.servers;
+        if (pb.servers.isNotEmpty) servers = pb.servers;
         if (servers.isNotEmpty) state = state.copyWith(servers: servers);
         final mediaStreams = pb.streams
             .where((s) => s.kind == 'media' && (s.url.isNotEmpty || s.proxyUrl.isNotEmpty))
@@ -298,6 +318,7 @@ class WatchController extends Notifier<WatchRoomState> {
           state = state.copyWith(
             loading: false,
             servers: servers,
+            currentServerId: activeServer,
             error: ext.isNotEmpty ? '该集仅支持外部地址打开' : '暂无可用播放线路',
           );
           return;
@@ -410,7 +431,7 @@ class WatchController extends Notifier<WatchRoomState> {
       if (key.isNotEmpty && !state.refreshAttempted && (issue.retry || issue.refresh)) {
         unawaited(_mountFromState(
           state.remote.copyWithPos(val.position.inMilliseconds / 1000.0),
-          autoplay: true,
+          autoplay: !state.waitingJoin && state.remote.playing,
           serverId: state.currentServerId,
           reason: 'refresh',
         ));
@@ -421,9 +442,9 @@ class WatchController extends Notifier<WatchRoomState> {
     }
     if (val.isInitialized &&
         !_advancingEpisode &&
-        val.duration > const Duration(seconds: 2) &&
-        val.position >= val.duration - const Duration(milliseconds: 350) &&
-        !val.isPlaying &&
+        val.isCompleted &&
+        !state.waitingJoin &&
+        state.hasEpisodeCursor &&
         state.hasNextEpisode) {
       _advancingEpisode = true;
       unawaited(stepEpisode(1).whenComplete(() => _advancingEpisode = false));
@@ -439,7 +460,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    final selection = _beginSelection(next);
+    final selection = _beginSelection();
     _mute(1200);
     state = state.copyWith(remote: next, waitingJoin: false, episodes: const [], currentEpisodeIdx: -1);
     await _pushState({
@@ -515,7 +536,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    final selection = _beginSelection(next);
+    final selection = _beginSelection();
     _mute(1200);
     state = state.copyWith(
       remote: next,
@@ -565,7 +586,7 @@ class WatchController extends Notifier<WatchRoomState> {
       playing: true,
       position: 0,
     );
-    final selection = _beginSelection(next);
+    final selection = _beginSelection();
     _mute(1200);
     state = state.copyWith(
       remote: next,
@@ -593,6 +614,7 @@ class WatchController extends Notifier<WatchRoomState> {
 
   Future<void> stepEpisode(int delta) async {
     final st = state.remote;
+    if (delta == 0 || (delta > 0 ? !state.hasNextEpisode : !state.hasPrevEpisode)) return;
     if (st.sourceType == 'hpp' && state.episodes.isNotEmpty) {
       final nextIdx = state.currentEpisodeIdx + delta;
       if (nextIdx < 0 || nextIdx >= state.episodes.length) return;
@@ -610,7 +632,7 @@ class WatchController extends Notifier<WatchRoomState> {
         playing: true,
         position: 0,
       );
-      final selection = _beginSelection(next);
+      final selection = _beginSelection();
       _mute(1200);
       state = state.copyWith(remote: next, currentEpisodeIdx: nextIdx, waitingJoin: false);
       await _pushState({
@@ -628,7 +650,9 @@ class WatchController extends Notifier<WatchRoomState> {
       if (selection != _srcSeq) return;
       await _mountFromState(next, autoplay: true);
     } else if (st.sourceType == 'capy' && st.dramaId.isNotEmpty) {
-      final nextEp = st.dramaEp + delta;
+      final nextIdx = state.hasEpisodeCursor ? state.currentEpisodeIdx + delta : -1;
+      if (state.hasEpisodeCursor && (nextIdx < 0 || nextIdx >= state.episodes.length)) return;
+      final nextEp = nextIdx < 0 ? st.dramaEp + delta : state.episodes[nextIdx].index;
       if (nextEp < 1) return;
       final next = WatchState(
         sourceType: 'capy',
@@ -642,9 +666,9 @@ class WatchController extends Notifier<WatchRoomState> {
         playing: true,
         position: 0,
       );
-      final selection = _beginSelection(next);
+      final selection = _beginSelection();
       _mute(1200);
-      state = state.copyWith(remote: next, waitingJoin: false);
+      state = state.copyWith(remote: next, currentEpisodeIdx: nextIdx, waitingJoin: false);
       await _pushState({
         'source_type': 'capy',
         'drama_src': st.dramaSrc,
@@ -666,7 +690,7 @@ class WatchController extends Notifier<WatchRoomState> {
     final pos = vc != null && vc.value.isInitialized
         ? vc.value.position.inMilliseconds / 1000.0
         : state.remote.position;
-    final playing = vc?.value.isPlaying ?? true;
+    final playing = !state.waitingJoin && (vc?.value.isPlaying ?? state.remote.playing);
     await _mountFromState(state.remote.copyWithPos(pos), autoplay: playing, serverId: serverId);
   }
 
@@ -736,14 +760,13 @@ class WatchController extends Notifier<WatchRoomState> {
     final position = state.controller?.value.position;
     await _mountFromState(
       position == null ? current : current.copyWithPos(position.inMilliseconds / 1000.0),
-      autoplay: true,
+      autoplay: !state.waitingJoin,
       serverId: state.currentServerId,
       reason: 'refresh',
     );
   }
 
   Future<void> alignWithPartner() async {
-    _expectKey = '';
     _muteUntil = DateTime.fromMillisecondsSinceEpoch(0);
     state = state.copyWith(waitingJoin: false);
     await syncFromServer();

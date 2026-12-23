@@ -34,6 +34,7 @@ class WatchCoverImage extends ConsumerStatefulWidget {
 class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
   Future<Uint8List>? _bytesFuture;
   String? _fresh;
+  bool _refreshing = false;
 
   @override
   void initState() {
@@ -44,7 +45,10 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
   @override
   void didUpdateWidget(covariant WatchCoverImage oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (!identical(oldWidget.item, widget.item)) _fresh = null;
+    if (!identical(oldWidget.item, widget.item)) {
+      _fresh = null;
+      _refreshing = false;
+    }
     if (oldWidget.item.cover != widget.item.cover ||
         !mapEquals(oldWidget.item.coverHeaders, widget.item.coverHeaders) ||
         oldWidget.item.coverTransform != widget.item.coverTransform) {
@@ -82,7 +86,7 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
           if (snap.hasData && snap.data!.isNotEmpty) {
             return Image.memory(snap.data!, fit: widget.fit, cacheWidth: pixels);
           }
-          if (snap.hasError) {
+          if (snap.connectionState == ConnectionState.done) {
             return const Center(child: Icon(Icons.movie_outlined));
           }
           return const Center(
@@ -103,19 +107,26 @@ class _WatchCoverImageState extends ConsumerState<WatchCoverImage> {
     Widget failed() {
       final other = widget.item.coverFallback;
       if (attempt == 0 && other.isNotEmpty && other != url) return _image(other, 1, pixels);
-      if (attempt >= 2 || widget.refreshCover == null) return missing;
+      if (widget.refreshCover == null) return missing;
+      if (_refreshing) return const Center(child: CircularProgressIndicator());
       // Explicit retry avoids requesting a detail page for every broken grid image.
       return Center(
         child: IconButton(
           tooltip: '刷新封面',
           icon: const Icon(Icons.refresh),
           onPressed: () async {
+            if (_refreshing) return;
             final item = widget.item;
+            setState(() => _refreshing = true);
             try {
               final fresh = await widget.refreshCover!();
-              if (mounted && identical(widget.item, item)) setState(() => _fresh = fresh);
+              if (mounted && identical(widget.item, item) && fresh.isNotEmpty) {
+                _fresh = fresh;
+              }
             } catch (_) {
-              if (mounted && identical(widget.item, item)) setState(() => _fresh = '');
+              // 临时断网仍允许用户再次刷新。
+            } finally {
+              if (mounted && identical(widget.item, item)) setState(() => _refreshing = false);
             }
           },
         ),

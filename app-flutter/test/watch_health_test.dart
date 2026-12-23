@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/material.dart';
+import 'package:love_space/features/watch/watch_cover_image.dart';
 import 'package:love_space/core/api/api_client.dart' show dioProvider;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -139,7 +141,173 @@ class _DelayedRoom extends _Api {
   }
 }
 
+class _Room366 extends _Api {
+  WatchState remote = const WatchState();
+  final episodes = <int>[];
+
+  @override
+  Future<WatchState> getWatch() async => remote;
+
+  @override
+  Future<bool> capyIsHls(String sid, String provider, String id, int episode,
+      {bool fresh = false}) async {
+    episodes.add(episode);
+    return false;
+  }
+}
+
+class _TickPlayer extends _Player {
+  _TickPlayer() : super(false);
+  void Function()? listener;
+  bool completed = false;
+
+  @override
+  VideoPlayerValue get value => VideoPlayerValue(
+    duration: const Duration(minutes: 3),
+    position: const Duration(milliseconds: 179900),
+    isInitialized: true,
+    isCompleted: completed,
+  );
+  @override
+  void addListener(void Function() fn) => listener = fn;
+  @override
+  void removeListener(void Function() fn) => listener = null;
+}
+
 void main() {
+  group('3.6.6 连播与远端同步', () {
+    late _Room366 api;
+    late ProviderContainer scope;
+    late WatchController room;
+    late List<_TickPlayer> players;
+    WatchRoomState read() => scope.read(watchControllerProvider);
+    const eps = [
+      WatchEpisode(id: 'a', label: '甲', index: 2),
+      WatchEpisode(id: 'b', label: '乙', index: 5),
+    ];
+    const list = WatchPlaylist(id: 'l', label: '正片', episodes: eps);
+    const show = WatchMediaDetail(id: 'i', title: '剧', playlists: [list]);
+    Future<void> start() => room.playCapyEpisode(
+      sid: 's', provider: 'p', detail: show, episode: 2,
+    );
+
+    setUp(() {
+      api = _Room366();
+      players = [];
+      scope = ProviderContainer(overrides: [
+        watchApiProvider.overrideWithValue(api),
+        chatBaseProvider.overrideWith((ref) async => 'https://test.local'),
+        mediaCookieHeadersProvider.overrideWith((ref) async => const <String, String>{}),
+        watchVideoFactoryProvider.overrideWithValue(({
+          required networkUri, required localPath, required headers, formatHint,
+        }) async {
+          final player = _TickPlayer();
+          players.add(player);
+          return player;
+        }),
+      ]);
+      scope.listen(watchControllerProvider, (_, _) {});
+      room = scope.read(watchControllerProvider.notifier);
+    });
+    tearDown(() => scope.dispose());
+
+    test('不连续集号按目录前后跳转，首尾不发越界请求', () async {
+      await start();
+      expect(read().hasPrevEpisode, isFalse);
+      await room.stepEpisode(-1);
+      await room.stepEpisode(1);
+      expect(read().currentEpisodeIdx, 1);
+      expect(read().hasNextEpisode, isFalse);
+      await room.stepEpisode(1);
+      await room.stepEpisode(-1);
+      expect(api.episodes, [2, 5, 2]);
+      expect(api.writes, 3);
+    });
+
+    test('片尾暂停不跳集，完成事件才连播', () async {
+      await start();
+      final player = players.single;
+      player.listener!();
+      expect(api.writes, 1);
+      final ready = Completer<void>();
+      scope.listen(watchControllerProvider, (_, next) {
+        if (!next.loading && next.currentEpisodeIdx == 1 && !ready.isCompleted) {
+          ready.complete();
+        }
+      });
+      player.completed = true;
+      player.listener!();
+      await ready.future.timeout(const Duration(seconds: 3));
+      expect(api.episodes, [2, 5]);
+      expect(player.disposed, isTrue);
+    });
+
+    test('同列表同步游标，换插件清空目录，切回最初片源仍重新挂载', () async {
+      await room.playHppEpisode(pluginId: 'one', detail: show, playlist: list, episode: eps.first);
+      api.remote = const WatchState(sourceType: 'hpp', pluginId: 'one',
+          itemId: 'i', playlistId: 'l', episodeId: 'b');
+      await room.syncFromServer();
+      expect(read().currentEpisodeIdx, 1);
+      expect(read().hasNextEpisode, isFalse);
+      api.remote = const WatchState(sourceType: 'hpp', pluginId: 'two',
+          itemId: 'i', playlistId: 'l', episodeId: 'a');
+      await room.syncFromServer();
+      expect(read().episodes, isEmpty);
+      await room.stepEpisode(1);
+      expect(api.writes, 1);
+      api.remote = const WatchState(sourceType: 'hpp', pluginId: 'one',
+          itemId: 'i', playlistId: 'l', episodeId: 'a');
+      await room.syncFromServer();
+      expect(players, hasLength(4));
+      expect(players.take(3).every((p) => p.disposed), isTrue);
+    });
+
+    test('远端清空房间时释放旧播放器且不能继续切集', () async {
+      await start();
+      await room.syncFromServer();
+      expect(players.single.disposed, isTrue);
+      expect(read().controller, isNull);
+      expect(read().episodes, isEmpty);
+      expect(read().loading, isFalse);
+    });
+
+    test('等待加入时切线和重试均不自动播放', () async {
+      api.remote = const WatchState(sourceType: 'hpp', pluginId: 'one',
+          itemId: 'i', playlistId: 'l', episodeId: 'a', playing: true);
+      await room.syncFromServer();
+      await room.switchServer('line');
+      await room.retryPlayback();
+      expect(read().waitingJoin, isTrue);
+      expect(players, hasLength(3));
+      expect(players.every((p) => p.played == 0), isTrue);
+    });
+  });
+
+  testWidgets('封面刷新失败保留重试，同一请求未结束时只刷新一次', (tester) async {
+    final gate = Completer<String>();
+    var calls = 0;
+    await tester.pumpWidget(ProviderScope(child: MaterialApp(home: Scaffold(
+      body: WatchCoverImage(
+        item: entry, base: '', cookieHeaders: const {},
+        refreshCover: () async {
+          if (++calls == 1) return gate.future;
+          return '';
+        },
+      ),
+    ))));
+    final retry = find.byTooltip('刷新封面');
+    await tester.tap(retry);
+    await tester.tap(retry);
+    await tester.pump();
+    expect(calls, 1);
+    gate.completeError(Exception('offline'));
+    await tester.pumpAndSettle();
+    await tester.tap(retry);
+    await tester.pumpAndSettle();
+    expect(calls, 2);
+    expect(retry, findsOneWidget);
+  });
+
   test('旧选片回执晚到不抢回新片源', () async {
     final api = _DelayedRoom();
     final players = <_Player>[];
