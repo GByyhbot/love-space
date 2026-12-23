@@ -312,7 +312,7 @@ class _AlbumViewerPageState extends ConsumerState<AlbumViewerPage> {
   Future<void> _deleteCurrent(AlbumRecordMeta meta) async {
     if (_saving) return;
     final msg = meta.mediaCount > 1
-        ? '这张照片与同批直传的共 ${meta.mediaCount} 张照片将进入回收站，回收站不会自动删除，可随时恢复。'
+        ? '这张照片与同批直传的照片或视频共 ${meta.mediaCount} 项将进入回收站，回收站不会自动删除，可随时恢复。'
         : '删除后会进入回收站，回收站不会自动删除，可随时恢复。';
     final confirmed = await showGlassDialog<bool>(
       context: context,

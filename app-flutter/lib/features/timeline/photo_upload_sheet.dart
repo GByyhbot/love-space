@@ -69,10 +69,14 @@ class AlbumSubmissions {
   bool accepts(Object? response, String? album, List<String> media) {
     if (response is! Map || response['kind'] != 'post' ||
         response['id'] is! String || (response['id'] as String).trim().isEmpty ||
-        response['client_id'] != idFor(album, media)) return false;
+        response['client_id'] != idFor(album, media)) {
+      return false;
+    }
     final body = response['body'];
     if (body is! Map || body['album_only'] != true ||
-        (body['album'] ?? '') != (album ?? '')) return false;
+        (body['album'] ?? '') != (album ?? '')) {
+      return false;
+    }
     final saved = body['media'];
     return saved is List && jsonEncode(saved) == jsonEncode(media.toSet().toList());
   }

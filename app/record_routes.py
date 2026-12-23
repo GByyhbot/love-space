@@ -580,7 +580,19 @@ def restore_record(rid: str, user=Depends(current_user)):
     if prow:
         return restore_period_record(rid, prow, user)
     with connect() as c:
-        get_record(c, rid, user, include_deleted=True)
+        # 和相册删除共用写事务，不能在检查归属后被并发删除。
+        c.execute('BEGIN IMMEDIATE')
+        row = get_record(c, rid, user, include_deleted=True)
+        if row['kind'] == 'post' and row['deleted']:
+            album_id = db.body_decode(row).get('album')
+            if album_id:
+                parent = c.execute(
+                    "SELECT * FROM records WHERE kind='album' AND id=?", (album_id,)
+                ).fetchone()
+                if not parent:
+                    raise HTTPException(409, '原相册不存在，无法确认隐私设置，已保留在回收站')
+                if parent['deleted'] and db.body_decode(parent).get('lock_mode') == 'personal':
+                    raise HTTPException(409, '请先恢复个人私密相册，再恢复其中的内容')
         c.execute('UPDATE records SET deleted=NULL,updated=? WHERE id=?', (now(), rid))
     return {'ok': True}
 
@@ -635,6 +647,14 @@ def purge_record(rid: str, user=Depends(current_user)):
         row = c.execute('SELECT * FROM records WHERE id=?', (rid,)).fetchone()
         if not row or row['author'] != user['id'] or not row['deleted']:
             raise HTTPException(404, '记录不存在')
+        if row['kind'] == 'album' and db.body_decode(row).get('lock_mode') == 'personal':
+            # 保留子记录恢复所需的隐私归属，不能留下无相册可恢复的私密内容。
+            linked = c.execute(
+                "SELECT 1 FROM records WHERE kind='post' AND json_extract(body, '$.album')=? LIMIT 1",
+                (rid,),
+            ).fetchone()
+            if linked:
+                raise HTTPException(409, '私密相册仍有关联内容，请先恢复相册或处理回收站中的内容')
         own = set(db.media_ids(db.body_decode(row)))
         for mid in own:
             if not _other_refs_excluding(c, rid, mid):

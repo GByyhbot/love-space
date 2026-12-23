@@ -1317,8 +1317,9 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       context: context,
       builder: (dctx) => GlassDialog(
         title: const Text('删除相册'),
-        content: Text(
-            '确定删除「${album.title}」吗？\n\n照片会保留在全部照片里，但恢复相册不会自动还原照片的归类。'),
+        content: Text(album.isPersonal
+            ? '确定删除「${album.title}」吗？\n\n相册和其中的照片、视频及动态会一起移入回收站。恢复时请先恢复私密相册，再逐条恢复内容。'
+            : '确定删除「${album.title}」吗？\n\n照片和视频将保留在全部照片里，恢复相册不会自动还原归类。'),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(dctx).pop(false),

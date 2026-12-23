@@ -222,3 +222,34 @@ def test_migrate_album_only_media_from_timeline_to_album(client_a):
     assert rep2['balanced'] is True
 
 
+
+
+def test_private_restore_requires_album_and_preserves_visibility(client_a, client_b):
+    album = client_a.post('/api/records', headers=HEADERS, json={
+        'kind': 'album', 'body': {'title': '私密恢复', 'lock_mode': 'personal'},
+    }).json()['id']
+    mid = _upload(client_a, 'recover.png')
+    post = client_a.post('/api/records', headers=HEADERS, json={
+        'kind': 'post', 'body': {'album': album, 'album_only': True, 'media': [mid]},
+    }).json()['id']
+    base = '/api/records/'
+    assert client_a.delete(base + album, headers=HEADERS).status_code == 200
+    assert client_a.post(base + post + '/restore', headers=HEADERS).status_code == 409
+    assert client_a.post(base + album + '/purge', headers=HEADERS).status_code == 409
+    assert client_b.post(base + post + '/restore', headers=HEADERS).status_code == 404
+    assert client_b.get(base + post, headers=HEADERS).status_code == 404
+    assert client_a.post(base + album + '/restore', headers=HEADERS).status_code == 200
+    assert client_a.get(base + post, headers=HEADERS).status_code == 404
+    assert client_a.post(base + post + '/restore', headers=HEADERS).status_code == 200
+    assert client_a.get(base + post, headers=HEADERS).json()['body']['album'] == album
+    assert client_b.get(base + post, headers=HEADERS).status_code == 404
+    assert mid not in {p['id'] for p in client_b.get('/api/photos', headers=HEADERS).json()}
+
+
+def test_empty_deleted_private_album_can_still_be_purged(client_a):
+    album = client_a.post('/api/records', headers=HEADERS, json={
+        'kind': 'album', 'body': {'title': '空相册', 'lock_mode': 'personal'},
+    }).json()['id']
+    path = f'/api/records/{album}'
+    assert client_a.delete(path, headers=HEADERS).status_code == 200
+    assert client_a.post(path + '/purge', headers=HEADERS).status_code == 200
