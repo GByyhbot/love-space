@@ -13,7 +13,9 @@ library;
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:cookie_jar/cookie_jar.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 // 3.x：Override 类型改由 misc.dart 导出
@@ -21,6 +23,7 @@ import 'package:flutter_riverpod/misc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
+import 'package:love_space/core/config.dart';
 import 'package:love_space/core/chat/chat_media.dart'
     show MediaValidationError;
 import 'package:love_space/core/chat/chat_models.dart';
@@ -150,13 +153,10 @@ class _NoTimerToastController extends ChatToastController {
 ProviderContainer _container(_Store store) {
   final Dio dio = _dio(store);
   final ProviderContainer c = ProviderContainer(
-    // 3.x：provider 失败默认自动指数退避重试最多 10 次。本文件唯一走过
-    // auth.logout() 的用例会 await cookieJarProvider.future，而测试环境没有
-    // path_provider 插件 → 该 provider 必失败；开着重试就会一直等成功值，
-    // 30s 超时（2.x 立即抛出被 catch 吞掉）。这里关掉重试，恢复 2.x 语义。
     retry: (_, _) => null,
     overrides: <Override>[
       api.dioProvider.overrideWith((ref) async => dio),
+      api.cookieJarProvider.overrideWith((ref) async => CookieJar()),
       chatToastProvider.overrideWith(_NoTimerToastController.new),
       api.baseProvider.overrideWith((ref) async => 'https://test.local'),
       sseEventsProvider.overrideWith((ref) => const Stream<SseEvent>.empty()),
@@ -542,6 +542,8 @@ void main() {
   // ── ⑥ auth_state.logout（4xx 不阻断登出，注释留痕口径验证）────────
   group('auth logout 4xx', () {
     test('POST /api/logout 403：本地清态为准（me 清空、状态回未登录）', () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      await api.storeSessionToken('fixture');
       final _Store store = _Store();
       store.replies['POST /api/logout'] =
           const _Reply(403, <String, dynamic>{'detail': '会话已失效'});
@@ -549,7 +551,11 @@ void main() {
       await c.read(authProvider.notifier).reload();
       expect(c.read(authProvider), AuthPhase.authed);
 
+      final jar = await c.read(api.cookieJarProvider.future);
+      await api.seedSessionToAllRoutes(jar, 'fixture');
       await c.read(authProvider.notifier).logout();
+      expect(await api.readSessionToken(), isNull);
+      expect(await jar.loadForRequest(Uri.parse(AppConfig.effectiveRoutes.first)), isEmpty);
 
       expect(c.read(authProvider), AuthPhase.out, reason: '4xx 不阻断登出');
       expect(c.read(authProvider.notifier).me, isNull);

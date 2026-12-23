@@ -361,19 +361,10 @@ class AuthNotifier extends Notifier<AuthPhase> {
     ref.container.invalidate(personalControllerProvider);
     ref.invalidate(mediaCookieHeadersProvider);
 
-    Future<void> clearCredentials() async {
-      try {
-        await clearSessionEverywhere(await jar);
-      } catch (_) {
-        // 即便 Cookie 容器未能初始化，也要清除安全存储中的登录凭据。
-        await clearSessionToken();
-      }
-    }
-
     // 不让单个原生通道异常跳过其他清理。新登录须等清理结束。
     try {
       await Future.wait<void>([
-        clearCredentials(),
+        clearSessionEverywhere(jar),
         clearHomeScreenWidget(),
         NotifyCoordinator.clearTaskConfig(),
         peerLogoutReset(),

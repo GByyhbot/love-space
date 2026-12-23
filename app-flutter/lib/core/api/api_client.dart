@@ -366,10 +366,10 @@ Future<void> ensureSessionCookie(CookieJar jar, String base) async {
 
 /// 登出：清全部线路的 jar 记录 + secure_storage 正本（服务端 /api/logout 删
 /// sessions 行并 delete_cookie，这里负责客户端侧不留痕）。
-Future<void> clearSessionEverywhere(CookieJar jar) async {
+Future<void> clearSessionEverywhere(FutureOr<CookieJar> jar) async {
   // 包含不再使用的历史线路。清理其中一项失败不能阻断另一项。
   await Future.wait<void>([
-    Future<void>.sync(jar.deleteAll),
+    Future<CookieJar>.value(jar).then((value) => value.deleteAll()),
     Future<void>.sync(clearSessionToken),
   ]);
 }
