@@ -200,6 +200,17 @@ Future<Response<dynamic>> allRecordPages(
     OfflineStore.completePages(first, page);
     return first;
   }
+  // 末页也要核对。仅检查下一次请求的游标会放过重复的短末页。
+  final seen = <String>{};
+  void verifyIds(List<dynamic> batch) {
+    for (final record in batch) {
+      final id = record is Map ? record['id'] : null;
+      if (id is! String || id.trim().isEmpty || !seen.add(id)) {
+        throw const FormatException('记录分页编号缺失或重复，请刷新重试');
+      }
+    }
+  }
+  verifyIds(page);
   final rows = [...page];
   num? before;
   String? beforeId;
@@ -221,6 +232,7 @@ Future<Response<dynamic>> allRecordPages(
     });
     checkSession(next);
     page = readPayload<List>(next);
+    verifyIds(page);
     rows.addAll(page);
   }
   OfflineStore.completePages(first, rows);

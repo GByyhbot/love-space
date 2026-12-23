@@ -546,14 +546,29 @@ def update_record(rid: str, body: RecordInput, user=Depends(current_user)):
     return res
 
 
+@router.delete('/api/trips/{rid}/revisions/{revision}')
+def delete_trip_revision(rid: str, revision: int, user=Depends(current_user)):
+    # 独立路径让旧服务端明确拒绝，避免忽略新参数后执行无条件删除。
+    return _delete_record(rid, user, revision)
+
+
 @router.delete('/api/records/{rid}')
 def delete_record(rid: str, user=Depends(current_user)):
     prow = period.get(rid)
     if prow:
         return delete_period_record(rid, prow, user)
+    return _delete_record(rid, user)
+
+
+def _delete_record(rid, user, trip_revision=None):
     with connect() as c:
-        c.execute('BEGIN IMMEDIATE')  # 先读后写，见 update_record 注释
+        c.execute('BEGIN IMMEDIATE')  # 版本检查和移入回收站必须在同一写事务
         row = get_record(c, rid, user, True)
+        if trip_revision is not None:
+            if row['kind'] != 'trip':
+                raise HTTPException(404, '旅记不存在')
+            if trip_revision < 1 or db.body_decode(row).get('revision') != trip_revision:
+                raise HTTPException(409, '对方或其他设备已更新旅记，请刷新核对后再删除')
         if row['kind'] == 'music' and row['author'] != user['id']:
             raise HTTPException(403, '只有添加者可以删除歌曲')
         c.execute('UPDATE records SET deleted=?,updated=? WHERE id=?', (now(), now(), rid))

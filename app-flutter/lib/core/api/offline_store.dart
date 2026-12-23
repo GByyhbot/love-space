@@ -210,6 +210,18 @@ class OfflineStore {
     _orders[retry] = _orders[original];
   }
 
+  // 只标记旅记请求，避免同路径其他类型的写入清除旅记离线数据。
+  static bool _tripWrite(RequestOptions request) {
+    final body = request.data;
+    if (request.method == 'DELETE') {
+      return request.path.startsWith('/api/trips/') &&
+          request.path.contains('/revisions/');
+    }
+    return (request.method == 'POST' || request.method == 'PUT') &&
+        (request.path == '/api/records' || request.path.startsWith('/api/records/')) &&
+        body is Map && body['kind'] == 'trip';
+  }
+
   void install(Dio dio, int Function() epoch) {
     final identities = Expando<String>();
     final generations = Expando<int>();
@@ -218,13 +230,21 @@ class OfflineStore {
         onRequest: (r, h) async {
           generations[r] = epoch();
           _orders[r] ??= ++_serial;
-          if (slot(r) != null) identities[r] = await scope();
+          if (slot(r) != null || _tripWrite(r)) identities[r] = await scope();
           h.next(r);
         },
         onResponse: (r, h) {
           final request = r.requestOptions;
           final id = identities[request];
           final key = slot(request);
+          final status = r.statusCode ?? 0;
+          if (id != null && generations[request] == epoch() &&
+              _tripWrite(request) &&
+              ((status >= 200 && status < 300) || status == 409 || status == 404)) {
+            // 旧分页即便在写入后才返回也不能把过期旅记重新存回去。
+            _accepted['${id}_trip'] = ++_serial;
+            unawaited(save(id, 'trip', null));
+          }
           if (id != null && key != null && generations[request] == epoch()) {
             if (r.statusCode == 200 && r.extra['offline'] != true) {
               final order = _orders[request]!;
@@ -318,7 +338,7 @@ class OfflineStore {
     }
     final id = ack['id'];
     return id is String && id.trim().isNotEmpty &&
-        ack['kind'] == 'ledger' && ack['author'] == user &&
+        ack['deleted'] == null && ack['kind'] == 'ledger' && ack['author'] == user &&
         ack['client_id'] == clientId;
   }
 
@@ -339,13 +359,14 @@ class OfflineStore {
       return await _queue(() async {
         if (session != _session || user != owner) return false;
         final previous = await storage.read(key: key);
+        if (session != _session || user != owner) return false;
         if (previous != null && previous != encoded) return false;
         await storage.write(key: 'queue_${hash(user)}', value: '1');
+        if (session != _session || user != owner) return false;
         if (previous == null) await storage.write(key: key, value: encoded);
-        if (_session == session && owner == user) {
-          offline = true;
-          if (previous == null) pending++;
-        }
+        if (session != _session || user != owner) return false;
+        offline = true;
+        if (previous == null) pending++;
         return true;
       });
     } catch (_) {

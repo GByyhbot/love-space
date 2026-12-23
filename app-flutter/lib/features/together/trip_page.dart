@@ -92,30 +92,45 @@ class _TripPageState extends ConsumerState<TripPage> {
             ? changes
             : {...?trip?.body, ...?changes},
       };
-      if (trip == null) {
-        api.readPayload<Map>(
-          await dio.post(
-            '/api/records',
-            data: {...payload, 'client_id': clientId},
-          ),
-        );
-      } else if (changes == null) {
-        final result = await dio.delete('/api/records/${trip.id}');
-        final err = api.writeResponseError(result);
-        if (err != null) {
-          _warn(err);
-          return false;
-        }
-      } else {
-        api.readPayload<Map>(
-          await dio.put('/api/records/${trip.id}', data: payload),
-        );
+      final deleting = trip != null && changes == null;
+      final revision = trip?.body['revision'];
+      if (deleting && (revision is! int || revision < 1)) {
+        _warn('缺少旅记版本，请刷新后再删除');
+        return false;
       }
+      final result = trip == null
+          ? await dio.post('/api/records', data: {...payload, 'client_id': clientId})
+          : deleting
+          ? await dio.delete('/api/trips/${trip.id}/revisions/$revision')
+          : await dio.put('/api/records/${trip.id}', data: payload);
       if (!mounted || scope != ref.read(api.sessionScopeProvider)) return false;
+      if (result.statusCode == 409) {
+        ref.invalidate(tripsProvider);
+      }
+      final receipt = api.readPayload<Map>(result);
+      final saved = receipt['body'];
+      final version = saved is Map ? saved['revision'] : null;
+      final id = receipt['id'];
+      final confirmed = deleting
+          ? receipt['ok'] == true
+          : receipt['kind'] == 'trip' &&
+              receipt['deleted'] == null &&
+              id is String && id.isNotEmpty &&
+              version is int && version > 0 &&
+              (trip == null
+                  ? clientId != null && receipt['client_id'] == clientId
+                  : id == trip.id && (revision is! int || version > revision));
+      if (!confirmed || result.extra['offline'] == true) {
+        ref.invalidate(tripsProvider);
+        _warn('未收到有效旅记回执，请刷新核对后再操作');
+        return false;
+      }
       ref.invalidate(tripsProvider);
       return true;
     } catch (e) {
-      _warn(api.errorDetail(e));
+      if (mounted && scope == ref.read(api.sessionScopeProvider)) {
+        _warn(api.errorDetail(e));
+      }
       return false;
     } finally {
       if (mounted) setState(() => _busy = false);

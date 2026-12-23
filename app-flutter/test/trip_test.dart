@@ -115,7 +115,15 @@ void main() {
             return;
           }
           if (o.method != 'GET') {
-            record = {'id': 't1', 'kind': 'trip', 'body': o.data['body']};
+            record = {
+              'id': 't1',
+              'kind': 'trip',
+              'client_id': o.data['client_id'],
+              'body': <String, dynamic>{
+                ...o.data['body'] as TripData,
+                'revision': (o.data['body']['revision'] ?? 0) + 1,
+              },
+            };
           }
           h.resolve(
             Response(

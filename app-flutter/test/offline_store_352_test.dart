@@ -150,6 +150,73 @@ void main() {
     expect(await store.get(scope, 'trip'), rows);
   });
 
+  test('重复的短末页不能覆盖上次完整离线快照', () async {
+    await store.save(scope, 'trip', rows);
+    adapter.reply = (r) async => r.queryParameters.containsKey('before')
+        ? [rows[1]]
+        : rows.sublist(0, 2);
+    await expectLater(pages(), throwsFormatException);
+    expect(await store.get(scope, 'trip'), rows);
+  });
+
+  test('整趟删除后迟到的旧分页不能复活缓存，新一轮刷新可正常缓存', () async {
+    await store.save(scope, 'trip', rows);
+    final gate = Completer<Object>();
+    final started = Completer<void>();
+    adapter.reply = (r) async {
+      if (r.method == 'DELETE') return {'ok': true};
+      started.complete();
+      return gate.future;
+    };
+    final slow = pages();
+    await started.future;
+    await dio.delete('/api/trips/row1/revisions/1');
+    gate.complete(rows.sublist(0, 1));
+    await slow;
+    expect(await store.get(scope, 'trip'), isNull);
+    adapter.reply = (_) async => [];
+    await pages();
+    expect(await store.get(scope, 'trip'), isEmpty);
+  });
+
+  test('账单不影响旅记快照，旅记改写后不能离线回退到旧版', () async {
+    await store.save(scope, 'trip', rows);
+    adapter.reply = (_) async => {'id': 'row1'};
+    await dio.post('/api/records', data: {'kind': 'ledger'});
+    expect(await store.get(scope, 'trip'), rows);
+    await dio.put('/api/records/row1', data: {'kind': 'trip'});
+    adapter.reply = (r) async => disconnected(r);
+    await expectLater(pages(), throwsA(isA<DioException>()));
+  });
+
+  test('同编号并发补传仅发一次，删掉的记录不算送达，也不阻塞下一笔', () async {
+    store.owner = 'a';
+    for (final id in ['first', 'second']) {
+      await store.enqueue('a', {'kind': 'ledger', 'client_id': id});
+    }
+    final gate = Completer<void>();
+    final started = Completer<void>();
+    adapter.reply = (r) async {
+      final id = r.data['client_id'];
+      if (id == 'first') {
+        started.complete();
+        await gate.future;
+      }
+      return {
+        'id': 'server-$id', 'author': 'a', 'kind': 'ledger', 'client_id': id,
+        if (id == 'first') 'deleted': 12345,
+      };
+    };
+    final first = store.flush(dio, 'a');
+    await started.future;
+    expect(await store.flush(dio, 'a'), 0);
+    gate.complete();
+    expect(await first, 1);
+    expect(store.pending, 1);
+    expect(vault.data.containsKey('${store.prefix('a')}first'), isTrue);
+    expect(adapter.requests.map((r) => r.data['client_id']), ['first', 'second']);
+  });
+
   test('较早发起的慢请求不能覆盖新结果', () async {
     final gate = Completer<Object>();
     final started = Completer<void>();
@@ -215,6 +282,7 @@ void main() {
     for (final bad in [
       {'id': 'server1'},
       {...receipt, 'author': 'b'},
+      {...receipt, 'deleted': 12345},
       {...receipt, 'kind': 'chat'},
       {...receipt, 'client_id': 'y'},
     ]) {

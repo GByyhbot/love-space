@@ -6,6 +6,27 @@ BASE = {'title': '青海湖', 'date': '2027-04-01', 'days': 3, 'budget': 100000,
                     {'type': 'cost', 'name': '午餐', 'cents': 3210, 'day': 3}]}
 
 
+def test_delete_only_reviewed_trip_revision(client_a, client_b):
+    created = client_a.post('/api/records', json={'kind': 'trip', 'body': BASE}).json()
+    rid = created['id']
+    path = '/api/records/' + rid
+    delete = f'/api/trips/{rid}/revisions/'
+    old = created['body']
+    new = client_b.put(path, json={'kind': 'trip', 'body': {**old, 'title': '更新后的行程'}})
+    assert new.status_code == 200
+    assert client_a.delete(delete + str(old['revision'])).status_code == 409
+    assert client_a.get(path).json()['body']['title'] == '更新后的行程'
+    assert client_a.delete(delete + str(new.json()['body']['revision'])).json() == {'ok': True}
+    assert client_b.get(path).status_code == 404
+
+
+def test_trip_delete_rejects_other_kinds(client_a):
+    record = client_a.post('/api/records', json={'kind': 'post', 'body': {'content': '保留动态'}}).json()
+    rid = record['id']
+    assert client_a.delete(f'/api/trips/{rid}/revisions/1').status_code == 404
+    assert client_a.get('/api/records/' + rid).status_code == 200
+
+
 def test_trip_pair_edit_and_stale_write(client_a, client_b):
     data = {'kind': 'trip', 'body': BASE, 'client_id': 'test-trip-1'}
     r = client_a.post('/api/records', json=data)
