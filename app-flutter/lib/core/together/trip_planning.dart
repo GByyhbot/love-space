@@ -48,7 +48,24 @@ class TripDraft {
   List<String> route = [];
   int completed = 0;
 
+  static final _clock = RegExp(r'^([01][0-9]|2[0-3]):[0-5][0-9]$');
+  bool _running = false;
+
   Future<bool> generate({
+    required Future<TripData> Function(TripData) request,
+    required bool Function() active,
+    required void Function(String) progress,
+  }) async {
+    if (_running) return false;
+    _running = true;
+    try {
+      return await _generate(request: request, active: active, progress: progress);
+    } finally {
+      _running = false;
+    }
+  }
+
+  Future<bool> _generate({
     required Future<TripData> Function(TripData) request,
     required bool Function() active,
     required void Function(String) progress,
@@ -58,6 +75,7 @@ class TripDraft {
       'preference': preference,
       if (days > 7) ...{'total_days': days, 'departure': departure},
     };
+    var retried = false;
     while (active() && completed < days) {
       final outline = days > 7 && route.isEmpty;
       final size = (days - completed).clamp(1, 7);
@@ -65,6 +83,7 @@ class TripDraft {
           ? '正在规划整体路线'
           : '正在规划第 ${completed + 1}–${completed + size} 天';
       progress(label);
+      if (!active()) return false;
       final TripData result;
       try {
         result = await request({
@@ -81,9 +100,22 @@ class TripDraft {
         });
       } on DioException catch (e) {
         // 仅重排后端在调用模型前明确拒绝的请求，不自动重发计费请求。
-        final retry = e.response?.headers.value('retry-after');
-        final wait = int.tryParse(retry ?? '') ?? 0;
-        if (e.response?.statusCode != 429 || wait <= 0 || wait > 301) rethrow;
+        final response = e.response;
+        final body = response?.data;
+        final values = response?.headers['retry-after'];
+        final wait = values != null && values.length == 1
+            ? int.tryParse(values.single) ?? 0
+            : 0;
+        if (retried ||
+            response?.statusCode != 429 ||
+            e.requestOptions.uri.path != '/api/trips/plan' ||
+            body is! Map ||
+            body['detail'] != '规划请求频繁，请 $wait 秒后再试' ||
+            wait <= 0 ||
+            wait > 301) {
+          rethrow;
+        }
+        retried = true;
         for (var left = wait; left > 0 && active(); left--) {
           progress('已完成 $completed 天，限流等待 $left 秒后继续');
           await Future<void>.delayed(const Duration(seconds: 1));
@@ -91,23 +123,43 @@ class TripDraft {
         continue;
       }
       if (!active()) return false;
+      retried = false;
       if (outline) {
-        final parts = (result['route'] as List).cast<String>().toList();
-        if (parts.length != (days + 6) ~/ 7) throw const FormatException();
-        route = parts;
+        final parts = result['route'];
+        if (parts is! List ||
+            parts.length != (days + 6) ~/ 7 ||
+            parts.any((p) => p is! String || p.trim().isEmpty || p.runes.length > 100)) {
+          throw const FormatException();
+        }
+        route = parts.cast<String>().map((p) => p.trim()).toList();
         continue;
       }
-      final chunk = <TripData>[];
-      for (final item in result['stops'] as List) {
-        final row = Map<String, dynamic>.from(item);
-        final day = row['day'] as int;
-        if (day < 1 || day > size) throw const FormatException();
-        chunk.add({...row, 'day': completed + day});
-      }
-      if (chunk.isEmpty ||
-          (days > 7 && chunk.map((e) => e['day']).toSet().length != size)) {
+      // 整段校验通过才推进进度，避免缺天或半段结果污染重试。
+      final rows = result['stops'];
+      if (rows is! List || rows.isEmpty || rows.length > size * 6) {
         throw const FormatException();
       }
+      final chunk = <TripData>[];
+      for (final row in rows) {
+        if (row is! TripData) throw const FormatException();
+        final day = row['day'];
+        final name = row['name'];
+        final time = row['time'];
+        if (day is! int || day < 1 || day > size ||
+            name is! String || name.trim().isEmpty || name.runes.length > 80 ||
+            time is! String || !_clock.hasMatch(time) ||
+            row['type'] != 'stop') {
+          throw const FormatException();
+        }
+        chunk.add({...row, 'day': completed + day});
+      }
+      if (chunk.map((e) => e['day']).toSet().length != size) {
+        throw const FormatException();
+      }
+      chunk.sort((a, b) {
+        final byDay = (a['day'] as int).compareTo(b['day'] as int);
+        return byDay != 0 ? byDay : (a['time'] as String).compareTo(b['time'] as String);
+      });
       stops.addAll(chunk);
       completed += size;
     }

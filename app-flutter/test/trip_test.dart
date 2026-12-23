@@ -104,7 +104,11 @@ void main() {
                 requestOptions: o,
                 statusCode: 200,
                 data: <String, dynamic>{
-                  'stops': [entry('stop', '湖畔步道', time: '10:00')],
+                  'stops': [
+                    entry('stop', '湖畔步道', time: '10:00'),
+                    entry('stop', '环湖骑行', day: 2, time: '09:30'),
+                    entry('stop', '车站', day: 3, time: '12:00'),
+                  ],
                 },
               ),
             );

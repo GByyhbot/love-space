@@ -49,8 +49,11 @@ extension _TripActions on _TripPageState {
     }
   }
 
-  Future<TripData> _request(String action, TripData data) async {
+  Future<TripData> _request(String action, TripData data, {
+    bool Function()? active,
+  }) async {
     final dio = await ref.read(api.dioProvider.future);
+    if (active != null && !active()) throw const FormatException();
     final res = await dio.post(
       '/api/trips/$action',
       data: data,
@@ -77,6 +80,7 @@ extension _TripActions on _TripPageState {
     var compare = false;
     TripDraft? draft, second;
     var alternate = <TripData>[];
+    var promoted = false;
     var running = false, open = true;
     var status = '';
     late StateSetter repaint;
@@ -242,10 +246,14 @@ extension _TripActions on _TripPageState {
           if (plan != current) second = null;
           draft = plan;
           running = true;
+          var generating = plan;
+          promoted = false;
           try {
             Future<bool> generate(TripDraft candidate) => candidate.generate(
               active: active,
-              progress: update,
+              progress: (message) => update(
+                compare ? '${identical(candidate, plan) ? "首选" : "备选"}方案 · $message' : message,
+              ),
               request: (data) async {
                 if (n > 7 || includeBrief || includeTransit || includeFixed) {
                   final dio = await ref.read(api.dioProvider.future);
@@ -258,7 +266,7 @@ extension _TripActions on _TripPageState {
                     throw StateError('旅记已更新，请关闭后刷新再规划');
                   }
                 }
-                return _request('plan', data);
+                return _request('plan', data, active: active);
               },
             );
             if (!await generate(plan)) return false;
@@ -270,6 +278,7 @@ extension _TripActions on _TripPageState {
                 '$preference\n提供一条不同的备选路线，优先考虑雨天与低交通成本。',
                 plan.departure,
               );
+              generating = other;
               if (!await generate(other)) return false;
               alternate = freshStops(trip, [
                 for (final row in other.stops)
@@ -287,9 +296,13 @@ extension _TripActions on _TripPageState {
                 ? '规划结果不完整，请确认后端已更新'
                 : api.errorDetail(e);
             update(
-              plan.route.isEmpty
-                  ? reason
-                  : '$reason。已保留总路线和 ${plan.completed} 天，保持输入不变再点生成可继续。',
+              [
+                if (generating != plan) '首选方案已保留，备选方案未完成。',
+                reason,
+                if (generating.route.isNotEmpty)
+                  '已保留总路线和 ${generating.completed} 天，保持输入不变再点生成可继续。',
+                if (generating != plan) '取消勾选备选方案可直接预览首选。',
+              ].join(' '),
             );
             return false;
           } finally {
@@ -308,6 +321,7 @@ extension _TripActions on _TripPageState {
           skipped = lines.length - rows.length;
         }
         if (rows.isEmpty && alternate.isNotEmpty) {
+          promoted = true;
           rows = alternate;
           alternate = [];
         }
@@ -325,11 +339,12 @@ extension _TripActions on _TripPageState {
     final selected = rows.toSet();
     final first = rows;
     var useOther = false;
-    var route = draft?.route ?? const <String>[];
+    var route = (promoted ? second : draft)?.route ?? const <String>[];
     final replacements = <TripData>{};
-    final candidates = ai
+    List<TripData> suggestions() => ai
         ? replaceableSuggestions(trip, rows.map((r) => r['day'] as int).toSet())
         : <TripData>[];
+    var candidates = suggestions();
     var page = 0;
     const batch = 20;
     await showFormSheet(
@@ -351,6 +366,7 @@ extension _TripActions on _TripPageState {
               onChanged: (value) => set(() {
                 useOther = value;
                 rows = value ? alternate : first;
+                candidates = suggestions();
                 page = 0;
                 route = (value ? second : draft)?.route ?? [];
                 selected

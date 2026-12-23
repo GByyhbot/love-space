@@ -1,8 +1,128 @@
+import 'dart:async';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/together/trip.dart';
 import 'package:love_space/core/together/trip_planning.dart';
 
+TripData _stop(int day, String name) =>
+    {'type': 'stop', 'day': day, 'name': name, 'time': '09:00'};
+
+DioException _limited({String path = '/api/trips/plan', String? detail}) {
+  final options = RequestOptions(path: path, baseUrl: 'https://test.local');
+  return DioException(
+    requestOptions: options,
+    response: Response(
+      requestOptions: options,
+      statusCode: 429,
+      headers: Headers.fromMap({'retry-after': ['1']}),
+      data: {'detail': detail ?? '规划请求频繁，请 1 秒后再试'},
+    ),
+  );
+}
+
 void main() {
+  test('短行程缺天或字段异常时整段拒绝，重试不混入失败结果', () async {
+    final plan = TripDraft('杭州', 2, '', '2028-02-27');
+    Future<bool> run(Object? rows) => plan.generate(
+      request: (_) async => {'stops': rows},
+      active: () => true,
+      progress: (_) {},
+    );
+    for (final bad in [
+      null,
+      'invalid',
+      [_stop(1, '西湖')],
+      [_stop(1, '西湖'), null],
+      [_stop(1, '西湖'), _stop(2, ' ')],
+      [_stop(1, '西湖'), _stop(2, '车站')..['time'] = '25:00'],
+      [_stop(1, '西湖'), _stop(2, '车站')..['type'] = 'cost'],
+    ]) {
+      await expectLater(run(bad), throwsFormatException);
+      expect(plan.completed, 0);
+      expect(plan.stops, isEmpty);
+    }
+    expect(await run([_stop(2, '车站'), _stop(1, '市区')]), isTrue);
+    expect(plan.stops.map((e) => e['name']), ['市区', '车站']);
+  });
+
+  test('总路线空段不能触发分段请求', () async {
+    final plan = TripDraft('江南', 8, '', '2028-02-27');
+    var calls = 0;
+    await expectLater(plan.generate(
+      request: (_) async {
+        calls++;
+        return {'route': ['杭州', ' ']};
+      },
+      active: () => true,
+      progress: (_) {},
+    ), throwsFormatException);
+    expect(calls, 1);
+    expect(plan.route, isEmpty);
+  });
+
+  test('连续点击不重复提交，完成后复用草稿', () async {
+    final plan = TripDraft('杭州', 1, '', '2028-02-27');
+    final gate = Completer<TripData>();
+    var calls = 0;
+    Future<bool> run() => plan.generate(
+      request: (_) {
+        calls++;
+        return gate.future;
+      },
+      active: () => true,
+      progress: (_) {},
+    );
+    final first = run();
+    expect(await run(), isFalse);
+    gate.complete({'stops': [_stop(1, '西湖')]});
+    expect(await first, isTrue);
+    expect(await run(), isTrue);
+    expect(calls, 1);
+  });
+
+  test('仅后端明确限流允许重试一次，其他 429 不重发', () async {
+    for (final error in [
+      _limited(),
+      _limited(path: '/api/records/t1'),
+      _limited(detail: 'gateway'),
+    ]) {
+      var calls = 0;
+      final plan = TripDraft('杭州', 1, '', '2028-02-27');
+      await expectLater(plan.generate(
+        request: (_) async {
+          calls++;
+          if (calls > 2) throw StateError('重复重试');
+          throw error;
+        },
+        active: () => true,
+        progress: (_) {},
+      ), throwsA(same(error)));
+      final local = error.requestOptions.path == '/api/trips/plan' &&
+          error.response!.data['detail'] != 'gateway';
+      expect(calls, local ? 2 : 1);
+      expect(plan.completed, 0);
+    }
+  });
+
+  test('限流等待期间退出后不再重发', () async {
+    final plan = TripDraft('杭州', 1, '', '2028-02-27');
+    var active = true;
+    var calls = 0;
+    final result = await plan.generate(
+      request: (_) async {
+        calls++;
+        throw _limited();
+      },
+      active: () => active,
+      progress: (text) {
+        if (text.contains('限流')) active = false;
+      },
+    );
+    expect(result, isFalse);
+    expect(calls, 1);
+  });
+
   test('时间交集包含首尾、单日和闰日，无共同日期不自动排程', () {
     final a = <String, dynamic>{'start': '2028-02-28', 'end': '2028-02-29'};
     final b = <String, dynamic>{'start': '2028-02-29', 'end': '2028-03-02'};
@@ -56,7 +176,7 @@ void main() {
       return {
         'stops': [
           for (int i = 1; i <= data['days']; i++)
-            {'day': i, 'name': '地点${data['offset'] + i}'},
+            _stop(i, '地点${data['offset'] + i}'),
         ],
       };
     }
