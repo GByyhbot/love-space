@@ -98,6 +98,20 @@ class AuthNotifier extends Notifier<AuthPhase> {
   int _bootstrapSeq = 0;
   late final _reloads = RefreshBatch(_bootstrap);
   Future<void>? _cleanup;
+  Future<void>? _deviceCleanup;
+
+  Future<bool> _readyForLogin() async {
+    try {
+      final credentials = _cleanup;
+      if (credentials != null) await credentials.timeout(const Duration(seconds: 5));
+      final device = _deviceCleanup;
+      if (device != null) await device.timeout(const Duration(seconds: 5));
+      return ref.mounted;
+    } on TimeoutException {
+      // 原任务继续运行，不让新账号与上一轮设备清理交叉。
+      return false;
+    }
+  }
 
   void _endSession({bool invalidateSession = false}) {
     _reloads.clear();
@@ -217,8 +231,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
   /// 网络兜底重试（登录页「重试连接」入口）：不必重输密码，
   /// 重新走一遍 bootstrap（上次线路快路径 → 全量探测 → me 验活）。
   Future<void> retryBootstrap() async {
-    if (_cleanup != null) await _cleanup;
-    if (!ref.mounted || state == AuthPhase.checking) return;
+    if (!await _readyForLogin() || state == AuthPhase.checking) return;
     state = AuthPhase.checking;
     await _bootstrap();
   }
@@ -242,8 +255,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
     String? token,
   }) async {
     try {
-      if (_cleanup != null) await _cleanup;
-      if (!ref.mounted) return '页面已关闭，请重新登录';
+      if (!await _readyForLogin()) return '正在清理上次登录，请稍后重试';
       final dio = await ref.read(dioProvider.future);
       final data = <String, dynamic>{'username': username, 'password': password};
       if (name != null && name.isNotEmpty) data['name'] = name;
@@ -361,19 +373,27 @@ class AuthNotifier extends Notifier<AuthPhase> {
     ref.container.invalidate(personalControllerProvider);
     ref.invalidate(mediaCookieHeadersProvider);
 
-    // 不让单个原生通道异常跳过其他清理。新登录须等清理结束。
+    // 凭据删除决定登出完成。原生通道和报备队列可独立收尾，换号前再等。
+    _deviceCleanup ??= _clearDevice().whenComplete(() => _deviceCleanup = null);
+    try {
+      await clearSessionEverywhere(jar);
+    } catch (error) {
+      debugPrint('[session] credential cleanup failed: ${error.runtimeType}');
+    }
+    if (ref.mounted) ref.invalidate(mediaCookieHeadersProvider);
+  }
+
+  Future<void> _clearDevice() async {
     try {
       await Future.wait<void>([
-        clearSessionEverywhere(jar),
         clearHomeScreenWidget(),
         NotifyCoordinator.clearTaskConfig(),
         peerLogoutReset(),
         reportOutbox.clear(),
       ]);
     } catch (error) {
-      debugPrint('[session] cleanup failed: ${error.runtimeType}');
+      debugPrint('[session] device cleanup failed: ${error.runtimeType}');
     }
-    if (ref.mounted) ref.invalidate(mediaCookieHeadersProvider);
   }
 }
 
