@@ -110,7 +110,22 @@ class NotifyApi {
   /// （对齐 `app.js:2613` `post('/notices/read?record_id='+id)`）。
   /// 2.5.9 条目三：record_id=单条已读（不变）；event=按事件批量已读
   /// （裁定④「全部已读」只清非 chat 事件的既有后端接口，main.py:1961）。
-  Future<String?> markNoticesRead({String? recordId, String? event}) => _write(
+  Future<String?> markOneRead(NoticeItem item) {
+    if (item.event == 'chat') return Future.value('请进入聊天页查看');
+    if (item.recordId.trim().isNotEmpty) {
+      return markNoticesRead(recordId: item.recordId);
+    }
+    final id = item.id.trim();
+    if (id.isEmpty) return Future.value('提醒编号缺失，请刷新后重试');
+    return _write((dio) => dio.post('/api/notices/${Uri.encodeComponent(id)}/read'));
+  }
+
+  Future<String?> markNoticesRead({String? recordId, String? event}) {
+    if ((recordId != null && recordId.trim().isEmpty) ||
+        (event != null && event.trim().isEmpty)) {
+      return Future.value('提醒参数缺失，请刷新后重试');
+    }
+    return _write(
         (Dio dio) => dio.post(
           '/api/notices/read',
           queryParameters: <String, dynamic>{
@@ -119,6 +134,8 @@ class NotifyApi {
           },
         ),
       );
+
+  }
 
   /// ⑥ `DELETE /api/notices/read`（`main.py:1975-1983`）：删已读。
   /// 删前确认与确认文案由页面负责（对齐 `app.js:2572`）。

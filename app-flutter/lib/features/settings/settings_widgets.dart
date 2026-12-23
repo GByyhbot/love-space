@@ -78,31 +78,42 @@ Future<bool?> showFormSheet(
     backgroundColor: Colors.transparent,
     builder: (sheetCtx) {
       final sheet = StatefulBuilder(
-        builder: (sheetCtx, setSheetState) => AppleSheetContainer(
-          padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-          title: title,
-          onClose: () => Navigator.of(sheetCtx).pop(false),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Flexible(
-                child: SingleChildScrollView(child: builder(setSheetState)),
-              ),
-              const SizedBox(height: 10),
-              GlassActionBar(
-                safeAreaBottom: false,
-                cancelLabel: cancelLabel,
-                onCancel: () => Navigator.of(sheetCtx).pop(false),
-                saveLabel: saveLabel,
-                onSave: () =>
-                    onSave(() => Navigator.of(sheetCtx).pop(true), setSheetState),
-                morphOnSave: asyncSave,
-                onMorphSuccess: () => Navigator.of(sheetCtx).pop(true),
-              ),
-            ],
-          ),
-        ),
+        builder: (sheetCtx, setSheetState) {
+          final route = ModalRoute.of(sheetCtx);
+          void close(bool result) {
+            if (sheetCtx.mounted && route?.isCurrent == true) {
+              Navigator.of(sheetCtx).pop(result);
+            }
+          }
+          void update(VoidCallback change) {
+            if (sheetCtx.mounted && route?.isActive == true) setSheetState(change);
+          }
+          return AppleSheetContainer(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            title: title,
+            onClose: () => close(false),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Flexible(
+                  child: SingleChildScrollView(child: builder(update)),
+                ),
+                const SizedBox(height: 10),
+                GlassActionBar(
+                  safeAreaBottom: false,
+                  cancelLabel: cancelLabel,
+                  onCancel: () => close(false),
+                  saveLabel: saveLabel,
+                  onSave: () =>
+                      onSave(() => close(true), update),
+                  morphOnSave: asyncSave,
+                  onMorphSuccess: () => close(true),
+                ),
+              ],
+            ),
+          );
+        },
       );
       if (disposables.isEmpty) return sheet;
       return OwnedDisposables(disposables: disposables, child: sheet);

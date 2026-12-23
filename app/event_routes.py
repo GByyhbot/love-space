@@ -2,7 +2,7 @@
 import asyncio
 import time
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
 from . import db
@@ -17,6 +17,19 @@ router = APIRouter()
 def notices(user=Depends(current_user)):
     with connect() as c:
         return [dict(r) for r in c.execute('SELECT * FROM notices WHERE user_id=? ORDER BY created DESC LIMIT 200', (user['id'],))]
+
+
+@router.post('/api/notices/{notice_id}/read')
+def mark_one_notice_read(notice_id: str, user=Depends(current_user)):
+    # 无关联记录的系统提醒也只能按本人的通知编号更新。
+    with connect() as c:
+        changed = c.execute(
+            "UPDATE notices SET seen=1 WHERE id=? AND user_id=? AND event!='chat'",
+            (notice_id, user['id']),
+        ).rowcount
+        if not changed:
+            raise HTTPException(404, '提醒不存在')
+    return {'ok': True}
 
 
 @router.post('/api/notices/read')

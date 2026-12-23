@@ -49,6 +49,9 @@ class TogetherState {
 
 class TogetherController extends Notifier<TogetherState> {
   bool _disposed = false;
+  static const _expired = '登录会话已变更，请重新加载';
+  bool _current(Object session) => !_disposed && ref.mounted &&
+      identical(session, ref.read(api.sessionScopeProvider));
   bool _loaded = false;
   bool _skeletonSeen = false;
   int _reqSeq = 0;
@@ -112,32 +115,33 @@ class TogetherController extends Notifier<TogetherState> {
   /// 失败返回 detail 原文且**不 reload**（不刷新假数据，签名沿用 String?）。
   Future<String?> add(String kind, Map<String, dynamic> body) async {
     if (_disposed) return '页面已关闭，请重新加载';
+    final scope = ref.read(api.sessionScopeProvider);
     final store = api.offlineStore;
     final owner = store.owner;
     final session = store.session;
     final clientId = api.newClientId();
     final payload = {'kind': kind, 'body': body, 'client_id': clientId};
-    const expired = '登录会话已变更，请重新加载';
-    bool current() => !_disposed && session == store.session && owner == store.owner;
+    bool current() => _current(scope) && session == store.session &&
+        (kind != 'ledger' || owner == store.owner);
     Future<String?> queueLedger(String failure) async {
-      if (owner == null || !current()) return expired;
+      if (owner == null || !current()) return _expired;
       final queued = await store.enqueue(owner, payload);
-      if (!current()) return expired;
+      if (!current()) return _expired;
       return queued ? '已离线保存，联网后自动同步' : failure;
     }
 
     try {
       final dio = await ref.read(api.dioProvider.future);
-      if (kind == 'ledger' && (owner == null || !current())) return expired;
+      if (!current() || (kind == 'ledger' && owner == null)) return _expired;
       final r = await dio.post('/api/records', data: payload);
-      if (kind == 'ledger' && !current()) return expired;
+      if (!current()) return _expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
       if (kind == 'ledger' && owner != null && !store.confirmsLedger(r, owner, clientId)) {
         return await queueLedger('未收到有效账单回执，请核对账单后再试');
       }
       await load();
-      return null;
+      return current() ? null : _expired;
     } catch (e) {
       if (kind == 'ledger' && transientFailure(e)) {
         return queueLedger(api.errorDetail(e));
@@ -151,18 +155,21 @@ class TogetherController extends Notifier<TogetherState> {
   /// 成功后整列表 reload。返回 null=成功。4xx 同 [add]：原文返回、不 reload。
   Future<String?> edit(String rid, String kind, Map<String, dynamic> original,
       Map<String, dynamic> changes) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final r = await dio.put('/api/records/$rid', data: {
         'kind': kind,
         'base_body': original,
         'body': mergeRecordBody(original, changes),
       });
+      if (!_current(session)) return _expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
       await load();
-      return null;
+      return _current(session) ? null : _expired;
     } catch (e) {
       return api.errorDetail(e);
     }
@@ -185,14 +192,17 @@ class TogetherController extends Notifier<TogetherState> {
   /// 删除（服务端软删，回收站不自动删除）。仅本人（非本人服务端 403 → 错误文案）。
   /// 成功后整列表 reload。返回 null=成功。4xx 同 [add]：原文返回、不 reload。
   Future<String?> delete(String rid) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final r = await dio.delete('/api/records/$rid');
+      if (!_current(session)) return _expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
       await load();
-      return null;
+      return _current(session) ? null : _expired;
     } catch (e) {
       return api.errorDetail(e);
     }
@@ -206,15 +216,18 @@ class TogetherController extends Notifier<TogetherState> {
   /// 序列化控制（双方都答了才互相可见）。返回 null=成功。
   /// 4xx 同 [add]：原文返回、不 reload。
   Future<String?> answer(String rid, String content) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final r =
           await dio.post('/api/records/$rid/answer', data: {'content': content});
+      if (!_current(session)) return _expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
       await load(); // 重拉拿最新 answers/answer_count（揭晓态以服务端为准）
-      return null;
+      return _current(session) ? null : _expired;
     } catch (e) {
       return api.errorDetail(e);
     }
@@ -225,15 +238,18 @@ class TogetherController extends Notifier<TogetherState> {
   /// 同一天重复打卡幂等（不产生脏数据）；day 用服务端 space 时区。
   /// 返回 null=成功。4xx 同 [add]：原文返回、不 reload。
   Future<String?> checkHabit(String rid, {void Function()? onAccepted}) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final r = await dio.post('/api/records/$rid/check');
+      if (!_current(session)) return _expired;
       final err = api.writeResponseError(r);
       if (err != null) return err;
       onAccepted?.call();
       await load(); // 重拉拿最新 checks（打卡状态以后端为准，不回弹）
-      return null;
+      return _current(session) ? null : _expired;
     } catch (e) {
       return api.errorDetail(e);
     }

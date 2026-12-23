@@ -124,6 +124,9 @@ class PeriodState {
 
 class PeriodController extends Notifier<PeriodState> {
   bool _disposed = false;
+  static const _expired = '登录会话已变更，请重新加载';
+  bool _current(Object session) => !_disposed && ref.mounted &&
+      identical(session, ref.read(api.sessionScopeProvider));
   bool _loaded = false;
   int _reqSeq = 0; // 请求代次防竞态（下拉刷新/写后重拉/SSE 重拉互不误杀）
 
@@ -174,9 +177,13 @@ class PeriodController extends Notifier<PeriodState> {
   /// 真正抛出的异常（5xx / 网络层）→ `api.errorDetail` 兜底。
   Future<String?> _write(
       Future<Response<dynamic>> Function(Dio dio) request) async {
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final resp = await request(dio);
+      if (!_current(session)) return _expired;
       return api.writeResponseError(resp);
     } catch (e) {
       return api.errorDetail(e);
@@ -198,7 +205,7 @@ class PeriodController extends Notifier<PeriodState> {
     required String content,
     required String clientId,
   }) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     if (start.length != 10) return '请选择这次经期开始的日期';
     if (length < 1 || length > 15) return '经期需在 1–15 天之间';
     if (cycle < 15 || cycle > 60) return '周期需在 15–60 天之间';
@@ -228,7 +235,7 @@ class PeriodController extends Notifier<PeriodState> {
     required String content,
     required String clientId,
   }) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     if (date.length != 10) return '请选择日期';
     final body = <String, dynamic>{
       'date': date,
@@ -252,7 +259,7 @@ class PeriodController extends Notifier<PeriodState> {
   /// 返回 null=成功。
   Future<String?> edit(
       TogetherRecord record, Map<String, dynamic> changes) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure = await _write((dio) => dio.put(
           '/api/records/${record.id}',
           data: {
@@ -270,7 +277,7 @@ class PeriodController extends Notifier<PeriodState> {
   /// 删除后进个人角落 · 回收站（`trashKinds` 含 period），回收站不自动删除、可随时恢复。
   /// 🔴 D6：本层**不加** `author == uid` 判断。返回 null=成功。
   Future<String?> delete(String rid) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure =
         await _write((dio) => dio.delete('/api/records/$rid'));
     if (failure != null) return failure;
@@ -293,7 +300,7 @@ class PeriodController extends Notifier<PeriodState> {
   /// **不发成功通知、不 pop、输入保留、不自动重试**）。
   /// [plan.refresh] 为 true 时按 Web `await refresh()` 重拉全量。
   Future<String?> executePlan(PeriodWritePlan plan) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     if (!plan.hasWrite) return null; // 只提示不写（幂等 / 不在经期）
     final kind = plan.kind!;
     // 🔴 路径映射：Web 的 `post/put/del('/records…')`（period.js:67/:68/:84/
@@ -327,12 +334,15 @@ class PeriodController extends Notifier<PeriodState> {
   /// `app.js:2507-2510` `period-del-episode`：该次月经的全部碎片逐个 DELETE，
   /// 全部成功后才 `refresh()`；中途失败立即返回原文、不发成功通知。
   Future<String?> deleteEpisode(List<String> ids) async {
-    if (_disposed) return null;
-    for (final rid in ids) {
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
+    for (final rid in ids.toSet()) {
+      if (!_current(session)) return _expired;
       final failure =
           await _write((dio) => dio.delete('/api/records/$rid'));
       if (failure != null) return failure;
     }
+    if (!_current(session)) return _expired;
     if (ids.isNotEmpty) await load();
     return null;
   }

@@ -52,12 +52,17 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
   List<NoticeItem> _notices = const <NoticeItem>[];
   bool _loading = true;
   bool _busy = false;
+  bool _opening = false;
+  int _loadSeq = 0;
+  late final Object _scope;
+  bool get _active => mounted && ref.read(api.sessionScopeProvider) == _scope;
   String? _pageError;
   String? _actionError;
 
   @override
   void initState() {
     super.initState();
+    _scope = ref.read(api.sessionScopeProvider);
     Future.microtask(() async {
       await _load();
       await _refreshBadge(); // 进页即以服务端 me.unread 校正铃铛角标
@@ -68,28 +73,33 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       NotifyApi(await ref.read(api.dioProvider.future));
 
   /// 角标唯一数据源：`GET /api/me` 的 `unread`（`main.py:723`）。
-  Future<void> _refreshBadge() async =>
-      ref.read(authProvider.notifier).reload();
+  Future<void> _refreshBadge() async {
+    if (_active) await ref.read(authProvider.notifier).reload();
+  }
 
   /// 全量拉取（进页 / 下拉刷新 / 写成功后）。
   Future<void> _load() async {
+    if (!_active || _deleting) return;
+    final seq = ++_loadSeq;
+    bool current() => _active && seq == _loadSeq;
     try {
       final NotifyApi svc = await _service();
+      if (!current()) return;
       final List<NoticeItem> notices = await svc.loadNotices();
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         _notices = notices;
         _loading = false;
         _pageError = null;
       });
     } on NotifyFailure catch (e) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         _loading = false;
         _pageError = e.message;
       });
     } catch (e) {
-      if (!mounted) return;
+      if (!current()) return;
       setState(() {
         _loading = false;
         _pageError = api.errorDetail(e);
@@ -116,7 +126,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     required String successText,
     bool silent = false,
   }) async {
-    if (_busy) return;
+    if (!_active || _busy || _deleting) return;
     setState(() {
       _busy = true;
       _actionError = null;
@@ -124,11 +134,12 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     String? err;
     try {
       final NotifyApi svc = await _service();
+      if (!_active) return;
       err = await action(svc);
     } catch (e) {
       err = api.errorDetail(e);
     }
-    if (!mounted) return;
+    if (!_active) return;
     setState(() => _busy = false);
     if (err != null) {
       setState(() => _actionError = err);
@@ -149,6 +160,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
   /// 未读事件逐个调 `POST /api/notices/read?event=<e>`；私聊未读只能由
   /// 进入聊天页清除（chat 不进此循环）。单条已读（record_id）行为不变。
   Future<void> _markAllRead() async {
+    if (!_active || _busy || _opening || _deleting) return;
     final events = _notices
         .where((n) => !n.seen && n.event != 'chat')
         .map((n) => n.event)
@@ -165,13 +177,14 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     try {
       final NotifyApi svc = await _service();
       for (final e in events) {
+        if (!_active) return;
         err = await svc.markNoticesRead(event: e);
         if (err != null) break;
       }
     } catch (e) {
       err = api.errorDetail(e);
     }
-    if (!mounted) return;
+    if (!_active) return;
     setState(() => _busy = false);
     if (err != null) {
       setState(() => _actionError = err);
@@ -188,7 +201,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
   /// 删除已读：乐观先行移除已读项并平滑收拢高度，接口失败立即恢复并给明显错误提示。
   Future<void> _deleteRead() async {
-    if (_busy || _deleting) return;
+    if (!_active || _busy || _deleting || _opening) return;
     final int count = _readCount;
     if (count == 0) {
       _toast('没有可删除的已读提醒');
@@ -206,6 +219,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       }
     }
     setState(() {
+      ++_loadSeq;
       _deleting = true;
       _actionError = null;
       _notices = nextNotices;
@@ -214,11 +228,12 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     String? err;
     try {
       final NotifyApi svc = await _service();
+      if (!_active) return;
       err = await svc.deleteReadNotices();
     } catch (e) {
       err = api.errorDetail(e);
     }
-    if (!mounted) return;
+    if (!_active) return;
     if (err != null) {
       setState(() {
         _deleting = false;
@@ -240,12 +255,23 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
   /// 2.8.8 统一通知点击：只转跳对应业务页，绝不在通知页内展开正文/评论或绕过条件锁。
   Future<void> _onTap(NoticeItem n) async {
+    if (!_active || _opening || _busy || _deleting) return;
+    _opening = true;
+    try {
+      await _openNotice(n);
+    } finally {
+      _opening = false;
+    }
+  }
+
+  Future<void> _openNotice(NoticeItem n) async {
     var target = noticeTargetOf(n.event, n.recordId);
     if (target.kind == NoticeTargetKind.lookup) {
       String? recordKind;
       var gone = false;
       try {
         final dio = await ref.read(api.dioProvider.future);
+        if (!_active) return;
         final r = await dio.get('/api/records/${n.recordId}');
         if (r.statusCode == 200 && r.data is Map) {
           recordKind = ((r.data as Map)['kind'] ?? '').toString();
@@ -255,16 +281,16 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       } catch (_) {
         gone = false;
       }
-      if (!mounted) return;
+      if (!_active) return;
       if (recordKind == null) {
         if (gone) {
           _toast('这条记录已不存在', tone: ChatToastTone.warning);
           await _runWrite(
-            (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
+            (NotifyApi svc) => svc.markOneRead(n),
             successText: '已标记为已读',
             silent: true,
           );
-          if (mounted) {
+          if (_active) {
             await _refreshBadge();
             await _load();
           }
@@ -276,12 +302,12 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
         target = noticeTargetOf(n.event, n.recordId, recordKind);
       }
     }
-    if (!mounted) return;
+    if (!_active) return;
     await _runWrite(
-      (NotifyApi svc) => svc.markNoticesRead(recordId: n.recordId),
+      (NotifyApi svc) => svc.markOneRead(n),
       successText: '已标记为已读',
     );
-    if (!mounted) return;
+    if (!_active) return;
     _navigateTarget(target);
   }
 
@@ -301,6 +327,9 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
   @override
   Widget build(BuildContext context) {
+    if (ref.watch(api.sessionScopeProvider) != _scope) {
+      return const SizedBox.shrink();
+    }
     final List<NoticeItem> visible = _visible;
     final int readCount = _readCount;
     return ApplePageBackground(

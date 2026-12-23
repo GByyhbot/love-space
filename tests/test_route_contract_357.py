@@ -141,6 +141,7 @@ from app.security import current_user
     ]),
     (event_routes.router, [
         'GET /api/notices',
+        'POST /api/notices/{notice_id}/read',
         'POST /api/notices/read',
         'DELETE /api/notices/read',
         'GET /api/events',

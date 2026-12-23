@@ -140,6 +140,9 @@ class PersonalState {
 
 class PersonalController extends Notifier<PersonalState> {
   bool _disposed = false;
+  static const _expired = '登录会话已变更，请重新加载';
+  bool _current(Object session) => !_disposed && ref.mounted &&
+      identical(session, ref.read(api.sessionScopeProvider));
   bool _loaded = false;
   int _reqSeq = 0;
   int _trashSeq = 0; // 独立序号：load 与 loadTrash 可安全地先后/并发，互不误杀
@@ -399,9 +402,13 @@ class PersonalController extends Notifier<PersonalState> {
   /// content 字段单独判定，但同样先过 [api.writeResponseError]），杜绝漏改。
   Future<String?> _writeResponse(
       Future<Response<dynamic>> Function(Dio dio) request) async {
+    if (_disposed) return _expired;
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final resp = await request(dio);
+      if (!_current(session)) return _expired;
       return api.writeResponseError(resp);
     } catch (e) {
       return api.errorDetail(e);
@@ -426,7 +433,7 @@ class PersonalController extends Notifier<PersonalState> {
   Future<String?> addPersonalWish(
       String title, String content, String password,
       {String? clientId}) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final t = title.trim();
     final c = content.trim();
     if (t.isEmpty || c.isEmpty || password.trim().isEmpty) {
@@ -471,15 +478,18 @@ class PersonalController extends Notifier<PersonalState> {
   /// `min_length=1`（main.py:921-922），**不是 6**，绝不套创建页的 ≥6 校验，
   /// 否则会拦掉合法短密码、制造客户端与服务端不一致。
   Future<String?> unlockPersonalWish(String rid, String password) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     if (password.isEmpty) return '请输入心愿密码';
+    final session = ref.read(api.sessionScopeProvider);
     try {
       final dio = await ref.read(api.dioProvider.future);
+      if (!_current(session)) return _expired;
       final resp = await dio.post('/api/personal-wishes/$rid/unlock', data: {
         'password': password,
       });
       // 门控条件①：显式判 4xx（validateStatus: s<500 放行、不抛异常），
       // 失败直接返回服务端 detail 原文——不重拉、不自动重试（429 配额敏感）。
+      if (!_current(session)) return _expired;
       final failure = api.writeResponseError(resp);
       if (failure != null) return failure;
       final data = resp.data;
@@ -488,6 +498,7 @@ class PersonalController extends Notifier<PersonalState> {
       }
       // 门控条件②：以服务端重拉结果为准，客户端不自记解锁态、不缓存 content。
       await loadWishes();
+      if (!_current(session)) return _expired;
       final matches = state.wishes.where((w) => w.id == rid).toList();
       final confirmed = matches.isNotEmpty &&
           matches.every((w) => w.body['locked'] == false);
@@ -504,14 +515,14 @@ class PersonalController extends Notifier<PersonalState> {
   /// App 不自创编辑 / 彻底删除。成功后重拉 wishes + trash。
   /// 返回 null=成功。
   Future<String?> deleteWish(String rid) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure = await _writeResponse(
         (dio) => dio.delete('/api/records/$rid'));
     if (failure != null) return failure;
     state = state.copyWith(
         wishes: state.wishes.where((r) => r.id != rid).toList());
     await loadWishes();
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     await loadTrash();
     return null;
   }
@@ -523,7 +534,7 @@ class PersonalController extends Notifier<PersonalState> {
   /// 本地先校验，服务端 422 也照样把原文返回给 UI，绝不静默失败/当成功。
   /// 成功后整列表 reload。返回 null=成功。
   Future<String?> addSurprise(String content, DateTime publishAt) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final text = content.trim();
     if (text.isEmpty) return '写点什么吧';
     final t = publishAt.millisecondsSinceEpoch / 1000;
@@ -554,7 +565,7 @@ class PersonalController extends Notifier<PersonalState> {
   /// publish_at（main.py:1132）。改期同样校验未来窗口。返回 null=成功。
   Future<String?> editSurprise(
       TogetherRecord record, String content, DateTime publishAt) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final text = content.trim();
     if (text.isEmpty) return '写点什么吧';
     final t = publishAt.millisecondsSinceEpoch / 1000;
@@ -583,14 +594,14 @@ class PersonalController extends Notifier<PersonalState> {
   /// 客户端统一调用即可；成功后本地移除该条 + 重拉主列表与回收站。
   /// 返回 null=成功。
   Future<String?> restore(String rid, {String? kind}) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure = await _writeResponse(
         (dio) => dio.post('/api/records/$rid/restore'));
     if (failure != null) return failure;
     state = state.copyWith(
         trash: state.trash.where((r) => r.id != rid).toList());
     await load();
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     await loadTrash();
     // 恢复一条时光（post）后必须显式重拉时光列表（同 publishDraft 的 post
     // 分支：timeline 的 SSE 监听有 active 门控，IndexedStack 切回不触发 load）。
@@ -607,14 +618,14 @@ class PersonalController extends Notifier<PersonalState> {
   /// 客户端统一调用即可；仅作者本人、仅回收站记录（活记录 4xx）。
   /// 成功后本地移除该条 + 重拉主列表与回收站。返回 null=成功。
   Future<String?> purgeTrash(String rid, {String? kind}) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure = await _writeResponse(
         (dio) => dio.post('/api/records/$rid/purge'));
     if (failure != null) return failure;
     state = state.copyWith(
         trash: state.trash.where((r) => r.id != rid).toList());
     await load();
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     await loadTrash();
     if (kind == 'post') {
       await ref
@@ -630,7 +641,7 @@ class PersonalController extends Notifier<PersonalState> {
   /// 日期取今天、media 空数组（Web composer 同形状）。
   /// 成功后整列表 reload。返回 null=成功。
   Future<String?> addDiary(String content) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final text = content.trim();
     if (text.isEmpty) return '写点什么吧';
     final failure = await _writeResponse((dio) => dio.post(
@@ -653,7 +664,7 @@ class PersonalController extends Notifier<PersonalState> {
   /// 编辑私密日记：PUT 全量 body（**回填铁律**，原始 body 逐键复制 + 只盖 content）。
   /// 成功后整列表 reload。返回 null=成功。
   Future<String?> editDiary(TogetherRecord record, String content) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final text = content.trim();
     if (text.isEmpty) return '写点什么吧';
     final failure = await _writeResponse((dio) => dio.put(
@@ -678,7 +689,7 @@ class PersonalController extends Notifier<PersonalState> {
     String targetKind, {
     DateTime? publishAt,
   }) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     if (!const {'post', 'diary', 'surprise'}.contains(targetKind)) {
       return '不支持的发布类型';
     }
@@ -731,7 +742,7 @@ class PersonalController extends Notifier<PersonalState> {
   /// 「删除后会进入回收站，回收站不会自动删除，可随时恢复。」），成功后本地移除并重拉回收站。
   /// 返回 null=成功。
   Future<String?> delete(String rid) async {
-    if (_disposed) return null;
+    if (_disposed) return _expired;
     final failure = await _writeResponse(
         (dio) => dio.delete('/api/records/$rid'));
     if (failure != null) return failure;
