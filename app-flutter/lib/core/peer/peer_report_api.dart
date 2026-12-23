@@ -332,15 +332,11 @@ Future<ReportSendResult> sendReport(
     if (kind.isNotEmpty) 'kind': kind,
     'payload': ?payload,
   });
-  final status = r.statusCode ?? 0;
-  final err = writeResponseError(r);
-  if (err != null) {
-    if (status == 422 && err.contains('关闭')) throw ReportShareClosed(err);
-    throw PeerApiException(err);
+  final j = _reportReceipt(r);
+  final event = j['event'];
+  if (j['created'] is! bool || event is! Map || (event['id'] ?? '').toString().trim().isEmpty) {
+    throw const FormatException('未确认报备结果');
   }
-  final raw = r.data;
-  if (raw is! Map) throw const PeerApiException(genericErrorText);
-  final j = raw.cast<String, dynamic>();
   return ReportSendResult(
     created: j['created'] == true,
     event: PeerEventItem.fromJson(j['event'], mine: true),
@@ -640,13 +636,30 @@ Future<Map<String, dynamic>> sendUsageSnapshot(
   Map<String, Object?> snapshot,
 ) async {
   final r = await dio.post('/api/peer/usage-snapshot', data: snapshot);
+  final receipt = _reportReceipt(r);
+  if (receipt['updated'] is! bool) throw const FormatException('未确认快照结果');
+  return receipt;
+}
+
+// 仅明确的业务拒绝允许丢弃。限流、会话失效和不可识别的成功页不能当作送达。
+Map<String, dynamic> _reportReceipt(Response<dynamic> r) {
   final status = r.statusCode ?? 0;
+  if (status < 200 ||
+      (status >= 300 && status < 400) ||
+      status >= 500 ||
+      const {401, 408, 425, 429}.contains(status)) {
+    throw DioException(
+      requestOptions: r.requestOptions,
+      response: r,
+      type: DioExceptionType.badResponse,
+    );
+  }
   final err = writeResponseError(r);
   if (err != null) {
     if (status == 422 && err.contains('关闭')) throw ReportShareClosed(err);
     throw PeerApiException(err);
   }
   final raw = r.data;
-  if (raw is! Map) throw const PeerApiException(genericErrorText);
+  if (raw is! Map || raw['ok'] != true) throw const FormatException('未收到有效回执');
   return raw.cast<String, dynamic>();
 }

@@ -512,8 +512,12 @@ TrackPresentation _buildTrackPresentation(PeerTrackSide side) {
       group = [];
     }
 
-    for (final point in samples) {
-      if (point.trigger.isNotEmpty) {
+    for (var i = 0; i < samples.length; i++) {
+      final point = samples[i];
+      // 同一时刻的多个位置无法确定先后，全部保留为单点。
+      final ambiguous = (i > 0 && samples[i - 1].ts == point.ts) ||
+          (i + 1 < samples.length && samples[i + 1].ts == point.ts);
+      if (ambiguous || point.trigger.isNotEmpty) {
         finishGroup();
         singles.add(point);
         continue;

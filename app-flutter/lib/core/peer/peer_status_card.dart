@@ -87,12 +87,13 @@ PeerStatusCardData? buildPeerStatusCard({
   }
 
   // ③ 最后活跃：定位与状态快照两个时刻取**较新**的那个（都是「有动静」）。
-  final active = _latestActive(peer);
+  final clock = now ?? DateTime.now();
+  final active = _latestActive(peer, clock);
   var stale = false;
   if (active != null) {
     final at = DateTime.fromMillisecondsSinceEpoch((active * 1000).round());
     // 「超过 6 小时」按严格大于判：正好 6 小时不算超时
-    stale = (now ?? DateTime.now()).difference(at) > kPeerStaleAfter;
+    stale = clock.difference(at) > kPeerStaleAfter;
     rows.add(PeerStatusRow(
       id: 'active',
       label: '最后活跃',
@@ -121,10 +122,13 @@ PeerStatusCardData? buildPeerStatusCard({
 }
 
 /// 定位时刻与状态快照时刻取较新者；两者都无效 → null。
-double? _latestActive(PeerLatest p) {
-  final loc = (p.updated != null && p.updated! > 0) ? p.updated : null;
-  final state =
-      (p.stateUpdated != null && p.stateUpdated! > 0) ? p.stateUpdated : null;
+double? _latestActive(PeerLatest p, DateTime now) {
+  // 容忍设备时钟快 5 分钟，异常未来时间不能掩盖旧状态。
+  final limit = now.add(const Duration(minutes: 5)).millisecondsSinceEpoch / 1000;
+  double? valid(double? t) =>
+      t != null && t.isFinite && t > 0 && t <= limit ? t : null;
+  final loc = valid(p.updated);
+  final state = valid(p.stateUpdated);
   if (loc == null) return state;
   if (state == null) return loc;
   return loc >= state ? loc : state;

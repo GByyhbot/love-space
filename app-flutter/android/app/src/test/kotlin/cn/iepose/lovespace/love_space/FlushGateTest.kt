@@ -15,6 +15,19 @@ import org.junit.Test
  */
 class FlushGateTest {
 
+    @Test
+    fun receiptRequiresExplicitConfirmationAndBoundedCount() {
+        assertTrue(FlushGate.confirmedCount(true, 0, 3) == 0)
+        assertTrue(FlushGate.confirmedCount(true, 3L, 3) == 3)
+        assertTrue(FlushGate.confirmedCount(true, "1", 3) == 1)
+        for (bad in listOf(null, false, -1, 4, 1.5, "", "oops", Long.MAX_VALUE)) {
+            assertTrue(FlushGate.confirmedCount(true, bad, 3) == null)
+        }
+        for (bad in listOf(null, false, "true", 1)) {
+            assertTrue(FlushGate.confirmedCount(bad, 1, 3) == null)
+        }
+    }
+
     // ① 单飞：flushing=true 时不许并发开第二个上报线程
     @Test
     fun canStart_onlyWhenNoInflight() {

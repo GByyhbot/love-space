@@ -281,6 +281,7 @@ object PeerLocNative {
     private var armedTarget = 0L     // 已挂闹钟的目标时刻（elapsed），避免重复 set
 
     // fix8 上报单飞态（全部只在 main 线程读写）
+    private var flushGeneration = 0L
     private var flushing = false
     private var flushPending = false
 
@@ -442,6 +443,9 @@ object PeerLocNative {
             fatal(context, "toggle-on rejected fine=${fine} bg=${bg}")
             return mapOf("ok" to false, "reason" to reason, "detail" to detail)
         }
+        flushGeneration++
+        flushing = false; flushPending = false
+        lastSent = null; lastEnqueued = null; lastAccepted = null
         stillMode = false; stillCount = 0; queue.clear()
         debouncer.reset()
         adaptiveStationaryActive = false
@@ -452,7 +456,7 @@ object PeerLocNative {
         // 闹钟若还在会在 5 min 后空转一跳）
         cancelHeartbeat(context)
         heartbeatTicks = 0
-        lastAccepted = null
+        lastSentAt = 0; lastFlushAt = 0
         start(context)
         val running = collectorRunning()
         if (running) {
@@ -970,6 +974,7 @@ object PeerLocNative {
 
     @Synchronized
     fun stop() {
+        flushGeneration++
         sourceCheck.cancel()
         // fix7：先摘闹钟与接收器（任何一条退出路径都必须取消，防泄漏/空转）
         cancelHeartbeat(appContext)
@@ -1399,14 +1404,19 @@ object PeerLocNative {
             if (latestCopy != null) put("latest", latestCopy)
         }.toString()
 
+        val generation = flushGeneration
         flushing = true
         flushPending = false
         Thread {
             var ok = false
             var accepted = 0
             var selfHeal = false
+            var failure: String? = null
+            var connection: HttpURLConnection? = null
             try {
                 val conn = URL("$urlBase/api/peer/location").openConnection() as HttpURLConnection
+                connection = conn
+                conn.instanceFollowRedirects = false
                 conn.requestMethod = "POST"
                 conn.connectTimeout = 10_000
                 conn.readTimeout = 15_000
@@ -1416,26 +1426,29 @@ object PeerLocNative {
                 conn.setRequestProperty("X-Love-Space", "1")
                 OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(payload) }
                 val code = conn.responseCode
-                ok = code in 200..299
-                if (ok) {
-                    // fix8：按服务端 accepted 计数（幂等 dup/非法行不计）
-                    val text = try {
-                        conn.inputStream.bufferedReader().use { it.readText() }
-                    } catch (_: Exception) {
-                        ""
+                if (code in 200..299) {
+                    val receipt = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+                    val count = FlushGate.confirmedCount(receipt.opt("ok"), receipt.opt("accepted"), ids.size)
+                    if (count == null) {
+                        failure = "invalid location receipt"
+                    } else {
+                        accepted = count
+                        ok = true
                     }
-                    accepted = FlushGate.parseAccepted(text)
                 } else {
-                    lastError = "HTTP $code"
+                    failure = "HTTP $code"
                     // 上报者开关关闭 422 → 端上自愈：停报清队列（提示词对齐修订 6）
                     if (code == 422) selfHeal = true
                 }
-                conn.disconnect()
             } catch (e: Exception) {
-                lastError = e.message ?: e.toString()
+                failure = e.javaClass.simpleName
+            } finally {
+                runCatching { connection?.disconnect() }
             }
             // 收尾一律回 main 线程：先放锁，再按快照处理队列与计数
             handler.post {
+                if (generation != flushGeneration) return@post
+                lastError = failure
                 flushing = false
                 if (selfHeal) {
                     queue.clear()

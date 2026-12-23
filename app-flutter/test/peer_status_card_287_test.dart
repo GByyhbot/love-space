@@ -57,6 +57,27 @@ String _value(PeerStatusCardData? d, String id) =>
     d!.rows.firstWhere((r) => r.id == id).value;
 
 void main() {
+  test('非法状态时间不能遮住已过期的定位时间', () {
+    for (final bad in [double.infinity, double.nan, _ts(const Duration(minutes: -6))]) {
+      final card = buildPeerStatusCard(
+        peer: _peer(updated: _ts(const Duration(hours: 7)), stateUpdated: bad),
+        now: _now,
+      );
+      expect(card!.stale, isTrue);
+    }
+  });
+
+  test('允许五分钟内的设备时钟误差', () {
+    final card = buildPeerStatusCard(
+      peer: _peer(
+        updated: _ts(const Duration(hours: 7)),
+        stateUpdated: _ts(const Duration(minutes: -5)),
+      ),
+      now: _now,
+    );
+    expect(card!.stale, isFalse);
+  });
+
   group('① 齐全：四行都在，文案按口径', () {
     test('电量/网络/最后活跃/今日使用 顺序与取值', () {
       final d = buildPeerStatusCard(peer: _peer(), daily: _daily(), now: _now);

@@ -63,6 +63,81 @@ void main() {
         push: false,
       );
 
+  const ack = {
+    'ok': true,
+    'created': false,
+    'event': {'id': 'already-saved'},
+  };
+
+  for (final status in [401, 408, 425, 429, 503]) {
+    test('HTTP $status 保留整队，重复送达回执允许出队', () async {
+      final box = ReportOutbox(dirProvider: () async => tempDir);
+      await box.enqueueAll([makeUsage(1), makeUsage(2)]);
+      final adapter = _AsyncAdapter((_) async => _json({}, status));
+      await box.flush(_dio(adapter));
+      expect(adapter.requests, hasLength(1));
+      expect((await box.load()).map((e) => e.clientId), ['cid-1', 'cid-2']);
+      await box.flush(_dio(_AsyncAdapter((_) async => _json(ack))));
+      expect(await box.load(), isEmpty);
+    });
+  }
+
+  test('缺失事件或缺少快照确认字段的 200 不能出队', () async {
+    final box = ReportOutbox(dirProvider: () async => tempDir);
+    for (final item in [
+      makeUsage(1),
+      const PendingReport(
+        scene: '',
+        clientId: 'snapshot',
+        createdAt: 123,
+        kind: 'usage.snapshot',
+        payload: {'screen_sec': 100},
+      ),
+    ]) {
+      await box.enqueue(item);
+      await box.flush(_dio(_AsyncAdapter((_) async => _json({'ok': true}))));
+      expect((await box.load()).single.clientId, item.clientId);
+      await box.clear();
+    }
+  });
+
+  for (final logout in [true, false]) {
+    test(logout ? '换号后旧回调不能续发或删除同编号记录' : '清理遥测后仅继续发送手动报备', () async {
+      final box = ReportOutbox(dirProvider: () async => tempDir);
+      await box.enqueueAll([
+        makeUsage(1),
+        makeUsage(2),
+        const PendingReport(scene: 'depart', clientId: 'manual', createdAt: 123),
+      ]);
+      final started = Completer<void>();
+      final gate = Completer<void>();
+      final adapter = _AsyncAdapter((_) async {
+        if (!started.isCompleted) {
+          started.complete();
+          await gate.future;
+        }
+        return _json(ack);
+      });
+      final pending = box.flush(_dio(adapter));
+      await started.future;
+      if (logout) {
+        await box.clear();
+        await box.enqueue(makeUsage(1));
+      } else {
+        await box.clearTelemetry();
+      }
+      gate.complete();
+      await pending;
+      expect(adapter.requests, hasLength(logout ? 1 : 2));
+      if (logout) {
+        expect((await box.load()).single.clientId, 'cid-1');
+        expect(box.lastFlushedAt, isNull);
+      } else {
+        expect(await box.load(), isEmpty);
+      }
+    });
+  }
+
   test('20 concurrent enqueue calls preserve all 20 items without lost overwrite', () async {
     final outbox = ReportOutbox(dirProvider: () async => tempDir);
     await Future.wait(List.generate(20, (i) => outbox.enqueue(makeUsage(i))));

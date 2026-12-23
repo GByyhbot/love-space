@@ -117,6 +117,16 @@ internal object PermissionRequestGate {
  * 「怎么读 accepted」三条判定抽成纯函数，避免以后再被随手改坏。
  */
 internal object FlushGate {
+    // 空响应、代理错误页或越界计数不能确认送达。accepted=0 是合法幂等回执。
+    fun confirmedCount(ok: Any?, accepted: Any?, batchSize: Int): Int? {
+        if (ok != true) return null
+        val count = when (accepted) {
+            is Int, is Long, is String -> accepted.toString().toIntOrNull()
+            else -> null
+        }
+        return count?.takeIf { it in 0..batchSize }
+    }
+
     /** 无在途请求才允许开跑。 */
     fun canStart(flushing: Boolean): Boolean = !flushing
 

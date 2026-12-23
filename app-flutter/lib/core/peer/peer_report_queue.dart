@@ -152,6 +152,8 @@ class ReportOutbox {
 
   final OutboxDirProvider _dirProvider;
   bool _flushing = false;
+  int _session = 0;
+  int _telemetry = 0;
   Future<void>? _opTail;
 
   /// 单飞锁状态（测试与调试用）。
@@ -264,25 +266,32 @@ class ReportOutbox {
   ///
   /// 用途：暂停/完全关闭报备生效时，队列里还没发出去的遥测不许补报——
   /// 恢复后也不补（方案册 §4.1 隐私暂停原则）。返回清掉的条数。
-  Future<int> clearTelemetry() => _serialized(() async {
-        final items = await _loadUnlocked();
-        final kept = items.where((e) => !e.isTelemetry).toList(growable: false);
-        final removed = items.length - kept.length;
-        if (removed > 0) await _saveUnlocked(kept);
-        return removed;
-      });
+  Future<int> clearTelemetry() {
+    ++_telemetry;
+    return _serialized(() async {
+      final items = await _loadUnlocked();
+      final kept = items.where((e) => !e.isTelemetry).toList(growable: false);
+      final removed = items.length - kept.length;
+      if (removed > 0) await _saveUnlocked(kept);
+      return removed;
+    });
+  }
 
   /// 登出/401 时清空全部离线待发报备，防止换号后串发上一账号的待发条目。
-  Future<void> clear() => _serialized(() async {
-        final f = await _file();
-        if (f != null && f.existsSync()) {
-          try {
-            f.deleteSync();
-          } catch (_) {
-            await _saveUnlocked(const []);
-          }
+  Future<void> clear() {
+    ++_session;
+    lastFlushedAt = null;
+    return _serialized(() async {
+      final f = await _file();
+      if (f != null && f.existsSync()) {
+        try {
+          f.deleteSync();
+        } catch (_) {
+          await _saveUnlocked(const []);
         }
-      });
+      }
+    });
+  }
 
   /// 队列里的遥测条数（暂停态展示 / 测试断言用）。
   Future<int> telemetryCount() async =>
@@ -296,12 +305,14 @@ class ReportOutbox {
   Future<FlushResult> flush(Dio dio) async {
     if (_flushing) return const FlushResult(skipped: true);
     _flushing = true;
+    final session = _session;
+    final telemetry = _telemetry;
     var totalSent = 0;
     var totalDropped = 0;
     var closedOff = false;
     var finalKept = 0;
     try {
-      while (true) {
+      while (session == _session && telemetry == _telemetry) {
         final items = await _serialized(_loadUnlocked);
         if (items.isEmpty) {
           finalKept = 0;
@@ -310,6 +321,8 @@ class ReportOutbox {
         final resolvedIds = <String>{};
         var hadNetworkError = false;
         for (final item in items) {
+          if (session != _session) break;
+          if (item.isTelemetry && telemetry != _telemetry) continue;
           try {
             if (item.kind == 'usage.snapshot' && item.payload != null) {
               await sendUsageSnapshot(dio, item.payload!);
@@ -342,16 +355,21 @@ class ReportOutbox {
             break;
           }
         }
+        // 退出后旧回调既不能用旧凭据续发，也不能清掉新账户同编号的记录。
+        if (session != _session) break;
         final remainingCount = await _serialized(() async {
           final latest = await _loadUnlocked();
+          if (session != _session) return 0;
           final remaining = latest
-              .where((e) => !resolvedIds.contains(e.clientId))
+              .where((e) => !resolvedIds.contains(e.clientId) ||
+                  (e.isTelemetry && telemetry != _telemetry))
               .toList(growable: false);
           if (resolvedIds.isNotEmpty) {
             await _saveUnlocked(remaining);
           }
           return remaining.length;
         });
+        if (session != _session) break;
         finalKept = remainingCount;
         if (totalSent > 0) {
           lastFlushedAt = DateTime.now();
