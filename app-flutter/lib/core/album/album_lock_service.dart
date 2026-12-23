@@ -260,7 +260,9 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     } catch (_) {}
 
     if (_disposed || epoch != _epoch || seq != _refreshSeq ||
-        sharedKey != _preferenceKey(AlbumLockMode.shared)) return;
+        sharedKey != _preferenceKey(AlbumLockMode.shared)) {
+      return;
+    }
     _bioOwner = api.offlineStore.owner;
     state = state.copyWith(
       loaded: true,
@@ -390,7 +392,9 @@ class AlbumLockController extends Notifier<AlbumLockState> {
     try {
       if (enabled) {
         if (!state.isUnlocked(scope) || !state.isConfigured(scope) ||
-            !state.availability.available) return false;
+            !state.availability.available) {
+          return false;
+        }
         final result = await ref.read(albumBiometricChannelProvider).authenticate(
           title: '开启${scope.scopeTitle}快捷解锁',
           subtitle: '使用系统${state.availability.label}验证身份',

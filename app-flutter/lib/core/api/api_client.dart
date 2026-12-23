@@ -688,7 +688,7 @@ Future<bool> _reachable(String base) async {
 }
 
 /// 主 Dio 实例（登录态请求全部走它；SSE 用同一 CookieJar 自建流式实例）。
-/// 构建前先做会话自愈播种：换线/cookie 文件偶发丢失都能从这里兜回来。
+/// 构建前先恢复会话，覆盖冷启动和换线。
 final dioProvider = FutureProvider<Dio>((ref) async {
   final jar = await ref.watch(cookieJarProvider.future);
   final base = await ref.watch(baseProvider.future);

@@ -99,10 +99,10 @@ class AuthNotifier extends Notifier<AuthPhase> {
   late final _reloads = RefreshBatch(_bootstrap);
   Future<void>? _cleanup;
 
-  void _endSession() {
+  void _endSession({bool invalidateSession = false}) {
     _reloads.clear();
     ++_bootstrapSeq;
-    if (me != null) {
+    if (invalidateSession || me != null) {
       bindSessionExpiry(forceOut);
       ref.invalidate(sessionScopeProvider);
     }
@@ -357,7 +357,7 @@ class AuthNotifier extends Notifier<AuthPhase> {
 
   Future<void> _clean() async {
     final jar = ref.read(cookieJarProvider.future);
-    _endSession();
+    _endSession(invalidateSession: true);
     ref.container.invalidate(personalControllerProvider);
     ref.invalidate(mediaCookieHeadersProvider);
 
