@@ -61,6 +61,7 @@ Duration sseRetryDelay(int attempt) {
 
 class SseClient extends Notifier<SseState> {
   String? _streamBase;
+  String? _lastBase;
   bool _running = false;
   bool _disposed = false;
   bool _foreground = true;
@@ -79,10 +80,16 @@ class SseClient extends Notifier<SseState> {
   @override
   SseState build() {
     ref.onDispose(_teardown);
-    ref.listen(baseProvider,(prev,next){
+    // 监听 dioProvider 而非 baseProvider：确保新线路的 Dio 实例与 Cookie 播种
+    // 均已就绪后再重建 SSE，避免换线瞬间读到旧线路的 Dio。
+    ref.listen(dioProvider, (prev, next) {
       if (next.isLoading || next.hasError || next.value == null) return;
-      if (_running && _foreground && _streamBase != null &&
-          next.value != _streamBase) {
+      final nextBase = next.value!.options.baseUrl;
+      final activeBase = _streamBase ?? _lastBase;
+      if (_running && _foreground && activeBase != null &&
+          nextBase.isNotEmpty && nextBase != activeBase) {
+        // 五线路切换后立刻清零退避并切向新线路，不在旧退避计时器里干等。
+        _attempt = 0;
         unawaited(_connect());
       }
     });
@@ -152,6 +159,7 @@ class SseClient extends Notifier<SseState> {
 
   void stop() {
     _running = false;
+    _lastBase = null;
     _closeStream();
     _watchdog?.cancel();
     _watchdog = null;
@@ -175,6 +183,7 @@ class SseClient extends Notifier<SseState> {
     if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
     try {
       _streamBase = sse.options.baseUrl;
+      _lastBase = _streamBase;
       final rsp = await sse.get<ResponseBody>(
         AppConfig.ssePath,
         cancelToken: cancel,
@@ -189,6 +198,7 @@ class SseClient extends Notifier<SseState> {
       );
       if (_disposed || !_running || !_foreground || cancel.isCancelled) return;
       _streamBase = rsp.requestOptions.baseUrl;
+      _lastBase = _streamBase;
       final code = rsp.statusCode ?? 0;
       if (code == 401) {
         _unauthorized();
@@ -196,6 +206,14 @@ class SseClient extends Notifier<SseState> {
       }
       if (code >= 300) {
         _scheduleRetry('HTTP $code');
+        return;
+      }
+      final contentType =
+          (rsp.headers.value(Headers.contentTypeHeader) ?? '').toLowerCase();
+      if (contentType.contains('text/html') ||
+          contentType.contains('application/json') ||
+          contentType.contains('application/xml')) {
+        _scheduleRetry('非事件流响应');
         return;
       }
       _touch();
@@ -214,7 +232,7 @@ class SseClient extends Notifier<SseState> {
           _scheduleRetry('SSE 行过长');
           return;
         }
-        if (parsed.events.isNotEmpty || chunk.contains(': heartbeat')) {
+        if (parsed.events.isNotEmpty || parsed.sawComment) {
           _attempt = 0;
         }
         carry = parsed.carry;
@@ -288,6 +306,7 @@ class SseClient extends Notifier<SseState> {
     if (_disposed) return;
     _disposed = true;
     _running = false;
+    _lastBase = null;
     _closeStream();
     _watchdog?.cancel();
     _watchdog = null;
@@ -307,11 +326,12 @@ final sseEventsProvider = StreamProvider<SseEvent>((ref) {
   return ref.watch(sseProvider.notifier).events;
 });
 
-/// 一次帧解析的结果：剩下的半行（不完整尾巴）+ 本轮解析出的完整事件。
+/// 一次帧解析的结果：剩下的半行（不完整尾巴）+ 本轮解析出的完整事件 + 是否收到完整注释心跳。
 class SseParseResult {
-  const SseParseResult(this.carry, this.events);
+  const SseParseResult(this.carry, this.events, {this.sawComment = false});
   final String carry;
   final List<SseEvent> events;
+  final bool sawComment;
 }
 
 /// 纯函数：把新到的文本块并入缓冲，切出完整行并解析 `data:` 帧。
@@ -323,11 +343,15 @@ SseParseResult parseSseChunk(String carry, String chunk) {
   final parts = (carry + chunk).split('\n');
   final rest = parts.removeLast(); // 最后一行可能不完整，留回缓冲
   final events = <SseEvent>[];
+  var sawComment = false;
   for (final raw in parts) {
     final line = raw.trim();
     if (line.isEmpty) continue;
     if (line.startsWith('retry:')) continue; // 已由常量约定
-    if (line.startsWith(':')) continue; // ready/heartbeat 注释
+    if (line.startsWith(':')) {
+      sawComment = true;
+      continue; // ready/heartbeat 注释
+    }
     if (!line.startsWith('data:')) continue;
     final body = line.substring(5).trim();
     Map<String, dynamic>? j;
@@ -344,5 +368,5 @@ SseParseResult parseSseChunk(String carry, String chunk) {
       watch: j?['watch'] == true,
     ));
   }
-  return SseParseResult(rest, events);
+  return SseParseResult(rest, events, sawComment: sawComment);
 }

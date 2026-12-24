@@ -1,5 +1,7 @@
 """通知已读状态和服务端事件流。"""
 import asyncio
+import logging
+import sqlite3
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -10,6 +12,7 @@ from .db import connect, dumps, now
 from .interaction_routes import peer_is_typing
 from .security import current_user, digest_token
 
+log = logging.getLogger('love.sse')
 router = APIRouter()
 
 
@@ -148,7 +151,11 @@ async def events(request: Request, user=Depends(current_user)):
                 ev.clear()
                 # 同步 sqlite 查询一律丢进线程池：busy_timeout=30s，一旦遇到写锁，
                 # 在事件循环里直接查库会把整个进程（单 uvicorn worker）卡死。
-                probe = await asyncio.to_thread(_sse_probe, token, user['id'], rounds % 10 == 0)
+                try:
+                    probe = await asyncio.to_thread(_sse_probe, token, user['id'], rounds % 10 == 0)
+                except sqlite3.OperationalError:
+                    log.warning('SSE 数据库探针暂时繁忙，主动结束流等待客户端重连')
+                    break
                 if probe is None:
                     break
                 revision, private_revision, unread, chat_revision, other_revision, \
@@ -178,4 +185,8 @@ async def events(request: Request, user=Depends(current_user)):
                     pass
         finally:
             db.unregister_sse_waiter(loop, ev)
-    return StreamingResponse(stream(), media_type='text/event-stream', headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache'})
+    return StreamingResponse(
+        stream(),
+        media_type='text/event-stream',
+        headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'},
+    )

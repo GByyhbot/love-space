@@ -212,7 +212,8 @@ class RouteHealth {
       return Future.value();
     }
     if (switched != null &&
-        time.difference(switched!) < _cooldown) {
+        time.difference(switched!) < _cooldown &&
+        (recovery || current == _from)) {
       return Future.value();
     }
     if (recovery &&

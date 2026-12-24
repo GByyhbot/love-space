@@ -652,6 +652,10 @@ final baseProvider = FutureProvider<String>((ref) async {
     manual: health.reason == '手动选线' ? last : null,
   );
   if (route != null) {
+    if (route != last && health.reason == '手动选线') {
+      health.reason = '手动线路不可用，已自动切换';
+      unawaited(health.save());
+    }
     if (route != routes.first && (route != last || health.reason != '手动选线')) {
       health.switched = DateTime.now();
     }
