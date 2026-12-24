@@ -197,6 +197,15 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     await _load();
   }
 
+  /// 分组级快捷已读：只标记当前事件分组，复用后端既有 `POST /api/notices/read?event=<e>`。
+  Future<void> _markGroupRead(String event) async {
+    if (event == 'chat') return;
+    await _runWrite(
+      (NotifyApi svc) => svc.markNoticesRead(event: event),
+      successText: '已标记本组为已读',
+    );
+  }
+
   bool _deleting = false;
 
   /// 删除已读：乐观先行移除已读项并平滑收拢高度，接口失败立即恢复并给明显错误提示。
@@ -386,18 +395,9 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                     '收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。',
               )
             else
-              Card(
-                margin: EdgeInsets.zero,
-                child: AnimatedSize(
-                  alignment: Alignment.topCenter,
-                  duration: context.motionOn
-                      ? const Duration(milliseconds: 240)
-                      : Duration.zero,
-                  curve: Curves.easeOutCubic,
-                  child: Column(
-                    children: _noticeGroups(context, visible),
-                  ),
-                ),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: _noticeGroups(context, visible),
               ),
           ],
         ),
@@ -415,21 +415,31 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
     }
     final theme = Theme.of(context);
     final motion = context.motionOn;
+    final entries = groups.entries.toList(growable: false);
     return [
-      for (final MapEntry(key: event, value: notices) in groups.entries)
-        AnimatedSize(
-          key: ValueKey('notices-group-$event'),
-          alignment: Alignment.topCenter,
-          duration: motion ? const Duration(milliseconds: 240) : Duration.zero,
-          curve: Curves.easeOutCubic,
-          child: notices.length == 1
-              ? _noticeRow(theme, notices.single)
-              : Padding(
-                  padding: const EdgeInsets.only(bottom: 4),
-                  child: _noticeGroup(theme, event, notices, motion),
-                ),
+      for (final (idx, entry) in entries.indexed)
+        Padding(
+          key: ValueKey('notices-group-${entry.key}'),
+          padding: EdgeInsets.only(bottom: idx == entries.length - 1 ? 0 : 10),
+          child: entry.value.length == 1
+              ? _singleNoticeCard(theme, entry.value.single)
+              : _noticeGroup(theme, entry.key, entry.value, motion),
         ),
     ];
+  }
+
+  Widget _singleNoticeCard(ThemeData theme, NoticeItem notice) {
+    final colors = theme.colorScheme;
+    final borderColor = colors.outlineVariant.withValues(alpha: 0.55);
+    return Material(
+      color: colors.surfaceContainerLow,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+        side: BorderSide(color: borderColor, width: 0.8),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: _noticeRow(theme, notice),
+    );
   }
 
   Widget _noticeGroup(
@@ -440,59 +450,154 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
   ) {
     final expanded = _expandedEvents.contains(event);
     final colors = theme.colorScheme;
+    final unreadCount = notices.where((n) => !n.seen).length;
+    // 底牌层数按真实堆叠数量动态决定：2 条画 1 层底牌，3 条及以上画 2 层底牌。
+    final stackDepth = (notices.length - 1).clamp(1, 2);
+    final bottomInset = expanded ? 0.0 : (stackDepth == 2 ? 12.0 : 6.0);
+    final borderColor = colors.outlineVariant.withValues(alpha: 0.55);
+    final dividerColor = colors.outlineVariant.withValues(alpha: 0.35);
+
     return AnimatedSize(
       alignment: Alignment.topCenter,
-      duration: motion ? const Duration(milliseconds: 240) : Duration.zero,
+      duration: motion ? const Duration(milliseconds: 220) : Duration.zero,
       curve: Curves.easeOutCubic,
       child: Stack(
+        clipBehavior: Clip.none,
         children: [
           if (!expanded)
-            for (var layer = 2; layer >= 1; layer--)
+            for (var layer = stackDepth; layer >= 1; layer--)
               Positioned(
-                left: 12.0 * layer,
-                right: 12.0 * layer,
-                bottom: layer == 2 ? 0 : 5,
-                height: 18,
+                key: ValueKey('notices-stack-layer-$event-$layer'),
+                left: 10.0 * layer,
+                right: 10.0 * layer,
+                bottom: (stackDepth - layer) * 6.0,
+                height: 22,
                 child: IgnorePointer(
                   child: DecoratedBox(
                     decoration: BoxDecoration(
                       color: layer == 2
-                          ? colors.surfaceContainerLowest
-                          : colors.surfaceContainerHigh,
-                      borderRadius: BorderRadius.circular(12),
+                          ? colors.surfaceContainerHighest.withValues(alpha: 0.72)
+                          : colors.surfaceContainerHigh.withValues(alpha: 0.88),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: borderColor.withValues(alpha: layer == 2 ? 0.45 : 0.6),
+                        width: 0.8,
+                      ),
                     ),
                   ),
                 ),
               ),
           Padding(
-            padding: EdgeInsets.only(bottom: expanded ? 0 : 11),
+            padding: EdgeInsets.only(bottom: bottomInset),
             child: Material(
-              color: colors.surfaceContainer,
-              borderRadius: BorderRadius.circular(12),
+              color: colors.surfaceContainerLow,
+              elevation: expanded ? 0 : 1,
+              shadowColor: colors.shadow.withValues(alpha: 0.14),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: borderColor, width: 0.8),
+              ),
+              clipBehavior: Clip.antiAlias,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   _noticeRow(theme, notices.first),
                   if (expanded)
-                    for (final (index, notice) in notices.skip(1).indexed)
-                      StaggerIn(
-                        key: ValueKey(notice.id),
-                        index: index,
-                        enable: motion,
-                        child: _noticeRow(theme, notice),
+                    for (final (index, notice) in notices.skip(1).indexed) ...[
+                      Divider(
+                        height: 1,
+                        thickness: 0.6,
+                        indent: 52,
+                        endIndent: 16,
+                        color: dividerColor,
                       ),
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: TextButton(
-                      key: ValueKey('notices-expand-$event'),
-                      onPressed: () => setState(() {
-                        if (expanded) {
-                          _expandedEvents.remove(event);
-                        } else {
-                          _expandedEvents.add(event);
-                        }
-                      }),
-                      child: Text(expanded ? '收起' : '还有 ${notices.length - 1} 条'),
+                      if (index < 8)
+                        StaggerIn(
+                          key: ValueKey(notice.id),
+                          index: index,
+                          enable: motion,
+                          child: _noticeRow(theme, notice),
+                        )
+                      else
+                        KeyedSubtree(
+                          key: ValueKey(notice.id),
+                          child: _noticeRow(theme, notice),
+                        ),
+                    ],
+                  Divider(
+                    height: 1,
+                    thickness: 0.6,
+                    color: dividerColor,
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 2, 6, 2),
+                    child: Row(
+                      children: [
+                        if (unreadCount > 0) ...[
+                          Container(
+                            key: ValueKey('notices-group-unread-$event'),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 3,
+                            ),
+                            decoration: BoxDecoration(
+                              color: colors.primaryContainer.withValues(alpha: 0.75),
+                              borderRadius: BorderRadius.circular(999),
+                            ),
+                            child: Text(
+                              '$unreadCount 条未读',
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: colors.onPrimaryContainer,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          TextButton(
+                            key: ValueKey('notices-group-read-$event'),
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: (_busy || _deleting || _opening)
+                                ? null
+                                : () => _markGroupRead(event),
+                            child: const Text('本组已读'),
+                          ),
+                        ],
+                        const Spacer(),
+                        TextButton(
+                          key: ValueKey('notices-expand-$event'),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
+                          ),
+                          onPressed: () => setState(() {
+                            if (expanded) {
+                              _expandedEvents.remove(event);
+                            } else {
+                              _expandedEvents.add(event);
+                            }
+                          }),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(expanded ? '收起' : '还有 ${notices.length - 1} 条'),
+                              const SizedBox(width: 2),
+                              AnimatedRotation(
+                                turns: expanded ? 0.5 : 0.0,
+                                duration: motion
+                                    ? const Duration(milliseconds: 200)
+                                    : Duration.zero,
+                                child: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                 ],
