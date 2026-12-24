@@ -44,6 +44,13 @@ def usage(clean=False):
                     if clean:
                         path.unlink()
                         removed += st.st_size
+                        receipt = path.with_suffix('.done')
+                        if not receipt.is_symlink() and receipt.is_file():
+                            try:
+                                if now() - receipt.stat().st_mtime > 3600:
+                                    receipt.unlink(missing_ok=True)
+                            except OSError:
+                                pass
                         continue
                     reclaimable += st.st_size
                 size += st.st_size

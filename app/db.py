@@ -1042,7 +1042,16 @@ def purge_media_files(c, mid):
         return
     folder = media_dir(row['zone'], row['mime'], row['created'])
     if row['zone'] == 'music' and row['mime'].startswith('audio/'):
-        original_path(row).unlink(missing_ok=True)
+        orig = original_path(row)
+        orig.unlink(missing_ok=True)
+        # 音乐区大文件/无损音频可能生成 <id>.preview.m4a，彻底删除时必须一并清理。
+        extras = {row['id'] + '.preview.m4a'}
+        if row['preview'] and Path(row['preview']).name == row['preview'] and '\\' not in row['preview']:
+            extras.add(row['preview'])
+        for name in extras:
+            preview_path = folder / name
+            if preview_path != orig:
+                preview_path.unlink(missing_ok=True)
     else:
         for name in _media_file_names(row):
             (folder / name).unlink(missing_ok=True)

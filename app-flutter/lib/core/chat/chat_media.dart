@@ -192,6 +192,7 @@ Future<String> uploadChatMediaFile(
         final next=chunk['offset'];
         if(next is! int || next<0 || next>size ||
            (next<=offset && ++rewinds>1)){throw const MediaValidationError('分片进度异常，请重试');}
+        if (next > offset) rewinds = 0;
         offset=next;
         retries=0;
         if (offset == size) {
@@ -307,6 +308,21 @@ Future<File> _songCacheFile(String cacheKey) async {
   return File('${dir.path}${Platform.pathSeparator}$safeKey.m4a');
 }
 
+Future<void> _deleteTempVariants(File file) async {
+  try {
+    final parent = file.parent;
+    if (!await parent.exists()) return;
+    final prefix = '${file.path}.tmp';
+    await for (final entity in parent.list(followLinks: false)) {
+      if (entity is File && entity.path.startsWith(prefix)) {
+        try {
+          await entity.delete();
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+}
+
 Future<void> clearSongCache(String mid) async {
   if (mid.isEmpty) return;
   try {
@@ -315,6 +331,7 @@ Future<void> clearSongCache(String mid) async {
     for (final entry in [file, File('${file.path}.etag')]) {
       if (entry.existsSync()) entry.deleteSync();
     }
+    await _deleteTempVariants(file);
   } on FileSystemException {
     // 下次在线播放仍会通过 ETag 核对。
   }
@@ -368,35 +385,73 @@ Future<void> evictSongCacheFile(String path) async {
     for (final entry in [file, File('$path.etag'), File('$path.tmp')]) {
       if (await entry.exists()) await entry.delete();
     }
+    if (!_downloads.containsKey(path)) {
+      await _deleteTempVariants(file);
+    }
   } on FileSystemException {
     // 忽略清理失败
   }
 }
 
-void _pruneSongCacheAsync(Directory dir) {
-  unawaited(() async {
-    try {
-      final files = dir
-          .listSync()
-          .whereType<File>()
-          .where((f) => f.path.endsWith('.m4a'))
-          .toList();
-      final stats = <(File, FileStat)>[];
-      var total = 0;
-      for (final f in files) {
+/// 清理音频缓存目录：
+/// 1) 清理超过 [tempMaxAge] 且无活跃下载任务的残留 `.tmp.*` 文件；
+/// 2) 清理对应 `.m4a` 已不存在的孤立 `.etag` 文件；
+/// 3) 超过 [maxBytes] 时按 LRU 淘汰最旧的 `.m4a` 至 80%。
+Future<void> pruneSongCacheDir(
+  Directory dir, {
+  int maxBytes = _songCacheMaxBytes,
+  Duration tempMaxAge = const Duration(minutes: 10),
+}) async {
+  try {
+    if (!await dir.exists()) return;
+    final now = DateTime.now();
+    final entries = dir.listSync(followLinks: false).whereType<File>().toList();
+    final m4aPaths = <String>{};
+    final stats = <(File, FileStat)>[];
+    var total = 0;
+    for (final f in entries) {
+      if (f.path.endsWith('.m4a')) {
+        m4aPaths.add(f.path);
         final st = f.statSync();
         total += st.size;
         stats.add((f, st));
       }
-      if (total <= _songCacheMaxBytes) return;
-      stats.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
-      for (final (f, st) in stats) {
-        if (total <= _songCacheMaxBytes * 0.8) break;
-        await evictSongCacheFile(f.path);
-        total -= st.size;
+    }
+    for (final f in entries) {
+      final p = f.path;
+      if (p.endsWith('.m4a.etag')) {
+        final owner = p.substring(0, p.length - '.etag'.length);
+        if (!m4aPaths.contains(owner) && !_downloads.containsKey(owner)) {
+          try {
+            await f.delete();
+          } catch (_) {}
+        }
+        continue;
       }
-    } catch (_) {}
-  }());
+      final tmpIdx = p.indexOf('.m4a.tmp');
+      if (tmpIdx != -1) {
+        final owner = p.substring(0, tmpIdx + '.m4a'.length);
+        if (_downloads.containsKey(owner)) continue;
+        try {
+          final age = now.difference(f.statSync().modified);
+          if (age >= tempMaxAge) {
+            await f.delete();
+          }
+        } catch (_) {}
+      }
+    }
+    if (total <= maxBytes) return;
+    stats.sort((a, b) => a.$2.modified.compareTo(b.$2.modified));
+    for (final (f, st) in stats) {
+      if (total <= maxBytes * 0.8) break;
+      await evictSongCacheFile(f.path);
+      total -= st.size;
+    }
+  } catch (_) {}
+}
+
+void _pruneSongCacheAsync(Directory dir) {
+  unawaited(pruneSongCacheDir(dir));
 }
 
 bool _isInvalidAudioResponse(Response<dynamic> r) {

@@ -52,6 +52,9 @@ class LowFreqCache {
   /// 记录槽位当前 URL（供 retainLatest 比对）
   static String? lastUrlOf(String slot) => _lastUrlBySlot[slot];
 
+  /// 清空内存槽位记录（清缓存或切换账号后避免沿用旧槽位记忆）
+  static void clearSlotMemory() => _lastUrlBySlot.clear();
+
   /// 预取并落盘；若槽位上一版 URL 与本次不同（资源被替换），
   /// 新图成功落盘后删除旧缓存文件——只留最新一份。
   /// 返回是否发起了新下载（同 URL 命中本地缓存时为 false）。

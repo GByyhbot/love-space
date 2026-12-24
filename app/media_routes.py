@@ -148,9 +148,20 @@ def media_chunk(request: Request, digest: str = Form(...), total: int = Form(...
         if not pos:
             rate_limit(request, 'upload-start', 30, 300)
         if pos < total:
-            with partial.open('ab') as out:
-                out.write(buf)
-                pos = out.tell()
+            try:
+                with partial.open('ab') as out:
+                    out.write(buf)
+                    out.flush()
+                    pos = out.tell()
+            except OSError as exc:
+                # 半片写入失败（如磁盘满/IO 抖动）时截断回原断点，避免损坏后续续传。
+                try:
+                    if partial.is_file() and partial.stat().st_size != pos:
+                        with partial.open('r+b') as fix:
+                            fix.truncate(pos)
+                except OSError:
+                    pass
+                raise HTTPException(503, '分片写入失败，请检查存储空间后重试') from exc
         if pos < total:
             return {'offset': pos}
         try:
@@ -252,6 +263,8 @@ def _save_upload(request, file, gps_lat, gps_lng, user, receipt=None):
         _discard(path)
         if isinstance(e, HTTPException):
             raise
+        if isinstance(e, OSError):
+            raise HTTPException(503, '存储写入失败，请检查空间后重试') from e
         if receipt is not None:
             raise HTTPException(503, '分片保存失败，请稍后重试') from e
         raise HTTPException(422, '文件无法读取，请重新选择')

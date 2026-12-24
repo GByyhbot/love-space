@@ -2,6 +2,7 @@ import datetime as dt
 import json
 import logging
 import os
+import re
 import shutil
 import subprocess
 import threading
@@ -556,6 +557,7 @@ def cleanup():
                 used.add(song['mid'])
         space = db.setting(c, 'space', {})
         used.add(space.get('cover', ''))
+        used.add(space.get('chat_bg_media', ''))
         used.update(db.chat_bg_media_ids(space))
         used.update(row[0] for row in c.execute('SELECT avatar FROM users'))
         used.update(db.pose_ai_media_ids(c))
@@ -568,6 +570,22 @@ def cleanup():
         for media in c.execute("SELECT * FROM media WHERE status!='processing' AND created<?", (now() - 30 * 86400,)).fetchall():
             if media['id'] not in used:
                 remove_media(c, media)
+        # 回收 inbox 中超过 24 小时且数据库中完全无记录的无主孤立物理文件（上传崩溃/回滚遗留）。
+        inbox_root = db.DATA / 'media' / 'inbox'
+        if inbox_root.is_dir() and not inbox_root.is_symlink():
+            known_ids = {row[0] for row in c.execute('SELECT id FROM media')}
+            cutoff = now() - 86400
+            for path in inbox_root.rglob('*'):
+                try:
+                    if path.is_symlink() or not path.is_file():
+                        continue
+                    match = re.match(r'^([0-9a-f]{32})\.', path.name)
+                    if not match or match.group(1) in known_ids:
+                        continue
+                    if path.stat().st_mtime < cutoff:
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    continue
     upload_parts.expire()
     for path in (db.DATA / 'tmp').glob('*.zip'):
         if now() - path.stat().st_mtime > 86400:
