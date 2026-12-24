@@ -141,15 +141,20 @@ def private_record_encrypt(record_id, kind, value):
     return {'version': 1, 'nonce': encode(nonce), 'ciphertext': encode(ciphertext)}
 
 
-def private_record_decrypt(record_id, kind, sealed):
+def private_record_decrypt_with_key(raw_key, record_id, kind, sealed):
+    """使用显式提供的 secret.key 原始字节解密私密记录，不读取或污染全局密钥缓存。"""
     try:
         key = HKDF(algorithm=SHA256(), length=32, salt=None,
-                   info=b'love-space:private-record:v1').derive(base64.urlsafe_b64decode(secret_key()))
+                   info=b'love-space:private-record:v1').derive(base64.urlsafe_b64decode(raw_key))
         decode = lambda item: base64.urlsafe_b64decode(item.encode('ascii'))
         aad = f'love-space:private-record:v1:{kind}:{record_id}'.encode('utf-8')
         return AESGCM(key).decrypt(decode(sealed['nonce']), decode(sealed['ciphertext']), aad).decode('utf-8')
     except Exception as exc:
         raise ValueError('私密记录密文无法验证；请检查服务端密钥与备份是否匹配') from exc
+
+
+def private_record_decrypt(record_id, kind, sealed):
+    return private_record_decrypt_with_key(secret_key(), record_id, kind, sealed)
 
 
 def seal_for_owner(content):

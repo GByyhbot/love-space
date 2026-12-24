@@ -255,8 +255,9 @@ def count_active():
 
 def copy_file(destination):
     """备份用：把库做一份一致性快照到 destination（走 SQLite backup，别直接拷文件）。"""
-    source = sqlite3.connect(db_path())
+    source = sqlite3.connect(db_path(), timeout=30)
     try:
+        source.execute('PRAGMA busy_timeout=30000')
         target = sqlite3.connect(destination)
         try:
             source.backup(target)

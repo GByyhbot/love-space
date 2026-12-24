@@ -99,6 +99,7 @@ def decrypt_file(source: Path, target: Path, password: str) -> Path:
         _cipher, dec = _gcm_decryptor(key, nonce, tag, aad)
         chunk = 4 * 1024 * 1024
         remaining = body_len
+        from cryptography.exceptions import InvalidTag
         try:
             with open(target, 'wb') as out:
                 while remaining > 0:
@@ -108,6 +109,12 @@ def decrypt_file(source: Path, target: Path, password: str) -> Path:
                     remaining -= len(block)
                     out.write(dec.update(block))
                 out.write(dec.finalize())   # GCM 校验失败会在这里抛 InvalidTag
+        except InvalidTag:
+            target.unlink(missing_ok=True)
+            raise ValueError('解密失败：备份密码不正确')
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise
         except Exception:
             target.unlink(missing_ok=True)
             raise ValueError('解密失败：备份密码不正确')
@@ -151,7 +158,10 @@ def encrypt_file(source: Path, password: str) -> Path:
                     out.write(enc.update(block))
             out.write(enc.finalize())
             out.write(enc.tag)          # GCM 认证标签在 encryptor 上，不在 cipher 上
+            out.flush()
+            os.fsync(out.fileno())
         part.replace(target)
+        backup_health.fsync_dir(target.parent)
         return target
     finally:
         part.unlink(missing_ok=True)
@@ -246,7 +256,13 @@ def _create_backup(anchor):
         # 曾在磁盘写满时留下 33 个 ~1GB 的 .partial 把 31G 吃干（2026-11-07），
         # 所以宁可提前拒绝，也不要写到一半失败。
         need = _estimate_backup_bytes(target.parent)
-        avail = shutil.disk_usage(target.parent).free
+        tmp_dir = db.DATA / 'tmp'
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+        avail = min(shutil.disk_usage(target.parent).free, shutil.disk_usage(tmp_dir).free)
+        if avail < need:
+            # 先尝试回收已释放租约的中断工作区（如上次 OOM/断电留下的残骸），再复测一次。
+            backup_health.cleanup_interrupted(min_age=60)
+            avail = min(shutil.disk_usage(target.parent).free, shutil.disk_usage(tmp_dir).free)
         if avail < need:
             raise BackupRefused(
                 f'磁盘空间不足，已跳过备份：需要约 {need // 1048576}MB，'
@@ -286,12 +302,16 @@ def _create_backup(anchor):
                         media_rows = reader.execute('SELECT id,ext,preview,mime,created,zone,music_file,attached,size FROM media').fetchall()
                     finally:
                         reader.close()
+                    seen_entries = set()
                     for m in media_rows:
                         music = m['zone'] == 'music' and m['music_file']
                         folder = db.media_dir(m['zone'], m['mime'], m['created'])
                         src = db.original_path(m)
                         if src.is_file() and not src.is_symlink():
                             name = 'media/music/' + src.name if music else 'media/' + src.name
+                            if name in seen_entries:
+                                raise BackupRefused('备份媒体条目重名冲突，已停止备份：' + m['id'])
+                            seen_entries.add(name)
                             archive.write(src, name, compress_type=zipfile.ZIP_STORED)
                             if m['attached'] and archive.getinfo(name).file_size != m['size']:
                                 raise BackupRefused('媒体原件大小不符，已停止备份：' + m['id'])
@@ -305,8 +325,10 @@ def _create_backup(anchor):
                                 if Path(name).name != name or '\\' in name:
                                     raise BackupRefused('无效预览文件名')
                                 preview = folder / name
-                                if preview.is_file() and not preview.is_symlink():
-                                    archive.write(preview, 'media/' + name, compress_type=zipfile.ZIP_STORED)
+                                entry = 'media/' + name
+                                if preview.is_file() and not preview.is_symlink() and entry not in seen_entries:
+                                    seen_entries.add(entry)
+                                    archive.write(preview, entry, compress_type=zipfile.ZIP_STORED)
                     bubbles_root = db.DATA / 'bubbles'
                     if bubbles_root.is_dir():
                         for bpath in sorted(bubbles_root.rglob('*')):
@@ -324,6 +346,7 @@ def _create_backup(anchor):
                     raise BackupRefused('隔离恢复验证失败，本次未发布，请检查备份、密钥及可用空间') from exc
                 sha = backup_health.digest(encrypted)
                 encrypted.replace(target)
+                backup_health.fsync_dir(target.parent)
                 backup_health.publish(target, sha, anchor)
                 return target
             finally:
@@ -342,32 +365,36 @@ def user_export(user_id):
         records.sort(key=lambda item: item['created'])
         mids = {mid for r in records for mid in r['body'].get('media', [])}
         users = [{k: u[k] for k in ('id', 'name')} for u in c.execute('SELECT * FROM users')]
-        with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
-            archive.writestr('records.json', dumps({'version': 1, 'space': db.setting(c, 'space'), 'users': users, 'records': records}))
-            sections = []
-            for record in records:
-                body = record['body']
-                content = html.escape(body.get('content', '')).replace('\n', '<br>')
-                title = body.get('title', '')
-                date = body.get('date', '')
-                if record['kind'] == 'period' and body.get('start'):
-                    title = title or f"经期 {body['start']}"
-                    date = date or body['start']
-                attachments = []
-                for mid in body.get('media', []):
+        try:
+            with zipfile.ZipFile(path, 'w', zipfile.ZIP_DEFLATED, allowZip64=True) as archive:
+                archive.writestr('records.json', dumps({'version': 1, 'space': db.setting(c, 'space'), 'users': users, 'records': records}))
+                sections = []
+                for record in records:
+                    body = record['body']
+                    content = html.escape(body.get('content', '')).replace('\n', '<br>')
+                    title = body.get('title', '')
+                    date = body.get('date', '')
+                    if record['kind'] == 'period' and body.get('start'):
+                        title = title or f"经期 {body['start']}"
+                        date = date or body['start']
+                    attachments = []
+                    for mid in body.get('media', []):
+                        media = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
+                        # 附件可能已被孤儿清理回收（记录里的引用还在）：导出整包不能因此 500
+                        if media:
+                            attachments.append(f'<a href="media/{mid}{media["ext"]}">{html.escape(media["name"])}</a>')
+                    sections.append(f'<article><small>{html.escape(record["kind"])} · {html.escape(date)}</small><h2>{html.escape(title)}</h2><p>{content}</p>{" · ".join(attachments)}</article>')
+                archive.writestr('回忆.html', '<!doctype html><meta charset="utf-8"><title>我们的回忆</title><style>body{max-width:800px;margin:40px auto;font:16px/1.8 sans-serif;padding:20px}article{border-bottom:1px solid #ddd;padding:20px 0}small{color:#888}</style><h1>我们的回忆</h1>' + ''.join(sections))
+                for mid in mids:
                     media = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
-                    # 附件可能已被孤儿清理回收（记录里的引用还在）：导出整包不能因此 500
-                    if media:
-                        attachments.append(f'<a href="media/{mid}{media["ext"]}">{html.escape(media["name"])}</a>')
-                sections.append(f'<article><small>{html.escape(record["kind"])} · {html.escape(date)}</small><h2>{html.escape(title)}</h2><p>{content}</p>{" · ".join(attachments)}</article>')
-            archive.writestr('回忆.html', '<!doctype html><meta charset="utf-8"><title>我们的回忆</title><style>body{max-width:800px;margin:40px auto;font:16px/1.8 sans-serif;padding:20px}article{border-bottom:1px solid #ddd;padding:20px 0}small{color:#888}</style><h1>我们的回忆</h1>' + ''.join(sections))
-            for mid in mids:
-                media = c.execute('SELECT * FROM media WHERE id=?', (mid,)).fetchone()
-                if not media:
-                    continue
-                source = db.original_path(media)
-                if source.is_file():
-                    archive.write(source, 'media/' + mid + media['ext'])
+                    if not media:
+                        continue
+                    source = db.original_path(media)
+                    if source.is_file():
+                        archive.write(source, 'media/' + mid + media['ext'])
+        except Exception:
+            path.unlink(missing_ok=True)
+            raise
     return path
 
 
@@ -412,6 +439,58 @@ def _prepare_restored_media(conn, destination):
             raise ValueError('备份媒体原件缺失或大小不符：' + mid)
 
 
+def _verify_restored_payload(restored: Path, raw_key: bytes) -> dict:
+    """用恢复目录里的 secret.key 真实校验核心表可读性与加密记录可解密性。"""
+    from .security import private_record_decrypt_with_key
+    encrypted_checked = 0
+    conn = sqlite3.connect(restored / 'love.db')
+    conn.row_factory = sqlite3.Row
+    try:
+        tables = {row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        if not {'users', 'records', 'media', 'settings'} <= tables:
+            raise ValueError('恢复数据库缺少核心表')
+        users = conn.execute('SELECT count(*) FROM users').fetchone()[0]
+        records = conn.execute('SELECT count(*) FROM records').fetchone()[0]
+        media = conn.execute('SELECT count(*) FROM media').fetchone()[0]
+        placeholders = ','.join('?' * len(db.ENCRYPTED))
+        for row in conn.execute(
+            f'SELECT id,kind,body FROM records WHERE kind IN ({placeholders})',
+            tuple(db.ENCRYPTED),
+        ):
+            payload = json.loads(row['body'])
+            if isinstance(payload, dict) and '_private_record' in payload:
+                json.loads(private_record_decrypt_with_key(
+                    raw_key, row['id'], row['kind'], payload['_private_record']))
+                encrypted_checked += 1
+    finally:
+        conn.close()
+    period_records = 0
+    extra_db = restored / 'period.db'
+    has_period = extra_db.is_file()
+    if has_period:
+        pconn = sqlite3.connect(extra_db)
+        pconn.row_factory = sqlite3.Row
+        try:
+            for row in pconn.execute('SELECT id,kind,body FROM period'):
+                period_records += 1
+                payload = json.loads(row['body'])
+                if isinstance(payload, dict) and '_private_record' in payload:
+                    json.loads(private_record_decrypt_with_key(
+                        raw_key, row['id'], row['kind'], payload['_private_record']))
+                    encrypted_checked += 1
+        finally:
+            pconn.close()
+    return {
+        'verified': True,
+        'period': has_period,
+        'users': users,
+        'records': records,
+        'media': media,
+        'period_records': period_records,
+        'encrypted_checked': encrypted_checked,
+    }
+
+
 def verify_backup(source, password, *, expected_key=None):
     """在数据卷的私有临时目录中执行真实恢复，退出时清除解密文件。"""
     source = Path(source)
@@ -425,7 +504,7 @@ def verify_backup(source, password, *, expected_key=None):
         Fernet(key)
         if expected_key is not None and key != expected_key:
             raise ValueError('恢复密钥不一致')
-        return {'verified': True, 'period': (restored / 'period.db').is_file()}
+        return _verify_restored_payload(restored, key)
 
 
 def restore_backup(source, destination, password=''):
@@ -445,6 +524,9 @@ def _restore_into(source, destination, password):
     if is_encrypted(source):
         if not password:
             raise ValueError('该备份已加密，请通过 --password 提供备份密码')
+        # 解密前预检临时目录所在卷剩余空间，避免把磁盘写满后再失败。
+        if source.stat().st_size > shutil.disk_usage(destination.parent).free:
+            raise ValueError('恢复空间不足')
         with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
             plain = Path(tmp) / 'decrypted.zip'
             # 流式解密：旧写法 plain.write_bytes(decrypt_bytes(source, password))
@@ -514,6 +596,8 @@ def _extract_backup(archive, destination, password=''):
                 and not name.startswith('media/')
                 and not name.startswith('bubbles/')):
             raise ValueError('备份包含未知文件')
+        if stat.S_ISLNK((item.external_attr >> 16) & 0o170000):
+            raise ValueError('备份包含不安全的链接条目')
         if not (destination / name).resolve().is_relative_to(destination) or '\\' in name:
             raise ValueError('备份路径不安全')
     if sum(i.file_size for i in archive.infolist()) > shutil.disk_usage(destination).free:
