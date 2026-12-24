@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/glass_theme.dart' show MotionPolicyX;
-import '../theme/motion.dart';
+import 'package:love_space/core/theme/motion.dart';
 import 'liquid_glass.dart' show GlassMotionScope;
 
 class MotionIndexedStack extends StatefulWidget {
