@@ -10,6 +10,9 @@ abstract final class Motion {
   /// 微反馈档（120ms）：按压回弹、小件淡入淡出。
   static const Duration fast = Duration(milliseconds: 120);
 
+  /// 返回退场档（180ms）：二级页退出转场，兼顾跟手与柔和收尾。
+  static const Duration reverse = Duration(milliseconds: 180);
+
   /// 兼容既定标准过渡档（220ms）。
   static const Duration base = Duration(milliseconds: 220);
 

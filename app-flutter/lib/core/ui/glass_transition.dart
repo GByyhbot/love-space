@@ -35,16 +35,23 @@ class GlassTransition extends StatelessWidget {
     if (GlassThemeExtension.of(context).effectiveReduceMotion(context)) {
       return child;
     }
-    final slideAnim = animation.drive(
-      Tween<Offset>(begin: beginOffset, end: Offset.zero).chain(
-        CurveTween(curve: Curves.easeOutCubic),
-      ),
+    final curvedSlide = CurvedAnimation(
+      parent: animation,
+      curve: Motion.springCurve,
+      reverseCurve: Curves.easeInCubic,
     );
-    final scaleAnim = animation.drive(
-      Tween<double>(begin: beginScale, end: 1.0).chain(
-        CurveTween(curve: scaleCurve),
-      ),
-    );
+    final slideAnim = Tween<Offset>(
+      begin: beginOffset,
+      end: Offset.zero,
+    ).animate(curvedSlide);
+    final scaleAnim = Tween<double>(
+      begin: beginScale,
+      end: 1.0,
+    ).animate(CurvedAnimation(
+      parent: animation,
+      curve: scaleCurve,
+      reverseCurve: Curves.easeInCubic,
+    ));
     final transformed = SlideTransition(
       position: slideAnim,
       child: ScaleTransition(
@@ -53,11 +60,8 @@ class GlassTransition extends StatelessWidget {
       ),
     );
     if (!enableOpacity) return transformed;
-    final fadeAnim = animation.drive(
-      CurveTween(curve: Curves.easeOutCubic),
-    );
     return FadeTransition(
-      opacity: fadeAnim,
+      opacity: curvedSlide,
       child: transformed,
     );
   }
@@ -75,13 +79,13 @@ CustomTransitionPage<T> buildGlassTransitionPage<T>({
     key: key,
     child: child,
     transitionDuration: duration ?? Motion.medium,
-    reverseTransitionDuration: reverseDuration ?? Motion.fast,
+    reverseTransitionDuration: reverseDuration ?? Motion.reverse,
     transitionsBuilder: (context, animation, _, pageChild) => GlassTransition(
       animation: animation,
       enableOpacity: false,
       beginScale: 0.97,
       beginOffset: const Offset(0.05, 0),
-      scaleCurve: Curves.easeOutCubic,
+      scaleCurve: Motion.springCurve,
       child: pageChild,
     ),
   );

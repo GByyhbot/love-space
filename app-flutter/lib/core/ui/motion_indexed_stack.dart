@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../theme/glass_theme.dart' show MotionPolicyX;
+import '../theme/motion.dart';
 import 'liquid_glass.dart' show GlassMotionScope;
 
 class MotionIndexedStack extends StatefulWidget {
@@ -27,7 +28,7 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
     with SingleTickerProviderStateMixin {
   late final _animation = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 220),
+    duration: Motion.base,
     value: 1,
   );
   double _direction = 1;
@@ -76,10 +77,12 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
             else
               AnimatedBuilder(
                 animation: index == widget.index ? _animation : kAlwaysCompleteAnimation,
-                child: TickerMode(enabled: index == widget.index, child: page),
+                child: RepaintBoundary(
+                  child: TickerMode(enabled: index == widget.index, child: page),
+                ),
                 builder: (_, child) {
                   final progress = motion && index == widget.index
-                      ? Curves.easeOutCubic.transform(_animation.value)
+                      ? Motion.springCurve.transform(_animation.value)
                       : 1.0;
                   return Transform.translate(
                     offset: Offset((1 - progress) * 10 * _direction, 0),

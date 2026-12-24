@@ -39,7 +39,9 @@ import 'notify_api.dart';
 import 'notify_models.dart';
 import 'notify_widgets.dart';
 import '../../core/ui/stagger_in.dart' show StaggerIn;
+import '../../core/ui/pressable_scale.dart' show GlassTapScale;
 import '../../core/theme/glass_theme.dart' show MotionPolicyX;
+import '../../core/theme/motion.dart';
 
 class NoticesPage extends ConsumerStatefulWidget {
   const NoticesPage({super.key});
@@ -438,14 +440,17 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
   Widget _singleNoticeCard(ThemeData theme, NoticeItem notice) {
     final colors = theme.colorScheme;
     final borderColor = colors.outlineVariant.withValues(alpha: 0.55);
-    return Material(
-      color: colors.surfaceContainerLow,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: BorderSide(color: borderColor, width: 0.8),
+    return GlassTapScale(
+      pressedScale: 0.985,
+      child: Material(
+        color: colors.surfaceContainerLow,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(16),
+          side: BorderSide(color: borderColor, width: 0.8),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: _noticeRow(theme, notice),
       ),
-      clipBehavior: Clip.antiAlias,
-      child: _noticeRow(theme, notice),
     );
   }
 
@@ -466,8 +471,8 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
 
     return AnimatedSize(
       alignment: Alignment.topCenter,
-      duration: motion ? const Duration(milliseconds: 220) : Duration.zero,
-      curve: Curves.easeOutCubic,
+      duration: motion ? Motion.base : Duration.zero,
+      curve: Motion.springCurve,
       child: Stack(
         clipBehavior: Clip.none,
         children: [
@@ -496,7 +501,9 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
               ),
           Padding(
             padding: EdgeInsets.only(bottom: bottomInset),
-            child: Material(
+            child: GlassTapScale(
+              pressedScale: 0.99,
+              child: Material(
               color: colors.surfaceContainerLow,
               elevation: expanded ? 0 : 1,
               shadowColor: colors.shadow.withValues(alpha: 0.14),
@@ -617,9 +624,8 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                                   const SizedBox(width: 2),
                                   AnimatedRotation(
                                     turns: expanded ? 0.5 : 0.0,
-                                    duration: motion
-                                        ? const Duration(milliseconds: 200)
-                                        : Duration.zero,
+                                    duration: motion ? Motion.base : Duration.zero,
+                                    curve: Motion.springCurve,
                                     child: const Icon(
                                       Icons.keyboard_arrow_down_rounded,
                                       size: 18,
@@ -634,6 +640,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                     ),
                   ),
                 ],
+              ),
               ),
             ),
           ),
