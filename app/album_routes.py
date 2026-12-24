@@ -114,7 +114,17 @@ def _encode_cursor(sort: str, item: dict) -> str:
 def _decode_cursor(cursor: str) -> dict | None:
     try:
         pad = '=' * (-len(cursor) % 4)
-        return json.loads(base64.urlsafe_b64decode(cursor + pad).decode())
+        obj = json.loads(base64.urlsafe_b64decode(cursor + pad).decode())
+        if not isinstance(obj, dict):
+            return None
+        c_val = float(obj.get('c') or 0.0)
+        if not math.isfinite(c_val):
+            return None
+        if obj.get('ht') is not None:
+            int(obj['ht'])
+        if obj.get('t') is not None and not math.isfinite(float(obj['t'])):
+            return None
+        return obj
     except Exception:
         return None
 
@@ -202,7 +212,11 @@ def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = 
     if limit == 0:
         return items  # 老调用：全量 List，字段只增不改
     total_all = len(items)  # total 是全量候选总数（游标过滤前），供前端显示
-    cur = _decode_cursor(cursor) if cursor else None
+    cur = None
+    if cursor:
+        cur = _decode_cursor(cursor)
+        if cur is None:
+            raise HTTPException(422, '游标格式无效')
     if cur is not None:
         cur_sort = cur.get('s')
         if cur_sort and cur_sort != sort:
@@ -232,6 +246,9 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
     · 簇位置严格锚定在封面照片（members[0]，按拍摄时间最新）的真实 GCJ-02 坐标，
       禁止使用算术平均质心或网格几何中心，彻底消除跨公里偏差。
     """
+    for val in (zoom, min_lat, max_lat, min_lng, max_lng):
+        if val is not None and not math.isfinite(val):
+            raise HTTPException(422, '地图参数无效')
     zoom = max(1.0, min(20.0, float(zoom)))
     uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:

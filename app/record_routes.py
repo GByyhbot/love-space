@@ -1,6 +1,7 @@
 """记录查询、写入与回收站，包括记账、心愿和生理期记录。"""
 import datetime as dt
 import json
+import math
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -42,6 +43,8 @@ class PersonalWishUnlockInput(BaseModel):
 def records(kind: str = '', q: str = '', author: str = '', date: str = '', media_type: str = '',
             trash: bool = False, limit: int = 0, before: float = 0, before_id: str = '',
             exclude: str = '', include_album_only: bool = False, user=Depends(current_user)):
+    if not math.isfinite(before):
+        raise HTTPException(422, '分页参数无效')
     with connect() as c:
         # 上限 1000：首屏要把「除聊天外」的记录一次拿全（纪念日、清单、账本这些增长很慢），
         # 聊天自己有独立的 200 条窗口。原来卡在 200，聊天一多就把老纪念日挤出窗口。

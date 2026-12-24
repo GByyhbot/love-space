@@ -22,7 +22,7 @@ def dashboard(user=Depends(current_user)):
     """
     with connect() as c:
         space = db.setting(c, 'space') or {}
-    tz = ZoneInfo(space.get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(space)
     today_iso = dt.datetime.now(tz).date().isoformat()
     return rev_cache.cached(
         ('dashboard', user['id'], today_iso),
@@ -69,7 +69,7 @@ def _dashboard_compute(user_id: str, today_iso: str, space: dict) -> dict:
     since = (space.get('since') or '')[:10]
     if since:
         try:
-            tz = ZoneInfo(space.get('timezone', 'Asia/Shanghai'))
+            tz = db.space_timezone(space)
             days = max(0, (dt.datetime.now(tz).date() - dt.date.fromisoformat(since)).days + 1)
         except ValueError:
             days = None
@@ -85,10 +85,7 @@ def weekly(offset: int = 0, user=Depends(current_user)):
         raise HTTPException(422, '只能查看最近一年的周报')
     with connect() as c:
         space = db.setting(c, 'space') or {}
-    try:
-        tz = ZoneInfo(space.get('timezone') or 'Asia/Shanghai')
-    except Exception:
-        tz = ZoneInfo('Asia/Shanghai')
+    tz = db.space_timezone(space)
     today = dt.datetime.now(tz).date()
     monday = today - dt.timedelta(days=today.weekday()) + dt.timedelta(weeks=offset)
     sunday = monday + dt.timedelta(days=6)
@@ -241,7 +238,7 @@ def yearbook(year: int = 0, user=Depends(current_user)):
     """
     with connect() as c:
         space = db.setting(c, 'space')
-    tz = ZoneInfo((space or {}).get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(space)
     current_year = dt.datetime.now(tz).year
     y = year or current_year
     return rev_cache.cached(
@@ -335,10 +332,11 @@ def calendar(month: str = '', user=Depends(current_user)):
 
     2.6.0 性能段 P3：revision 键控缓存——键含用户/月份（计算体 _calendar_compute）。
     """
-    if not re.fullmatch(r'\d{4}-\d{2}', month):
+    valid_month = bool(re.fullmatch(r'\d{4}-\d{2}', month)) and 1 <= int(month[5:7]) <= 12 and 1 <= int(month[:4]) <= 9999
+    if not valid_month:
         with connect() as c:
             space = db.setting(c, 'space')
-        month = dt.datetime.now(ZoneInfo((space or {}).get('timezone', 'Asia/Shanghai'))).strftime('%Y-%m')
+        month = dt.datetime.now(db.space_timezone(space)).strftime('%Y-%m')
     return rev_cache.cached(
         ('calendar', user['id'], month),
         lambda: _calendar_compute(user['id'], month))
@@ -424,8 +422,7 @@ def on_this_day(user=Depends(current_user)):
     """
     with connect() as c:
         space = db.setting(c, 'space')
-    tz_name = (space or {}).get('timezone', 'Asia/Shanghai')
-    now_local = dt.datetime.now(ZoneInfo(tz_name))
+    now_local = dt.datetime.now(db.space_timezone(space))
     today_md = now_local.strftime('-%m-%d')
     today_year = now_local.year
     return rev_cache.cached(

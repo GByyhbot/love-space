@@ -288,7 +288,7 @@ def due_date(value, annual, today):
 def schedule():
     with connect() as c:
         c.execute('BEGIN IMMEDIATE')
-        zone = ZoneInfo(db.setting(c, 'space')['timezone'])
+        zone = db.space_timezone(db.setting(c, 'space'))
         today = dt.datetime.now(zone).date()
         # 2.6.0 性能段 P1：schedule 只关心 surprise/anniversary/wish 三类——
         # 此前全表逐行 body 解码（聊天占记录约 88%，纯浪费）。kind IN 命中
@@ -342,7 +342,7 @@ def habit_reminders(now_dt=None):
     同一个人只入一条通知，补完打卡后也不会再发。两张卡都齐了就彻底安静。
     """
     with connect() as c:
-        zone = ZoneInfo(db.setting(c, 'space')['timezone'])
+        zone = db.space_timezone(db.setting(c, 'space'))
         now_local = now_dt or dt.datetime.now(zone)
         if now_local.hour < 20:
             return
@@ -371,7 +371,7 @@ def deliver():
         rows = c.execute("""SELECT d.*,c.kind,c.config,c.quiet_start,c.quiet_end,c.interval,c.enabled,
           n.title,n.event,n.created,n.seen,n.user_id FROM deliveries d JOIN channels c ON c.id=d.channel_id
           JOIN notices n ON n.id=d.notice_id WHERE d.status='pending' AND d.next_at<=? ORDER BY d.next_at LIMIT 20""", (now(),)).fetchall()
-        hour = dt.datetime.now(ZoneInfo(db.setting(c, 'space')['timezone'])).hour
+        hour = dt.datetime.now(db.space_timezone(db.setting(c, 'space'))).hour
     by_channel = {}
     for row in rows:
         by_channel.setdefault(row['channel_id'], []).append(row)
@@ -560,6 +560,7 @@ def cleanup():
         used.add(space.get('chat_bg_media', ''))
         used.update(db.chat_bg_media_ids(space))
         used.update(row[0] for row in c.execute('SELECT avatar FROM users'))
+        used.update(row[0] for row in c.execute("SELECT DISTINCT media_id FROM import_messages WHERE media_id!=''"))
         used.update(db.pose_ai_media_ids(c))
         # 未关联进任何记录/头像/封面的孤儿附件（上传后放弃发布）：24 小时后回收
         # status='processing' 的正在被转码线程持有，删了就会让它白干一场并把结果写进空气

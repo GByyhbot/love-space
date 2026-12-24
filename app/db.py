@@ -11,6 +11,7 @@ import threading
 import time
 import uuid
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parent.parent
 DATA = Path(os.environ.get('DATA_DIR', ROOT / 'data')).resolve()
@@ -151,6 +152,17 @@ def migrate_media_layout():
 
 def now():
     return time.time()
+
+
+def space_timezone(space=None):
+    """安全解析空间时区；缺失、空串或非法时区名一律回退 Asia/Shanghai。"""
+    name = space.get('timezone') if isinstance(space, dict) else None
+    if isinstance(name, str) and name.strip():
+        try:
+            return ZoneInfo(name.strip())
+        except Exception:
+            pass
+    return ZoneInfo('Asia/Shanghai')
 
 
 # 🔴 peer 时间戳单位口径（轨迹时间戳单位修复令）：peer 全系时间列一律 **unix 秒**。

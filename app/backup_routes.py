@@ -55,7 +55,7 @@ def export_ics(user=Depends(current_user)):
         candidates = [r for r in c.execute('SELECT * FROM records ORDER BY created')
                       if db.visible_record(c, r, user['id'], hidden_albums)]
         rows = serialize_many(c, candidates, user['id'])
-    tz = ZoneInfo((space or {}).get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(space)
     this_year = dt.datetime.now(tz).year
 
     def esc(value):

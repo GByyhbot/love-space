@@ -77,12 +77,13 @@ def save_import_media(user_id, name, data: bytes):
     except Exception:
         return None
     mid = uid()
-    folder = db.media_dir('chat', mime, now())   # 导入聊天媒体定区 chat
+    ts = now()
+    folder = db.media_dir('chat', mime, ts)   # 导入聊天媒体定区 chat
     folder.mkdir(parents=True, exist_ok=True)
     (folder / (mid + suffix)).write_bytes(data)
     with connect() as c:
         c.execute('INSERT INTO media(id,owner,name,mime,size,ext,created,attached,zone) VALUES (?,?,?,?,?,?,?,?,?)',
-                  (mid, user_id, Path(name).name[:200], mime, len(data), suffix, now(), 1, 'chat'))
+                  (mid, user_id, Path(name).name[:200], mime, len(data), suffix, ts, 1, 'chat'))
         # 共享 revision 不用在这里推：imports 的 INSERT 触发器已经推过了
         # （见 db.py 的 revision_imports_insert），对端会收到 refresh 并拉到这些图
     return mid
@@ -131,7 +132,7 @@ def import_create(request: Request, file: UploadFile = File(...), platform: str 
         c.execute('BEGIN IMMEDIATE')
         # 消息按日分组须用空间时区：容器系统时区多为 UTC，直接 fromtimestamp 会把
         # 中国用户晚上 8 点前的消息归到前一天
-        tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+        tz = db.space_timezone(db.setting(c, 'space'))
         c.execute('INSERT INTO imports VALUES (?,?,?,?,?,?,?,?,?,?)',
                   (iid, platform, title, user['id'], dumps(summary['participants']), me,
                    summary['count'], summary['start_at'], summary['end_at'], now()))

@@ -165,7 +165,7 @@ def answer(rid: str, body: TextInput, user=Depends(current_user)):
                   (rid, user['id'], body.content))
         # 2.8.1 补通知覆盖：问答回答此前完全静默。dedupe 按「记录+人+日」——
         # 首次回答必发；同日反复修改答案只提醒一次（避免边改边炸）
-        day = dt.datetime.now(ZoneInfo(db.setting(c, 'space')['timezone'])).date().isoformat()
+        day = dt.datetime.now(db.space_timezone(db.setting(c, 'space'))).date().isoformat()
         db.notice(c, 'activity',
                   notice_title.build_title('answer', None, answer_text=body.content),
                   rid, user['id'], dedupe=f'answer:{rid}:{user["id"]}:{day}')
@@ -178,7 +178,7 @@ def check(rid: str, user=Depends(current_user)):
         row = get_record(c, rid, user)
         if row['kind'] != 'habit':
             raise HTTPException(422, '这不是打卡目标')
-        day = dt.datetime.now(ZoneInfo(db.setting(c, 'space')['timezone'])).date().isoformat()
+        day = dt.datetime.now(db.space_timezone(db.setting(c, 'space'))).date().isoformat()
         inserted = c.execute('INSERT OR IGNORE INTO checks VALUES (?,?,?)',
                              (rid, user['id'], day)).rowcount
         # 2.8.1 补通知覆盖：打卡此前完全静默。只在**真正插入**时发（重复打卡
