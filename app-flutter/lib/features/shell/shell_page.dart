@@ -120,21 +120,21 @@ class _ShellPageState extends ConsumerState<ShellPage> {
         // 通知装配失败绝不影响主链（无权限/插件异常等）
       }
     });
-    // 2.4.3 提交三：冷启动自动检查更新（可观测链：6h 节流+静默+不冒泡）。
-    // 必须异步且隔离（不进首页构建路径）；先清历史安装包再检查。
-    Future.microtask(() async {
-      try {
-        await purgeApkCache();
-        final info = await PackageInfo.fromPlatform();
-        if (!mounted) return;
-        await autoCheckSilently(ref, context, info.version);
-      } catch (_) {
-        // 自动检查异常绝不影响启动/首页
-      }
-    });
-    // 首次安装主动弹出权限引导（使用共用权限清单弹层，仅首次触发一次）
+    // 2.4.3 提交三 + 3.7.8 启动优化：APK 缓存清理与静默检查更新延后到首帧渲染后执行，
+    // 不与冷启动首屏渲染及核心接口争抢磁盘 I/O 与连接；首次安装权限引导同在首帧后跑。
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       _checkFirstInstallPermissions();
+      Future<void>(() async {
+        try {
+          await purgeApkCache();
+          final info = await PackageInfo.fromPlatform();
+          if (!mounted) return;
+          await autoCheckSilently(ref, context, info.version);
+        } catch (_) {
+          // 自动检查异常绝不影响启动/首页
+        }
+      });
     });
   }
 

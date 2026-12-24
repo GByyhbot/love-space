@@ -164,7 +164,7 @@ final routerProvider = Provider<GoRouter>((ref) {
     }
     notifier.value++;
   });
-  return GoRouter(
+  final router = GoRouter(
     initialLocation: '/home',
     refreshListenable: notifier,
     redirect: (context, state) {
@@ -415,6 +415,11 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
     ],
   );
+  ref.onDispose(() {
+    router.dispose();
+    notifier.dispose();
+  });
+  return router;
 });
 
 ThemeData buildAppTheme(

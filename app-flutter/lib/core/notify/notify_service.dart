@@ -158,7 +158,8 @@ class NotifyCoordinator {
     }
     // ⑦ 冷启动通知点击（launch 详情只在 App 冷启动由通知拉起时有值）
     handleColdLaunch();
-    // ⑧ 消费服务判定结果
+    // ⑧ 消费服务判定结果（先移除再注册，避免重入导致重复消费与重复弹窗）
+    FlutterForegroundTask.removeTaskDataCallback(onTaskData);
     FlutterForegroundTask.addTaskDataCallback(onTaskData);
     // ⑨ 2.8.8 L2：每次进壳同步一次本机采集期望态（含待补报重传），失败静默不阻塞
     unawaited(syncPeerCollectorExpected());

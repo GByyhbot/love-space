@@ -49,6 +49,7 @@ Future<void> _tryResumeLocation() async {
 const Duration kReconnectBase = Duration(seconds: 3);
 const Duration kReconnectCap = Duration(seconds: 30);
 const Duration kProbeInterval = Duration(seconds: 10);
+const Duration kProbeBackoffCap = Duration(seconds: 60);
 const Duration kStaleStreamThreshold = Duration(seconds: 25);
 const Duration kForegroundStale = Duration(seconds: 90);
 
@@ -115,6 +116,8 @@ class NotifyTaskHandler extends TaskHandler {
   Timer? _backoffTimer;
   Timer? _probeTimer;
   int _attempt = 0;
+  int _probeConsecutiveFails = 0;
+  DateTime? _nextProbeAt;
   bool _running = false;
   bool _destroyed = false;
   bool _connecting = false;
@@ -145,7 +148,29 @@ class NotifyTaskHandler extends TaskHandler {
   @visibleForTesting
   int get attemptCount => _attempt;
   @visibleForTesting
+  int get probeFailCount => _probeConsecutiveFails;
+  @visibleForTesting
+  bool get hasProbeTimer => _probeTimer?.isActive == true;
+  @visibleForTesting
   bool get hasActiveStream => _sseSub != null;
+
+  void _resetProbeBackoff() {
+    _probeConsecutiveFails = 0;
+    _nextProbeAt = null;
+  }
+
+  void _recordProbeFailure() {
+    _probeConsecutiveFails += 1;
+    final step = (_probeConsecutiveFails - 1).clamp(0, 3);
+    final delayMs = (kProbeInterval.inMilliseconds * (1 << step))
+        .clamp(kProbeInterval.inMilliseconds, kProbeBackoffCap.inMilliseconds);
+    _nextProbeAt = _now().add(Duration(milliseconds: delayMs));
+  }
+
+  void _ensureProbeTimer() {
+    if (_destroyed || !_running || _probeTimer?.isActive == true) return;
+    _probeTimer = Timer.periodic(kProbeInterval, (_) => _probe());
+  }
 
   DateTime _now() => (nowOverride ?? DateTime.now)();
 
@@ -221,13 +246,17 @@ class NotifyTaskHandler extends TaskHandler {
       case 'foreground':
         _foreground = msg['value'] == true;
         _foregroundAt = _now();
-        if (_foreground && _waitingForSession) unawaited(_refreshSession());
+        if (_foreground) {
+          _resetProbeBackoff();
+          if (_waitingForSession) unawaited(_refreshSession());
+        }
       case 'route':
         final newBase = (msg['base'] ?? '').toString();
         if (_token.isNotEmpty && !_waitingForSession && AppConfig.effectiveRoutes.contains(newBase) &&
             newBase != _base) {
           _log('线路切换 → $newBase');
           _base = newBase;
+          _resetProbeBackoff();
           _dio?.close(force: true);
           _dio = null;
           _reconnectNow();
@@ -270,6 +299,8 @@ class NotifyTaskHandler extends TaskHandler {
     }
     _invalidateDelivery();
     _applySession(session);
+    _resetProbeBackoff();
+    _ensureProbeTimer();
     _dio?.close(force: true);
     _dio = null;
     _reconnectNow();
@@ -457,6 +488,7 @@ class NotifyTaskHandler extends TaskHandler {
       return;
     }
     _lastEventAt = _now();
+    _resetProbeBackoff();
     _carry += chunk;
     final parts = _carry.split('\n');
     _carry = parts.removeLast();
@@ -811,7 +843,15 @@ class NotifyTaskHandler extends TaskHandler {
       if (_sessionChecksLeft > 0) {
         _sessionChecksLeft--;
         await _refreshSession();
+      } else {
+        // 401 复核次数耗尽后暂停后台 10s 轮询，待主 isolate 发来 session/foreground 再恢复。
+        _probeTimer?.cancel();
+        _probeTimer = null;
       }
+      return;
+    }
+    final nextAllowed = _nextProbeAt;
+    if (nextAllowed != null && _now().isBefore(nextAllowed)) {
       return;
     }
     final observed = _sseCancel;
@@ -838,6 +878,7 @@ class NotifyTaskHandler extends TaskHandler {
       }
       if (_sseSub != null && _now().difference(_lastEventAt) < kStaleStreamThreshold) return;
       if (code == 200) {
+        _resetProbeBackoff();
         if (_backoffTimer != null || _sseSub == null || stale) {
           _log(stale ? 'SSE 假死 >=25s 且探针通，强掐重连' : '探针成功，立即重连');
           _forceTearDownConnection();
@@ -845,9 +886,12 @@ class NotifyTaskHandler extends TaskHandler {
           // 同一个未完成的 Future，卡住的建连便无法再次被 25 秒看门狗取消。
           unawaited(_connect());
         }
+      } else {
+        _recordProbeFailure();
       }
     } catch (_) {
-      // 探测失败：等下一轮
+      // 探测失败：按指数退避跳过后续高频轮询，降低断网后台耗电。
+      _recordProbeFailure();
     }
   }
 
@@ -895,7 +939,9 @@ class NotifyTaskHandler extends TaskHandler {
     _destroyed = true;
     _running = false;
     _forceTearDownConnection();
+    _resetProbeBackoff();
     _probeTimer?.cancel();
+    _probeTimer = null;
     _dio?.close(force: true);
     _dio = null;
   }

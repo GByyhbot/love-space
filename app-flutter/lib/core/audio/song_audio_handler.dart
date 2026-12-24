@@ -164,6 +164,7 @@ class SongAudioHandler extends BaseAudioHandler {
 
   final AudioPlayer _player;
   StreamSubscription<PlayerState>? _stateSub;
+  StreamSubscription<PlaybackEvent>? _eventSub;
   SongQueue _queue = SongQueue(const [], queueMode: false, index: -1);
   bool _observed = false;
   Future<String> Function(SongItem)? _resolve;
@@ -221,6 +222,7 @@ class SongAudioHandler extends BaseAudioHandler {
     _resolve = resolve;
     if (_observed) return;
     unawaited(_stateSub?.cancel());
+    unawaited(_eventSub?.cancel());
     _observed = true;
     _stateSub = _player.playerStateStream.listen((st) {
       if (current == null || _loading || error != null) return;
@@ -230,7 +232,7 @@ class SongAudioHandler extends BaseAudioHandler {
       }
       _broadcast(playing: st.playing);
     });
-    _player.playbackEventStream.listen(
+    _eventSub = _player.playbackEventStream.listen(
       (event) {
         if (current == null || _loading || error != null) return;
         if (event.duration != null && mediaItem.value?.duration != event.duration) {
@@ -242,6 +244,21 @@ class SongAudioHandler extends BaseAudioHandler {
         if (!_loading && current != null) _fail(e);
       },
     );
+  }
+
+  /// 释放内部订阅、定时休眠与底层播放器，避免测试或容器销毁时泄漏。
+  Future<void> dispose() async {
+    ++_generation;
+    _observed = false;
+    onChange = null;
+    _timer?.cancel();
+    _timer = null;
+    sleepAt = null;
+    await _stateSub?.cancel();
+    _stateSub = null;
+    await _eventSub?.cancel();
+    _eventSub = null;
+    await _player.dispose();
   }
 
   void _fail(Object e) {

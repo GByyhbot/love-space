@@ -29,6 +29,7 @@ void main() {
   test('SseClient 退避期间收到 baseProvider 换线通知时立即重连新线路', () async {
     var activeBase = 'https://route-a.invalid';
     final requestedBases = <String>[];
+    final failedOnA = Completer<void>();
     final connectedOnB = Completer<void>();
     final streamB = StreamController<Uint8List>.broadcast();
     addTearDown(streamB.close);
@@ -44,6 +45,7 @@ void main() {
         dio.httpClientAdapter = _FnAdapter((opts) async {
           requestedBases.add(opts.baseUrl);
           if (opts.baseUrl == 'https://route-a.invalid') {
+            if (!failedOnA.isCompleted) failedOnA.complete();
             throw DioException(
               requestOptions: opts,
               type: DioExceptionType.connectionError,
@@ -66,16 +68,21 @@ void main() {
     addTearDown(sseSub.close);
 
     container.read(sseProvider.notifier).start();
-    // 等待 route-a 失败并进入 3s 退避（此时 _streamBase 已被清空，但 _lastBase 保留）。
-    await Future<void>.delayed(const Duration(milliseconds: 80));
+    // 精准等待 route-a 失败并进入 3s 退避，不依赖固定 80ms 墙钟。
+    await failedOnA.future.timeout(const Duration(seconds: 3));
+    for (var i = 0; i < 40 && container.read(sseProvider).phase != SsePhase.idle; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(requestedBases, ['https://route-a.invalid']);
     expect(container.read(sseProvider).phase, SsePhase.idle);
 
     // 模拟五线路自动切到 route-b，远早于 3s 退避到期。
     activeBase = 'https://route-b.invalid';
     container.invalidate(baseProvider);
-    await connectedOnB.future.timeout(const Duration(milliseconds: 500));
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    await connectedOnB.future.timeout(const Duration(seconds: 2));
+    for (var i = 0; i < 40 && container.read(sseProvider).phase != SsePhase.connected; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    }
     expect(requestedBases, ['https://route-a.invalid', 'https://route-b.invalid']);
     expect(container.read(sseProvider).phase, SsePhase.connected);
     container.read(sseProvider.notifier).stop();
