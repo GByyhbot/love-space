@@ -37,15 +37,19 @@ class _StaggerInState extends State<StaggerIn>
   // 延迟用 Interval 曲线实现（控制器一次 forward 到底）——不用
   // Future.delayed（真定时器在测试树销毁时挂 pending，首测实证）。
   static const _anim = Duration(milliseconds: 260);
-  late final AnimationController _c = AnimationController(
-      vsync: this, duration: kStaggerCap + _anim);
 
-  double get _delayFraction {
-    final ms = (widget.index * kStaggerStep.inMilliseconds)
-        .clamp(0, kStaggerCap.inMilliseconds);
-    return (widget.enable ? ms : kStaggerCap.inMilliseconds) /
-        (kStaggerCap.inMilliseconds + _anim.inMilliseconds);
-  }
+  int get _delayMs => widget.enable
+      ? (widget.index * kStaggerStep.inMilliseconds)
+          .clamp(0, kStaggerCap.inMilliseconds)
+      : 0;
+
+  late final int _totalMs = _delayMs + _anim.inMilliseconds;
+  late final AnimationController _c = AnimationController(
+    vsync: this,
+    duration: Duration(milliseconds: _totalMs),
+  );
+
+  double get _delayFraction => _delayMs / _totalMs;
 
   @override
   void didChangeDependencies() {

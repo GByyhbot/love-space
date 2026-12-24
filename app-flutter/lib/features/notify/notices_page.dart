@@ -87,8 +87,15 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       if (!current()) return;
       final List<NoticeItem> notices = await svc.loadNotices();
       if (!current()) return;
+      final counts = <String, int>{};
+      for (final n in notices) {
+        if (n.event != 'chat') {
+          counts[n.event] = (counts[n.event] ?? 0) + 1;
+        }
+      }
       setState(() {
         _notices = notices;
+        _expandedEvents.removeWhere((e) => (counts[e] ?? 0) <= 1);
         _loading = false;
         _pageError = null;
       });
@@ -529,75 +536,101 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
                     thickness: 0.6,
                     color: dividerColor,
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 2, 6, 2),
-                    child: Row(
-                      children: [
-                        if (unreadCount > 0) ...[
-                          Container(
-                            key: ValueKey('notices-group-unread-$event'),
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 8,
-                              vertical: 3,
-                            ),
-                            decoration: BoxDecoration(
-                              color: colors.primaryContainer.withValues(alpha: 0.75),
-                              borderRadius: BorderRadius.circular(999),
-                            ),
-                            child: Text(
-                              '$unreadCount 条未读',
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: colors.onPrimaryContainer,
-                                fontWeight: FontWeight.w600,
+                  InkWell(
+                    key: ValueKey('notices-footer-$event'),
+                    onTap: () => setState(() {
+                      if (expanded) {
+                        _expandedEvents.remove(event);
+                      } else {
+                        _expandedEvents.add(event);
+                      }
+                    }),
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 4, 8, 4),
+                      child: SizedBox(
+                        width: double.infinity,
+                        child: Wrap(
+                          alignment: WrapAlignment.spaceBetween,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          spacing: 6,
+                          runSpacing: 2,
+                          children: [
+                            if (unreadCount > 0)
+                              Wrap(
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: 4,
+                                runSpacing: 2,
+                                children: [
+                                  Container(
+                                    key: ValueKey('notices-group-unread-$event'),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: colors.primaryContainer
+                                          .withValues(alpha: 0.75),
+                                      borderRadius: BorderRadius.circular(999),
+                                    ),
+                                    child: Text(
+                                      '$unreadCount 条未读',
+                                      style: theme.textTheme.labelSmall?.copyWith(
+                                        color: colors.onPrimaryContainer,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                  ),
+                                  TextButton(
+                                    key: ValueKey('notices-group-read-$event'),
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 8,
+                                      ),
+                                    ),
+                                    onPressed: (_busy || _deleting || _opening)
+                                        ? null
+                                        : () => _markGroupRead(event),
+                                    child: const Text('本组已读'),
+                                  ),
+                                ],
+                              )
+                            else
+                              const SizedBox.shrink(),
+                            TextButton(
+                              key: ValueKey('notices-expand-$event'),
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(horizontal: 10),
+                              ),
+                              onPressed: () => setState(() {
+                                if (expanded) {
+                                  _expandedEvents.remove(event);
+                                } else {
+                                  _expandedEvents.add(event);
+                                }
+                              }),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(expanded ? '收起' : '还有 ${notices.length - 1} 条'),
+                                  const SizedBox(width: 2),
+                                  AnimatedRotation(
+                                    turns: expanded ? 0.5 : 0.0,
+                                    duration: motion
+                                        ? const Duration(milliseconds: 200)
+                                        : Duration.zero,
+                                    child: const Icon(
+                                      Icons.keyboard_arrow_down_rounded,
+                                      size: 18,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          TextButton(
-                            key: ValueKey('notices-group-read-$event'),
-                            style: TextButton.styleFrom(
-                              visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
-                            ),
-                            onPressed: (_busy || _deleting || _opening)
-                                ? null
-                                : () => _markGroupRead(event),
-                            child: const Text('本组已读'),
-                          ),
-                        ],
-                        const Spacer(),
-                        TextButton(
-                          key: ValueKey('notices-expand-$event'),
-                          style: TextButton.styleFrom(
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                          ),
-                          onPressed: () => setState(() {
-                            if (expanded) {
-                              _expandedEvents.remove(event);
-                            } else {
-                              _expandedEvents.add(event);
-                            }
-                          }),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(expanded ? '收起' : '还有 ${notices.length - 1} 条'),
-                              const SizedBox(width: 2),
-                              AnimatedRotation(
-                                turns: expanded ? 0.5 : 0.0,
-                                duration: motion
-                                    ? const Duration(milliseconds: 200)
-                                    : Duration.zero,
-                                child: const Icon(
-                                  Icons.keyboard_arrow_down_rounded,
-                                  size: 18,
-                                ),
-                              ),
-                            ],
-                          ),
+                          ],
                         ),
-                      ],
+                      ),
                     ),
                   ),
                 ],

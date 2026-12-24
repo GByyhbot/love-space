@@ -83,8 +83,9 @@ def _safety_copy():
     source = db.DATA / 'love.db'
     stamp = dt.datetime.now(dt.timezone.utc).strftime('%Y%m%d-%H%M%S')
     target = db.DATA / f'love.db.before-period-split-{stamp}'
-    src = sqlite3.connect(source)
+    src = sqlite3.connect(source, timeout=30)
     try:
+        src.execute('PRAGMA busy_timeout=30000')
         dst = sqlite3.connect(target)
         try:
             src.backup(dst)
