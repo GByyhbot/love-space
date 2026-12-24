@@ -797,7 +797,7 @@ def validate_telemetry(kind, payload):
 
 def _hourly_for_snapshot(c, day, windows):
     """按空间时区把亮屏窗口切分到当日 24 小时桶（秒）。"""
-    tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(db.setting(c, 'space'))
     start = dt.datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz).timestamp()
     hourly = [0] * 24
     for pair in windows:
@@ -1044,7 +1044,7 @@ def telemetry_allowed(kind, payload, policy, now=None):
 
 def _space_day(c, ts):
     """把 unix 秒按空间时区折算成 YYYY-MM-DD（与 events/track 按日查询同口径）。"""
-    tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(db.setting(c, 'space'))
     return dt.datetime.fromtimestamp(float(ts), tz).strftime('%Y-%m-%d')
 
 
@@ -1363,7 +1363,7 @@ def _save_collector_stale_state(c, user_id, state):
 def check_collector_stale(c, now_ts=None):
     """L2 定位断联巡检：四条件全满足才武装，精准通知机主本人并支持 12h 复报与恢复销警。"""
     ts = float(now_ts if now_ts is not None else time.time())
-    tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    tz = db.space_timezone(db.setting(c, 'space'))
     local_hour = dt.datetime.fromtimestamp(ts, tz).hour
     is_day = COLLECTOR_DAY_START_HOUR <= local_hour < COLLECTOR_DAY_END_HOUR
 

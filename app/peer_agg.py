@@ -40,7 +40,7 @@ DAY_SEC = 86400.0
 
 
 def space_tz(c):
-    return ZoneInfo((db.setting(c, 'space') or {}).get('timezone', 'Asia/Shanghai'))
+    return db.space_timezone(db.setting(c, 'space'))
 
 
 def day_bounds(c, day):

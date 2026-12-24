@@ -440,9 +440,14 @@ def _prepare_restored_media(conn, destination):
 
 
 def _verify_restored_payload(restored: Path, raw_key: bytes) -> dict:
-    """用恢复目录里的 secret.key 真实校验核心表可读性与加密记录可解密性。"""
-    from .security import private_record_decrypt_with_key
+    """用恢复目录里的 secret.key 真实校验核心表可读性与加密记录/渠道配置可解密性。"""
+    from .security import (
+        PURPOSE_CHANNEL_CONFIG,
+        decrypt_with_key_fallback,
+        private_record_decrypt_with_key,
+    )
     encrypted_checked = 0
+    channels_checked = 0
     conn = sqlite3.connect(restored / 'love.db')
     conn.row_factory = sqlite3.Row
     try:
@@ -462,6 +467,12 @@ def _verify_restored_payload(restored: Path, raw_key: bytes) -> dict:
                 json.loads(private_record_decrypt_with_key(
                     raw_key, row['id'], row['kind'], payload['_private_record']))
                 encrypted_checked += 1
+        if 'channels' in tables:
+            for row in conn.execute('SELECT config FROM channels'):
+                if row['config']:
+                    json.loads(decrypt_with_key_fallback(
+                        raw_key, PURPOSE_CHANNEL_CONFIG, str(row['config']).encode()))
+                    channels_checked += 1
     finally:
         conn.close()
     period_records = 0
@@ -488,6 +499,7 @@ def _verify_restored_payload(restored: Path, raw_key: bytes) -> dict:
         'media': media,
         'period_records': period_records,
         'encrypted_checked': encrypted_checked,
+        'channels_checked': channels_checked,
     }
 
 

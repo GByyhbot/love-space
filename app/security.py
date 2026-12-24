@@ -81,6 +81,17 @@ def cipher(purpose=None):
     return f
 
 
+def decrypt_with_key_fallback(raw_key: bytes, purpose: bytes, sealed: bytes) -> bytes:
+    """使用显式提供的 secret.key 原始字节按用途解密，失败回退主密钥，不污染全局缓存。"""
+    material = HKDF(algorithm=SHA256(), length=32, salt=None,
+                    info=purpose).derive(base64.urlsafe_b64decode(raw_key))
+    derived = Fernet(base64.urlsafe_b64encode(material))
+    try:
+        return derived.decrypt(sealed)
+    except InvalidToken:
+        return Fernet(raw_key).decrypt(sealed)
+
+
 def decrypt_with_fallback(purpose, sealed: bytes):
     """先按新用途解，解不开再退回主密钥。
 

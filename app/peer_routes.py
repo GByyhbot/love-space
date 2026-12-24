@@ -317,10 +317,11 @@ def peer_state_daily(date: str = '', user=Depends(current_user)):
     与「应用使用时长」是两件事，别混）。
     """
     with connect() as c:
-        tz_default = ZoneInfo((db.setting(c, 'space') or {}).get(
-            'timezone', 'Asia/Shanghai'))
+        tz_default = db.space_timezone(db.setting(c, 'space'))
     day = date or dt.datetime.now(tz_default).strftime('%Y-%m-%d')
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
         raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
     with connect() as c:
         mine_on = peer.load_settings(c, user['id'])['events']
@@ -409,10 +410,11 @@ def peer_policy_audit(limit: int = 100, user=Depends(current_user)):
 def peer_events_list(date: str = '', user=Depends(current_user)):
     """按日双方报备事件流（动态流页；按属主 policy 裁剪，停用/关闭明示）。"""
     with connect() as c:
-        tz_default = ZoneInfo((db.setting(c, 'space') or {}).get(
-            'timezone', 'Asia/Shanghai'))
+        tz_default = db.space_timezone(db.setting(c, 'space'))
     day = date or dt.datetime.now(tz_default).strftime('%Y-%m-%d')
-    if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
         raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
     with connect() as c:
         mine_on = peer.load_settings(c, user['id'])['events']
@@ -420,8 +422,7 @@ def peer_events_list(date: str = '', user=Depends(current_user)):
         theirs_on = peer.load_settings(c, pid)['events']
         peer_policy = peer.load_policy(c, pid)
         halt = peer.halt_state(peer_policy)
-        tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone',
-                                                        'Asia/Shanghai'))
+        tz = db.space_timezone(db.setting(c, 'space'))
         start = dt.datetime.strptime(day, '%Y-%m-%d').replace(tzinfo=tz).timestamp()
         end = start + 86400
         rows = []
