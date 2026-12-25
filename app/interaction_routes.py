@@ -122,7 +122,7 @@ def like(rid: str, user=Depends(current_user)):
         # 2.6.0 P10：likes/comments 表没有 revision 触发器——yearbook 聚合
         # 含赞/评计数（rev_cache 键控缓存），写路径必须显式推进 content_revision
         # 失效缓存（机主口径「写路径显式失效」的同族落地）。
-        db.bump_shared(c)
+        db.bump_shared(c, chat_only=(row['kind'] == 'chat'))
     return {'ok': True}
 
 
@@ -137,7 +137,7 @@ def comment(rid: str, body: TextInput, user=Depends(current_user)):
         cid = uid()
         c.execute('INSERT INTO comments VALUES (?,?,?,?,?)', (cid, rid, user['id'], body.content, now()))
         # 2.6.0 P10：同上——comments 无触发器，显式失效聚合缓存
-        db.bump_shared(c)
+        db.bump_shared(c, chat_only=(row['kind'] == 'chat'))
         if row['kind'] not in db.PRIVATE:
             # 2.8.1 明文：带评论摘录；只通知被评论的记录作者——
             # 自己评论自己的记录时 recipient 命中 actor，db.notice 自然跳过

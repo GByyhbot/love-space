@@ -408,6 +408,10 @@ def init():
         # content_revision 的语义保持不变（仍然涵盖一切），老客户端继续按整站刷新。
         c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('chat_revision',0)")
         c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('other_revision',0)")
+        # 3.8.5：总览进程内缓存（rev_cache）独立版本——排除高频 chat，
+        # 避免每条聊天消息击穿 dashboard/yearbook/calendar/on-this-day 全表聚合缓存。
+        # 仅作进程内缓存校验，不通过 SSE 对外暴露，故私密记录变更亦可安全推进。
+        c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('overview_revision',0)")
         # 2.8.0 定位守护：peer 状态版本号（位置/报备更新时 bump，驱动 SSE 第 7 段
         # peer 事件——不 bump content_revision，客户端只刷地图标记不整站刷新）。
         c.execute("INSERT OR IGNORE INTO app_state(key,value) VALUES ('peer_revision',0)")
@@ -594,6 +598,60 @@ def init():
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
         CREATE TRIGGER IF NOT EXISTS revision_imports_delete AFTER DELETE ON imports
           BEGIN UPDATE app_state SET value=value+1 WHERE key='content_revision'; END;
+        -- 3.8.5：overview_revision 触发器组——除 kind='chat' 外的一切内容变更均推进，
+        -- 保证发聊天不击穿总览缓存，发动态/私密/评论/赞/问答/打卡/设置等均立即失效。
+        CREATE TRIGGER IF NOT EXISTS revision_overview_records_insert AFTER INSERT ON records
+          WHEN NEW.kind <> 'chat'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_records_update AFTER UPDATE ON records
+          WHEN NEW.kind <> 'chat' OR OLD.kind <> 'chat'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_records_delete AFTER DELETE ON records
+          WHEN OLD.kind <> 'chat'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_likes_insert AFTER INSERT ON likes
+          WHEN NOT EXISTS (SELECT 1 FROM records WHERE id=NEW.record_id AND kind='chat')
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_likes_delete AFTER DELETE ON likes
+          WHEN NOT EXISTS (SELECT 1 FROM records WHERE id=OLD.record_id AND kind='chat')
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_comments_insert AFTER INSERT ON comments
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_comments_update AFTER UPDATE ON comments
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_comments_delete AFTER DELETE ON comments
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_answers_insert AFTER INSERT ON answers
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_answers_update AFTER UPDATE ON answers
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_answers_delete AFTER DELETE ON answers
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_checks_insert AFTER INSERT ON checks
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_checks_delete AFTER DELETE ON checks
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_settings_insert AFTER INSERT ON settings
+          WHEN NEW.key <> 'watch'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_settings_update AFTER UPDATE ON settings
+          WHEN NEW.key <> 'watch'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_settings_delete AFTER DELETE ON settings
+          WHEN OLD.key <> 'watch'
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_users_insert AFTER INSERT ON users
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_users_update AFTER UPDATE ON users
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_users_delete AFTER DELETE ON users
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_imports_insert AFTER INSERT ON imports
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_imports_update AFTER UPDATE ON imports
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
+        CREATE TRIGGER IF NOT EXISTS revision_overview_imports_delete AFTER DELETE ON imports
+          BEGIN UPDATE app_state SET value=value+1 WHERE key='overview_revision'; END;
         ''')
         c.execute('CREATE INDEX IF NOT EXISTS comments_record_created ON comments(record_id,created)')
         c.execute('CREATE INDEX IF NOT EXISTS records_author_kind_created ON records(author,kind,created DESC)')
@@ -1128,9 +1186,14 @@ def media_ids(body):
     return body.get('media', [])
 
 
-def bump_shared(c):
-    """推进共享 revision：让双方的 SSE 都收到 refresh。"""
+def bump_shared(c, *, chat_only: bool = False):
+    """推进共享 revision：让双方的 SSE 都收到 refresh。
+
+    chat_only=True 时仅推进 content_revision（不击穿总览 overview_revision 缓存）。
+    """
     c.execute("UPDATE app_state SET value=value+1 WHERE key='content_revision'")
+    if not chat_only:
+        c.execute("UPDATE app_state SET value=value+1 WHERE key='overview_revision'")
 
 
 def media_shared_visible(c, mid):

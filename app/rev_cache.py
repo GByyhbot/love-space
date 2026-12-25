@@ -17,18 +17,24 @@ content_revision 前置校验——revision 由 SQLite 触发器在一切内容�
 
 from . import db
 
-# {'rev': 上次见到的 content_revision, 'data': {键: 结果}}
+# {'rev': 上次见到的 overview_revision, 'data': {键: 结果}}
 _rev_cache = {'rev': -1, 'data': {}}
 
 
 def current_revision(c=None):
-    """当前内容版本号（app_state 单行；c 可传入已有连接复用）。"""
-    if c is not None:
-        return int(c.execute(
-            "SELECT value FROM app_state WHERE key='content_revision'").fetchone()[0])
-    with db.connect() as conn:
+    """当前总览缓存版本号（overview_revision，排除高频聊天写入；缺失时回退 content_revision）。"""
+    def _read(conn):
+        row = conn.execute(
+            "SELECT value FROM app_state WHERE key='overview_revision'").fetchone()
+        if row is not None:
+            return int(row[0])
         return int(conn.execute(
             "SELECT value FROM app_state WHERE key='content_revision'").fetchone()[0])
+
+    if c is not None:
+        return _read(c)
+    with db.connect() as conn:
+        return _read(conn)
 
 
 def cached(key, compute):
