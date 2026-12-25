@@ -187,6 +187,7 @@ def put_report_presets(body: PresetsIn, u=Depends(security.current_user)):
 def upload_usage_snapshot(body: UsageSnapshotIn, u=Depends(security.current_user)):
     user_id = u['id']
     with db.connect() as c:
+        c.execute('BEGIN IMMEDIATE')
         if not peer.load_settings(c, user_id)['events']:
             raise HTTPException(status_code=422, detail='报备事件共享已关闭')
         policy = peer.load_policy(c, user_id)

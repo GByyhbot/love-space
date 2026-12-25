@@ -216,6 +216,17 @@ object PeerLocNative {
         return resumed
     }
 
+    /** 3.8.5：WorkManager 看门狗恢复口与机制 A 同口径，缺后台始终定位权限时不强启。 */
+    internal fun resumeFromWatchdog(ctx: Context): Boolean {
+        val fine = fineGranted(ctx)
+        val background = backgroundGranted(ctx)
+        if (!fine || !background) {
+            LocationRecoveryDiagnostics.recordResumeBranch(if (!fine) "fine_denied" else "background_denied")
+            return false
+        }
+        return ensureResumedFromPersisted(ctx)
+    }
+
     fun readLocationSource(ctx: Context): String =
         ctx.getSharedPreferences(PREF_LOC, Context.MODE_PRIVATE)
             .getString(KEY_SOURCE, SOURCE_AMAP) ?: SOURCE_AMAP
@@ -1411,6 +1422,7 @@ object PeerLocNative {
             var ok = false
             var accepted = 0
             var selfHeal = false
+            var authRevoked = false
             var failure: String? = null
             var connection: HttpURLConnection? = null
             try {
@@ -1437,8 +1449,12 @@ object PeerLocNative {
                     }
                 } else {
                     failure = "HTTP $code"
-                    // 上报者开关关闭 422 → 端上自愈：停报清队列（提示词对齐修订 6）
+                    // 上报者开关关闭 422 或会话失效 401 → 端上自愈：停报、清队列、清安全凭据并取消看门狗
                     if (code == 422) selfHeal = true
+                    if (code == 401) {
+                        selfHeal = true
+                        authRevoked = true
+                    }
                 }
             } catch (e: Exception) {
                 failure = e.javaClass.simpleName
@@ -1453,7 +1469,14 @@ object PeerLocNative {
                 if (selfHeal) {
                     queue.clear()
                     stop()
-                    log("422 -> self-heal: stop & clear")
+                    val ctx = appContext
+                    if (ctx != null) {
+                        L1SecureStore.clearAll(ctx)
+                        LocationWatchdog.cancelWatchdog(ctx)
+                    }
+                    if (authRevoked) sessionCookie = null
+                    log(if (authRevoked) "401 -> self-heal: stop, clear credentials & cancel watchdog"
+                        else "422 -> self-heal: stop, clear persisted expected_on & cancel watchdog")
                 } else if (ok) {
                     // 按快照 id 从队头移除（只删本次提交的；队头已变则停手）
                     for (id in ids) {

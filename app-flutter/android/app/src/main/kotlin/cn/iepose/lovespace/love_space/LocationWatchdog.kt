@@ -10,6 +10,8 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * L1 被杀自恢复 · 机制 B：WorkManager 周期看门狗（Muse 2026-12-01）。
@@ -99,7 +101,8 @@ class LocationWatchdogWorker(
             action = when {
                 !expectedOn -> "expected_off"
                 running -> "already_running"
-                collector.ensureResumedFromPersisted(ctx) -> "resumed"
+                // 高德 SDK 与队列状态要求主线程 Looper
+                withContext(Dispatchers.Main) { collector.resumeFromWatchdog(ctx) } -> "resumed"
                 else -> "resume_failed"
             }
             Result.success()

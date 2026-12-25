@@ -22,8 +22,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/api/api_client.dart' as api;
 import '../../core/peer/peer_permissions.dart';
+import '../../core/peer/peer_report_queue.dart' show reportOutbox;
 import '../../core/peer/peer_state_collector.dart'
-    show openUsageAccessSettings, pullUsageSamples;
+    show openUsageAccessSettings, pullUsageSamples, syncUsageDays;
 import '../../core/peer/peer_usage_data.dart';
 import '../../core/peer/state_event_text.dart'
     show durationTextZh, usageDeltaText;
@@ -70,8 +71,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
     WidgetsBinding.instance.addObserver(this);
     Future.microtask(() async {
       await _loadPerms();
-      await pullUsageSamples();
-      await _load();
+      await _refreshUsageAndLoad();
     });
   }
 
@@ -84,10 +84,22 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
-      unawaited(pullUsageSamples());
       unawaited(_loadPerms());
-      unawaited(_load());
+      unawaited(_refreshUsageAndLoad());
     }
+  }
+
+  Future<void> _refreshUsageAndLoad() async {
+    final pulled = await pullUsageSamples();
+    final synced = await syncUsageDays(days: 1);
+    if (pulled > 0 || synced > 0) {
+      try {
+        final dio = await ref.read(api.dioProvider.future);
+        await reportOutbox.flush(dio).timeout(const Duration(seconds: 3));
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    await _load();
   }
 
   Future<void> _loadPerms() async {
@@ -145,7 +157,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         backgroundColor: theme.brightness == Brightness.dark
             ? cs.surfaceContainerHigh
             : cs.surface,
-        onRefresh: _load,
+        onRefresh: _refreshUsageAndLoad,
         child: ListView(
           physics: const AlwaysScrollableScrollPhysics(),
           padding: EdgeInsets.fromLTRB(

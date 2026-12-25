@@ -327,6 +327,7 @@ Future<int> syncUsageDays({
   int days = 7,
   String tzId = 'Asia/Shanghai',
 }) async {
+  if (!_acceptSamples) return 0;
   try {
     final r = await _stateChannel.invokeMethod<Map<Object?, Object?>>(
       'syncUsageDays',
@@ -510,9 +511,12 @@ Future<void> peerStateCollectionAutoStart({
       return;
     }
     if (!peerVerifyOn) onFailure?.call('定位未恢复，请在报备设置中检查权限');
-    // 不在重新授权后补交此前停用期间的历史用量。
+    // 不在重新授权后补交此前停用期间的历史用量；已授权恢复时执行 7 天快照自愈回补。
     if (revision != _revision || !await hasPeerConsent()) return;
     if (revision == _revision) await pullUsageSamples();
+    if (revision == _revision && await hasPeerConsent()) {
+      await syncUsageDays(days: 7);
+    }
   } catch (_) {
     if (revision != _revision) return;
     await stopPeerSharing();

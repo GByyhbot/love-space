@@ -14,6 +14,7 @@ class LoveSpaceApplication : Application() {
         super.onCreate()
         LocationRecoveryDiagnostics.recordPluginState(this, "application")
         FgsLocationRecovery.registerOnce(this)
+        DeviceStateChannel.registerForFgsOnce(this)
         LocationRecoveryDiagnostics.recordPreviousExit(this)
     }
 }

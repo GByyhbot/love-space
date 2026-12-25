@@ -59,7 +59,7 @@ class PeerCurrentApp {
     return PeerCurrentApp(
       app: app,
       masked: j['masked'] == true,
-      since: (j['since'] as num?)?.toDouble(),
+      since: ((j['since'] ?? j['start']) as num?)?.toDouble(),
       ts: (j['ts'] as num?)?.toDouble(),
       sec: (j['sec'] as num?)?.toInt(),
     );
