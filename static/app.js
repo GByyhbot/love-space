@@ -77,13 +77,31 @@ async function clearPrivateSession(userId) {
 }
 
 async function api(path, options = {}) {
- const result = await fetch('/api' + path, {...options, headers:{'Content-Type':'application/json','X-Love-Space':'1',...(options.headers || {})}});
- if (!result.ok) {
-  let data; try {data = await result.json();} catch {data = {};}
-  if (result.status === 401 && state.me) {const userId=state.me.user.id;state.me=null;await clearPrivateSession(userId);await boot();}
-  throw new Error(typeof data.detail === 'string' ? data.detail : '请检查输入，稍后再试');
+ const timeoutMs = options.timeoutMs ?? 30000;
+ const { timeoutMs: _unusedTimeout, ...fetchOpts } = options;
+ const ownsController = !fetchOpts.signal && typeof AbortController !== 'undefined';
+ const controller = ownsController ? new AbortController() : null;
+ const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
+ try {
+  const result = await fetch('/api' + path, {
+   ...fetchOpts,
+   signal: fetchOpts.signal || (controller ? controller.signal : undefined),
+   headers: { 'Content-Type': 'application/json', 'X-Love-Space': '1', ...(fetchOpts.headers || {}) },
+  });
+  if (!result.ok) {
+   let data; try {data = await result.json();} catch {data = {};}
+   if (result.status === 401 && state.me) {const userId=state.me.user.id;state.me=null;await clearPrivateSession(userId);await boot();}
+   throw new Error(typeof data.detail === 'string' ? data.detail : '请检查输入，稍后再试');
+  }
+  return result.json();
+ } catch (e) {
+  if (ownsController && e && e.name === 'AbortError') {
+   throw new Error('请求超时，请检查网络后重试');
+  }
+  throw e;
+ } finally {
+  if (timer) clearTimeout(timer);
  }
- return result.json();
 }
 const post = (path, data={}) => api(path,{method:'POST',body:JSON.stringify(data)});
 const put = (path, data={}) => api(path,{method:'PUT',body:JSON.stringify(data)});
@@ -767,7 +785,7 @@ function homePage() {
 function mediaMarkup(media=[]) {
  if(!media.length)return '';
  const VOICE_ICON='<svg class="v-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5v5c0 .55.45 1 1 1h3.2L12 19.4V4.6L7.2 8.5H4c-.55 0-1 .45-1 1Z" fill="currentColor"/><path class="v-w1" d="M15.5 8.7a4.7 4.7 0 0 1 0 6.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/><path class="v-w2" d="M18.2 6.2a8.4 8.4 0 0 1 0 11.6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg>';
- return `<div class="media-grid ${media.length===1?'single':''}">${media.map(m=>m.mime.startsWith('image/')?`<button data-action="photo" data-id="${m.id}" aria-label="查看照片 ${esc(m.name)}"><img loading="lazy" src="/media/${m.id}?preview=true" alt="${esc(m.name)}"></button>`:m.mime.startsWith('video/')?`<button class="media-video" data-action="video" data-id="${m.id}" aria-label="播放视频 ${esc(m.name)}"><video muted playsinline preload="metadata" poster="/media/${m.id}?poster=true" src="/media/${m.id}?preview=true"></video><span class="play-badge"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></button>`:`<button type="button" class="voice-chip" data-voice-play aria-label="播放语音">${VOICE_ICON}<b class="voice-dur">--</b><audio class="voice-audio" preload="metadata" src="/media/${m.id}?preview=true"></audio></button>`).join('')}</div>`;
+ return `<div class="media-grid ${media.length===1?'single':''}">${media.map(m=>{const safeId=esc(m.id),urlId=encodeURIComponent(m.id);return m.mime.startsWith('image/')?`<button data-action="photo" data-id="${safeId}" aria-label="查看照片 ${esc(m.name)}"><img loading="lazy" src="/media/${urlId}?preview=true" alt="${esc(m.name)}"></button>`:m.mime.startsWith('video/')?`<button class="media-video" data-action="video" data-id="${safeId}" aria-label="播放视频 ${esc(m.name)}"><video muted playsinline preload="metadata" poster="/media/${urlId}?poster=true" src="/media/${urlId}?preview=true"></video><span class="play-badge"><svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg></span></button>`:`<button type="button" class="voice-chip" data-voice-play aria-label="播放语音">${VOICE_ICON}<b class="voice-dur">--</b><audio class="voice-audio" preload="metadata" src="/media/${urlId}?preview=true"></audio></button>`;}).join('')}</div>`;
 }
 /* 微信式语音消息：点击整条气泡播放；原生 <audio controls> 在 Android WebView 里样式不可控，已弃用 */
 const fmtVoiceTime=s=>{if(!isFinite(s)||s<=0)return "0''";return s<60?Math.round(s)+"''":Math.floor(s/60)+':'+String(Math.floor(s%60)).padStart(2,'0');};
@@ -1112,9 +1130,9 @@ function importMsgRows(items){
  let lastDay='';
  return items.map(m=>{
   let sep='';
-  if(m.day&&m.day!==lastDay){lastDay=m.day;sep=`<div class="chat-day">${m.day}</div>`;}else if(m.day){lastDay=m.day;}
-  const body=m.kind==='text'?esc(m.content):(m.media_id?`<img class="import-msg-image" src="/media/${m.media_id}?preview=true" alt="聊天图片" loading="lazy">`:`<span class="import-placeholder">${kindPlaceholder[m.kind]||esc(m.content)}</span>`);
-  const toDraft=m.kind==='text'&&m.content?`<button data-action="import-to-draft" data-content="${esc(m.content.slice(0,500))}" data-day="${m.day||''}">记入时光</button>`:'';
+  if(m.day&&m.day!==lastDay){lastDay=m.day;sep=`<div class="chat-day">${esc(m.day)}</div>`;}else if(m.day){lastDay=m.day;}
+  const body=m.kind==='text'?esc(m.content):(m.media_id?`<img class="import-msg-image" src="/media/${encodeURIComponent(m.media_id)}?preview=true" alt="聊天图片" loading="lazy">`:`<span class="import-placeholder">${kindPlaceholder[m.kind]||esc(m.content)}</span>`);
+  const toDraft=m.kind==='text'&&m.content?`<button data-action="import-to-draft" data-content="${esc(m.content.slice(0,500))}" data-day="${esc(m.day||'')}">记入时光</button>`:'';
   return sep+`<div class="chat-line ${m.mine?'mine':''}"><span class="avatar">${esc((m.sender||'?').slice(0,1))}</span><div><div class="chat-bubble"><span style="white-space:pre-wrap">${body}</span></div><div class="chat-time">${esc(m.sender)}${m.sent_at?' · '+dateLabel(m.sent_at):''}${toDraft}</div></div></div>`;
  }).join('');
 }
@@ -1177,7 +1195,7 @@ function yearbookBody(data){
  return grid
   +(facts.length?`<div class="yearbook-facts">${facts.map(([e,l,v])=>`<div class="yearbook-fact"><span class="yf-emoji">${e}</span><span class="yf-label">${l}</span><span class="yf-value">${v}</span></div>`).join('')}</div>`:'')
   +(words.length?`<div class="yearbook-section"><h3>这一年常写的字</h3><div class="yearbook-words">${words.map(w=>`<span class="yearbook-word" style="font-size:calc(${12+Math.round(w.n/maxWord*8)}px * var(--fs-scale))">${esc(w.w)}<i>${w.n}</i></span>`).join('')}</div></div>`:'')
-  +(moods.length?`<div class="yearbook-section"><h3>最常出现的心情</h3><div class="yearbook-moods">${moods.map(m=>`<span class="yearbook-mood">${m.emoji}<i>${m.n}</i></span>`).join('')}</div></div>`:'')
+  +(moods.length?`<div class="yearbook-section"><h3>最常出现的心情</h3><div class="yearbook-moods">${moods.map(m=>`<span class="yearbook-mood">${esc(m.emoji)}<i>${m.n}</i></span>`).join('')}</div></div>`:'')
   +(highlights.length?`<div class="yearbook-highlights">${highlights.map(([e,l,n])=>`<div class="yearbook-highlight"><span class="hl-emoji">${e}</span><span class="hl-text">${l}</span><span class="hl-num">${n}</span></div>`).join('')}</div>`:'');
 }
 async function loadYearbook(){
@@ -1456,9 +1474,7 @@ const PROBE_ABORT_MS=8000;
 function linkTone(ms){if(ms<0)return 'var(--muted)';if(ms<=300)return 'var(--green)';if(ms<=1200)return 'var(--amber)';return 'var(--danger)';}
 function linkText(ms){return ms<0?'不可达':ms+' ms';}
 function linkBridge(){return window.Capacitor?.Plugins?.LinkBridge||null;}
-/* 桥不可靠：远程加载模式下 Capacitor 桥不保证注入（window.Capacitor 可能整个不在），
-   但原生端 appendUserAgent 加了 LoveSpaceApp/<版本>，UA 里一定有 —— 用它兜底识别。 */
-function isNativeApp(){return Boolean(linkBridge())||/LoveSpaceApp\//.test(navigator.userAgent||'');}
+/* 桥不可靠：远程加载模式下 Capacitor 桥不保证注入，isNativeApp 统一定义在文件尾部。 */
 /* 桥不在时的备用通道：主框架导航到自定义 scheme，原生 WebViewClient 的
    shouldOverrideUrlLoading 会截到并 return true（页面原地不动，不会弹错误页）。
    离线页的 lovespace://retry 就是这么工作的，已经验证过。 */
@@ -1577,7 +1593,7 @@ function settingsPage() {
  const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
  const isAdmin=!!state.me.user.admin;
  const storageStrip=isAdmin&&st?`<button class="storage-strip" data-nav="backups"><span class="storage-strip-icon">${icon('gear')}</span><span class="storage-strip-body"><strong>已用 ${fmtSize(st.total||0)}</strong><small>可用 ${fmtSize(st.disk_free||0)} · ${st.record_count||0} 条记录 · ${st.media_count||0} 个媒体文件</small></span><span class="storage-strip-more">存储占用与备份 ${icon('arrow')}</span></button>`:'';
- return `${heading('设置','管理空间、账号和数据。')}<div class="settings-grid"><section class="card"><h2>${icon('home')} 空间设置</h2><div class="setting-list"><button data-action="space">空间名称与相恋日期 ${icon('arrow')}</button>${state.me.users.length<2?`<button data-action="invite">邀请另一半 ${icon('arrow')}</button>`:''}<button data-nav="channels">通知渠道与提醒偏好 ${icon('arrow')}</button></div><p class="small-note">名称和日期是两个人共用的；通知渠道只影响你自己收到的提醒。</p></section><section class="card"><h2>${icon('image')} 外观与背景</h2><div class="setting-list"><button data-action="theme-form">主题与外观 ${icon('arrow')}</button><button data-action="home-bg">主页背景 ${icon('arrow')}</button><button data-action="chat-bg">聊天背景 ${icon('arrow')}</button><button data-action="chat-bubble">聊天气泡 ${icon('arrow')}</button></div><p class="small-note">主题色、主页封面、聊天壁纸和气泡皮肤各管一摊，改哪样只动哪样，不用整张表一起提交。夜间模式只记在这台设备上。</p></section><section class="card"><h2>${icon('gear')} 我的账号</h2><div class="setting-list"><button data-action="profile">头像、昵称与密码 ${icon('arrow')}</button><button data-action="logout">退出登录 ${icon('arrow')}</button></div></section><section class="card"><h2>${icon('chat')} 连接</h2><div class="setting-list"><button data-nav="linkcheck">链路检测与线路切换 ${icon('arrow')}</button></div><p class="small-note">平时 App 从哪条线路进来就用哪条，不会自动切换。进页面明显变慢、或某条线路连不上时，可以在这里测一遍响应速度并手动换一条——换过之后，下次打开会直接走新选的这条。</p></section><section class="card"><h2>${icon('download')} 数据管理</h2>${storageStrip}<div class="setting-list"><a href="/api/export" download>导出我有权查看的记录与原文件 ${icon('download')}</a><a href="/api/export/markdown" download>导出 Markdown 知识库（第二大脑） ${icon('download')}</a><a href="/api/export/ics" download>导出日历 .ics（纪念日与计划） ${icon('download')}</a>${state.me.user.admin?`<button data-nav="backups">完整备份与存储占用 ${icon('arrow')}</button>`:''}</div><p class="small-note">第二大脑是纯 Markdown 文件夹，可拖进 Obsidian / Logseq，也可直接给 AI 当长期记忆；只含你自己可见的内容，个人心愿只导出标题。私密日记按账号隔离，完整备份由服务器管理员管理。日历文件导进手机自带日历后，纪念日就能用系统提醒，比站内推送更稳。</p></section><section class="card"><h2>${icon('info')} 关于</h2><div class="setting-list"><div style="display:flex;align-items:center;gap:10px;padding:12px 0"><span class="stat-icon" style="font-size:var(--fs-h1)">💕</span><div><h3 style="margin:0;font-size:var(--fs-body)">恋爱空间</h3><p class="meta" style="margin:2px 0 0">${v.version?((state.apkVersion?'APK v'+state.apkVersion+' · ':'')+'网页 v'+v.version+(state.apkLatest&&state.apkVersion&&newerVer(state.apkLatest,state.apkVersion)?' · <span style="color:var(--danger)">可更新到 v'+state.apkLatest+'</span>':'')):'加载中…'}</p></div></div><button data-action="check-update">检查更新 ${icon('arrow')}</button><button data-action="copy-apk-link">复制 App 下载链接 ${icon('arrow')}</button><button data-action="kb-diag">复制键盘诊断数据 ${icon('download')}</button></div><p class="small-note">网页功能自动更新；原生功能（如后台通知）需下载新版 APK，可在检查更新中获取，也可复制下载链接发给对方在手机浏览器打开。</p></section></div>`;
+ return `${heading('设置','管理空间、账号和数据。')}<div class="settings-grid"><section class="card"><h2>${icon('home')} 空间设置</h2><div class="setting-list"><button data-action="space">空间名称与相恋日期 ${icon('arrow')}</button>${state.me.users.length<2?`<button data-action="invite">邀请另一半 ${icon('arrow')}</button>`:''}<button data-nav="channels">通知渠道与提醒偏好 ${icon('arrow')}</button></div><p class="small-note">名称和日期是两个人共用的；通知渠道只影响你自己收到的提醒。</p></section><section class="card"><h2>${icon('image')} 外观与背景</h2><div class="setting-list"><button data-action="theme-form">主题与外观 ${icon('arrow')}</button><button data-action="home-bg">主页背景 ${icon('arrow')}</button><button data-action="chat-bg">聊天背景 ${icon('arrow')}</button><button data-action="chat-bubble">聊天气泡 ${icon('arrow')}</button></div><p class="small-note">主题色、主页封面、聊天壁纸和气泡皮肤各管一摊，改哪样只动哪样，不用整张表一起提交。夜间模式只记在这台设备上。</p></section><section class="card"><h2>${icon('gear')} 我的账号</h2><div class="setting-list"><button data-action="profile">头像、昵称与密码 ${icon('arrow')}</button><button data-action="logout">退出登录 ${icon('arrow')}</button></div></section><section class="card"><h2>${icon('chat')} 连接</h2><div class="setting-list"><button data-nav="linkcheck">链路检测与线路切换 ${icon('arrow')}</button></div><p class="small-note">平时 App 从哪条线路进来就用哪条，不会自动切换。进页面明显变慢、或某条线路连不上时，可以在这里测一遍响应速度并手动换一条——换过之后，下次打开会直接走新选的这条。</p></section><section class="card"><h2>${icon('download')} 数据管理</h2>${storageStrip}<div class="setting-list"><a href="/api/export" download>导出我有权查看的记录与原文件 ${icon('download')}</a><a href="/api/export/markdown" download>导出 Markdown 知识库（第二大脑） ${icon('download')}</a><a href="/api/export/ics" download>导出日历 .ics（纪念日与计划） ${icon('download')}</a>${state.me.user.admin?`<button data-nav="backups">完整备份与存储占用 ${icon('arrow')}</button>`:''}</div><p class="small-note">第二大脑是纯 Markdown 文件夹，可拖进 Obsidian / Logseq，也可直接给 AI 当长期记忆；只含你自己可见的内容，个人心愿只导出标题。私密日记按账号隔离，完整备份由服务器管理员管理。日历文件导进手机自带日历后，纪念日就能用系统提醒，比站内推送更稳。</p></section><section class="card"><h2>${icon('info')} 关于</h2><div class="setting-list"><div style="display:flex;align-items:center;gap:10px;padding:12px 0"><span class="stat-icon" style="font-size:var(--fs-h1)">💕</span><div><h3 style="margin:0;font-size:var(--fs-body)">恋爱空间</h3><p class="meta" style="margin:2px 0 0">${v.version?((state.apkVersion?'APK v'+esc(state.apkVersion)+' · ':'')+'网页 v'+esc(v.version)+(state.apkLatest&&state.apkVersion&&newerVer(state.apkLatest,state.apkVersion)?' · <span style="color:var(--danger)">可更新到 v'+esc(state.apkLatest)+'</span>':'')):'加载中…'}</p></div></div><button data-action="check-update">检查更新 ${icon('arrow')}</button><button data-action="copy-apk-link">复制 App 下载链接 ${icon('arrow')}</button><button data-action="kb-diag">复制键盘诊断数据 ${icon('download')}</button></div><p class="small-note">网页功能自动更新；原生功能（如后台通知）需下载新版 APK，可在检查更新中获取，也可复制下载链接发给对方在手机浏览器打开。</p></section></div>`;
 }
 function personalPage() {
  const tab=state.tab||'diary',tabs=[['diary','私密日记'],['draft','草稿箱'],['surprise','定时惊喜'],['trash','回收站']];
@@ -1604,11 +1620,7 @@ function backupsPage(){const s=state.storage||{};const fmt=b=>b>=1073741824?(b/1
 function openModal(title,content,{wide=false,sheet=false,cleanup=null}={}) {
  closeModal(); clearTimeout(modalCloseTimer);modalCloseTimer=null; focusReturn=document.activeElement;
  const viewer = wide && /class="lightbox-body"/.test(content);
- /* 片源浏览是沉浸式影院层：只要内容根节点带 ws-cinema，弹窗就自动全屏、深色、
-    返回键换成箭头。跟 viewer 一样靠内容自报身份，调用方不用多传一个参数。 */
- const cinema = /class="ws-cinema"/.test(content);
- const closeIco = cinema?icon('back'):icon('close');
- $('#modal-root').innerHTML=`<div class="modal-overlay${sheet?' sheet':''}${cinema?' cinema':''}"><section class="modal ${wide?'wide':''}${sheet?' sheet':''}${viewer?' viewer':''}${cinema?' cinema':''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="icon-btn" data-action="${cinema?'ws-back':'close-modal'}" aria-label="${cinema?'返回':'关闭'}">${closeIco}</button></header>${content}</section></div>`;
+ $('#modal-root').innerHTML=`<div class="modal-overlay${sheet?' sheet':''}"><section class="modal ${wide?'wide':''}${sheet?' sheet':''}${viewer?' viewer':''}" role="dialog" aria-modal="true" aria-labelledby="modal-title"><header class="modal-header"><h2 id="modal-title">${esc(title)}</h2><button class="icon-btn" data-action="close-modal" aria-label="关闭">${icon('close')}</button></header>${content}</section></div>`;
  enhanceNativeControls($('.modal'));
  /* 发布弹窗的「退后一步」（附录 B / 动效库 12）：手机宽度下背后页面缩到 0.92、
    变圆角、压暗；弹窗可拖（把手=头部区域），上拖有阻力、下拖 1:1，
@@ -1662,7 +1674,7 @@ function wireSheetDrag(ov){
     影院层（全屏片源浏览）例外——误触一下就丢掉选片进度太坑，必须点返回箭头。
     viewer（看图/看视频）也不做：点画面两侧的黑边容易误关，关它有右上角叉。 */
  const ov=$('.modal-overlay');
- if(ov&&!cinema&&!viewer)ov.addEventListener('click',e=>{if(e.target===ov)closeModal();});
+ if(ov&&!viewer)ov.addEventListener('click',e=>{if(e.target===ov)closeModal();});
  modalCleanup=cleanup;document.body.style.overflow='hidden';setTimeout(()=>$('.modal input:not([type=checkbox]),.modal textarea,.modal button')?.focus(),50);
 }
 let modalCloseTimer=null;
@@ -2875,7 +2887,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'){const menu=$('.more
    这条信息不依赖任何注入，任何页面、任何请求都在，既当原生标记又当版本号来源。 */
 const NATIVE_UA=/LoveSpaceApp\/([0-9][0-9.]*)/i;
 function nativeUaVersion(){const m=NATIVE_UA.exec(navigator.userAgent||'');return m?m[1].replace(/\.+$/,''):'';}
-function isNativeApp(){return Boolean(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())||Boolean(nativeUaVersion())||Boolean(window.LoveNative);}
+function isNativeApp(){return Boolean(linkBridge())||Boolean(window.Capacitor&&Capacitor.isNativePlatform&&Capacitor.isNativePlatform())||Boolean(nativeUaVersion())||Boolean(window.LoveNative);}
 /* 原生 App 里网页会铺到状态栏下面（Android 15 起强制 edge-to-edge），
    这里给 <html> 打标记，让 CSS 用 --safe-top 给顶栏让出状态栏高度。
    浏览器不加这个类，排版完全不变。脚本是 defer 的，此时 <html> 已存在，
@@ -2967,8 +2979,9 @@ function newerVer(a,b){const x=a.split('.').map(Number),y=b.split('.').map(Numbe
 /* 更新弹窗：下载（同源 /apk/download → 服务端 302 到站内 static 副本）、复制地址、忽略此版本、更新说明。 */
 function showUpdateModal(latest,cur,s){
  const notes=String(s&&s.apk_notes||'').trim();
- const installed=cur?`当前已装 v${cur}`:'当前版本未知';
- const body=`<div style="text-align:center;padding:6px 0 2px"><div style="font-size:calc(44px * var(--fs-scale));margin-bottom:8px">⬇️</div><p style="margin:0 0 4px">发现新版本 <strong>v${latest}</strong></p><p class="meta" style="margin:0">${installed}</p></div>`+(notes?`<details style="margin:10px 0"><summary style="cursor:pointer">更新说明</summary><pre style="white-space:pre-wrap;font-family:inherit;font-size:var(--fs-sm);margin:8px 0 0">${esc(notes)}</pre></details>`:'')+`<div class="form-actions" style="flex-direction:column;gap:8px;margin-top:12px"><button class="button primary" id="apk-dl">下载新版本 v${latest}</button><button class="button secondary" id="apk-copy">复制下载地址</button><div style="display:flex;gap:8px"><button class="button soft" data-action="close-modal" style="flex:1">稍后</button><button class="button soft" id="apk-ignore" style="flex:1">忽略此版本</button></div></div>`;
+ const safeLatest=esc(latest);
+ const installed=cur?`当前已装 v${esc(cur)}`:'当前版本未知';
+ const body=`<div style="text-align:center;padding:6px 0 2px"><div style="font-size:calc(44px * var(--fs-scale));margin-bottom:8px">⬇️</div><p style="margin:0 0 4px">发现新版本 <strong>v${safeLatest}</strong></p><p class="meta" style="margin:0">${installed}</p></div>`+(notes?`<details style="margin:10px 0"><summary style="cursor:pointer">更新说明</summary><pre style="white-space:pre-wrap;font-family:inherit;font-size:var(--fs-sm);margin:8px 0 0">${esc(notes)}</pre></details>`:'')+`<div class="form-actions" style="flex-direction:column;gap:8px;margin-top:12px"><button class="button primary" id="apk-dl">下载新版本 v${safeLatest}</button><button class="button secondary" id="apk-copy">复制下载地址</button><div style="display:flex;gap:8px"><button class="button soft" data-action="close-modal" style="flex:1">稍后</button><button class="button soft" id="apk-ignore" style="flex:1">忽略此版本</button></div></div>`;
  openModal('发现新版本',body,{cleanup:null});
  setTimeout(()=>{
   const dl=$('#apk-dl');if(dl)dl.onclick=()=>{closeModal();toast('正在唤起下载…');try{location.href=new URL((s&&s.apk_url)||'/apk/download',location.origin).href;}catch{location.href=s&&s.apk_url;}};

@@ -532,7 +532,7 @@ function periodMultiSheet(day,field,title,groups,cols=4){
 function periodNumberSheet(day,field,title,unit,low,high){
  const cur=((periodDayRow(day)||{}).body||{})[field];
  let buf=cur!=null?String(cur):'';
- openModal(title,`<div class="ps-sheet" id="num-sheet"><div class="num-display"><output>${buf||'0'}</output><em>${unit}</em></div><div class="num-pad">${['1','2','3','4','5','6','7','8','9','.','0','del'].map(k=>`<button type="button" class="num-key" data-key="${k}">${k==='del'?'⌫':k}</button>`).join('')}</div><div class="form-actions">${button('取消','close-modal')}<button class="button primary" id="num-ok">确定</button></div></div>`,{sheet:true});
+ openModal(title,`<div class="ps-sheet" id="num-sheet"><div class="num-display"><output>${esc(buf||'0')}</output><em>${esc(unit)}</em></div><div class="num-pad">${['1','2','3','4','5','6','7','8','9','.','0','del'].map(k=>`<button type="button" class="num-key" data-key="${k}">${k==='del'?'⌫':k}</button>`).join('')}</div><div class="form-actions">${button('取消','close-modal')}<button class="button primary" id="num-ok">确定</button></div></div>`,{sheet:true});
  const out=$('#num-sheet output');
  $('#num-sheet').onclick=e=>{
   const key=e.target.closest('.num-key');if(!key)return;

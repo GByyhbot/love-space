@@ -11,6 +11,32 @@
 
   const TILE = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
   const DEBOUNCE_MS = 250;
+  const LEAFLET_VER = '308';
+  let leafletPromise = null;
+
+  function ensureLeaflet() {
+    if (typeof window.L !== 'undefined') return Promise.resolve();
+    if (leafletPromise) return leafletPromise;
+    leafletPromise = new Promise((resolve, reject) => {
+      if (!document.querySelector('link[data-leaflet-css]')) {
+        const link = document.createElement('link');
+        link.rel = 'stylesheet';
+        link.href = `/static/vendor/leaflet/leaflet.css?v=${LEAFLET_VER}`;
+        link.dataset.leafletCss = '1';
+        document.head.appendChild(link);
+      }
+      const script = document.createElement('script');
+      script.src = `/static/vendor/leaflet/leaflet.js?v=${LEAFLET_VER}`;
+      script.async = true;
+      script.onload = () => resolve();
+      script.onerror = () => {
+        leafletPromise = null;
+        reject(new Error('地图组件加载失败，请稍后重试'));
+      };
+      document.head.appendChild(script);
+    });
+    return leafletPromise;
+  }
 
   const S = {
     map: null,
@@ -142,7 +168,7 @@
       const icon = L.divIcon({
         className: 'photo-cluster',
         html: `<div class="photo-pin">
-          <div class="photo-pin-frame">${imgUrl ? `<img src="${imgUrl}" loading="lazy" alt="" onerror="this.classList.add('is-err')">` : ''}</div>
+          <div class="photo-pin-frame">${imgUrl ? `<img src="${imgUrl}" loading="lazy" alt="">` : ''}</div>
           ${badge}
           <span class="photo-pin-tip"></span>
         </div>`,
@@ -193,8 +219,20 @@
     hideOverlay();
     const host = el('photo-map');
     if (!host) return;
+    try {
+      await ensureLeaflet();
+    } catch (e) {
+      showOverlay(esc(e.message || '地图组件加载失败'));
+      return;
+    }
     if (!S.map) {
       host.innerHTML = '';
+      // 用捕获阶段 error 监听替代行内 onerror，遵守主站 CSP script-src 'self'
+      host.addEventListener('error', (e) => {
+        if (e.target && e.target.tagName === 'IMG' && e.target.closest('.photo-pin-frame')) {
+          e.target.classList.add('is-err');
+        }
+      }, true);
       S.map = L.map(host, {
         center: [34.5, 108.9], zoom: 4,
         zoomControl: true, attributionControl: false,
