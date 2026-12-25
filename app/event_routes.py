@@ -2,7 +2,9 @@
 import asyncio
 import logging
 import sqlite3
+import threading
 import time
+import weakref
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
@@ -14,6 +16,64 @@ from .security import current_user, digest_token
 
 log = logging.getLogger('love.sse')
 router = APIRouter()
+
+SSE_MAX_PER_USER = 8
+SSE_MAX_TOTAL = 24
+
+
+class _SseSlot:
+    __slots__ = ('user_id', 'loop', 'ev', 'closed', 'released', '__weakref__')
+
+    def __init__(self, user_id: str, loop: asyncio.AbstractEventLoop, ev: asyncio.Event):
+        self.user_id = user_id
+        self.loop = loop
+        self.ev = ev
+        self.closed = False
+        self.released = False
+
+
+_SSE_LOCK = threading.Lock()
+_SSE_SLOTS: dict[str, list[_SseSlot]] = {}
+
+
+def _acquire_sse_slot(user_id: str, loop: asyncio.AbstractEventLoop, ev: asyncio.Event) -> _SseSlot:
+    evicted: list[_SseSlot] = []
+    with _SSE_LOCK:
+        user_list = _SSE_SLOTS.setdefault(user_id, [])
+        while len(user_list) >= SSE_MAX_PER_USER:
+            old = user_list.pop(0)
+            old.closed = True
+            old.released = True
+            evicted.append(old)
+        total = sum(len(v) for v in _SSE_SLOTS.values())
+        if total >= SSE_MAX_TOTAL:
+            if not user_list:
+                _SSE_SLOTS.pop(user_id, None)
+            raise HTTPException(503, '实时连接数已达上限，请关闭多余标签页后重试')
+        slot = _SseSlot(user_id, loop, ev)
+        user_list.append(slot)
+    for old in evicted:
+        try:
+            old.loop.call_soon_threadsafe(old.ev.set)
+        except RuntimeError:
+            pass
+    return slot
+
+
+def _release_sse_slot(slot: _SseSlot) -> None:
+    with _SSE_LOCK:
+        if slot.released:
+            return
+        slot.released = True
+        slot.closed = True
+        user_list = _SSE_SLOTS.get(slot.user_id)
+        if user_list:
+            try:
+                user_list.remove(slot)
+            except ValueError:
+                pass
+            if not user_list:
+                _SSE_SLOTS.pop(slot.user_id, None)
 
 
 @router.get('/api/notices')
@@ -133,20 +193,22 @@ def _sse_payload(revision, private_revision, unread, previous,
 
 @router.get('/api/events')
 async def events(request: Request, user=Depends(current_user)):
+    token = digest_token(request.cookies.get('love_session', ''))
+    ev = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    slot = _acquire_sse_slot(user['id'], loop, ev)
+
     async def stream():
         # retry: 浏览器断线后 3s 自动重连（默认值因浏览器而异，显式指定）
         yield 'retry: 3000\n\n'
         previous = None
-        token = digest_token(request.cookies.get('love_session', ''))
         rounds = 0
-        ev = asyncio.Event()
-        loop = asyncio.get_running_loop()
         db.register_sse_waiter(loop, ev)
         try:
-            # 长连接循环：靠 is_disconnected（客户端断开）与 session 失效退出；
+            # 长连接循环：靠 is_disconnected（客户端断开）、槽位淘汰与 session 失效退出；
             # db.connect 写提交或 set_typing 调用 wake_sse() 即刻唤醒，空闲 5s 心跳防代理超时
             while True:
-                if await request.is_disconnected():
+                if slot.closed or await request.is_disconnected():
                     break
                 ev.clear()
                 # 同步 sqlite 查询一律丢进线程池：busy_timeout=30s，一旦遇到写锁，
@@ -185,8 +247,12 @@ async def events(request: Request, user=Depends(current_user)):
                     pass
         finally:
             db.unregister_sse_waiter(loop, ev)
+            _release_sse_slot(slot)
+
+    gen = stream()
+    weakref.finalize(gen, _release_sse_slot, slot)
     return StreamingResponse(
-        stream(),
+        gen,
         media_type='text/event-stream',
         headers={'X-Accel-Buffering': 'no', 'Cache-Control': 'no-cache', 'X-Content-Type-Options': 'nosniff'},
     )

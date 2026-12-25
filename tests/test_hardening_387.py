@@ -54,3 +54,93 @@ def test_watch_shared_public_api_and_aliases():
             assert not any(alias.name in ('hpp_host', 'app.hpp_host') for alias in node.names), \
                 'hpp_host must not be imported at top level in app/main.py'
 
+
+def _fake_sse_request(client):
+    from starlette.requests import Request
+
+    token = client.cookies.get('love_session', '')
+
+    async def receive():
+        return {'type': 'http.request', 'body': b'', 'more_body': False}
+
+    scope = {
+        'type': 'http',
+        'method': 'GET',
+        'path': '/api/events',
+        'headers': [(b'cookie', f'love_session={token}'.encode())],
+    }
+    return Request(scope, receive)
+
+
+def test_sse_per_user_evicts_oldest_connection(client_a, monkeypatch):
+    import asyncio
+    import pytest
+    from app import event_routes
+
+    monkeypatch.setattr(event_routes, 'SSE_MAX_PER_USER', 2)
+    monkeypatch.setattr(event_routes, 'SSE_MAX_TOTAL', 10)
+    uid = client_a.get('/api/me').json()['user']['id']
+
+    async def _run():
+        gens = []
+        try:
+            for _ in range(3):
+                resp = await event_routes.events(_fake_sse_request(client_a), user={'id': uid})
+                g = resp.body_iterator
+                gens.append(g)
+                await anext(g)  # retry
+                await anext(g)  # padding
+
+            # 1st stream must have been evicted and terminate immediately
+            with pytest.raises(StopAsyncIteration):
+                await asyncio.wait_for(anext(gens[0]), timeout=1.0)
+
+            assert len(event_routes._SSE_SLOTS.get(uid, [])) == 2
+        finally:
+            for g in gens:
+                await g.aclose()
+
+    asyncio.run(_run())
+    assert not event_routes._SSE_SLOTS
+
+
+def test_sse_global_limit_returns_503(client_a, client_b, monkeypatch):
+    import asyncio
+    import pytest
+    from fastapi import HTTPException
+    from app import event_routes
+
+    monkeypatch.setattr(event_routes, 'SSE_MAX_PER_USER', 2)
+    monkeypatch.setattr(event_routes, 'SSE_MAX_TOTAL', 2)
+    uid_a = client_a.get('/api/me').json()['user']['id']
+    uid_b = client_b.get('/api/me').json()['user']['id']
+
+    async def _run():
+        gens = []
+        try:
+            for _ in range(2):
+                resp = await event_routes.events(_fake_sse_request(client_a), user={'id': uid_a})
+                g = resp.body_iterator
+                gens.append(g)
+                await anext(g)
+                await anext(g)
+
+            with pytest.raises(HTTPException) as exc:
+                await event_routes.events(_fake_sse_request(client_b), user={'id': uid_b})
+            assert exc.value.status_code == 503
+
+            # Closing one of client_a's streams frees a global slot for client_b
+            await gens.pop(0).aclose()
+            resp_b = await event_routes.events(_fake_sse_request(client_b), user={'id': uid_b})
+            gb = resp_b.body_iterator
+            gens.append(gb)
+            await anext(gb)
+            await anext(gb)
+        finally:
+            for g in gens:
+                await g.aclose()
+
+    asyncio.run(_run())
+    assert not event_routes._SSE_SLOTS
+
+
