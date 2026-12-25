@@ -129,7 +129,22 @@ jobs:
             [ -z "$FIRST_TAG" ] && FIRST_TAG="$tag"
             echo "推送 $tag"
             docker tag love-space:ci "$tag"
-            docker push "$tag"
+            attempt=1
+            max_attempts=3
+            until out="$(docker push "$tag" 2>&1)"; do
+              echo "$out"
+              if [ "$attempt" -lt "$max_attempts" ] && echo "$out" | grep -qE "EOF|timeout|i/o timeout|connection reset|TLS handshake|502|503|504"; then
+                wait_sec=$((attempt * 5))
+                [ "$attempt" -ge 2 ] && wait_sec=15
+                echo "::warning::推送 $tag 遇到瞬时网络错误（第 $attempt/$max_attempts 次），${wait_sec}s 后重试"
+                sleep "$wait_sec"
+                attempt=$((attempt + 1))
+              else
+                echo "::error::推送 $tag 失败（非瞬时网络错误或已达最大重试次数）"
+                exit 1
+              fi
+            done
+            echo "$out"
           done <<< "${{ steps.tags.outputs.tags }}"
           DIGEST="$(docker inspect --format='{{index .RepoDigests 0}}' "$FIRST_TAG" 2>/dev/null || true)"
           echo "digest=$DIGEST" >> "$GITHUB_OUTPUT"

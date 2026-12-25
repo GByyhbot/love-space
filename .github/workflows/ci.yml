@@ -192,7 +192,7 @@ jobs:
           code=$?
           tail -30 /tmp/apk1.log
           if [ $code -ne 0 ]; then
-            if grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not download" /tmp/apk1.log; then
+            if grep -qE "429|Too Many Requests|storage\.googleapis\.com|616|Could not resolve|Could not GET|Could not download" /tmp/apk1.log; then
               echo "::warning::疑似外部仓库限流导致依赖解析失败，自动重试一次（上限 1）"
               set -e
               flutter build apk --debug
@@ -214,7 +214,7 @@ jobs:
           code=$?
           tail -30 /tmp/gw1.log
           if [ $code -ne 0 ]; then
-            if grep -qE "429|Too Many Requests|Could not resolve|Could not GET|Could not download" /tmp/gw1.log; then
+            if grep -qE "429|Too Many Requests|storage\.googleapis\.com|616|Could not resolve|Could not GET|Could not download" /tmp/gw1.log; then
               echo "::warning::疑似外部仓库限流，gradle 单测自动重试一次（上限 1）"
               set -e
               ./gradlew :app:testDebugUnitTest --console=plain
