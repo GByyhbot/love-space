@@ -417,10 +417,10 @@ def annual_memories(response: Response, year: int | None = None, user=Depends(cu
 
 
 @router.get('/api/on-this-day')
-def on_this_day(user=Depends(current_user)):
-    """历史上的今天：返回今天月-日匹配的所有可见记录，按年份分组。
+def on_this_day(date: str = '', user=Depends(current_user)):
+    """历史上的今天：返回指定月-日（默认今天）匹配的所有可见记录，按年份分组。
 
-    2.6.0 性能段 P3：revision 键控缓存——键含用户与今天月日/年份
+    2.6.0 性能段 P3：revision 键控缓存——键含用户与目标月日/年份
     （is_today 随天变，revision 不变也得换键）。计算体 _on_this_day_compute。
     """
     with connect() as c:
@@ -428,9 +428,26 @@ def on_this_day(user=Depends(current_user)):
     now_local = dt.datetime.now(db.space_timezone(space))
     today_md = now_local.strftime('-%m-%d')
     today_year = now_local.year
+    raw = (date or '').strip()
+    if not raw:
+        return rev_cache.cached(
+            ('on-this-day', user['id'], today_md, today_year),
+            lambda: _on_this_day_compute(user['id'], today_md, today_year))
+    if re.fullmatch(r'\d{2}-\d{2}', raw):
+        mm, dd = int(raw[:2]), int(raw[3:5])
+    elif re.fullmatch(r'\d{4}-\d{2}-\d{2}', raw):
+        mm, dd = int(raw[5:7]), int(raw[8:10])
+    else:
+        raise HTTPException(422, '日期格式应为 MM-DD 或 YYYY-MM-DD')
+    try:
+        # 用闰年 2024 校验，允许合法的 02-29 跨年回看
+        dt.date(2024, mm, dd)
+    except ValueError:
+        raise HTTPException(422, '日期格式应为 MM-DD 或 YYYY-MM-DD')
+    target_md = f'-{mm:02d}-{dd:02d}'
     return rev_cache.cached(
-        ('on-this-day', user['id'], today_md, today_year),
-        lambda: _on_this_day_compute(user['id'], today_md, today_year))
+        ('on-this-day', user['id'], target_md, today_year),
+        lambda: _on_this_day_compute(user['id'], target_md, today_year))
 
 
 def _on_this_day_compute(user_id: str, today_md: str, today_year: int) -> list:

@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../shell/glass_page_scaffold.dart';
+import '../shell/web_chrome.dart' show WebTopIconButton;
 import '../../core/api/api_client.dart' show Record;
 import '../../core/chat/chat_models.dart' show ChatMedia;
 import '../../core/theme/tokens.dart';
@@ -23,15 +24,50 @@ import '../chat/media_bubble_widgets.dart' show MediaImageView;
 import '../timeline/record_story_sheet.dart';
 import 'home_cards.dart';
 
-class OnThisDayPage extends ConsumerWidget {
+class OnThisDayPage extends ConsumerStatefulWidget {
   const OnThisDayPage({super.key});
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<OnThisDayPage> createState() => _OnThisDayPageState();
+}
+
+class _OnThisDayPageState extends ConsumerState<OnThisDayPage> {
+  DateTime? _selectedDate;
+
+  String? get _selectedMd {
+    final d = _selectedDate;
+    if (d == null) return null;
+    final mm = d.month.toString().padLeft(2, '0');
+    final dd = d.day.toString().padLeft(2, '0');
+    return '$mm-$dd';
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final picked = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate ?? now,
+      firstDate: DateTime(2000, 1, 1),
+      lastDate: DateTime(now.year + 1, 12, 31),
+      helpText: '选择要回看的日期',
+    );
+    if (picked == null || !mounted) return;
+    setState(() => _selectedDate = picked);
+  }
+
+  @override
+  Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final me = ref.watch(authProvider.notifier).me;
-    final groups = ref.watch(onThisDayProvider);
+    final selected = _selectedDate;
+    final md = _selectedMd;
+    final groups = md == null
+        ? ref.watch(onThisDayProvider)
+        : ref.watch(onThisDayForProvider(md));
     final topInset = glassPageTopInset(context);
+    final title = selected == null
+        ? '历史上的今天'
+        : '历史上的 ${selected.month} 月 ${selected.day} 日';
 
     Widget emptyState(String hint) => Padding(
           padding: EdgeInsets.only(top: topInset),
@@ -40,7 +76,9 @@ class OnThisDayPage extends ConsumerWidget {
             child: SingleChildScrollView(
               child: AppEmptyView(
                 icon: Icons.history_rounded,
-                title: '往年的今天还没有记录',
+                title: selected == null
+                    ? '往年的今天还没有记录'
+                    : '这一天还没有回忆',
                 hint: hint,
               ),
             ),
@@ -52,14 +90,33 @@ class OnThisDayPage extends ConsumerWidget {
           child: SingleChildScrollView(
             child: AppErrorView(
               detail: '回忆加载失败，请稍后重试。',
-              onRetry: () => ref.invalidate(onThisDayProvider),
+              onRetry: () {
+                if (md == null) {
+                  ref.invalidate(onThisDayProvider);
+                } else {
+                  ref.invalidate(onThisDayForProvider(md));
+                }
+              },
             ),
           ),
         );
 
     return GlassPageScaffold(
       // automaticallyImplyLeading 不关：AppBar 返回按钮 + 系统手势双路径。
-      title: '历史上的今天',
+      title: title,
+      actions: [
+        if (selected != null)
+          WebTopIconButton(
+            icon: Icons.today_rounded,
+            tooltip: '回到今天',
+            onPressed: () => setState(() => _selectedDate = null),
+          ),
+        WebTopIconButton(
+          icon: Icons.calendar_month_rounded,
+          tooltip: '选择其他日期',
+          onPressed: _pickDate,
+        ),
+      ],
       body: groups.when(
         loading: () => Padding(
           padding: EdgeInsets.only(top: topInset),
@@ -68,15 +125,23 @@ class OnThisDayPage extends ConsumerWidget {
         error: (_, _) => failed(),
         data: (list) {
           if (list == null) return failed();
-          final past = pastTodayItems(list);
-          if (past.isEmpty) {
+          final entries = selected == null
+              ? pastTodayItems(list)
+              : [
+                  for (final g in list)
+                    for (final r in g.items) (g, r),
+                ];
+          if (entries.isEmpty) {
             return emptyState('这一天的回忆，正在被我们一起写下。');
           }
           // 响应已按年份倒序；同一年内保持服务端顺序（created 升序）。
           final byYear = <int, List<Record>>{};
-          for (final (g, r) in past) {
+          for (final (g, r) in entries) {
             byYear.putIfAbsent(g.year, () => []).add(r);
           }
+          final suffix = selected == null
+              ? '的今天'
+              : '的 ${selected.month} 月 ${selected.day} 日';
           return ListView(
             padding: EdgeInsets.fromLTRB(
                 16, topInset + 12, 16, Spacing.pageBottom),
@@ -84,7 +149,7 @@ class OnThisDayPage extends ConsumerWidget {
               for (final year in byYear.keys) ...[
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
-                  child: Text('$year 年的今天',
+                  child: Text('$year 年$suffix',
                       style: theme.textTheme.titleSmall?.copyWith(
                         fontWeight: FontWeight.w600,
                       )),

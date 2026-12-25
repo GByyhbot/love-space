@@ -145,6 +145,30 @@ final onThisDayProvider = FutureProvider<List<OnThisDayGroup>?>((ref) async {
   }
 });
 
+/// 3.8.6：按指定月-日（`MM-DD`，空/null 为今天）拉取「历史上的那一天」。
+final onThisDayForProvider =
+    FutureProvider.family<List<OnThisDayGroup>?, String?>((ref, md) async {
+  ref.watch(sessionScopeProvider);
+  if (md == null || md.isEmpty) {
+    return ref.watch(onThisDayProvider.future);
+  }
+  try {
+    final dio = await ref.watch(dioProvider.future);
+    final r = await dio.get(
+      '/api/on-this-day',
+      queryParameters: {'date': md},
+    );
+    return readPayload<List>(r)
+        .whereType<Map>()
+        .map((e) => OnThisDayGroup.fromJson(e.cast<String, dynamic>()))
+        .toList();
+  } on DioException {
+    return null;
+  } catch (_) {
+    return null;
+  }
+});
+
 final yearbookProvider = FutureProvider<Yearbook?>((ref) async {
   ref.watch(sessionScopeProvider);
   try {
