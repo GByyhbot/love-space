@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -23,6 +24,8 @@ const String kDefaultHppSubUrl =
     'https://raw.githubusercontent.com/poisonhs/HGhub-Plugin/main/manifest/manifest.json';
 
 const String _kConfigPrefKey = 'watch_hpp_config_v1';
+const int kDefaultHppCoverCacheMaxEntries = 80;
+const int kDefaultHppCoverCacheMaxBytes = 16 * 1024 * 1024;
 const String _kDefaultUa =
     'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Mobile Safari/537.36';
 final RegExp _kPluginIdRe = RegExp(r'^[a-zA-Z0-9._-]{1,80}$');
@@ -191,14 +194,34 @@ final hppPluginsDirProvider = Provider<Future<Directory> Function()>(
 );
 
 class HppClientEngine {
-  HppClientEngine(this._bridge, [Future<Directory> Function()? dirResolver])
-      : _dirResolver = dirResolver;
+  HppClientEngine(
+    this._bridge, [
+    Future<Directory> Function()? dirResolver,
+    int maxCoverEntries = kDefaultHppCoverCacheMaxEntries,
+    int maxCoverBytes = kDefaultHppCoverCacheMaxBytes,
+  ])  : _dirResolver = dirResolver,
+        _maxCoverEntries = maxCoverEntries,
+        _maxCoverBytes = maxCoverBytes;
 
   final HppNativeBridge _bridge;
   final Future<Directory> Function()? _dirResolver;
+  final int _maxCoverEntries;
+  final int _maxCoverBytes;
   final Map<String, Uint8List> _coverCache = <String, Uint8List>{};
+  int _coverCacheBytes = 0;
   final Map<String, WatchSourceHealth> _health = <String, WatchSourceHealth>{};
   Future<Map<String, dynamic>>? _inFlightSync;
+
+  @visibleForTesting
+  int get coverCacheLength => _coverCache.length;
+
+  @visibleForTesting
+  int get coverCacheBytes => _coverCacheBytes;
+
+  void _clearCoverCache() {
+    _coverCache.clear();
+    _coverCacheBytes = 0;
+  }
 
   static const _vault = FlutterSecureStorage();
   final _codeCache = <String, String>{};
@@ -229,7 +252,7 @@ class HppClientEngine {
     final info = cfg['plugins'][id];
     if (info is! Map) throw const HppEngineException('插件已移除', code: 'NOT_FOUND');
     await _bridge.clearCookies((info['sub_id'] ?? kDefaultHppSubId).toString(), id);
-    _coverCache.clear();
+    _clearCoverCache();
   }
 
   Future<void> savePluginSettings(String id, HppSettings original, Map<String, dynamic> input,
@@ -247,7 +270,7 @@ class HppClientEngine {
       await _saveRawConfig(cfg);
     }
     _health.remove(id);
-    _coverCache.clear();
+    _clearCoverCache();
   }
 
   Future<Directory> _pluginsDir() async {
@@ -919,16 +942,28 @@ class HppClientEngine {
   }) async {
     final cacheKey = sha256.convert(utf8.encode(jsonEncode([url, headers, transform]))).toString();
     final hit = _coverCache[cacheKey];
-    if (hit != null) return hit;
+    if (hit != null) {
+      // 命中刷新 LRU 顺序，避免高频封面被先淘汰
+      _coverCache.remove(cacheKey);
+      _coverCache[cacheKey] = hit;
+      return hit;
+    }
     final bytes = await _bridge.fetchBytes(
       url,
       headers: headers,
       transform: transform,
     );
-    if (_coverCache.length >= 80) {
-      _coverCache.remove(_coverCache.keys.first);
+    if (_maxCoverEntries > 0 && bytes.length <= _maxCoverBytes) {
+      while (_coverCache.isNotEmpty &&
+          (_coverCache.length >= _maxCoverEntries ||
+              _coverCacheBytes + bytes.length > _maxCoverBytes)) {
+        final oldestKey = _coverCache.keys.first;
+        final removed = _coverCache.remove(oldestKey);
+        if (removed != null) _coverCacheBytes -= removed.length;
+      }
+      _coverCache[cacheKey] = bytes;
+      _coverCacheBytes += bytes.length;
     }
-    _coverCache[cacheKey] = bytes;
     return bytes;
   }
 }
