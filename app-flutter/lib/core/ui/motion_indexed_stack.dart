@@ -77,9 +77,9 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
             else
               AnimatedBuilder(
                 animation: index == widget.index ? _animation : kAlwaysCompleteAnimation,
-                child: RepaintBoundary(
-                  child: TickerMode(enabled: index == widget.index, child: page),
-                ),
+                // 不在子页外包 RepaintBoundary：子页顶栏含真液态玻璃滤镜，
+                // 包裹会隔离外层背景折射采样并违反玻璃隔离红线。
+                child: TickerMode(enabled: index == widget.index, child: page),
                 builder: (_, child) {
                   final progress = motion && index == widget.index
                       ? Motion.springCurve.transform(_animation.value)

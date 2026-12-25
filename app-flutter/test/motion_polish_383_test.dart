@@ -71,7 +71,7 @@ void main() {
     expect(page.reverseTransitionDuration, Motion.reverse);
   });
 
-  testWidgets('MotionIndexedStack 为子页提供 RepaintBoundary 隔离与 TickerMode 门控', (tester) async {
+  testWidgets('MotionIndexedStack 不以 RepaintBoundary 包裹子页（BackdropFilter 红线）且保留 TickerMode 门控', (tester) async {
     await tester.pumpWidget(
       const MaterialApp(
         home: Scaffold(
@@ -88,7 +88,7 @@ void main() {
         matching: find.byType(RepaintBoundary, skipOffstage: false),
         skipOffstage: false,
       ),
-      findsNWidgets(2),
+      findsNothing,
     );
     final tickers = tester
         .widgetList<TickerMode>(
