@@ -9,7 +9,7 @@ import secrets
 
 from fastapi import APIRouter, Body, Depends, HTTPException, Request
 
-from . import db, exif_meta
+from . import db, exif_meta, rev_cache
 from .db import connect
 from .security import current_user, rate_limit
 
@@ -88,6 +88,17 @@ def _photo_candidates(c, album: str = '', include_gps: bool = False, user_id: st
             item['_gps_lng'] = media['gps_lng']
         out.append(item)
     return out
+
+
+def _cached_photo_candidates(c, album: str = '', include_gps: bool = False, user_id: str = '') -> list[dict]:
+    """按 overview_revision + user_revisions 缓存相册候选列表（返回浅拷贝避免原地排序污染）。"""
+    row = c.execute('SELECT COALESCE(SUM(value), 0) FROM user_revisions').fetchone()
+    media_rev = int(row[0]) if row else 0
+    key = ('photo_candidates', str(db.DATA), user_id, album, include_gps, media_rev)
+    return list(rev_cache.cached(
+        key,
+        lambda: _photo_candidates(c, album, include_gps=include_gps, user_id=user_id),
+    ))
 
 
 def _photo_sort_key(item: dict, sort: str):
@@ -205,7 +216,7 @@ def photos(album: str = '', sort: str = 'upload', limit: int = 0, cursor: str = 
     limit = max(0, min(200, limit))
     uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:
-        items = _photo_candidates(c, album, user_id=uid_val) if uid_val else _photo_candidates(c, album)
+        items = _cached_photo_candidates(c, album, user_id=uid_val) if uid_val else _cached_photo_candidates(c, album)
     if not items:
         return [] if limit == 0 else {'items': [], 'next_cursor': None, 'has_more': False, 'total': 0}
     items.sort(key=lambda it: _photo_sort_key(it, sort))
@@ -253,9 +264,9 @@ def photos_map(min_lat: float | None = None, max_lat: float | None = None,
     uid_val = user['id'] if isinstance(user, dict) else ''
     with connect() as c:
         items = (
-            _photo_candidates(c, album, include_gps=True, user_id=uid_val)
+            _cached_photo_candidates(c, album, include_gps=True, user_id=uid_val)
             if uid_val
-            else _photo_candidates(c, album, include_gps=True)
+            else _cached_photo_candidates(c, album, include_gps=True)
         )
     with_gps = []
     for it in items:

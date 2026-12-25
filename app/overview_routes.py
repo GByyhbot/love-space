@@ -26,10 +26,11 @@ def dashboard(user=Depends(current_user)):
     today_iso = dt.datetime.now(tz).date().isoformat()
     return rev_cache.cached(
         ('dashboard', user['id'], today_iso),
-        lambda: _dashboard_compute(user['id'], today_iso, space))
+        lambda: _dashboard_compute(user['id'], today_iso, space, tz))
 
 
-def _dashboard_compute(user_id: str, today_iso: str, space: dict) -> dict:
+def _dashboard_compute(user_id: str, today_iso: str, space: dict, tz=None) -> dict:
+    tz = tz or db.space_timezone(space)
     with connect() as c:
         hidden_albums = db.other_personal_album_ids(c, user_id)
         rows = [r for r in c.execute('SELECT * FROM records WHERE deleted IS NULL')
@@ -44,7 +45,7 @@ def _dashboard_compute(user_id: str, today_iso: str, space: dict) -> dict:
         for r in rows:
             k = r['kind']
             by_kind[k] = by_kind.get(k, 0) + 1
-            m_str = dt.datetime.fromtimestamp(r['created'], dt.timezone.utc).strftime('%Y-%m')
+            m_str = dt.datetime.fromtimestamp(r['created'], tz).strftime('%Y-%m')
             month_counts[m_str] = month_counts.get(m_str, 0) + 1
             if k in {'mood', 'post', 'wish'}:
                 body = db.body_decode(r)
@@ -240,6 +241,8 @@ def yearbook(year: int = 0, user=Depends(current_user)):
         space = db.setting(c, 'space')
     tz = db.space_timezone(space)
     current_year = dt.datetime.now(tz).year
+    if year != 0 and not (1970 <= year <= current_year + 5):
+        raise HTTPException(422, '年份超出有效范围')
     y = year or current_year
     return rev_cache.cached(
         ('yearbook', user['id'], y),

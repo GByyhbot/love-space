@@ -346,7 +346,7 @@ _LEVEL_NAME = {
 }
 
 
-def describe_policy_changes(old, new):
+def describe_policy_changes(old, new, tz=None):
     """两版 policy 的差异 → [(action, 人话 detail)]；空差返回 []。
 
     detail 就是对方审计页看到的原文，必须是人话、不带内部键名。
@@ -358,7 +358,7 @@ def describe_policy_changes(old, new):
     old_until, new_until = old.get('paused_until'), new.get('paused_until')
     if (old_until or None) != (new_until or None):
         if new_until:
-            changes.append(('pause', f'暂停报备至 {_fmt_ts(new_until)}'))
+            changes.append(('pause', f'暂停报备至 {_fmt_ts(new_until, tz=tz)}'))
         else:
             changes.append(('resume', '结束了暂停，恢复报备'))
     for key, labels in _LEVEL_LABEL.items():
@@ -389,10 +389,10 @@ def describe_policy_changes(old, new):
     return changes
 
 
-def _fmt_ts(ts):
+def _fmt_ts(ts, tz=None):
     """unix 秒 → 空间时区的「今天 08:00」级人话（审计展示用）。"""
     try:
-        t = dt.datetime.fromtimestamp(float(ts))
+        t = dt.datetime.fromtimestamp(float(ts), tz or db.space_timezone(None))
     except (TypeError, ValueError, OSError):
         return '稍后'
     return t.strftime('%m-%d %H:%M')
@@ -411,7 +411,8 @@ def save_settings_with_audit(c, user_id, data):
     返回 (settings, changes, revision)。
     """
     saved, old_policy = save_settings(c, user_id, data)
-    changes = describe_policy_changes(old_policy, saved['policy'])
+    tz = db.space_timezone(db.setting(c, 'space'))
+    changes = describe_policy_changes(old_policy, saved['policy'], tz=tz)
     for action, detail in changes:
         record_policy_audit(c, user_id, action, detail)
     if changes:

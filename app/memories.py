@@ -186,10 +186,7 @@ def page(user_id, month='', day='', before='', offset=0, place='', *, year=None,
         raise HTTPException(422, '日期或翻页参数无效')
     with db.connect() as c:
         c.execute('BEGIN')
-        try:
-            tz = ZoneInfo((db.setting(c, 'space') or {}).get('timezone') or 'Asia/Shanghai')
-        except (ZoneInfoNotFoundError, ValueError):
-            tz = ZoneInfo('Asia/Shanghai')
+        tz = db.space_timezone(db.setting(c, 'space'))
         today = dt.datetime.now(tz).date()
         key = ('memories', str(db.DATA), user_id, tz.key, today, rev_cache.current_revision(c))
         groups = rev_cache.cached(key, lambda: _index(c, user_id, today, tz))

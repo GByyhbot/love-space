@@ -36,7 +36,9 @@ def export_markdown(request: Request, user=Depends(current_user)):
     from .markdown_export import build_markdown_archive
     path = build_markdown_archive(user['id'])
     from starlette.background import BackgroundTask
-    stamp = __import__('datetime').datetime.now().strftime('%Y%m%d')
+    with connect() as c:
+        tz = db.space_timezone(db.setting(c, 'space'))
+    stamp = __import__('datetime').datetime.now(tz).strftime('%Y%m%d')
     return FileResponse(path, filename=f'恋爱空间-第二大脑-{stamp}.zip',
                         media_type='application/zip', background=BackgroundTask(path.unlink, missing_ok=True))
 

@@ -291,13 +291,17 @@ class AutoLedgerParseInput(BaseModel):
 @router.post('/api/ledger/parse')
 def parse_auto_ledger(body: AutoLedgerParseInput, user=Depends(current_user)):
     """解析账单/屏幕文本/代付消息，返回结构化消费字段与建议分类。"""
-    return auto_ledger.parse_bill_text(body.text, source_app=body.source_app)
+    with connect() as c:
+        tz = db.space_timezone(db.setting(c, 'space'))
+    return auto_ledger.parse_bill_text(body.text, source_app=body.source_app, tz=tz)
 
 
 @router.post('/api/ledger/auto')
 def create_auto_ledger(body: AutoLedgerInput, user=Depends(current_user)):
     """自动记账入账端点：内置三层防重（订单号 / 指纹 / 短时间窗）与信息自动补全。"""
-    today_str = dt.datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
+    with connect() as c:
+        tz = db.space_timezone(db.setting(c, 'space'))
+    today_str = dt.datetime.now(tz).date().isoformat()
     date_str = body.date.strip() or today_str
     try:
         dt.date.fromisoformat(date_str)
@@ -615,32 +619,55 @@ def restore_record(rid: str, user=Depends(current_user)):
     return {'ok': True}
 
 
-def _other_refs_excluding(c, rid, mid):
-    """除记录 rid 外，mid 是否还被别人引用（精确判定，含 song.mid 与各设置）。"""
+def _find_shared_mids_excluding(c, rid, mids: set[str]) -> set[str]:
+    """一次扫描判定 mids 中除记录 rid 外仍被引用的媒体集合（O(N) 替代 O(M*N)）。"""
+    if not mids:
+        return set()
+    shared: set[str] = set()
     ph = ','.join('?' * len(db.PRIVATE))
     for row in c.execute(f'SELECT id,body FROM records WHERE kind NOT IN ({ph}) AND id!=?', (*db.PRIVATE, rid)):
         parsed = json.loads(row['body'])
-        if mid in parsed.get('media', []):
-            return True
+        for m in parsed.get('media', []):
+            if m in mids:
+                shared.add(m)
         song = parsed.get('song')
-        if isinstance(song, dict) and song.get('mid') == mid:
-            return True
+        if isinstance(song, dict) and song.get('mid') in mids:
+            shared.add(song['mid'])
+        if len(shared) == len(mids):
+            return shared
     for row in c.execute(f'SELECT id,kind,body FROM records WHERE kind IN ({ph}) AND id!=?', (*db.PRIVATE, rid)):
         body = db.body_decode(row)
-        if mid in body.get('media', []):
-            return True
+        for m in body.get('media', []):
+            if m in mids:
+                shared.add(m)
         song = body.get('song')
-        if isinstance(song, dict) and song.get('mid') == mid:
-            return True
+        if isinstance(song, dict) and song.get('mid') in mids:
+            shared.add(song['mid'])
+        if len(shared) == len(mids):
+            return shared
     space = db.setting(c, 'space', {})
-    if mid in ([space.get('cover'), space.get('chat_bg_media')] + db.chat_bg_media_ids(space)
-               + list(db.pose_ai_media_ids(c))):
-        return True
-    if c.execute('SELECT 1 FROM users WHERE avatar=?', (mid,)).fetchone():
-        return True
-    if c.execute('SELECT 1 FROM import_messages WHERE media_id=?', (mid,)).fetchone():
-        return True
-    return False
+    setting_mids = set(
+        [space.get('cover'), space.get('chat_bg_media')]
+        + db.chat_bg_media_ids(space)
+        + list(db.pose_ai_media_ids(c))
+    )
+    shared |= (mids & setting_mids)
+    remaining = list(mids - shared)
+    if remaining:
+        marks = ','.join('?' * len(remaining))
+        for r in c.execute(f'SELECT avatar FROM users WHERE avatar IN ({marks})', remaining):
+            shared.add(r['avatar'])
+    remaining = list(mids - shared)
+    if remaining:
+        marks = ','.join('?' * len(remaining))
+        for r in c.execute(f'SELECT media_id FROM import_messages WHERE media_id IN ({marks})', remaining):
+            shared.add(r['media_id'])
+    return shared
+
+
+def _other_refs_excluding(c, rid, mid):
+    """除记录 rid 外，mid 是否还被别人引用（精确判定，含 song.mid 与各设置）。"""
+    return mid in _find_shared_mids_excluding(c, rid, {mid})
 
 
 @router.post('/api/records/{rid}/purge')
@@ -674,8 +701,8 @@ def purge_record(rid: str, user=Depends(current_user)):
             if linked:
                 raise HTTPException(409, '私密相册仍有关联内容，请先恢复相册或处理回收站中的内容')
         own = set(db.media_ids(db.body_decode(row)))
-        for mid in own:
-            if not _other_refs_excluding(c, rid, mid):
-                db.purge_media_files(c, mid)
+        shared = _find_shared_mids_excluding(c, rid, own)
+        for mid in own - shared:
+            db.purge_media_files(c, mid)
         c.execute('DELETE FROM records WHERE id=?', (rid,))  # FK 级联四张关联表
     return {'ok': True}

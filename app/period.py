@@ -320,7 +320,9 @@ def cycle_stats(today=None):
     good = [g for g in gaps if GAP_MIN <= g <= GAP_MAX]
     cycle = round(sum(good) / len(good)) if good else 28
     lengths = [(end - start).days + 1 for start, end in eps]
-    today = today or dt.date.today()
+    if today is None:
+        with db.connect() as c:
+            today = dt.datetime.now(db.space_timezone(db.setting(c, 'space'))).date()
     last_start, last_end = eps[-1]
     return {
         'episodes': len(eps),

@@ -1,6 +1,7 @@
 """Optional authenticated HPP routes for server-backed players and older clients."""
 import asyncio
 import logging
+from urllib.parse import urlparse, urlunparse
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.responses import StreamingResponse
@@ -44,10 +45,36 @@ class HppPluginPatchIn(BaseModel):
     proxy_mode: str | None = Field(default=None, max_length=16)
 
 
+def _mask_proxy_url(raw: str) -> str:
+    """脱敏代理 URL 中的用户名/密码，避免向已登录客户端回显凭据。"""
+    s = (raw or '').strip()
+    if not s or '@' not in s:
+        return s
+    try:
+        p = urlparse(s)
+        if not p.username and not p.password:
+            return s
+        host = p.hostname or ''
+        if ':' in host and not host.startswith('['):
+            host = f'[{host}]'
+        netloc = f'***@{host}:{p.port}' if p.port else f'***@{host}'
+        return urlunparse((p.scheme, netloc, p.path, p.params, p.query, p.fragment))
+    except Exception:
+        return '***'
+
+
+def _public_proxy_cfg(cfg: dict) -> dict:
+    out = dict(cfg or {})
+    for k in ('proxy_url', 'env_proxy'):
+        if isinstance(out.get(k), str):
+            out[k] = _mask_proxy_url(out[k])
+    return out
+
+
 @router.get('/api/watch/proxy')
 def get_watch_proxy(user=Depends(current_user)):
     with connect() as c:
-        return hpp_host.load_proxy_config(c)
+        return _public_proxy_cfg(hpp_host.load_proxy_config(c))
 
 
 @router.put('/api/watch/proxy')
@@ -70,7 +97,7 @@ async def post_watch_proxy_test(body: WatchProxyTestIn, user=Depends(current_use
 @router.get('/api/watch/sources')
 async def watch_sources(refresh: bool = False, user=Depends(current_user)):
     with connect() as c:
-        proxy_cfg = hpp_host.load_proxy_config(c)
+        proxy_cfg = _public_proxy_cfg(hpp_host.load_proxy_config(c))
         hpp_data = hpp_host.hpp_catalog_payload(c)
     if not hpp_data.get('plugins') and hpp_data.get('subscriptions'):
         try:

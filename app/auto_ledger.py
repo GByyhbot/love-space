@@ -94,11 +94,11 @@ def detect_pay_mode(text: str, source_app: str = '') -> tuple[str, str]:
     return ('other_daifu', role)
 
 
-def parse_bill_text(raw_text: str, source_app: str = '', today: str = '') -> dict:
+def parse_bill_text(raw_text: str, source_app: str = '', today: str = '', tz=None) -> dict:
     """从粘贴文本或屏幕文本集合解析消费金额、订单号、购买内容、商户、代付类型与分类。"""
     text = (raw_text or '').strip()
     if not today:
-        today = dt.datetime.now(ZoneInfo('Asia/Shanghai')).date().isoformat()
+        today = dt.datetime.now(tz or db.space_timezone(None)).date().isoformat()
     if not text:
         return {'matched': False}
 
