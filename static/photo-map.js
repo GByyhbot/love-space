@@ -11,7 +11,7 @@
 
   const TILE = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
   const DEBOUNCE_MS = 250;
-  const LEAFLET_VER = '308';
+  const LEAFLET_VER = '309';
   let leafletPromise = null;
 
   function ensureLeaflet() {
