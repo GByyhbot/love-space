@@ -284,6 +284,10 @@ def peer_track(date: str = '', user=Depends(current_user)):
     day = date or dt.datetime.now(tz_default).strftime('%Y-%m-%d')
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
         raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
+        raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
     with connect() as c:
         mine_on = peer.load_settings(c, user['id'])['track']
         pid = peer.peer_partner(c, user['id'])
@@ -362,6 +366,10 @@ def peer_usage_daily(date: str = '', user=Depends(current_user)):
         tz_default = peer_agg.space_tz(c)
     day = date or dt.datetime.now(tz_default).strftime('%Y-%m-%d')
     if not re.fullmatch(r'\d{4}-\d{2}-\d{2}', day):
+        raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
+    try:
+        dt.date.fromisoformat(day)
+    except ValueError:
         raise HTTPException(422, '日期格式应为 YYYY-MM-DD')
     with connect() as c:
         pid = peer.peer_partner(c, user['id'])
