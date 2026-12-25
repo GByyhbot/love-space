@@ -74,8 +74,21 @@ MAX_MUSIC_DOWNLOAD_BYTES = 50 * 1024 * 1024  # 50 MB 上限
 
 _SEARCH_CACHE: dict[str, tuple[float, list[dict], str]] = {}
 _SEARCH_CACHE_LOCK = threading.Lock()
+RESOLVE_CACHE_TTL_SEC = 300.0  # 5 分钟短时缓存：降低重复播/切歌的多源放大开销
+_RESOLVE_CACHE_MAX = 256
+_RESOLVE_CACHE: dict[tuple, tuple[float, tuple[str, ...]]] = {}
+_UNBLOCK_CACHE: dict[tuple, tuple[float, tuple[str, ...]]] = {}
+_RESOLVE_CACHE_LOCK = threading.Lock()
+_CONFIG_VERSION = 0
 _INFLIGHT_DOWNLOADS: set[str] = set()
 _INFLIGHT_LOCK = threading.Lock()
+
+
+def clear_resolve_cache() -> None:
+    """清空在线音频地址解析缓存与解灰缓存（配置变更或测试复位用）。"""
+    with _RESOLVE_CACHE_LOCK:
+        _RESOLVE_CACHE.clear()
+        _UNBLOCK_CACHE.clear()
 
 _NETEASE_HEADERS = {
     'User-Agent': (
@@ -163,6 +176,11 @@ def save_config(
         )
     with _SEARCH_CACHE_LOCK:
         _SEARCH_CACHE.clear()
+    global _CONFIG_VERSION
+    with _RESOLVE_CACHE_LOCK:
+        _CONFIG_VERSION += 1
+        _RESOLVE_CACHE.clear()
+        _UNBLOCK_CACHE.clear()
     return get_public_config()
 
 
@@ -864,8 +882,14 @@ async def _resolve_unblock_candidates(
     if not clean_title or not _artist_set(artist):
         return []
     term = f'{clean_title} {artist.strip()}'
-    urls: list[str] = []
+    cache_key = (_CONFIG_VERSION, clean_title.lower(), artist.strip().lower())
+    now_mono = time.monotonic()
+    with _RESOLVE_CACHE_LOCK:
+        hit = _UNBLOCK_CACHE.get(cache_key)
+    if hit and (now_mono - hit[0]) < RESOLVE_CACHE_TTL_SEC:
+        return list(hit[1])
 
+    urls: list[str] = []
     for src in UNBLOCK_SOURCES:
         try:
             resp = await client.get(
@@ -889,10 +913,18 @@ async def _resolve_unblock_candidates(
             if u_resp.status_code == 200:
                 payload = u_resp.json()
                 u = music_url(str(payload.get('url') or ''), allow_http_cdn=True) if isinstance(payload, dict) else ''
-                if u and u not in urls:
+                if u:
                     urls.append(u)
+                    # 早停：拿到首个可用完整候选即停止请求后续解灰源
+                    break
         except Exception as exc:
             log.debug('unblock candidate (%s) failed: %s', src, exc)
+    if urls:
+        with _RESOLVE_CACHE_LOCK:
+            _UNBLOCK_CACHE[cache_key] = (time.monotonic(), tuple(urls))
+            if len(_UNBLOCK_CACHE) > _RESOLVE_CACHE_MAX:
+                for old in sorted(_UNBLOCK_CACHE, key=lambda k: _UNBLOCK_CACHE[k][0])[:_RESOLVE_CACHE_MAX // 2]:
+                    _UNBLOCK_CACHE.pop(old, None)
     return urls
 
 
@@ -977,6 +1009,26 @@ async def resolve_audio_candidates(
             log.debug('平台音源暂不可用: %s', prov)
             return []
 
+    quality = get_quality()
+    has_cookie = bool(get_netease_cookie())
+    cache_key = (
+        _CONFIG_VERSION,
+        prov,
+        sid,
+        title.strip().lower(),
+        artist.strip().lower(),
+        fallback_url,
+        bool(include_unblock),
+        api_base,
+        quality,
+        has_cookie,
+    )
+    now_mono = time.monotonic()
+    with _RESOLVE_CACHE_LOCK:
+        cached = _RESOLVE_CACHE.get(cache_key)
+    if cached and (now_mono - cached[0]) < RESOLVE_CACHE_TTL_SEC:
+        return list(cached[1])
+
     # 0. 旧歌缺少网易云 ID（例如早期 iTunes 30 秒试听记录）时，先通过自建 API 反查网易云 ID
     if not sid and title.strip() and api_base and prov in ('netease', 'itunes', ''):
         sid = await _find_netease_song_id_via_api(client, api_base, title, artist)
@@ -1024,8 +1076,8 @@ async def resolve_audio_candidates(
         except Exception as exc:
             log.debug('gdstudio url resolve failed: %s', exc)
 
-    # 原平台候选排在前面。 多源解灰（酷我/JOOX/酷狗/咪咕完整版），优先于外链 30 秒试听
-    if include_unblock and title:
+    # 原平台候选排在前面。仅当主源未拿到完整音频时才触发多源解灰（酷我/JOOX/酷狗/咪咕），优先于外链 30 秒试听
+    if include_unblock and title and not full_candidates:
         for u in await _resolve_unblock_candidates(client, title, artist):
             _add(full_candidates, u)
 
@@ -1038,7 +1090,14 @@ async def resolve_audio_candidates(
     if not outer or not sid or (prov in ('netease', 'gdstudio', '') and outer.group(1) == sid):
         _add(fallback_candidates, music_url(fallback_url, allow_http_cdn=True))
 
-    return full_candidates + fallback_candidates
+    result = full_candidates + fallback_candidates
+    if full_candidates:
+        with _RESOLVE_CACHE_LOCK:
+            _RESOLVE_CACHE[cache_key] = (time.monotonic(), tuple(result))
+            if len(_RESOLVE_CACHE) > _RESOLVE_CACHE_MAX:
+                for old in sorted(_RESOLVE_CACHE, key=lambda k: _RESOLVE_CACHE[k][0])[:_RESOLVE_CACHE_MAX // 2]:
+                    _RESOLVE_CACHE.pop(old, None)
+    return result
 
 
 def sniff_audio_format(head: bytes, content_type: str = '') -> tuple[str, str] | None:
