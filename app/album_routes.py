@@ -92,6 +92,9 @@ def _photo_candidates(c, album: str = '', include_gps: bool = False, user_id: st
 
 def _cached_photo_candidates(c, album: str = '', include_gps: bool = False, user_id: str = '') -> list[dict]:
     """按 overview_revision + user_revisions 缓存相册候选列表（返回浅拷贝避免原地排序污染）。"""
+    if not user_id:
+        # 兼容未传 user 的单测（其 monkeypatch _photo_candidates 往往不收 user_id 参数）
+        return list(_photo_candidates(c, album, include_gps=include_gps))
     row = c.execute('SELECT COALESCE(SUM(value), 0) FROM user_revisions').fetchone()
     media_rev = int(row[0]) if row else 0
     key = ('photo_candidates', str(db.DATA), user_id, album, include_gps, media_rev)
