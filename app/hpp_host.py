@@ -41,8 +41,8 @@ from .watch_shared import (
     PURPOSE_WATCH_IMG,
     _merge_media_headers,
     _now,
-    _sign_token,
-    _verify_token,
+    sign_token,
+    verify_token,
     assert_public_url,
     effective_proxy_decision,
     is_private_or_lan_host,
@@ -52,6 +52,10 @@ from .watch_shared import (
     sign_image_ref,
     validate_proxy_url,
 )
+
+# 向后兼容旧测试/调用方对私有符号的引用
+_sign_token = sign_token
+_verify_token = verify_token
 
 log = logging.getLogger('love.space')
 
@@ -767,7 +771,7 @@ async def _media_get(client, url, headers):
 
 
 async def fetch_image(c, token: str) -> tuple[bytes, str]:
-    info = _verify_token(PURPOSE_WATCH_IMG, token)
+    info = verify_token(PURPOSE_WATCH_IMG, token)
     url = assert_public_url(str(info.get('u') or ''))
     proxy_url = None
     if info.get('p'):
@@ -966,7 +970,7 @@ async def resolve_playback(c, plugin_id: str, media_id: str, playlist_id: str = 
             continue
         fmt = str(s.get('format') or ('hls' if '.m3u8' in url.lower() else 'progressive'))
         hdrs = _merge_media_headers(default_headers, s.get('headers'), url, url)
-        tok = _sign_token(PURPOSE_WATCH_STREAM, {
+        tok = sign_token(PURPOSE_WATCH_STREAM, {
             'u': url,
             'o': url,
             'f': fmt,
@@ -998,7 +1002,7 @@ _URI_ATTR_RE = re.compile(r'URI="([^"]+)"')
 
 def _sign_part_url(abs_url: str, origin_url: str, headers: dict, use_proxy: bool,
                    transforms: dict, is_sub_playlist: bool = False, transform_key: str = 'segment') -> str:
-    tok = _sign_token(PURPOSE_WATCH_PART, {
+    tok = sign_token(PURPOSE_WATCH_PART, {
         'u': abs_url,
         'o': origin_url,
         'h': _merge_media_headers(headers, None, abs_url, origin_url),
@@ -1050,7 +1054,7 @@ def rewrite_hls_playlist(text: str, base_url: str, origin_url: str, headers: dic
 
 async def serve_stream(c, token: str, range_header: str = '') -> tuple[str, dict, int, bytes | None, tuple | None]:
     """返回 (kind: 'hls'|'relay', headers, status_code, body_bytes_if_hls, (upstream, client)_if_relay)。"""
-    info = _verify_token(PURPOSE_WATCH_STREAM, token)
+    info = verify_token(PURPOSE_WATCH_STREAM, token)
     url = assert_public_url(str(info.get('u') or ''))
     origin_url = str(info.get('o') or url)
     headers = _merge_media_headers(info.get('h'), None, url, origin_url)
@@ -1095,7 +1099,7 @@ async def serve_stream(c, token: str, range_header: str = '') -> tuple[str, dict
 
 
 async def serve_part(c, token: str, range_header: str = '') -> tuple[str, dict, int, bytes | None, tuple | None]:
-    info = _verify_token(PURPOSE_WATCH_PART, token)
+    info = verify_token(PURPOSE_WATCH_PART, token)
     url = assert_public_url(str(info.get('u') or ''))
     origin_url = str(info.get('o') or url)
     headers = _merge_media_headers(info.get('h'), None, url, origin_url)

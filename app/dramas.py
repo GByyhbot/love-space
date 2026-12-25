@@ -221,7 +221,7 @@ async def _open_media(url, proxy_url=None, *, base='', token='', headers=None, t
     service_chain = bool(base)
     for _ in range(6):
         parsed = urlsplit(url)
-        own = service_chain and watch_shared._same_origin(url, base)
+        own = service_chain and watch_shared.same_origin(url, base)
         service_chain = own
         local = watch_shared.is_private_or_lan_host(url)
         if parsed.scheme not in ('http', 'https') or not parsed.hostname or parsed.username is not None or (local and not own):
@@ -379,8 +379,8 @@ async def part_proxy(token, range_header='', proxy_url=None, services=()):
     headers = {'Referer': referer} if referer else {}
     if range_header:
         headers['Range'] = range_header
-    svc = next((s for s in services if watch_shared._same_origin(url, s['base'])
-                and watch_shared._same_origin(referer, s['base'])), {})
+    svc = next((s for s in services if watch_shared.same_origin(url, s['base'])
+                and watch_shared.same_origin(referer, s['base'])), {})
     try:
         resp, client = await _open_media(url, proxy_url if use_proxy else None, headers=headers,
                                          base=svc.get('base', ''), token=svc.get('token', ''), timeout=60)
@@ -861,11 +861,11 @@ def _poster(row, ref, base, key, use_proxy):
             return
         headers = {'User-Agent': HLS_UA, **headers}
         if watch_shared.is_private_or_lan_host(url):
-            if not watch_shared._same_origin(url, base):
+            if not watch_shared.same_origin(url, base):
                 row['poster'] = ''
                 return
             # Only the configured service can serve relative LAN covers.
-            ticket = watch_shared._sign_token(b'capy-cover-v1', {'u': url, 'k': key, 'h': headers}, watch_shared.IMAGE_TTL)
+            ticket = watch_shared.sign_token(b'capy-cover-v1', {'u': url, 'k': key, 'h': headers}, watch_shared.IMAGE_TTL)
             row['poster'] = '/api/drama-cover?t=' + ticket
             return
         signed = watch_shared.sign_image_ref(url, key, use_proxy, headers)
@@ -1200,7 +1200,7 @@ async def check_source(base, provider, token, proxy_url, report):
         if url:
             try:
                 if url.startswith('/api/drama-cover?'):
-                    info = watch_shared._verify_token(b'capy-cover-v1', url.split('t=', 1)[1])
+                    info = watch_shared.verify_token(b'capy-cover-v1', url.split('t=', 1)[1])
                     url = info['u']
                 resp, client = await _open_media(url, proxy_url, base=base, headers=row.get('cover_headers'), timeout=5)
                 try:

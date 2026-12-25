@@ -30,7 +30,7 @@ from .http_policy import protection
 from . import trip_routes
 from . import dramas
 from . import asr as asr_mod
-from . import hpp_host, watch_shared
+from . import watch_shared
 from . import account_routes, event_routes, interaction_routes, record_routes, space_routes
 from . import album_routes, backup_routes, media_routes, music_routes
 from . import channel_routes, import_routes, overview_routes, peer_routes
@@ -579,6 +579,7 @@ def put_watch(body: WatchState, user=Depends(current_user)):
                 or not re.fullmatch(r'[A-Za-z0-9._-]{1,80}', pid)):
             raise HTTPException(400, '本地插件选片信息不完整')
     elif data.get('plugin_id'):
+        from . import hpp_host
         if not hpp_host.PLUGIN_ID_RE.match(data['plugin_id']):
             raise HTTPException(400, '插件编号不对')
         with connect() as c:
@@ -655,6 +656,7 @@ if os.getenv('WATCH_SERVER_HPP', '0').strip().lower() not in ('0', 'false', 'off
 
 @app.get('/api/watch/image')
 async def watch_image_proxy(t: str = '', user=Depends(current_user)):
+    from . import hpp_host
     with connect() as c:
         try:
             data, mime = await hpp_host.fetch_image(c, t)
@@ -778,11 +780,11 @@ async def drama_detail(sid: str, provider: str, item_id: str, fresh: bool = Fals
 @app.get('/api/drama-cover')
 async def drama_cover(t: str, user=Depends(current_user)):
     try:
-        info = watch_shared._verify_token(b'capy-cover-v1', t)
+        info = watch_shared.verify_token(b'capy-cover-v1', t)
         sid, provider = info['k'].split(':', 1)
         with connect() as c:
             svc = _drama_svc(c, sid, provider)
-        if not watch_shared._same_origin(info['u'], svc['base']):
+        if not watch_shared.same_origin(info['u'], svc['base']):
             raise HTTPException(403, '封面来源已变更')
         resp, client = await dramas._open_media(info['u'], base=svc['base'], headers=info['h'])
         try:

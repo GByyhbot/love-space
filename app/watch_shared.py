@@ -61,7 +61,7 @@ def _b64u_decode(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + pad)
 
 
-def _sign_token(purpose: bytes, payload: dict, ttl: int) -> str:
+def sign_token(purpose: bytes, payload: dict, ttl: int) -> str:
     data = dict(payload)
     data['exp'] = int(_now()) + ttl
     raw = json.dumps(data, separators=(',', ':'), ensure_ascii=False).encode('utf-8')
@@ -70,7 +70,7 @@ def _sign_token(purpose: bytes, payload: dict, ttl: int) -> str:
     return f'{b64}.{_b64u_encode(sig)}'
 
 
-def _verify_token(purpose: bytes, token: str) -> dict:
+def verify_token(purpose: bytes, token: str) -> dict:
     if not token or '.' not in token:
         raise HppError('无效的媒体令牌', 400, 'INVALID_ARGUMENT')
     b64, sig_b64 = token.split('.', 1)
@@ -228,7 +228,7 @@ def is_vpn_recommended(key: str, provider_id: str | None = None) -> bool:
     return False
 
 
-def _same_origin(a: str, b: str) -> bool:
+def same_origin(a: str, b: str) -> bool:
     pa, pb = urlsplit(a), urlsplit(b)
     return pa.scheme.lower() == pb.scheme.lower() and pa.netloc.lower() == pb.netloc.lower()
 
@@ -244,7 +244,7 @@ def _merge_media_headers(base_headers: dict | None, own_headers: dict | None, ta
             kl = str(k).lower()
             if kl == 'range':
                 continue
-            if kl in ('cookie', 'authorization') and origin_url and not _same_origin(target_url, origin_url):
+            if kl in ('cookie', 'authorization') and origin_url and not same_origin(target_url, origin_url):
                 continue
             merged[str(k)] = str(v)
     return merged
@@ -260,7 +260,7 @@ def sign_image_ref(ref, plugin_id: str = '', use_proxy: bool = False, default_he
         if not re.match(r'^https?://', u, re.I):
             return ''
         payload = {'u': u, 'h': _merge_media_headers(default_headers, None, u, u), 'p': bool(use_proxy), 'pid': plugin_id}
-        return '/api/watch/image?t=' + _sign_token(PURPOSE_WATCH_IMG, payload, IMAGE_TTL)
+        return '/api/watch/image?t=' + sign_token(PURPOSE_WATCH_IMG, payload, IMAGE_TTL)
     if isinstance(ref, dict):
         u = str(ref.get('url') or '').strip()
         if not re.match(r'^https?://', u, re.I):
@@ -273,5 +273,11 @@ def sign_image_ref(ref, plugin_id: str = '', use_proxy: bool = False, default_he
         }
         if isinstance(ref.get('transform'), dict):
             payload['tr'] = ref['transform']
-        return '/api/watch/image?t=' + _sign_token(PURPOSE_WATCH_IMG, payload, IMAGE_TTL)
+        return '/api/watch/image?t=' + sign_token(PURPOSE_WATCH_IMG, payload, IMAGE_TTL)
     return ''
+
+
+# 向后兼容旧私有函数名别名
+_sign_token = sign_token
+_verify_token = verify_token
+_same_origin = same_origin

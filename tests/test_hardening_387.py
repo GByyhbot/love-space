@@ -24,3 +24,33 @@ def test_web_upload_file_has_size_guard_and_timeout():
     assert '单个文件不能超过 250 MB' in fn
     assert 'xhr.timeout=180000' in fn
     assert 'xhr.ontimeout=' in fn
+
+
+def test_watch_shared_public_api_and_aliases():
+    import ast
+    from app import watch_shared
+
+    assert watch_shared.same_origin('https://a.example/x', 'https://a.example/y')
+    assert not watch_shared.same_origin('https://a.example/x', 'https://b.example/x')
+    tok = watch_shared.sign_token(b'test-387', {'k': 'v'}, 60)
+    assert watch_shared.verify_token(b'test-387', tok)['k'] == 'v'
+    assert watch_shared._same_origin is watch_shared.same_origin
+    assert watch_shared._sign_token is watch_shared.sign_token
+    assert watch_shared._verify_token is watch_shared.verify_token
+
+    for rel in ('app/dramas.py', 'app/main.py'):
+        src = (ROOT / rel).read_text(encoding='utf-8')
+        assert 'watch_shared._same_origin' not in src, f'{rel} still calls watch_shared._same_origin'
+        assert 'watch_shared._sign_token' not in src, f'{rel} still calls watch_shared._sign_token'
+        assert 'watch_shared._verify_token' not in src, f'{rel} still calls watch_shared._verify_token'
+
+    main_src = (ROOT / 'app' / 'main.py').read_text(encoding='utf-8')
+    tree = ast.parse(main_src)
+    for node in tree.body:
+        if isinstance(node, ast.ImportFrom):
+            assert not any(alias.name == 'hpp_host' for alias in node.names), \
+                'hpp_host must not be imported at top level in app/main.py'
+        elif isinstance(node, ast.Import):
+            assert not any(alias.name in ('hpp_host', 'app.hpp_host') for alias in node.names), \
+                'hpp_host must not be imported at top level in app/main.py'
+
