@@ -635,6 +635,12 @@ class _PhotoPage extends StatelessWidget {
       imageUrl: mediaUrl(base, photo.id),
       httpHeaders: headers,
       fit: BoxFit.contain,
+      // 全屏可缩放查看器上限 2560px，兼顾 2x 放大清晰度与防超大图 OOM
+      memCacheWidth: (MediaQuery.sizeOf(context).width *
+              MediaQuery.devicePixelRatioOf(context) *
+              2)
+          .round()
+          .clamp(1440, 2560),
       fadeInDuration: Motion.base,
       placeholder: (_, _) => const SizedBox(
         width: 200,
@@ -665,6 +671,10 @@ class _PhotoPage extends StatelessWidget {
       imageUrl: mediaUrl(base, photo.id),
       httpHeaders: headers,
       fit: kAlbumHeroFlightFit,
+      memCacheWidth: (MediaQuery.sizeOf(context).width *
+              MediaQuery.devicePixelRatioOf(context))
+          .round()
+          .clamp(720, 1440),
       width: double.infinity,
       height: double.infinity,
       fadeInDuration: Duration.zero,

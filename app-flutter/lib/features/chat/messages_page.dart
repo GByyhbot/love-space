@@ -736,6 +736,10 @@ class _MessagesPageState extends ConsumerState<MessagesPage> {
                 httpHeaders: headers,
                 cacheManager: LowFreqCacheManager.instance,
                 fit: BoxFit.cover,
+                memCacheWidth: (MediaQuery.sizeOf(context).width *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(720, 1440),
                 errorWidget: (_, _, _) => const SizedBox(),
               );
             }),

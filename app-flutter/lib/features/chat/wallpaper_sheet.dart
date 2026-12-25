@@ -130,6 +130,10 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
                       : CachedNetworkImage(
                           imageUrl: mediaUrl(base, list[i].id),
                           httpHeaders: headers,
+                          memCacheWidth:
+                              (140 * MediaQuery.devicePixelRatioOf(ctx))
+                                  .round()
+                                  .clamp(180, 480),
                           fit: BoxFit.cover,
                         ),
                 ),
@@ -300,6 +304,10 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
               child: CachedNetworkImage(
                 imageUrl: mediaUrl(base, _media),
                 httpHeaders: headers,
+                memCacheWidth: (MediaQuery.sizeOf(context).width *
+                        MediaQuery.devicePixelRatioOf(context))
+                    .round()
+                    .clamp(360, 1280),
                 fit: BoxFit.cover,
                 errorWidget: (_, _, _) => const Center(child: Icon(Icons.broken_image_outlined)),
               ),
@@ -401,6 +409,10 @@ class _Swatch extends StatelessWidget {
                             child: CachedNetworkImage(
                                 imageUrl: mediaUrl(base!, media),
                                 httpHeaders: headers,
+                                memCacheWidth: (88 *
+                                        MediaQuery.devicePixelRatioOf(context))
+                                    .round()
+                                    .clamp(120, 320),
                                 fit: BoxFit.cover))
                         : const Icon(Icons.photo_camera_rounded, size: 22))
                     : bgKey.isEmpty

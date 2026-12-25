@@ -1633,6 +1633,9 @@ class _StickerDock extends ConsumerWidget {
                 : CachedNetworkImage(
                     imageUrl: url,
                     fit: BoxFit.contain,
+                    memCacheWidth: (88 * MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(120, 320),
                     placeholder: (_, _) => const SizedBox(),
                     errorWidget: (_, _, _) => const SizedBox(),
                   ),
@@ -1751,6 +1754,10 @@ class _StickerDock extends ConsumerWidget {
                         ? const SizedBox()
                         : CachedNetworkImage(
                             imageUrl: url,
+                            memCacheWidth:
+                                (96 * MediaQuery.devicePixelRatioOf(context))
+                                    .round()
+                                    .clamp(120, 360),
                             httpHeaders: ref
                                 .watch(mediaCookieHeadersProvider)
                                 .value,

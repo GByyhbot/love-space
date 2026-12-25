@@ -649,6 +649,9 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                   CachedNetworkImage(
                     imageUrl: bubbleSkinUrl(base, skinName),
                     fit: BoxFit.contain,
+                    memCacheWidth: (96 * MediaQuery.devicePixelRatioOf(context))
+                        .round()
+                        .clamp(120, 360),
                     httpHeaders: headers,
                     cacheManager: LowFreqCacheManager.instance,
                     placeholder: (_, _) => const SizedBox(),

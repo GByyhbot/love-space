@@ -137,6 +137,12 @@ class _ImageViewerPageState extends ConsumerState<ImageViewerPage> {
                       imageUrl: mediaUrl(_base, m.id),
                       httpHeaders: _headers,
                       fit: BoxFit.contain,
+                      // 全屏可缩放查看器上限 2560px，兼顾 2x 放大清晰度与防超大图 OOM
+                      memCacheWidth: (MediaQuery.sizeOf(context).width *
+                              MediaQuery.devicePixelRatioOf(context) *
+                              2)
+                          .round()
+                          .clamp(1440, 2560),
                       placeholder: (_, _) => const Center(
                           child: CircularProgressIndicator(color: Colors.white70)),
                       errorWidget: (_, _, _) => const Center(

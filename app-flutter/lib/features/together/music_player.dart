@@ -346,6 +346,8 @@ class _AmbientPlayerBackdrop extends ConsumerWidget {
                 child: CachedNetworkImage(
                   imageUrl: musicStreamUrl(base, item.art),
                   httpHeaders: headers,
+                  // sigma=48 强模糊背景，低分辨率解码视觉等价且省内存
+                  memCacheWidth: 160,
                   fit: BoxFit.cover,
                   errorWidget: (_, _, _) => const SizedBox.shrink(),
                   placeholder: (_, _) => const SizedBox.shrink(),
