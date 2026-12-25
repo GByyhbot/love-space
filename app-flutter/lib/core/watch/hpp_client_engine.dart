@@ -273,6 +273,44 @@ class HppClientEngine {
     _clearCoverCache();
   }
 
+  /// 登出/换号清理：清除全部插件 Cookie、敏感设置、订阅目录与内存缓存。
+  Future<void> clearAllForLogout({FlutterSecureStorage? vault}) async {
+    final store = vault ?? _vault;
+    try {
+      final cfg = await _loadRawConfig();
+      final plugins = cfg['plugins'];
+      if (plugins is Map) {
+        for (final entry in plugins.entries) {
+          final info = entry.value;
+          if (info is! Map) continue;
+          final pluginId = (info['id'] ?? entry.key).toString();
+          final subId = (info['sub_id'] ?? kDefaultHppSubId).toString();
+          try {
+            await _bridge.clearCookies(subId, pluginId);
+          } catch (_) {}
+          try {
+            await store.delete(key: _identity(info));
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+    try {
+      final all = await store.readAll();
+      for (final key in all.keys) {
+        if (key.startsWith('hpp_')) {
+          await store.delete(key: key);
+        }
+      }
+    } catch (_) {}
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove(_kConfigPrefKey);
+    } catch (_) {}
+    _clearCoverCache();
+    _health.clear();
+    _codeCache.clear();
+  }
+
   Future<Directory> _pluginsDir() async {
     final dir = _dirResolver != null
         ? await _dirResolver()

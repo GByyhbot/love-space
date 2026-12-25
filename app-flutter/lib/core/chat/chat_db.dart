@@ -293,6 +293,53 @@ class ChatDatabase extends GeneratedDatabase {
             ))
         .toList();
   }
+
+  /// 登出/换号物理清理：删除该账号（及残留旧账号/旧无后缀）的聊天缓存与待发队列，
+  /// 并清空对应表情包索引。聊天正本与表情媒体均在服务端，物理删表零服务端数据丢失风险。
+  Future<void> purgeOwnerTables({String? ownerId}) async {
+    final targetOwner = ownerId ?? '';
+    final tableRows = await customSelect(
+      "SELECT name FROM sqlite_master WHERE type='table' "
+      "AND (name LIKE 'chat_messages%' OR name LIKE 'chat_pending%')",
+    ).get();
+    final safeName = RegExp(r'^[a-zA-Z0-9_]+$');
+    for (final row in tableRows) {
+      final name = (row.data['name'] ?? '').toString();
+      if (name.isNotEmpty && safeName.hasMatch(name)) {
+        await customStatement('DROP TABLE IF EXISTS $name');
+      }
+    }
+    if (targetOwner.isNotEmpty) {
+      await customStatement(
+        'DELETE FROM my_stickers WHERE user_id = ?',
+        [targetOwner],
+      );
+    } else {
+      await customStatement('DELETE FROM my_stickers');
+    }
+  }
+
+  /// 静态入口供登出清理调用；当 [executor] 省略且库文件不存在时直接跳过不建空库。
+  static Future<void> purgeAccountData(
+    String ownerId, {
+    QueryExecutor? executor,
+  }) async {
+    if (executor == null) {
+      final dir = await getApplicationDocumentsDirectory();
+      final file =
+          File('${dir.path}${Platform.pathSeparator}chat_cache.sqlite');
+      if (!await file.exists()) return;
+      final db = ChatDatabase(NativeDatabase.createInBackground(file), ownerId: ownerId);
+      try {
+        await db.purgeOwnerTables(ownerId: ownerId);
+      } finally {
+        await db.close();
+      }
+      return;
+    }
+    final db = ChatDatabase(executor, ownerId: ownerId);
+    await db.purgeOwnerTables(ownerId: ownerId);
+  }
 }
 
 /// 成功登录后由认证层绑定，退出时清空。

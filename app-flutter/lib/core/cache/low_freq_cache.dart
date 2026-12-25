@@ -19,6 +19,7 @@ library;
 import 'package:flutter_cache_manager/flutter_cache_manager.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:path_provider/path_provider.dart';
 
 /// 低频资源专用 CacheManager：长 stalePeriod + LRU 上限（bubbles 海量图）。
 /// 与 cached_network_image 默认的 DefaultCacheManager（30 天/200 张）隔离，
@@ -54,6 +55,44 @@ class LowFreqCache {
 
   /// 清空内存槽位记录（清缓存或切换账号后避免沿用旧槽位记忆）
   static void clearSlotMemory() => _lastUrlBySlot.clear();
+
+  /// 登出/换号全量清理：内存槽位、安全存储槽位指针及磁盘图片缓存。
+  static Future<void> clearAllForLogout({
+    BaseCacheManager? lowFreqManager,
+    BaseCacheManager? defaultManager,
+    FlutterSecureStorage? storage,
+  }) async {
+    clearSlotMemory();
+    final vault = storage ?? _storage;
+    try {
+      final all = await vault.readAll();
+      for (final key in all.keys) {
+        if (key.startsWith(_retentionKeyPrefix)) {
+          await vault.delete(key: key);
+        }
+      }
+    } catch (_) {
+      // 测试环境或平台插件不可用时静默，不阻断登出主流程
+    }
+    var canAccessTempDir = true;
+    if (lowFreqManager == null || defaultManager == null) {
+      try {
+        await getTemporaryDirectory();
+      } catch (_) {
+        canAccessTempDir = false;
+      }
+    }
+    if (lowFreqManager != null || canAccessTempDir) {
+      try {
+        await (lowFreqManager ?? LowFreqCacheManager.instance).emptyCache();
+      } catch (_) {}
+    }
+    if (defaultManager != null || canAccessTempDir) {
+      try {
+        await (defaultManager ?? DefaultCacheManager()).emptyCache();
+      } catch (_) {}
+    }
+  }
 
   /// 预取并落盘；若槽位上一版 URL 与本次不同（资源被替换），
   /// 新图成功落盘后删除旧缓存文件——只留最新一份。

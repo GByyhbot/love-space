@@ -5,18 +5,21 @@ import 'dart:async';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../core/api/json_number.dart';
 import '../../core/api/api_client.dart';
 import '../../core/api/refresh_batch.dart';
+import '../../core/cache/low_freq_cache.dart' show LowFreqCache;
 import '../../core/home/home_widget_bridge.dart' show clearHomeScreenWidget;
 import '../../core/chat/chat_media.dart' show mediaCookieHeadersProvider;
-import '../../core/chat/chat_db.dart' show chatCacheOwnerProvider;
+import '../../core/chat/chat_db.dart' show ChatDatabase, chatCacheOwnerProvider;
 import '../../core/chat/chat_state.dart' show chatUnreadProvider, chatPageActiveProvider;
 import '../../core/config.dart';
 import '../../core/notify/notify_service.dart' show NotifyCoordinator;
 import '../../core/peer/peer_locator.dart' show peerLogoutReset;
 import '../../core/peer/peer_report_queue.dart' show reportOutbox;
+import '../../core/watch/hpp_client_engine.dart' show HppClientEngine, hppClientEngineProvider;
 import '../notify/system_unread_provider.dart';
 import '../personal/personal_controller.dart' show personalControllerProvider;
 import '../settings/settings_state.dart' show spaceAppearanceProvider;
@@ -369,12 +372,16 @@ class AuthNotifier extends Notifier<AuthPhase> {
 
   Future<void> _clean() async {
     final jar = ref.read(cookieJarProvider.future);
+    final previousOwnerId = me?.user.id ?? '';
+    final hppEngine = ref.read(hppClientEngineProvider);
+    LowFreqCache.clearSlotMemory();
     _endSession(invalidateSession: true);
     ref.container.invalidate(personalControllerProvider);
     ref.invalidate(mediaCookieHeadersProvider);
 
-    // 凭据删除决定登出完成。原生通道和报备队列可独立收尾，换号前再等。
-    _deviceCleanup ??= _clearDevice().whenComplete(() => _deviceCleanup = null);
+    // 凭据删除决定登出完成。原生通道、本地缓存与报备队列可独立收尾，换号前再等。
+    _deviceCleanup ??=
+        _clearDevice(previousOwnerId, hppEngine).whenComplete(() => _deviceCleanup = null);
     try {
       await clearSessionEverywhere(jar);
     } catch (error) {
@@ -383,13 +390,40 @@ class AuthNotifier extends Notifier<AuthPhase> {
     if (ref.mounted) ref.invalidate(mediaCookieHeadersProvider);
   }
 
-  Future<void> _clearDevice() async {
+  static Future<void> clearSensitivePreferencesForLogout() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      const exactKeys = <String>{
+        'album_grid_cols',
+        'album_longpress_hint_dismissed',
+        'watch_hpp_config_v1',
+      };
+      const prefixes = <String>[
+        'album_lock_bio_shared',
+        'album_lock_bio_personal',
+        'chat_bubble',
+      ];
+      final keysToRemove = prefs.getKeys().where((k) {
+        if (exactKeys.contains(k)) return true;
+        return prefixes.any(k.startsWith);
+      }).toList();
+      for (final key in keysToRemove) {
+        await prefs.remove(key);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _clearDevice(String previousOwnerId, HppClientEngine hppEngine) async {
     try {
       await Future.wait<void>([
         clearHomeScreenWidget(),
         NotifyCoordinator.clearTaskConfig(),
         peerLogoutReset(),
         reportOutbox.clear(),
+        LowFreqCache.clearAllForLogout(),
+        hppEngine.clearAllForLogout(),
+        clearSensitivePreferencesForLogout(),
+        ChatDatabase.purgeAccountData(previousOwnerId).catchError((_) {}),
       ]);
     } catch (error) {
       debugPrint('[session] device cleanup failed: ${error.runtimeType}');
