@@ -229,6 +229,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                             key: _headingKey,
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             child: PageHeading(
+                              chapter: JournalChapter.album,
                               title: '把喜欢的瞬间，装进口袋',
                               subtitle: '每一张照片，都是我们走过的日子。',
                               embedded: true,
@@ -306,14 +307,14 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
 
   Widget _uploadAction(BuildContext context, AlbumState st) {
     final cs = Theme.of(context).colorScheme;
-    return IconButton(
+    return IconButton.filled(
       key: const Key('album-upload-entry'),
       tooltip: '上传照片',
       constraints: const BoxConstraints(
         minWidth: AppTouch.minTarget,
         minHeight: AppTouch.minTarget,
       ),
-      icon: Icon(Icons.add_a_photo_rounded, color: cs.primary),
+      icon: Icon(Icons.add_a_photo_rounded, color: cs.onPrimary),
       onPressed: () => _openUpload(context, st.selectedAlbum),
     );
   }
@@ -1444,6 +1445,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: PageHeading(
+              chapter: JournalChapter.album,
               title: '把喜欢的瞬间，装进口袋',
               subtitle: '每一张照片，都是我们走过的日子。',
               embedded: true,

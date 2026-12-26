@@ -70,8 +70,8 @@ Color appleCanvasColor(ThemeData theme) {
     );
   }
   return Color.alphaBlend(
-    cs.primary.withValues(alpha: 0.012),
-    cs.surfaceContainerLow,
+    cs.primary.withValues(alpha: 0.015),
+    const Color(0xfffffcf6),
   );
 }
 
@@ -96,7 +96,7 @@ class ApplePageBackground extends StatelessWidget {
           stops: const [0, 0.32, 1],
           colors: [
             Color.alphaBlend(
-              cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? .13 : .09),
+              cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? .08 : .025),
               base,
             ),
             base,
