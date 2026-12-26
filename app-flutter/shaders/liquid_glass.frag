@@ -3,7 +3,7 @@
 
 // True Liquid Glass Single-Pass Fragment Shader for Flutter Impeller.
 // Synthesizes:
-// - Kyant0/AndroidLiquidGlass: exact rounded-rect SDF, circleMap lens, 7-band energy-conserving dispersion, vibrancy
+// - Kyant0/AndroidLiquidGlass: exact rounded-rect SDF, circleMap lens, edge-local RGB dispersion, vibrancy
 // - AVF-BTN-007 LiquidGlass-Pack-v2: steep thick-glass bevel pow(1 - t^0.32, 2), low-blur crystal clarity, top sheen
 // - CoolApk Liquid Glass Dock (dock-gl.js): interactive magnifying glass lens with edge refraction & chromatic fringe
 // - Liquid Glass Drag Lab (液态玻璃高光.glsl): directional Fresnel rim + velocity-stretched warm-white touch glow
@@ -22,7 +22,7 @@ uniform float uRadius;              // slot 6 (corner radius in physical px)
 uniform float uRefractionHeight;    // slot 7 (glass bevel thickness in physical px)
 uniform float uRefractionAmount;    // slot 8 (lens displacement in physical px)
 uniform float uDepthEffect;         // slot 9 (3D spherical curvature blend, 0..1)
-uniform float uChromaticAberration; // slot 10 (7-band rainbow dispersion strength)
+uniform float uChromaticAberration; // slot 10 (RGB dispersion strength)
 uniform float uBlurPx;              // slot 11 (crystal micro-blur radius in physical px, keep low!)
 uniform float uSaturation;          // slot 12 (vibrancy multiplier, e.g. 1.45 - 1.50)
 uniform float uDark;                // slot 13 (0.0 light, 1.0 dark)
@@ -76,20 +76,15 @@ vec3 sampleSafe(vec2 px, vec3 fallbackRgb) {
   return mix(fallbackRgb, rgb, smoothstep(0.05, 0.95, c.a));
 }
 
-// Smooth 9-tap isotropic Gaussian micro-blur (zero cross-ghosting, crystal clear <= 1.2dp).
+// Five symmetric samples, with unit total weight to preserve neutral colors.
 vec3 sampleCrystalBlur(vec2 px, float r, vec3 fallbackRgb) {
   if (r <= 0.25) return sampleSafe(px, fallbackRgb);
-  float d = min(r, 3.0);
-  float diag = d * 0.70710678;
-  vec3 sum = sampleSafe(px, fallbackRgb) * 0.28;
-  sum += sampleSafe(px + vec2( d,  0.0), fallbackRgb) * 0.11;
-  sum += sampleSafe(px + vec2(-d,  0.0), fallbackRgb) * 0.11;
-  sum += sampleSafe(px + vec2( 0.0,  d), fallbackRgb) * 0.11;
-  sum += sampleSafe(px + vec2( 0.0, -d), fallbackRgb) * 0.11;
-  sum += sampleSafe(px + vec2( diag,  diag), fallbackRgb) * 0.07;
-  sum += sampleSafe(px + vec2(-diag,  diag), fallbackRgb) * 0.07;
-  sum += sampleSafe(px + vec2( diag, -diag), fallbackRgb) * 0.07;
-  sum += sampleSafe(px + vec2(-diag, -diag), fallbackRgb) * 0.07;
+  float d = min(r, 3.0) * 0.70710678;
+  vec3 sum = sampleSafe(px, fallbackRgb) * 0.40;
+  sum += sampleSafe(px + vec2( d,  d), fallbackRgb) * 0.15;
+  sum += sampleSafe(px + vec2(-d,  d), fallbackRgb) * 0.15;
+  sum += sampleSafe(px + vec2( d, -d), fallbackRgb) * 0.15;
+  sum += sampleSafe(px + vec2(-d, -d), fallbackRgb) * 0.15;
   return sum;
 }
 
@@ -125,8 +120,8 @@ void main() {
   vec2 rawGrad = gradSdRoundedRect(centeredCoord, halfSize, gradRadius);
 
   // Smooth attenuation outside uRect prevents stray white artifacts on AA/transition edges.
-  float insideMask = smoothstep(2.0, -0.5, sd);
-  float outerDecay = smoothstep(14.0, 1.5, sd);
+  float insideMask = 1.0 - smoothstep(-0.5, 2.0, sd);
+  float outerDecay = 1.0 - smoothstep(1.5, 14.0, sd);
   float edgeDepth = max(-sd, 0.0);
 
   vec3 color;
@@ -148,25 +143,12 @@ void main() {
     vec2 refractedCoord = coord + d * grad;
 
     if (uChromaticAberration > 0.001) {
-      // Full-perimeter 7-band energy-conserving rainbow dispersion (stronger at curved corners).
-      vec2 normCentered = clamp(centeredCoord / max(halfSize, vec2(1.0)), vec2(-1.0), vec2(1.0));
-      float cornerBoost = 0.45 + 0.55 * abs(normCentered.x * normCentered.y);
-      float dispersionIntensity = uChromaticAberration * cornerBoost * 0.42;
-      vec2 dispersedCoord = d * grad * dispersionIntensity;
-
-      vec3 col = vec3(0.0);
-      vec3 cRed    = sampleSafe(refractedCoord + dispersedCoord, fallbackRgb);
-      vec3 cOrange = sampleSafe(refractedCoord + dispersedCoord * (2.0 / 3.0), fallbackRgb);
-      vec3 cYellow = sampleSafe(refractedCoord + dispersedCoord * (1.0 / 3.0), fallbackRgb);
-      vec3 cGreen  = sampleCrystalBlur(refractedCoord, uBlurPx * 0.65, fallbackRgb);
-      vec3 cCyan   = sampleSafe(refractedCoord - dispersedCoord * (1.0 / 3.0), fallbackRgb);
-      vec3 cBlue   = sampleSafe(refractedCoord - dispersedCoord * (2.0 / 3.0), fallbackRgb);
-      vec3 cPurple = sampleSafe(refractedCoord - dispersedCoord, fallbackRgb);
-
-      col.r = cRed.r / 3.5 + cOrange.r / 3.5 + cYellow.r / 3.5 + cPurple.r / 7.0;
-      col.g = cOrange.g / 7.0 + cYellow.g / 3.5 + cGreen.g / 3.5 + cCyan.g / 3.5;
-      col.b = cCyan.b / 3.0 + cBlue.b / 3.0 + cPurple.b / 3.0;
-      color = col;
+      // Keep dispersion local to the bevel and continuous at the flat center.
+      vec2 shift = grad * d * uChromaticAberration * 0.18;
+      vec3 mid = sampleCrystalBlur(refractedCoord, uBlurPx, fallbackRgb);
+      vec3 warm = sampleSafe(refractedCoord + shift, fallbackRgb);
+      vec3 cool = sampleSafe(refractedCoord - shift, fallbackRgb);
+      color = mix(mid, vec3(warm.r, mid.g, cool.b), bevelFactor);
     } else {
       color = sampleCrystalBlur(refractedCoord, uBlurPx * 0.75, fallbackRgb);
     }
@@ -175,9 +157,10 @@ void main() {
   // Vibrancy makes refracted colors pop like real crystal.
   color = applyVibrancy(color, uSaturation);
 
-  // Subtle top-down internal optical depth sheen (AVF-BTN-007 line 24).
-  float topSheen = smoothstep(halfSize.y * 0.35, -halfSize.y, centeredCoord.y);
-  color = clamp(color * mix(1.02, 1.0, uDark) + topSheen * mix(vec3(0.025, 0.032, 0.045), vec3(0.035, 0.045, 0.06), uDark), 0.0, 1.0);
+  // Reflect incident light along the bevel without whitening the center.
+  float topSheen = 1.0 - smoothstep(-halfSize.y, halfSize.y * 0.35, centeredCoord.y);
+  float shoulder = 1.0 - smoothstep(0.0, refHeight, edgeDepth);
+  color = mix(color, vec3(0.94, 0.97, 1.0), shoulder * topSheen * 0.065);
 
   // Hairline inner dark meniscus on light mode (Waterdrop v2 / 6-Layer Glass) for crisp physical edge on white backgrounds.
   float meniscus = insideMask * smoothstep(0.0, 2.5, edgeDepth) * (1.0 - smoothstep(2.5, max(refHeight * 0.34, 7.0), edgeDepth));

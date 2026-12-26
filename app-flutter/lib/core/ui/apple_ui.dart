@@ -570,7 +570,8 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bgColor = reduceTransparency
         ? glass.roleFillColor(context, cs, GlassRole.chromeTop, scrollProgress: t)
         : Colors.transparent;
-    final fallbackGradient = !glass.autoContrast || GlassBackdropHost.maybeOf(context) == null
+    final fallbackGradient = !clearCapsules &&
+            (!glass.autoContrast || GlassBackdropHost.maybeOf(context) == null)
         ? glass.roleSurfaceGradient(context, cs, GlassRole.chromeTop, scrollProgress: t)
         : null;
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.chromeTop);
@@ -594,7 +595,6 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
               ],
             );
       final padded = pad == null ? child : Padding(padding: pad, child: child);
-      if (clearCapsules && !reduceTransparency) return padded;
       final surface = Container(
         decoration: BoxDecoration(
           color: fallbackGradient == null
