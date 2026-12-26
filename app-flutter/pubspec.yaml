@@ -131,6 +131,7 @@ flutter:
   # 包 B「梗图」（ChineseBQB 公开合集），面板离线秒开；发送走服务端
   # /static/stickers/<dir>/（双落位，见 assets/stickers/README.md）
   assets:
+    - assets/journal/
     - assets/stickers/bigmoji/
     - assets/stickers/memes/
 

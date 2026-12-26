@@ -263,7 +263,22 @@ class _ReportCapsuleBarState extends ConsumerState<ReportCapsuleBar> {
   }
 }
 
-/// 单个胶囊：emoji + label；发送中显示 loading 且不可点。
+Widget _sceneIcon(ReportPreset preset, Color color) {
+  final icon = switch (preset.scene) {
+    'depart' => Icons.directions_walk_rounded,
+    'arrive_home' => Icons.home_outlined,
+    'meal' => Icons.restaurant_rounded,
+    'busy' => Icons.laptop_mac_rounded,
+    'sleep' => Icons.bedtime_outlined,
+    'miss' => Icons.favorite_border_rounded,
+    _ => null,
+  };
+  return icon == null
+      ? Text(preset.emoji, style: const TextStyle(fontSize: 14))
+      : Icon(icon, size: 16, color: color);
+}
+
+/// 默认场景使用统一的线性图标，其余场景保留服务端表情。
 class _Capsule extends StatelessWidget {
   const _Capsule({
     required this.preset,
@@ -349,7 +364,7 @@ class _Capsule extends StatelessWidget {
                   ),
                 )
               else
-                Text(preset.emoji, style: const TextStyle(fontSize: 14)),
+                _sceneIcon(preset, fg),
               const SizedBox(width: 6),
               Text(
                 preset.label,

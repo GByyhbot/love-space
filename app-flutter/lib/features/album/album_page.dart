@@ -306,14 +306,14 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
 
   Widget _uploadAction(BuildContext context, AlbumState st) {
     final cs = Theme.of(context).colorScheme;
-    return IconButton(
+    return IconButton.filled(
       key: const Key('album-upload-entry'),
       tooltip: '上传照片',
       constraints: const BoxConstraints(
         minWidth: AppTouch.minTarget,
         minHeight: AppTouch.minTarget,
       ),
-      icon: Icon(Icons.add_a_photo_rounded, color: cs.primary),
+      icon: Icon(Icons.add_a_photo_rounded, color: cs.onPrimary),
       onPressed: () => _openUpload(context, st.selectedAlbum),
     );
   }

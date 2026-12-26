@@ -17,7 +17,7 @@ import 'core/theme/glass_theme.dart';
 import 'core/theme/glass_tokens.dart';
 import 'core/theme/liquid_glass_shader.dart';
 import 'core/theme/tokens.dart';
-import 'core/ui/apple_ui.dart' show ApplePageBackground;
+import 'core/ui/apple_ui.dart' show ApplePageBackground, appCanvasColor;
 import 'core/ui/glass_transition.dart' show buildGlassTransitionPage;
 import 'core/together/together_data.dart' show TogetherRecord;
 import 'features/account/profile_page.dart';
@@ -465,10 +465,7 @@ ThemeData buildAppTheme(
     brightness: brightness,
   );
   final dark = brightness == Brightness.dark;
-  final canvasColor = Color.alphaBlend(
-    cs.primary.withValues(alpha: dark ? 0.03 : 0.012),
-    dark ? cs.surface : cs.surfaceContainerLow,
-  );
+  final canvasColor = appCanvasColor(cs);
   final sheetSurface = Color.alphaBlend(
     cs.primary.withValues(alpha: dark ? 0.04 : 0.025),
     dark ? cs.surfaceContainerHigh : Colors.white,

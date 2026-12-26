@@ -138,20 +138,20 @@ class LiquidGlassOptics {
 
   static LiquidGlassOptics forRole(GlassRole role) => switch (role) {
         GlassRole.dock => const LiquidGlassOptics(
-            refractionHeight: 22.0,
-            refractionAmount: 28.0,
-            depthEffect: 0.85,
-            chromaticAberration: 1.0,
-            blurDp: 0.75,
-            saturation: 1.50,
+            refractionHeight: 15.00,
+            refractionAmount: 17.00,
+            depthEffect: 0.36,
+            chromaticAberration: 0.28,
+            blurDp: 0.60,
+            saturation: 1.10,
           ),
         GlassRole.chromeTop => const LiquidGlassOptics(
-            refractionHeight: 14.0,
-            refractionAmount: 22.0,
-            depthEffect: 0.75,
-            chromaticAberration: 0.85,
-            blurDp: 0.65,
-            saturation: 1.45,
+            refractionHeight: 10.00,
+            refractionAmount: 12.00,
+            depthEffect: 0.32,
+            chromaticAberration: 0.24,
+            blurDp: 0.55,
+            saturation: 1.08,
           ),
         GlassRole.floatingGroup ||
         GlassRole.sheet ||

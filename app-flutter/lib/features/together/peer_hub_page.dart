@@ -137,6 +137,7 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
         appBar: hideChrome
             ? null
             : AppleGlassAppBar(
+                clearCapsules: true,
                 collapsedTitle: meta.title,
                 collapseProgress: 1.0,
                 leading: WebBackButton(
@@ -247,6 +248,8 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                 child: LiquidGlassSurface(
                   key: const Key('peer-hub-tabbar'),
                   role: GlassRole.dock,
+                  tint: Colors.transparent,
+                  showTopSheen: false,
                   borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
                   padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
                   lensListenable: _lensNotifier,

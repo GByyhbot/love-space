@@ -617,14 +617,7 @@ Color _kindTint(String kind, ColorScheme cs, Brightness brightness) {
   }
 }
 
-/// ── Hero：渐变卡（两人名 / 相恋天数 / 封面 / 相恋日期设置）────────────
-///
-/// Web：radius 20、min-height 230（手机）、padding 18px 16px（手机）、
-/// 底层主题渐变（style.css:448/:1959-1964）、有封面时
-/// `--hero-shade` 双向遮罩（:2258-2260）+ 文字转白（:2246-2250）。
-/// 字号取手机档断点（style.css:2265-2266/@media≤720 :2289）：名字 serif 22/600
-/// （任务简报 26 为桌面档）、天数 serif 42/500（桌面 52）——盘点表 2.2 双档口径，
-/// App 视口属手机档；serif 字族走 webSerifStyle（不引新字体包）。
+/// 纪念封面。自定义照片沿用原始构图，未设置时展示本地海岸插画。
 class _Hero extends ConsumerWidget {
   const _Hero({
     required this.me,
@@ -649,17 +642,15 @@ class _Hero extends ConsumerWidget {
         ? daysBetween(me.spaceSince, todayStr()) + 1
         : (dashboard?.daysTogether);
     final hasCover = (me.spaceRaw['cover'] ?? '').toString().isNotEmpty;
-    // 有封面：文字转白（style.css:2246-2250）；无封面：ink（--ink 映射 onSurface）
-    final namesColor = hasCover ? Colors.white : cs.onSurface;
-    final daysColor = hasCover ? Colors.white : cs.onSurface;
-    final metaColor = hasCover
-        ? Colors.white.withValues(alpha: 0.94) // hero-foot 白 .94（:2277）
-        : cs.onSurfaceVariant;
-
+    final namesColor = hasCover ? Colors.white : const Color(0xff193e3e);
+    const daysColor = Colors.white;
+    const metaColor = Color(0xfffdf8ee);
     final dark = theme.brightness == Brightness.dark;
     return Container(
       key: const Key('home-hero'),
-      constraints: const BoxConstraints(minHeight: 236), // 手机 min-height（:1406）
+      constraints: BoxConstraints(
+        minHeight: 236 + (MediaQuery.textScalerOf(context).scale(24) - 24).clamp(0, 48) * 5,
+      ),
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(20), // --radius（style.css:448）
         border: Border.all(
@@ -687,16 +678,40 @@ class _Hero extends ConsumerWidget {
             },
             child: Stack(
               children: [
-                // 主题渐变（CustomPaint，详见 painter 注释）
-                Positioned.fill(
-                  child: CustomPaint(
-                    painter: _HeroGradientPainter(theme.brightness, cs),
+                if (hasCover) _HomeCover(me: me),
+                if (!hasCover)
+                  Positioned.fill(
+                  child: ColoredBox(
+                    color: const Color(0xfff6dbb5),
+                    child: Image.asset(
+                            'assets/journal/coast.png',
+                            cacheWidth: 1080,
+                            fit: BoxFit.cover,
+                            alignment: const Alignment(.25, .24),
+                            excludeFromSemantics: true,
+                          ),
                   ),
                 ),
-                // 段 D：主页封面（space.cover / cover_pos），保存后立刻变。
-                if (hasCover) _HomeCover(me: me),
-                // 2.3.7（主人构图拍板）：名字行固定顶部；天数大数字与日期行
-                // 整体下移锚到封面卡下边缘上方（底部可读性靠 hero-shade 遮罩）。
+                if (!hasCover)
+                  Positioned.fill(
+                  child: IgnorePointer(
+                    child: DecoratedBox(
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          stops: const [0, .34, .57, 1],
+                          colors: [
+                            const Color(0x44ffe8c8),
+                            Colors.transparent,
+                            const Color(0x38102525),
+                            const Color(0xdc092829),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 Padding(
                   // 手机档 hero padding 18px 16px，右侧预留 56dp 给换封面铅笔钮防撞车
                   padding: const EdgeInsets.fromLTRB(16, 18, 56, 18),
@@ -711,25 +726,18 @@ class _Hero extends ConsumerWidget {
                           children: <InlineSpan>[
                             TextSpan(text: paired ? me.user.name : '等你，把另一半邀请进来'),
                             if (paired)
-                              TextSpan(
-                                // heart-symbol（style.css:2283-2285）：主色、
-                                // fs-body、有封面转白 .72
-                                text: ' ♥ ',
-                                style: TextStyle(
-                                  fontSize: 14,
-                                  fontWeight: FontWeight.w400,
-                                  color: hasCover
-                                      ? Colors.white.withValues(alpha: 0.72)
-                                      : cs.primary,
+                              WidgetSpan(
+                                alignment: PlaceholderAlignment.middle,
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                  child: Icon(Icons.favorite_rounded, size: 16,
+                                    color: hasCover ? Colors.white : const Color(0xffa7372d)),
                                 ),
                               ),
                             if (paired) TextSpan(text: partner.first.name),
                           ],
                         ),
-                        // hero-names-text：serif、手机档 fs-h2 22、w600、ls .5（:2264-2266）
                         style: theme.textTheme.titleLarge?.copyWith(
-                          fontFamily: webSerifFamily,
-                          fontFamilyFallback: webSerifFallback,
                           fontWeight: FontWeight.w600,
                           letterSpacing: 0.5,
                           height: 1.3,
@@ -753,58 +761,9 @@ class _Hero extends ConsumerWidget {
                   right: 14,
                   child: Builder(
                     builder: (context) {
-                      final glass = GlassThemeExtension.of(context);
-                      final reduceTransparency =
-                          glass.effectiveReduceTransparency(context);
-                      final br = BorderRadius.circular(
-                        AppRadius.concentric(20, 15),
-                      );
-                      // 3.1 第一轮（首页①）：有封面时天数块收成贴近文字的
-                      // 渐变 scrim——去掉玻璃胶囊的实底/描边/阴影/顶部高光，
-                      // 只留一层自下而上渐隐的深色衬底保证可读性（hero-shade
-                      // 同族色 rgba(37,28,34,·)）；无封面仍走 thin 玻璃胶囊
-                      // （深色 scrim 会压坏 ink 文字）。
-                      final fill = hasCover ? null : (reduceTransparency
-                          ? glass.fallbackColor(cs, GlassTier.thin)
-                          : glass.materialFillColor(cs, GlassTier.thin));
-                      final rimColor = hasCover
-                          ? Colors.transparent
-                          : (dark
-                              ? Colors.white.withValues(alpha: 0.18)
-                              : Colors.white.withValues(alpha: 0.78));
-                      return Container(
-                        decoration: hasCover
-                            ? BoxDecoration(
-                                borderRadius: br,
-                                gradient: const LinearGradient(
-                                  begin: Alignment.bottomCenter,
-                                  end: Alignment.topCenter,
-                                  colors: <Color>[
-                                    Color.fromRGBO(37, 28, 34, 0.60),
-                                    Color.fromRGBO(37, 28, 34, 0.28),
-                                    Color.fromRGBO(37, 28, 34, 0),
-                                  ],
-                                  stops: <double>[0, 0.55, 1],
-                                ),
-                              )
-                            : BoxDecoration(
-                                color: fill,
-                                borderRadius: br,
-                                border: Border.all(
-                                  color: rimColor,
-                                  width: GlassStrokeTokens.borderWidth,
-                                ),
-                                boxShadow: glass.glassShadows(GlassTier.thin),
-                              ),
-                        foregroundDecoration: reduceTransparency || hasCover
-                            ? null
-                            : BoxDecoration(
-                                borderRadius: br,
-                                gradient: glass.topSpecularSheen(
-                                  GlassTier.clear,
-                                  isLiquid: false,
-                                ),
-                              ),
+                      final br = BorderRadius.circular(10);
+                      return SizedBox(
+                        width: double.infinity,
                         child: Material(
                           type: MaterialType.transparency,
                           borderRadius: br,
@@ -819,18 +778,20 @@ class _Hero extends ConsumerWidget {
                             },
                             child: Padding(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 14, vertical: 10),
+                                  horizontal: 4, vertical: 3),
                               child: Column(
                                 mainAxisSize: MainAxisSize.min,
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                Text.rich(
+                                FittedBox(
+                                  fit: BoxFit.scaleDown,
+                                  alignment: Alignment.centerLeft,
+                                  child: Text.rich(
                                   TextSpan(
                                     children: <InlineSpan>[
                                       TextSpan(
-                                        // hero-days strong：serif 42（手机档 :2289）/500
                                         text: days == null ? '—' : '$days',
-                                        style: webSerifStyle(42, color: daysColor, height: 1.15)
+                                        style: webSerifStyle(56, color: daysColor, height: 1.05)
                                             .copyWith(fontFeatures: AppType.tabularFeatures),
                                       ),
                                       TextSpan(
@@ -840,15 +801,14 @@ class _Hero extends ConsumerWidget {
                                       ),
                                     ],
                                   ),
+                                  ),
                                 ),
                                 const SizedBox(height: 4),
                                 if (me.spaceSince.isEmpty)
                                   Text(
                                     '点这里设置相恋日期 →',
                                     style: theme.textTheme.bodySmall?.copyWith(
-                                      color: hasCover
-                                          ? Colors.white.withValues(alpha: 0.94)
-                                          : cs.primary,
+                                      color: metaColor,
                                     ),
                                   )
                                 else
@@ -912,67 +872,6 @@ class _Hero extends ConsumerWidget {
   /// 设置相恋日期（对齐 Web spaceForm：PUT /api/space 全量覆盖，只改 name/since）
   Future<void> _editSince(BuildContext context, WidgetRef ref) =>
       showSpaceEditDialog(context, ref, me);
-}
-
-/// 默认封面用主题色绘制日落、远山和两只飞鸟。用户照片始终在其上方。
-class _HeroGradientPainter extends CustomPainter {
-  const _HeroGradientPainter(this.brightness, this.cs);
-
-  final Brightness brightness;
-  final ColorScheme cs;
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final dark = brightness == Brightness.dark;
-    final gradient = LinearGradient(
-      begin: Alignment.topLeft,
-      end: Alignment.bottomRight,
-      colors: [
-        Color.alphaBlend(cs.primary.withValues(alpha: dark ? .22 : .12), cs.surface),
-        cs.surface,
-        Color.alphaBlend(cs.tertiary.withValues(alpha: dark ? .17 : .08), cs.surface),
-      ],
-      stops: const [0, .62, 1],
-    );
-    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
-    canvas.save();
-    canvas.scale(size.width / 340, size.height / 236);
-    final paint = Paint();
-    final sun = Offset(248, 87);
-    paint.color = cs.primary.withValues(alpha: dark ? .28 : .19);
-    canvas.drawCircle(sun, 34, paint);
-    paint.color = cs.primary.withValues(alpha: dark ? .48 : .32);
-    canvas.drawCircle(sun, 25, paint);
-    final far = Path()
-      ..moveTo(0, 118)
-      ..cubicTo(65, 63, 101, 155, 180, 114)
-      ..cubicTo(252, 77, 266, 131, 340, 73)
-      ..lineTo(340, 236)..lineTo(0, 236)..close();
-    canvas.drawPath(far, paint..color = cs.tertiary.withValues(alpha: .14));
-    final near = Path()
-      ..moveTo(0, 89)
-      ..cubicTo(100, 107, 116, 158, 223, 124)
-      ..quadraticBezierTo(288, 104, 340, 130)
-      ..lineTo(340, 236)..lineTo(0, 236)..close();
-    canvas.drawPath(near, paint..color = cs.primary.withValues(alpha: .11));
-    paint
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 1.6
-      ..color = cs.onSurfaceVariant.withValues(alpha: .70);
-    for (final (x, y, w) in [(154.0, 73.0, 7.0), (176.0, 63.0, 5.0)]) {
-      canvas.drawPath(Path()
-        ..moveTo(x-w, y-3)
-        ..quadraticBezierTo(x-2, y-3, x, y)
-        ..quadraticBezierTo(x+2, y-5, x+w, y-5), paint);
-    }
-    canvas.restore();
-  }
-
-  @override
-  bool shouldRepaint(_HeroGradientPainter oldDelegate) =>
-      oldDelegate.brightness != brightness || oldDelegate.cs != cs;
 }
 
 /// 空间信息编辑弹层（首页封面卡 + 设置页 / hub「空间信息」跳转入口共用，
@@ -1140,8 +1039,12 @@ class _TodayCells extends StatelessWidget {
     final dark = theme.brightness == Brightness.dark;
     final glass = GlassThemeExtension.of(context);
     final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final cellSurface = glass.roleFillColor(context, cs, GlassRole.content);
-    final cellGrad = glass.roleSurfaceGradient(context, cs, GlassRole.content);
+    final cardBase = dark ? cs.surfaceContainerHigh : Colors.white;
+    final moodColor = Color.alphaBlend(cs.primary.withValues(alpha: dark ? .18 : .085), cardBase);
+    final dateColor = Color.alphaBlend(
+      (dark ? const Color(0xff69c9bc) : const Color(0xff147c73)).withValues(alpha: .12),
+      cardBase,
+    );
     final cellBr = BorderRadius.circular(AppRadius.large);
     final cellRim = LiquidGlassRimPainter(
       borderRadius: cellBr,
@@ -1154,13 +1057,6 @@ class _TodayCells extends StatelessWidget {
           : GlassStrokeTokens.outerContrastLightAlpha,
       strokeWidth: GlassStrokeTokens.cardRimWidth,
     );
-    final cellSpecular = reduceTransparency
-        ? null
-        : BoxDecoration(
-            borderRadius: cellBr,
-            gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
-          );
-    final cellShadows = glass.roleShadows(GlassRole.content);
     return IntrinsicHeight(
       child: Row(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -1169,12 +1065,9 @@ class _TodayCells extends StatelessWidget {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: cellGrad == null ? cellSurface : null,
-              gradient: cellGrad,
+              color: moodColor,
               borderRadius: cellBr,
-              boxShadow: cellShadows,
             ),
-            foregroundDecoration: cellSpecular,
             // Material 透明层：原单卡结构由 Card 提供 ink 介质，拆格后自补
             child: CustomPaint(
               foregroundPainter: cellRim,
@@ -1229,12 +1122,9 @@ class _TodayCells extends StatelessWidget {
         Expanded(
           child: Container(
             decoration: BoxDecoration(
-              color: cellGrad == null ? cellSurface : null,
-              gradient: cellGrad,
+              color: dateColor,
               borderRadius: cellBr,
-              boxShadow: cellShadows,
             ),
-            foregroundDecoration: cellSpecular,
             child: CustomPaint(
               foregroundPainter: cellRim,
               child: Material(
@@ -1587,73 +1477,35 @@ class _MoodRow extends ConsumerWidget {
   }
 }
 
-/// 每日一句 soft 胶囊（style.css:1906-1909）：radius 12、padding 14px 18px、
-/// --soft 底（→ primaryContainer 映射）、正文 fs-lg（→ bodyMedium 14）、
-/// 右侧 small fs-xs muted（→ labelSmall 11 / outline）。
+/// 手账引文，避免在两排卡片之间再叠一层玻璃。
 class _DailyQuote extends StatelessWidget {
   const _DailyQuote({required this.theme});
-
   final ThemeData theme;
 
   @override
   Widget build(BuildContext context) {
     final cs = theme.colorScheme;
-    final dark = theme.brightness == Brightness.dark;
-    final glass = GlassThemeExtension.of(context);
-    final reduceTransparency = glass.effectiveReduceTransparency(context);
-    final quoteBr = BorderRadius.circular(AppRadius.small);
-    final quoteBg = reduceTransparency
-        ? cs.primaryContainer
-        : Color.alphaBlend(
-            cs.primaryContainer.withValues(alpha: dark ? 0.24 : 0.30),
-            glass.roleFillColor(context, cs, GlassRole.content),
-          );
-    return Container(
-      decoration: BoxDecoration(
-        color: quoteBg,
-        borderRadius: quoteBr,
-        boxShadow: glass.roleShadows(GlassRole.content),
-      ),
-      foregroundDecoration: reduceTransparency
-          ? null
-          : BoxDecoration(
-              borderRadius: quoteBr,
-              gradient: glass.topSpecularSheen(GlassTier.thin, isLiquid: false),
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3, horizontal: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.format_quote_rounded, size: 30, color: cs.primary),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('今天的一句', style: theme.textTheme.labelSmall?.copyWith(
+                  color: cs.primary, letterSpacing: 1.4,
+                )),
+                const SizedBox(height: 3),
+                Text(dailyQuotes[DateTime.now().day % dailyQuotes.length],
+                    style: theme.textTheme.bodyLarge?.copyWith(height: 1.45)),
+              ],
             ),
-      child: CustomPaint(
-        foregroundPainter: LiquidGlassRimPainter(
-          borderRadius: quoteBr,
-          gradient: reduceTransparency
-              ? null
-              : glass.roleRimGradient(cs, GlassRole.content),
-          solidColor: reduceTransparency ? glass.borderColor(cs) : null,
-          contrastAlpha: dark
-              ? GlassStrokeTokens.outerContrastDarkAlpha
-              : GlassStrokeTokens.outerContrastLightAlpha,
-          strokeWidth: GlassStrokeTokens.cardRimWidth,
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          child: Row(
-            children: [
-              Text('✦', style: TextStyle(color: cs.primary)), // 图标 primary（:1907）
-              const SizedBox(width: 10), // gap 10（:1906）
-              Expanded(
-                child: Text(
-                  dailyQuotes[DateTime.now().day % dailyQuotes.length],
-                  style: theme.textTheme.bodyMedium
-                      ?.copyWith(color: cs.onPrimaryContainer),
-                ),
-              ),
-              const SizedBox(width: 8),
-              Text(
-                '今天的一句',
-                style: theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.onSurfaceVariant), // small muted（:1909）
-              ),
-            ],
           ),
-        ),
+        ],
       ),
     );
   }

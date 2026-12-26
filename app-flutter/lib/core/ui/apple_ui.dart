@@ -60,9 +60,10 @@ List<BoxShadow> appleCardShadows(bool dark, {bool elevated = false}) {
 }
 
 /// 微 tinted 纵深页底色（随当前 ThemeData / ColorScheme 派生，浅深自适应）。
-Color appleCanvasColor(ThemeData theme) {
-  final cs = theme.colorScheme;
-  final dark = theme.brightness == Brightness.dark;
+Color appleCanvasColor(ThemeData theme) => appCanvasColor(theme.colorScheme);
+
+Color appCanvasColor(ColorScheme cs) {
+  final dark = cs.brightness == Brightness.dark;
   if (dark) {
     return Color.alphaBlend(
       cs.primary.withValues(alpha: 0.03),
@@ -70,8 +71,8 @@ Color appleCanvasColor(ThemeData theme) {
     );
   }
   return Color.alphaBlend(
-    cs.primary.withValues(alpha: 0.012),
-    cs.surfaceContainerLow,
+    cs.primary.withValues(alpha: 0.04),
+    const Color(0xfff7f2eb),
   );
 }
 
@@ -96,11 +97,13 @@ class ApplePageBackground extends StatelessWidget {
           stops: const [0, 0.32, 1],
           colors: [
             Color.alphaBlend(
-              cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? .13 : .09),
+              cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? .08 : .10),
               base,
             ),
             base,
-            Color.alphaBlend(cs.secondary.withValues(alpha: .025), base),
+            theme.brightness == Brightness.dark
+                ? Color.alphaBlend(cs.secondary.withValues(alpha: .025), base)
+                : const Color(0xffe2efef),
           ],
         ),
       ),
@@ -495,6 +498,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.title,
     this.forceDark = false,
     this.scrimColor,
+    this.clearCapsules = false,
   });
 
   final String? collapsedTitle;
@@ -522,6 +526,7 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
   /// 顶部状态栏柔光遮罩的底色。常规页默认取 [appleCanvasColor]；黑底沉浸页
   /// 传 `Colors.black`，避免浅色画布渐变压在纯黑背景上发灰。
   final Color? scrimColor;
+  final bool clearCapsules;
 
   @override
   Size get preferredSize => Size.fromHeight(toolbarHeight);
@@ -565,7 +570,8 @@ class AppleGlassAppBar extends StatelessWidget implements PreferredSizeWidget {
     final bgColor = reduceTransparency
         ? glass.roleFillColor(context, cs, GlassRole.chromeTop, scrollProgress: t)
         : Colors.transparent;
-    final fallbackGradient = !glass.autoContrast || GlassBackdropHost.maybeOf(context) == null
+    final fallbackGradient = !clearCapsules &&
+            (!glass.autoContrast || GlassBackdropHost.maybeOf(context) == null)
         ? glass.roleSurfaceGradient(context, cs, GlassRole.chromeTop, scrollProgress: t)
         : null;
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.chromeTop);
