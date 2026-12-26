@@ -295,7 +295,7 @@ class _AutoLedgerSheetState extends ConsumerState<_AutoLedgerSheet> {
                           child: Text(
                             '订单号：${_parsed!.orderNo}',
                             style: theme.textTheme.labelSmall
-                                ?.copyWith(color: cs.outline),
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                         ),
                       const SizedBox(height: 8),

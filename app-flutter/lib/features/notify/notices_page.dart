@@ -668,7 +668,7 @@ class _NoticesPageState extends ConsumerState<NoticesPage> {
       ),
       subtitle: Text(
         '${eventLabel(n.event)} · ${noticeTimeLabel(n.created)}',
-        style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+        style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
       ),
       trailing: n.recordId.isEmpty
           ? (n.seen

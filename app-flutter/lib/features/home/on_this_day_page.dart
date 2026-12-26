@@ -230,7 +230,7 @@ class MemoryRecordTile extends StatelessWidget {
                           bodyDate: record.body['date']?.toString() ?? '',
                           created: record.created),
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: theme.colorScheme.outline)),
+                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ]),
                 const SizedBox(height: 2),
                 Text(

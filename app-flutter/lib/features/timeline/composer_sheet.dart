@@ -1007,7 +1007,7 @@ class _ComposerSheetState extends ConsumerState<ComposerSheet> {
                     padding: const EdgeInsets.only(top: Spacing.xs),
                     child: Text('加载相册中…',
                         style: theme.textTheme.bodyMedium
-                            ?.copyWith(color: theme.colorScheme.outline)),
+                            ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ),
               ]),
             ),

@@ -10,7 +10,6 @@
 /// S1（Expanded+ellipsis 长昵称）/S2（mood 行 Flexible）修复保留不回退。
 library;
 
-import 'dart:ui' as ui show Gradient;
 
 import 'package:dio/dio.dart' show Response;
 import 'package:flutter/material.dart';
@@ -466,7 +465,7 @@ class HomePage extends ConsumerWidget {
                 Text(
                   r.date,
                   style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline,
+                    color: theme.colorScheme.onSurfaceVariant,
                   ),
                 ),
               ],
@@ -515,7 +514,7 @@ class HomePage extends ConsumerWidget {
                   child: Text(
                     '媒体 ${r.media.length} · 完整互动在时光页（条目 4）',
                     style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.outline,
+                      color: theme.colorScheme.onSurfaceVariant,
                     ),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
@@ -621,7 +620,7 @@ Color _kindTint(String kind, ColorScheme cs, Brightness brightness) {
 /// ── Hero：渐变卡（两人名 / 相恋天数 / 封面 / 相恋日期设置）────────────
 ///
 /// Web：radius 20、min-height 230（手机）、padding 18px 16px（手机）、
-/// 底层三段 120° 渐变 + 双 radial 光晕（style.css:448/:1959-1964）、有封面时
+/// 底层主题渐变（style.css:448/:1959-1964）、有封面时
 /// `--hero-shade` 双向遮罩（:2258-2260）+ 文字转白（:2246-2250）。
 /// 字号取手机档断点（style.css:2265-2266/@media≤720 :2289）：名字 serif 22/600
 /// （任务简报 26 为桌面档）、天数 serif 42/500（桌面 52）——盘点表 2.2 双档口径，
@@ -655,7 +654,7 @@ class _Hero extends ConsumerWidget {
     final daysColor = hasCover ? Colors.white : cs.onSurface;
     final metaColor = hasCover
         ? Colors.white.withValues(alpha: 0.94) // hero-foot 白 .94（:2277）
-        : cs.outline;
+        : cs.onSurfaceVariant;
 
     final dark = theme.brightness == Brightness.dark;
     return Container(
@@ -688,7 +687,7 @@ class _Hero extends ConsumerWidget {
             },
             child: Stack(
               children: [
-                // 三段 120° 渐变 + 双 radial 光晕（CustomPaint，详见 painter 注释）
+                // 主题渐变（CustomPaint，详见 painter 注释）
                 Positioned.fill(
                   child: CustomPaint(
                     painter: _HeroGradientPainter(theme.brightness, cs),
@@ -915,15 +914,7 @@ class _Hero extends ConsumerWidget {
       showSpaceEditDialog(context, ref, me);
 }
 
-/// hero 渐变底 painter（三层，绘制顺序 = CSS 层序：linear 最底、右下光晕、
-/// 左上白光晕最顶——style.css:1959-1964）：
-/// ① 底层 linear-gradient(120deg, soft 0%, surface 55%, green-soft 100%)（:448）：
-///    soft → primaryContainer（--soft 最近语义档）、surface、green-soft
-///    （Web 语义色跟明暗两换，style.css:39/:1512）。120° 方向 ≈ 对齐
-///    (-0.43,-0.25)→(0.43,0.25)。
-/// ② 右下 primary 光晕：radial 95% 85% at 100% 105%、primary α.10 → 透明 60%
-///    （:1961-1962；Flutter 无椭圆 radial，用圆半径 0.95×W 近似）。
-/// ③ 左上白光晕：radial 130% 100% at 0 0、白 .55 → 透明 52%（:1960；同上近似）。
+/// 默认封面用主题色绘制日落、远山和两只飞鸟。用户照片始终在其上方。
 class _HeroGradientPainter extends CustomPainter {
   const _HeroGradientPainter(this.brightness, this.cs);
 
@@ -933,50 +924,50 @@ class _HeroGradientPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final rect = Offset.zero & size;
-    void paintShader(Shader shader) =>
-        canvas.drawRect(rect, Paint()..shader = shader);
-
-    // ① 底层三段 120° 渐变
-    paintShader(
-      LinearGradient(
-        begin: const Alignment(-0.43, -0.25),
-        end: const Alignment(0.43, 0.25),
-        colors: <Color>[
-          cs.primaryContainer,
-          cs.surface,
-          WebSemanticColors.greenSoft(brightness),
-        ],
-        stops: const <double>[0, 0.55, 1],
-      ).createShader(rect),
+    final dark = brightness == Brightness.dark;
+    final gradient = LinearGradient(
+      begin: Alignment.topLeft,
+      end: Alignment.bottomRight,
+      colors: [
+        Color.alphaBlend(cs.primary.withValues(alpha: dark ? .22 : .12), cs.surface),
+        cs.surface,
+        Color.alphaBlend(cs.tertiary.withValues(alpha: dark ? .17 : .08), cs.surface),
+      ],
+      stops: const [0, .62, 1],
     );
-
-    // ② 右下 primary 光晕（α .10 → 透明 60%）
-    paintShader(
-      ui.Gradient.radial(
-        Offset(size.width, size.height * 1.05),
-        size.width * 0.95,
-        <Color>[
-          cs.primary.withValues(alpha: 0.10),
-          cs.primary.withValues(alpha: 0),
-        ],
-        <double>[0, 0.6],
-      ),
-    );
-
-    // ③ 左上白光晕（浅色 .55，暗色降权至 .10 避免发灰压白字）
-    paintShader(
-      ui.Gradient.radial(
-        Offset.zero,
-        size.width * 1.3,
-        <Color>[
-          Colors.white.withValues(
-            alpha: brightness == Brightness.dark ? 0.10 : 0.55,
-          ),
-          Colors.white.withValues(alpha: 0),
-        ],
-        <double>[0, 0.52],
-      ),
-    );
+    canvas.drawRect(rect, Paint()..shader = gradient.createShader(rect));
+    canvas.save();
+    canvas.scale(size.width / 340, size.height / 236);
+    final paint = Paint();
+    final sun = Offset(248, 87);
+    paint.color = cs.primary.withValues(alpha: dark ? .28 : .19);
+    canvas.drawCircle(sun, 34, paint);
+    paint.color = cs.primary.withValues(alpha: dark ? .48 : .32);
+    canvas.drawCircle(sun, 25, paint);
+    final far = Path()
+      ..moveTo(0, 118)
+      ..cubicTo(65, 63, 101, 155, 180, 114)
+      ..cubicTo(252, 77, 266, 131, 340, 73)
+      ..lineTo(340, 236)..lineTo(0, 236)..close();
+    canvas.drawPath(far, paint..color = cs.tertiary.withValues(alpha: .14));
+    final near = Path()
+      ..moveTo(0, 89)
+      ..cubicTo(100, 107, 116, 158, 223, 124)
+      ..quadraticBezierTo(288, 104, 340, 130)
+      ..lineTo(340, 236)..lineTo(0, 236)..close();
+    canvas.drawPath(near, paint..color = cs.primary.withValues(alpha: .11));
+    paint
+      ..style = PaintingStyle.stroke
+      ..strokeCap = StrokeCap.round
+      ..strokeWidth = 1.6
+      ..color = cs.onSurfaceVariant.withValues(alpha: .70);
+    for (final (x, y, w) in [(154.0, 73.0, 7.0), (176.0, 63.0, 5.0)]) {
+      canvas.drawPath(Path()
+        ..moveTo(x-w, y-3)
+        ..quadraticBezierTo(x-2, y-3, x, y)
+        ..quadraticBezierTo(x+2, y-5, x+w, y-5), paint);
+    }
+    canvas.restore();
   }
 
   @override
@@ -1307,7 +1298,7 @@ class _TodayCells extends StatelessWidget {
                               const SizedBox(width: 6),
                               Text('天后',
                                   style: theme.textTheme.bodySmall
-                                      ?.copyWith(color: cs.outline)),
+                                      ?.copyWith(color: cs.onSurfaceVariant)),
                             ],
                           ),
                           const SizedBox(height: 4),
@@ -1316,13 +1307,13 @@ class _TodayCells extends StatelessWidget {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.outline),
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                         ] else
                           Text(
                             '留一个日子，给仪式感 · 点此添加纪念日。',
                             style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.outline),
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                       ],
                     ),
@@ -1658,7 +1649,7 @@ class _DailyQuote extends StatelessWidget {
               Text(
                 '今天的一句',
                 style: theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.outline), // small muted（:1909）
+                    ?.copyWith(color: cs.onSurfaceVariant), // small muted（:1909）
               ),
             ],
           ),

@@ -194,7 +194,7 @@ void main() {
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('AppEmptyView 三段式基线：44 图标 + outline 色源（$tag）',
+    testWidgets('AppEmptyView 三段式基线：44 图标 + 主题强调色（$tag）',
         (tester) async {
       await pumpBare(
         tester,
@@ -210,15 +210,15 @@ void main() {
       expect(icons, isNotEmpty);
       for (final icon in icons) {
         expect(icon.size, 44, reason: '空态基线图标 size 44');
-        expect(icon.color, cs.outline,
-            reason: 'AppEmptyView($tag)：图标色 = Theme.outline');
+        expect(icon.color, cs.primary,
+            reason: 'AppEmptyView($tag)：图标色 = Theme.primary');
       }
       final title = tester.widget<Text>(find.text('账本还是空的'));
       expect(title.style?.fontSize, Theme.of(ctx).textTheme.titleMedium?.fontSize,
           reason: '主句走 titleMedium 字阶');
       final hint = tester.widget<Text>(find.text('提示语'));
-      expect(hint.style?.color, cs.outline,
-          reason: 'AppEmptyView($tag)：副句色 = Theme.outline');
+      expect(hint.style?.color, cs.onSurfaceVariant,
+          reason: 'AppEmptyView($tag)：副句色 = Theme.onSurfaceVariant');
       expect(tester.takeException(), isNull);
     });
 
@@ -239,12 +239,12 @@ void main() {
               of: find.byType(AppErrorView),
               matching: find.byIcon(Icons.error_outline_rounded)))
           .first;
-      expect(icon.size, 44);
-      expect(icon.color, cs.error,
-          reason: 'AppErrorView($tag)：图标色 = Theme.error');
+      expect(icon.size, 32);
+      expect(icon.color, cs.onErrorContainer,
+          reason: 'AppErrorView($tag)：图标色 = Theme.onErrorContainer');
       final detail = tester.widget<Text>(find.text('清单标题已存在'));
-      expect(detail.style?.color, cs.error,
-          reason: 'AppErrorView($tag)：文案色 = Theme.error');
+      expect(detail.style?.color, cs.onSurface,
+          reason: 'AppErrorView($tag)：文案色 = Theme.onSurface');
       expect(find.text('重试'), findsOneWidget);
       await tester.tap(find.text('重试'));
       expect(retried, isTrue, reason: '重试走调用方回调（ref.invalidate/load）');

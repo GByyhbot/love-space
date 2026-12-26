@@ -104,7 +104,7 @@ Future<bool> showUnlockAlbumSheet(
                 scope == AlbumLockMode.personal
                     ? '请输入个人私密相册密码（仅自己可见）'
                     : '请输入共享加密相册密码（双人同步）',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
               const SizedBox(height: Spacing.md),
               TextFormField(
@@ -219,7 +219,7 @@ Future<bool> showSetAlbumLockPasswordSheet(
                 scope == AlbumLockMode.personal
                     ? '仅用于你自己的个人私密相册，伴侣不可见该相册与照片。'
                     : '所有共享加密相册共用这套密码，并同步到伴侣端。',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
               const SizedBox(height: Spacing.md),
               if (isChange) ...[
@@ -296,7 +296,7 @@ Future<bool> showSetAlbumLockPasswordSheet(
                       style: theme.textTheme.bodyMedium),
                   subtitle: Text('仅在本机生效，可随时切换密码解锁',
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline)),
+                          ?.copyWith(color: cs.onSurfaceVariant)),
                   value: enableBio,
                   onChanged: (v) => setLocal(() => enableBio = v),
                 ),
@@ -392,7 +392,7 @@ Future<void> showAlbumLockSettingsSheet(
                             ? avail.reason
                             : '当前设备暂不支持系统生物识别'),
                     style:
-                        theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                        theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                   value: st.isBiometricEnabled(scope),
                   onChanged: avail.available && configured

@@ -81,7 +81,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
           children: [
             Text('我们的点点滴滴，都在这里。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 12),
             if (_loading && d == null)
               // G16 收编：统一 spinner 包装（原 Padding(32) 散形态）
@@ -102,7 +102,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 const SizedBox(height: Spacing.gap),
                 Text('每个月写下的记录条数',
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
               ]),
               const SizedBox(height: 12),
               _card(theme, '💗 愿望进度', [
@@ -118,7 +118,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                   Text(
                       '完成度 ${(d.wishesDone / d.wishesTotal * 100).round()}%',
                       style: theme.textTheme.labelSmall
-                          ?.copyWith(color: cs.outline)),
+                          ?.copyWith(color: cs.onSurfaceVariant)),
                 ],
               ]),
               const SizedBox(height: 12),
@@ -147,7 +147,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                 Text(
                     '私密日记、草稿与定时惊喜只统计你自己的，另一半看不到；这里的数字只包含你能看到的内容。',
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
               ]),
             ],
             if (_error != null) ...[
@@ -182,7 +182,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: theme.colorScheme.outline)),
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 const SizedBox(height: 4),
                 FittedBox(
                   fit: BoxFit.scaleDown,
@@ -201,7 +201,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                         padding: const EdgeInsets.only(bottom: 2),
                         child: Text(unit,
                             style: theme.textTheme.labelSmall
-                                ?.copyWith(color: theme.colorScheme.outline)),
+                                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                       ),
                     ],
                   ),
@@ -232,19 +232,19 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
 
   Widget _meta(ThemeData theme, String text) => Text(text,
       style: theme.textTheme.bodySmall
-          ?.copyWith(color: theme.colorScheme.outline));
+          ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
 
   Widget _metaRich(
       ThemeData theme, String a, String strong, String b) {
     return Text.rich(TextSpan(text: a, style: theme.textTheme.bodySmall
-        ?.copyWith(color: theme.colorScheme.outline), children: [
+        ?.copyWith(color: theme.colorScheme.onSurfaceVariant), children: [
       TextSpan(text: strong,
           style: theme.textTheme.bodyMedium?.copyWith(
               fontWeight: FontWeight.bold,
               color: theme.colorScheme.onSurface)),
       TextSpan(text: b,
           style: theme.textTheme.bodySmall
-              ?.copyWith(color: theme.colorScheme.outline)),
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     ]));
   }
 
@@ -290,7 +290,7 @@ class _DashboardPageState extends ConsumerState<DashboardPage> {
                       child: Text(
                         '${int.tryParse(m.month.substring(5, 7)) ?? ''}月',
                         maxLines: 1,
-                        style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                        style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),
                   ]),

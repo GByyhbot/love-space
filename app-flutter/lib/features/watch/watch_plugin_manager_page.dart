@@ -286,7 +286,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                                 const SizedBox(height: 2),
                                 Text(_loadError!,
                                     style: theme.textTheme.bodySmall
-                                        ?.copyWith(color: theme.colorScheme.outline)),
+                                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                               ],
                             ),
                           ),
@@ -321,7 +321,7 @@ class _WatchPluginManagerPageState extends ConsumerState<WatchPluginManagerPage>
                                     ? 'iOS 使用服务器上已启用的插件。搜索和播放请求由服务器处理，插件及订阅由服务器管理。'
                                     : 'HGhub 插件在手机运行，外部地址需要 HTTPS。Happy Capy 使用服务器配置的线路。',
                                 style: theme.textTheme.bodySmall
-                                    ?.copyWith(color: theme.colorScheme.outline),
+                                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                               ),
                             ],
                           ),

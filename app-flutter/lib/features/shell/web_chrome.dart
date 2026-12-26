@@ -170,7 +170,7 @@ abstract final class ChromeMetrics {
   static const double navItemHeight = 46;
   static const double navItemRadius = 17;
   static const double navIconSize = 20;
-  static const double navLabelSize = 11;
+  static const double navLabelSize = 12;
 
   /// 中央 + 钮 46×46、图标 22、阴影 `0 4px 14px`。
   /// 出处 style.css:2747-2749。2.3.6 起钮已移除（上滑抽屉替代），尺寸档保留。
@@ -371,8 +371,9 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     final reduceTransparency = glass.effectiveReduceTransparency(context);
     final reduceMotion = glass.effectiveReduceMotion(context);
     final useBackdrop = glass.shouldUseBackdrop(context, GlassRole.dock);
-    // 极清透液态玻璃 Dock（收起与展开全程保持同一底色，零跳变）。
-    final liquidBg = glass.roleFillColor(context, cs, GlassRole.dock);
+    final liquidBg = reduceTransparency
+        ? glass.roleFillColor(context, cs, GlassRole.dock)
+        : Colors.transparent;
     final dockBr = BorderRadius.circular(ChromeMetrics.dockRadius);
     final dockContent = Padding(
       padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
@@ -469,7 +470,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     Widget buildDockSurface(double drawerProgress) {
       final t = drawerProgress.clamp(0.0, 1.0);
       LinearGradient? surfaceGrad;
-      if (liveDockShader && t > 0.001) {
+      if (!reduceTransparency && t > 0.001) {
         final collapsedGrad = LinearGradient(
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
@@ -490,7 +491,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
           gradient: surfaceGrad,
           borderRadius: dockBr,
         ),
-        foregroundDecoration: reduceTransparency
+        foregroundDecoration: reduceTransparency || t <= 0.001
             ? null
             : BoxDecoration(
                 borderRadius: dockBr,
@@ -534,7 +535,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
                 ? (glass.isDark
                     ? cs.surfaceContainerHigh.withValues(alpha: 0.52)
                     : Colors.white.withValues(alpha: 0.42))
-                : null,
+                : liquidBg,
             child: buildDockSurface(t),
           );
         },
@@ -546,6 +547,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         glass: glass,
         animation: _drawerAnim,
         lensListenable: _lensNotifier,
+        surfaceOverlayColor: liquidBg,
         child: buildDockSurface(0.0),
       );
     }
@@ -559,9 +561,11 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
-          boxShadow: liveDockShader
-              ? glass.menuGlassShadows(reduced: false)
-              : glass.roleShadows(GlassRole.dock),
+          boxShadow: !widget.drawerExpanded
+              ? null
+              : liveDockShader
+                  ? glass.menuGlassShadows(reduced: false)
+                  : glass.roleShadows(GlassRole.dock),
         ),
         child: ClipRRect(
           borderRadius: dockBr,
@@ -571,7 +575,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
     );
   }
 
-  /// 单个 nav 项：46 高、radius 14、图标 20 + 11px 文字，选中 primary 字 +
+  /// 单个 nav 项：46 高、radius 14、图标 20 + 12px 文字，选中 primary 字 +
   /// soft 胶囊衬底（胶囊色 220ms / 内容 scale 120ms 双 tween 近似水滴动效）。
   Widget _navigation(BuildContext context, bool reduceMotion) {
     final tabs = WebDock._tabs;
@@ -588,12 +592,17 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
         for (final tab in tabs)
           Expanded(
             child: GlassAdaptiveToneProbe(
+              surfaceOverlayColor: Colors.transparent,
               defaultDark: GlassThemeExtension.of(context).isDark,
               disabled: GlassThemeExtension.of(context)
                       .effectiveReduceTransparency(context) ||
                   !GlassThemeExtension.of(context).autoContrast,
-              child: Builder(
-                builder: (tabCtx) => _navItem(tabCtx, tab, reduceMotion),
+              child: Semantics(
+                selected: tab.$1 == widget.currentIndex,
+                button: true,
+                child: Builder(
+                  builder: (tabCtx) => _navItem(tabCtx, tab, reduceMotion),
+                ),
               ),
             ),
           ),
@@ -634,7 +643,7 @@ class _WebDockState extends State<WebDock> with SingleTickerProviderStateMixin {
             maxScaleFactor: 1.25,
             child: Center(
               child: AnimatedScale(
-                scale: active ? 1.0 : 0.94,
+                scale: active ? 1.0 : 0.97,
                 duration: reduceMotion ? Duration.zero : Motion.fast,
                 curve: Motion.springCurve,
                 child: TweenAnimationBuilder<Color?>(

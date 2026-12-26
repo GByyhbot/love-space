@@ -473,7 +473,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
               padding: const EdgeInsets.symmetric(horizontal: 16),
               child: Text('已对接网易云/酷我/酷狗曲库，点选使用后会自动下载保存到音乐库。',
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
           ],
         ] else if (!compact)
@@ -481,7 +481,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Text('点一首直接发出去，右边的小按钮只在本机试听。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           ),
         Divider(height: 12, color: theme.colorScheme.outlineVariant),
         Expanded(
@@ -500,11 +500,11 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
     }
     if (_q.text.trim().isEmpty) {
       return Center(child: Text('输入歌名或歌手，开始搜。',
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)));
+          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)));
     }
     if (_items.isEmpty) {
       return Center(child: Text('没搜到，换个关键词试试。',
-          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.outline)));
+          style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)));
     }
     return ListView.builder(
       padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -546,7 +546,7 @@ class _SongSheetState extends ConsumerState<_SongSheet> {
         child: Text('音乐库还空着。去「我们 → 音乐」添加歌曲，或用上面的「在线搜歌」直接发一首。',
             textAlign: TextAlign.center,
             style: theme.textTheme.bodyMedium
-                ?.copyWith(color: theme.colorScheme.outline)),
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       );
     }
     return ListView.builder(

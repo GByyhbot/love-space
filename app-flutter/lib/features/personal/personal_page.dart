@@ -14,6 +14,7 @@ library;
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:love_space/core/ui/empty_view.dart';
 import 'package:flutter/rendering.dart' show RenderAbstractViewport;
 import 'package:flutter/services.dart' show HapticFeedback;
 
@@ -464,85 +465,65 @@ class _TabFrame extends ConsumerWidget {
         await ref.read(personalControllerProvider.notifier).loadTrash();
         await ref.read(personalControllerProvider.notifier).loadWishes();
       },
-      child: ListView(
+      child: ListView.builder(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: EdgeInsets.fromLTRB(
           16,
           8,
           16,
           ChromeMetrics.contentBottom + MediaQuery.paddingOf(context).bottom,
         ),
-        children: [
-          if (subtitle != null) ...[
-            Text(subtitle!,
-                style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
-            const SizedBox(height: Spacing.gap),
-          ],
-          Text(hint,
-              style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
-          if (entryLabel != null && onEntry != null &&
-              (items.isNotEmpty || (!loading && error == null))) ...[
-            const SizedBox(height: Spacing.gap),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: FilledButton.icon(
-                key: const Key('personal-entry'),
-                // 2.4.1 第 11 项③：实心主色胶囊 + 加号前缀（行为不变）。
-                onPressed: onEntry,
-                icon: const Icon(AppIcons.add, size: 18),
-                label: Text(items.isEmpty ? emptyEntryLabel ?? entryLabel! : entryLabel!),
-              ),
-            ),
-          ],
-          const SizedBox(height: Spacing.gap),
-          // 三态优先级（段 C）：首拉 loading 防闪空态 → 空态且加载失败 →
-          // 可重试错误态 → 空态 → 列表。
-          if (loading && items.isEmpty)
-            const AppProgress()
-          else if (error != null && items.isEmpty)
-            Center(
-              child: AppErrorView(
-                detail: error!,
-                onRetry: onRetry ?? () {},
-              ),
-            )
-          else if (items.isEmpty)
-            // 2.4.1 第 11 项④：空状态玻璃圆徽（半透底 + 细边 + 外圈淡光晕），
-            // 标题与副文跟紧成组居中——五 tab 空态共用同一样式（图标用各自现有）。
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 24),
-              child: Column(children: [
-                Container(
-                  width: 72,
-                  height: 72,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: theme.colorScheme.surface.withValues(alpha: 0.55),
-                    border: Border.all(
-                        color: theme.colorScheme.outlineVariant
-                            .withValues(alpha: 0.9)),
-                    boxShadow: [
-                      BoxShadow(
-                        blurStyle: BlurStyle.outer,
-                        color: theme.colorScheme.primary.withValues(alpha: 0.12),
-                        blurRadius: 18,
-                        spreadRadius: 2,
-                      ),
-                    ],
+        itemCount: items.length + 1,
+        itemBuilder: (context, index) {
+          if (index > 0) return tileBuilder(items[index - 1]);
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (subtitle != null) ...[
+                Text(subtitle!,
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+                const SizedBox(height: Spacing.gap),
+              ],
+              Text(hint,
+                  style: theme.textTheme.bodySmall
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+              if (entryLabel != null && onEntry != null &&
+                  (items.isNotEmpty || (!loading && error == null))) ...[
+                const SizedBox(height: Spacing.gap),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: FilledButton.icon(
+                    key: const Key('personal-entry'),
+                    // 2.4.1 第 11 项③：实心主色胶囊 + 加号前缀（行为不变）。
+                    onPressed: onEntry,
+                    icon: const Icon(AppIcons.add, size: 18),
+                    label: Text(items.isEmpty ? emptyEntryLabel ?? entryLabel! : entryLabel!),
                   ),
-                  child: Icon(emptyIcon,
-                      size: 30, color: theme.colorScheme.outline),
                 ),
-                const SizedBox(height: 14),
-                Text(emptyTitle, style: AppType.title(theme)),
-                const SizedBox(height: Spacing.xs),
-                Text(emptyHint, style: AppType.caption(theme)),
-              ]),
-            )
-          else
-            for (final r in items) tileBuilder(r),
-        ],
+              ],
+              const SizedBox(height: Spacing.gap),
+              // 三态优先级（段 C）：首拉 loading 防闪空态 → 空态且加载失败 →
+              // 可重试错误态 → 空态 → 列表。
+              if (loading && items.isEmpty)
+                const AppProgress()
+              else if (error != null && items.isEmpty)
+                Center(
+                  child: AppErrorView(
+                    detail: error!,
+                    onRetry: onRetry ?? () {},
+                  ),
+                )
+              else if (items.isEmpty)
+                AppEmptyView(
+                  icon: emptyIcon,
+                  title: emptyTitle,
+                  hint: emptyHint,
+                  padding: const EdgeInsets.symmetric(vertical: 24),
+                ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -627,7 +608,7 @@ class _DiaryTile extends ConsumerWidget {
             Expanded(
               child: Text(record.date.isNotEmpty ? record.date : '私密日记',
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
             IconButton(
               tooltip: '编辑日记',
@@ -830,7 +811,7 @@ class _DraftTile extends ConsumerWidget {
             Expanded(
               child: Text('草稿 · ${record.date}',
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
             IconButton(
               tooltip: '删除草稿',
@@ -963,7 +944,7 @@ class _DraftPublishPageState extends ConsumerState<DraftPublishPage> {
         children: [
           Text('发布后这份草稿会从草稿箱移除。',
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: Spacing.gap),
           RadioGroup<String>(
             groupValue: _target,
@@ -1073,7 +1054,7 @@ class _SurpriseTile extends ConsumerWidget {
               child: Text(
                   revealed ? '已到约定时间 · 等待公开' : '待揭示',
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
             ),
             IconButton(
               tooltip: '编辑惊喜',
@@ -1102,7 +1083,7 @@ class _SurpriseTile extends ConsumerWidget {
             const SizedBox(width: 4),
             Text('公开时间：${_fmtStamp(at)}',
                 style: theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
           ]),
         ]),
       ),
@@ -1365,7 +1346,7 @@ class _TrashTile extends ConsumerWidget {
           Text('${kindLabel[record.kind] ?? record.kind} · '
               '${_fmtStamp(record.deleted)} 删除',
               style: theme.textTheme.labelSmall
-                  ?.copyWith(color: cs.outline)),
+                  ?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: Spacing.gap),
           Align(
             alignment: Alignment.centerLeft,
@@ -1496,7 +1477,7 @@ class _WishTile extends ConsumerWidget {
                             ? '已解锁 · 内容只有你们两人能看见'
                             : '具体内容已加密保存',
                         style: theme.textTheme.labelSmall
-                            ?.copyWith(color: cs.outline)),
+                            ?.copyWith(color: cs.onSurfaceVariant)),
                   ]),
             ),
             // 🔴 Web 无编辑（personalWishCard 只有作者卡片菜单「删除」）；
@@ -1523,7 +1504,7 @@ class _WishTile extends ConsumerWidget {
                     ? '这是你写下的个人心愿，输入密码即可回看内容。'
                     : 'TA 留了一份心愿给你，输入一次密码后就能一直读到内容。',
                 style: theme.textTheme.bodyMedium
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
             // 🔴 作者免密直达：作者态列表恒下发 locked:false + content，
             // 不需要任何额外请求。仅「对方待解锁」出现解锁入口，避免作者
             // 误发解锁请求（服务端退化锁定态也不自发重试）。
@@ -1637,7 +1618,7 @@ class _PersonalWishFormPageState
         children: [
           Text(personalTabs[4].hint,
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 12),
           TextField(
             controller: _title,
@@ -1684,7 +1665,7 @@ class _PersonalWishFormPageState
           Text(
             '每条心愿都要设置不同密码。写下心愿的你可以直接回看内容；把密码告诉对方后，对方输入一次就能看到，之后不必再输。忘记密码无法找回。',
             style: theme.textTheme.bodySmall
-                ?.copyWith(color: theme.colorScheme.outline),
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
           ),
           if (_error != null)
             Padding(
@@ -1792,7 +1773,7 @@ class _PersonalWishUnlockPageState
         children: [
           Text('「${widget.title}」的内容已加密，请输入心愿本人交给你的密码。',
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 12),
           TextField(
             controller: _password,

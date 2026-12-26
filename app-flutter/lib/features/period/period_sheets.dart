@@ -309,7 +309,7 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
           }),
           const SizedBox(height: 10),
           Text('选一下就直接保存；再点一次同一项就是清除。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: Spacing.gap),
           TextButton(
               onPressed: _saving ? null : () => Navigator.of(context).pop(),
@@ -439,7 +439,7 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
                   )),
               subtitle: Text(e.value[1],
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
               trailing: isSelected
                   ? Icon(Icons.check_circle_rounded, color: pc)
                   : Icon(Icons.radio_button_unchecked, color: cs.outline),
@@ -454,7 +454,7 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
       ],
       const SizedBox(height: 4),
       Text('再点一次已选项可清除。',
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       TextButton(
           onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('取消')),
@@ -572,7 +572,7 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
                 const SizedBox(width: 8),
                 Text(unit,
                     style: theme.textTheme.bodyMedium
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
               ],
             ),
           ),
@@ -862,7 +862,7 @@ class _PeriodLogSheetState extends ConsumerState<PeriodLogSheet> {
           ),
           const SizedBox(height: Spacing.gap),
           Text('日记只存在这一天里，历史卡上不会重复显示。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: 10),
           Row(mainAxisAlignment: MainAxisAlignment.end, children: [
             TextButton(

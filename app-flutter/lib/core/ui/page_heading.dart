@@ -1,5 +1,5 @@
 /// 页头标题行（2.4.1 修复包第 9 项）：五个 tab 页共用同一标题行组件与
-/// 同一套共享常量——大标题同一字号（以时光页 headlineSmall(24)/600/
+/// 同一套共享常量——大标题同一字号（以时光页 headlineSmall(24)/700/
 /// ls-0.3 为基准）、副标题同一字号同一颜色、大标题与副标题间距同一数值
 /// （4）、标题行距顶栏间距五页同一数值且比现状收紧一档（12 → 8）。
 /// 后续改一处全改，禁止各页手写数值。
@@ -19,14 +19,15 @@ const double pageHeadingTopGap = 8;
 /// 共享大标题样式（五页引用同一处，禁止各页手写）。
 TextStyle pageTitleStyle(ThemeData theme) =>
     theme.textTheme.headlineSmall!.copyWith(
-      fontWeight: FontWeight.w600,
+      fontWeight: FontWeight.w700,
       letterSpacing: -0.3,
     );
 
 /// 共享副标题样式（同一字号、同一颜色）。
 TextStyle pageSubtitleStyle(ThemeData theme) =>
     theme.textTheme.bodySmall!.copyWith(
-      color: theme.colorScheme.outline,
+      color: theme.colorScheme.onSurfaceVariant,
+      fontSize: 13,
     );
 
 /// 标题行组件：五页（时光/相册/我们/个人角落/首页）统一引用。
@@ -63,9 +64,11 @@ class PageHeading extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(title, style: pageTitleStyle(theme)),
-                SizedBox(height: pageHeadingInnerGap),
-                Text(subtitle, style: pageSubtitleStyle(theme)),
+                Semantics(header: true, child: Text(title, style: pageTitleStyle(theme))),
+                if (subtitle.trim().isNotEmpty) ...[
+                  const SizedBox(height: pageHeadingInnerGap),
+                  Text(subtitle, style: pageSubtitleStyle(theme)),
+                ],
               ],
             ),
           ),

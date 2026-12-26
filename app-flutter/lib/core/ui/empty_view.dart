@@ -43,7 +43,7 @@ class AppEmptyView extends StatelessWidget {
                 ),
                 child: Padding(
                   padding: const EdgeInsets.all(Spacing.md),
-                  child: Icon(icon, size: 44, color: contrast ? cs.onPrimaryContainer : cs.outline),
+                  child: Icon(icon, size: 44, color: contrast ? cs.onPrimaryContainer : cs.primary),
                 ),
               ),
             ),
@@ -56,7 +56,7 @@ class AppEmptyView extends StatelessWidget {
             if (hint.trim().isNotEmpty) ...[
               const SizedBox(height: Spacing.gap),
               Text(hint, textAlign: TextAlign.center,
-                  style: AppType.caption(theme, color: contrast ? cs.onSurface : cs.outline)),
+                  style: AppType.caption(theme, color: contrast ? cs.onSurface : cs.onSurfaceVariant)),
             ],
           ]),
         ),

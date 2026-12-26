@@ -180,7 +180,7 @@ class SettingsFootnote extends StatelessWidget {
       style: Theme.of(context)
           .textTheme
           .labelSmall
-          ?.copyWith(color: Theme.of(context).colorScheme.outline),
+          ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
     );
   }
 }

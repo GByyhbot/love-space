@@ -817,7 +817,7 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
           ),
           const SizedBox(width: 6),
           Text('$count 项',
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
           const Spacer(),
           if (current != null)
             InkWell(
@@ -1092,7 +1092,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
           ),
           const SizedBox(width: 8),
           Text('加载更多照片…',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
         ]),
       );
     }
@@ -1113,7 +1113,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       padding: const EdgeInsets.symmetric(vertical: 16),
       child: Center(
         child: Text('共 $total 张照片',
-            style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       ),
     );
   }
@@ -1227,7 +1227,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
                     AlbumLockMode.personal =>
                       '仅自己可见入口与照片，伴侣看不到，使用个人独立密码（可开本机指纹/人脸）。',
                   },
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                  style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ],
             ),
@@ -1374,12 +1374,14 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
         child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Icon(
-            error != null
-                ? Icons.cloud_off_rounded
-                : Icons.photo_library_outlined,
-            size: 44,
-            color: cs.outline,
+          CircleAvatar(
+            radius: 34,
+            backgroundColor: error != null ? cs.errorContainer : cs.primaryContainer,
+            child: Icon(
+              error != null ? Icons.cloud_off_rounded : Icons.photo_library_outlined,
+              size: 32,
+              color: error != null ? cs.onErrorContainer : cs.onPrimaryContainer,
+            ),
           ),
           const SizedBox(height: Spacing.md),
           Text(
@@ -1394,7 +1396,7 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
             error ??
                 (filtered ? '可以上传照片进来，或先看看全部照片。' : '传几张照片，把喜欢的瞬间存进这里。'),
             style: theme.textTheme.bodySmall?.copyWith(
-              color: error != null ? cs.error : cs.outline,
+              color: error != null ? cs.error : cs.onSurfaceVariant,
             ),
             textAlign: TextAlign.center,
           ),

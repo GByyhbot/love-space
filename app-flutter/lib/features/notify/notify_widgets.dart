@@ -71,7 +71,7 @@ class NotifyInfoCard extends StatelessWidget {
             Text(title, style: theme.textTheme.titleMedium),
             const SizedBox(height: 4),
             Text(subtitle,
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: 10),
             for (final String line in lines)
               Padding(
@@ -84,7 +84,7 @@ class NotifyInfoCard extends StatelessWidget {
                       child: Text(
                         line,
                         style: theme.textTheme.bodySmall
-                            ?.copyWith(color: cs.outline, height: 1.4),
+                            ?.copyWith(color: cs.onSurfaceVariant, height: 1.4),
                       ),
                     ),
                   ],
@@ -123,7 +123,7 @@ class NotifyEmptyCard extends StatelessWidget {
               detail,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.outline,
+                color: theme.colorScheme.onSurfaceVariant,
               ),
             ),
           ],

@@ -9,6 +9,7 @@ import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
+import 'package:love_space/core/ui/empty_view.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
@@ -183,12 +184,27 @@ void main() {
         reason: '胶囊行为横滑 ListView（禁等分定宽）');
   });
 
-  test('🔴 第 11 项④：空状态玻璃圆徽结构在位（五 tab 共用同一样式）', () {
-    final src =
-        File('lib/features/personal/personal_page.dart').readAsStringSync();
-    expect(src.contains('Icons.lock_outline_rounded'), isTrue);
-    expect(src.contains('blurRadius: 18'), isTrue, reason: '外圈淡光晕');
-    expect(src.contains('shape: BoxShape.circle'), isTrue, reason: '玻璃圆徽');
-    expect(src.contains('给自己，留一点心里话'), isTrue);
+  testWidgets('角落的空状态使用共享圆徽并保留日记提示', (tester) async {
+    final src = File('lib/features/personal/personal_page.dart').readAsStringSync();
+    expect(src, contains('AppEmptyView('));
+    expect(src, contains('Icons.lock_outline_rounded'));
+    expect(src, contains('给自己，留一点心里话'));
+    await tester.pumpWidget(const MaterialApp(
+      home: Scaffold(
+        body: AppEmptyView(
+          icon: Icons.lock_outline_rounded,
+          title: '私密日记',
+          hint: '给自己，留一点心里话',
+        ),
+      ),
+    ));
+    final icon = find.byIcon(Icons.lock_outline_rounded);
+    expect(icon, findsOneWidget);
+    expect(find.text('给自己，留一点心里话'), findsOneWidget);
+    final decorations = tester.widgetList<DecoratedBox>(
+      find.ancestor(of: icon, matching: find.byType(DecoratedBox)),
+    );
+    expect(decorations.any((box) => box.decoration is BoxDecoration &&
+        (box.decoration as BoxDecoration).shape == BoxShape.circle), isTrue);
   });
 }

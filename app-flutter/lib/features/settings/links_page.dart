@@ -85,7 +85,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
                 style: Theme.of(context)
                     .textTheme
                     .bodySmall
-                    ?.copyWith(color: cs.outline),
+                    ?.copyWith(color: cs.onSurfaceVariant),
               )
             else
               for (final row in _probes)
@@ -118,7 +118,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
                               style: Theme.of(context)
                                   .textTheme
                                   .labelSmall
-                                  ?.copyWith(color: cs.outline),
+                                  ?.copyWith(color: cs.onSurfaceVariant),
                             ),
                             Text(health.summary(row.route.url),style:Theme.of(context).textTheme.labelSmall),
                           ],
@@ -155,7 +155,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
                             style: Theme.of(context)
                                 .textTheme
                                 .labelSmall
-                                ?.copyWith(color: cs.outline),
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                         )
                       else
@@ -174,7 +174,7 @@ class _LinksPageState extends ConsumerState<LinksPage> {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: cs.outline),
+                  ?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
         ),

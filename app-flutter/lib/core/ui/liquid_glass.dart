@@ -370,6 +370,8 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     WidgetsBinding.instance.addPostFrameCallback((_) => old!.dispose());
   }
 
+  bool _visible = true;
+
   bool get _needsRectTracking {
     if (_sampler != null) return true;
     if (!LiquidGlassShader.isReady) return false;
@@ -389,13 +391,16 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    final wasVisible = _visible;
+    _visible = TickerMode.valuesOf(context).enabled;
+    if (_visible && !wasVisible && _needsRectTracking) _scheduleMeasure();
     final nextSampler = GlassBackdropHost.maybeOf(context);
     if (nextSampler != _sampler) {
       _sampler?.removeListener(_onBackdropSampled);
       _sampler = nextSampler;
       _sampler?.addListener(_onBackdropSampled);
       _syncObservers();
-      _sampler?.scheduleSample(immediate: true);
+      if (_visible) _sampler?.scheduleSample(immediate: true);
     }
     _syncRouteAnimations();
     _syncMotionScope();
@@ -431,8 +436,8 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       _observingMetrics = false;
     }
     widget.animation?.removeListener(_onExternalTick);
-    _routeAnim?.removeListener(_onExternalTick);
-    _routeSecondaryAnim?.removeListener(_onExternalTick);
+    _routeAnim?.removeStatusListener(_onRouteStatus);
+    _routeSecondaryAnim?.removeStatusListener(_onRouteStatus);
     _motionScopeAnim?.removeListener(_onExternalTick);
     _filterHandle?.dispose();
     _filterHandle = null;
@@ -462,22 +467,22 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
 
   void _syncRouteAnimations() {
     final route = ModalRoute.of(context);
-    final nextPrimary = _needsRectTracking ? route?.animation : null;
-    final nextSecondary = _needsRectTracking ? route?.secondaryAnimation : null;
+    final nextPrimary = _visible && _needsRectTracking ? route?.animation : null;
+    final nextSecondary = _visible && _needsRectTracking ? route?.secondaryAnimation : null;
     if (_routeAnim != nextPrimary) {
-      _routeAnim?.removeListener(_onExternalTick);
+      _routeAnim?.removeStatusListener(_onRouteStatus);
       _routeAnim = nextPrimary;
-      _routeAnim?.addListener(_onExternalTick);
+      _routeAnim?.addStatusListener(_onRouteStatus);
     }
     if (_routeSecondaryAnim != nextSecondary) {
-      _routeSecondaryAnim?.removeListener(_onExternalTick);
+      _routeSecondaryAnim?.removeStatusListener(_onRouteStatus);
       _routeSecondaryAnim = nextSecondary;
-      _routeSecondaryAnim?.addListener(_onExternalTick);
+      _routeSecondaryAnim?.addStatusListener(_onRouteStatus);
     }
   }
 
   void _syncMotionScope() {
-    final nextMotion = _needsRectTracking
+    final nextMotion = _visible && _needsRectTracking
         ? GlassMotionScope.maybeOf(context)
         : null;
     if (_motionScopeAnim != nextMotion) {
@@ -487,12 +492,23 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
     }
   }
 
+  // 路由滑动时避免两页同时对整片背景做折射，保留控件、色层和点击区域。
+  bool get _routeMoving =>
+      (_routeAnim?.isAnimating ?? false) ||
+      (_routeSecondaryAnim?.isAnimating ?? false);
+
+  void _onRouteStatus(AnimationStatus status) {
+    if (!mounted) return;
+    setState(() {});
+    if (!_routeMoving) _scheduleMeasure();
+  }
+
   void _onExternalTick() {
     _scheduleMeasure();
   }
 
   void _onBackdropSampled() {
-    if (!mounted) return;
+    if (!_visible || !mounted) return;
     _recomputeAdaptiveTone(notify: true);
   }
 
@@ -542,14 +558,14 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
   }
 
   void _handleObservedRect(Rect measured) {
-    if (!_needsRectTracking) return;
+    if (!_visible || !_needsRectTracking) return;
     if (_rectAlmostEqual(_rect, measured)) return;
     _pendingRect = measured;
     _scheduleMeasure();
   }
 
   void _scheduleMeasure() {
-    if (_measureScheduled || !mounted) return;
+    if (!_visible || _routeMoving || _measureScheduled || !mounted) return;
     _measureScheduled = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _measureScheduled = false;
@@ -621,6 +637,7 @@ class _LiquidGlassBackdropState extends State<LiquidGlassBackdrop>
       final filter = _filterHandle?.filter;
       if (filter == null) return widget.child;
       final backdrop = BackdropFilter(
+        enabled: !_routeMoving,
         filter: filter,
         child: widget.child,
       );

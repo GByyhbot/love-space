@@ -129,7 +129,7 @@ class PostCard extends ConsumerWidget {
                   bodyDate: b['date']?.toString() ?? '',
                   created: record.created),
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ]),
           ),
           // C1 本人卡片「⋯」菜单：编辑 / 删除（非本人不出现）

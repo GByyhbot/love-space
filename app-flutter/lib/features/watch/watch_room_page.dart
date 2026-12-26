@@ -538,7 +538,7 @@ class _WatchRoomPageState extends ConsumerState<WatchRoomPage> {
     if (items.isEmpty) {
       return Center(
         child: Text('发句话，边看边聊～',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       );
     }
     return ListView.builder(

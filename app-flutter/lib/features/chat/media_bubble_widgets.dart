@@ -54,7 +54,7 @@ class MediaPlaceholder extends StatelessWidget {
       alignment: Alignment.center,
       child: Text(label,
           style: theme.textTheme.bodySmall
-              ?.copyWith(color: theme.colorScheme.outline)),
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
     );
   }
 }
@@ -713,7 +713,7 @@ class _SongCardViewState extends ConsumerState<SongCardView> {
             Text(widget.song.artist,
                 maxLines: 1, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           ]),
         ),
         IconButton(

@@ -700,7 +700,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
           Text(
             '支持 mp3 / m4a / wav / aac / ogg 等格式，传完自动放进音乐库。',
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           ),
           const SizedBox(height: 16),
           FilledButton.icon(
@@ -721,7 +721,7 @@ class _ComposerSongSheetState extends ConsumerState<ComposerSongSheet> {
             Text(
               _uploadStatus!,
               textAlign: TextAlign.center,
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
         ]),

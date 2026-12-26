@@ -132,7 +132,7 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
                             '勾选的应用在对方那边只显示为「其他应用」，真实包名不会离开这台手机。',
                             key: const Key('sensitive-note'),
                             style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.outline),
+                                ?.copyWith(color: cs.onSurfaceVariant),
                           ),
                           const SizedBox(height: Spacing.gap),
                           LiquidGlassCard(
@@ -158,7 +158,7 @@ class _PeerSensitivePageState extends ConsumerState<PeerSensitivePage> {
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: theme.textTheme.bodySmall
-                                          ?.copyWith(color: cs.outline),
+                                          ?.copyWith(color: cs.onSurfaceVariant),
                                     ),
                                     value: selected.contains(sorted[i]['pkg']),
                                     onChanged: _saving

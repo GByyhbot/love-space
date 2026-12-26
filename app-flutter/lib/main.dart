@@ -466,13 +466,13 @@ ThemeData buildAppTheme(
   );
   final dark = brightness == Brightness.dark;
   final canvasColor = Color.alphaBlend(
-    cs.primary.withValues(alpha: dark ? 0.04 : 0.055),
+    cs.primary.withValues(alpha: dark ? 0.03 : 0.012),
     dark ? cs.surface : cs.surfaceContainerLow,
   );
   final sheetSurface = Color.alphaBlend(
     cs.primary.withValues(alpha: dark ? 0.04 : 0.025),
     dark ? cs.surfaceContainerHigh : Colors.white,
-  ).withValues(alpha: dark ? 0.88 : 0.86);
+  ).withValues(alpha: dark ? 0.96 : 0.97);
   final sheetBorder = dark
       ? Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderDarkAlpha)
       : Colors.white.withValues(alpha: GlassStrokeTokens.sheetBorderLightAlpha);
@@ -480,6 +480,43 @@ ThemeData buildAppTheme(
     useMaterial3: true,
     colorScheme: cs,
     scaffoldBackgroundColor: canvasColor,
+    textTheme: const TextTheme(
+      titleLarge: TextStyle(fontWeight: FontWeight.w700, letterSpacing: -.35),
+      titleMedium: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 0),
+      titleSmall: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 0),
+      bodyLarge: TextStyle(letterSpacing: 0, height: 1.45),
+      bodyMedium: TextStyle(letterSpacing: 0, height: 1.45),
+      bodySmall: TextStyle(letterSpacing: .1, height: 1.4),
+      labelLarge: TextStyle(fontWeight: FontWeight.w600, letterSpacing: 0),
+    ),
+    tabBarTheme: TabBarThemeData(
+      labelColor: cs.primary,
+      unselectedLabelColor: cs.onSurfaceVariant,
+      labelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+      unselectedLabelStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+      indicatorSize: TabBarIndicatorSize.label,
+      dividerColor: cs.outlineVariant.withValues(alpha: .48),
+    ),
+    listTileTheme: ListTileThemeData(
+      iconColor: cs.onSurfaceVariant,
+      selectedColor: cs.primary,
+      horizontalTitleGap: 12,
+      minLeadingWidth: 28,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+    snackBarTheme: SnackBarThemeData(
+      behavior: SnackBarBehavior.floating,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      backgroundColor: cs.inverseSurface,
+      actionTextColor: cs.inversePrimary,
+      contentTextStyle: TextStyle(color: cs.onInverseSurface, fontSize: 14),
+      elevation: 3,
+    ),
+    textSelectionTheme: TextSelectionThemeData(
+      selectionColor: cs.primary.withValues(alpha: dark ? .36 : .18),
+      cursorColor: cs.primary,
+      selectionHandleColor: cs.primary,
+    ),
     appBarTheme: AppBarTheme(
       backgroundColor: Colors.transparent,
       surfaceTintColor: Colors.transparent,
@@ -501,7 +538,7 @@ ThemeData buildAppTheme(
     // 圆角 token 化（段 B G3）：Card 落 12 事实标准（2.1 基线），统一晶透玻璃卡面与清晰白亮边。
     cardTheme: CardThemeData(
       color: (dark ? cs.surfaceContainerHigh : Colors.white)
-          .withValues(alpha: dark ? 0.26 : 0.18),
+          .withValues(alpha: dark ? 0.82 : 0.90),
       surfaceTintColor: Colors.transparent,
       elevation: 0,
       shape: RoundedRectangleBorder(
@@ -642,10 +679,12 @@ ThemeData buildAppTheme(
       ),
     ),
     inputDecorationTheme: InputDecorationTheme(
+      hintStyle: TextStyle(color: cs.onSurfaceVariant),
+      floatingLabelStyle: TextStyle(color: cs.primary, fontWeight: FontWeight.w600),
       filled: true,
       fillColor: dark
-          ? cs.surfaceContainerHighest.withValues(alpha: 0.48)
-          : Colors.white.withValues(alpha: 0.72),
+          ? cs.surfaceContainerHighest.withValues(alpha: 0.65)
+          : Colors.white.withValues(alpha: 0.92),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(

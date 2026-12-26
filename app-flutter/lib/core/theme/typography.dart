@@ -1,6 +1,6 @@
 /// 五档苹果口径字阶令牌（甲〇配色口径 B：只读全 App `ThemeData` / `ColorScheme`）。
 ///
-/// 大标题紧字距、数字等宽、辅助文字通过降透明度或 `colorScheme.outline` 实现，
+/// 大标题紧字距、数字等宽、辅助文字使用 onSurfaceVariant，
 /// 绝不改色相、不硬编码颜色。
 library;
 
@@ -35,10 +35,10 @@ abstract final class AppType {
         color: color ?? theme.colorScheme.onSurface,
       );
 
-  /// 4. 辅助文字（降透明度而非改色相，默认优先使用 `outline` / 72% `onSurfaceVariant`）。
+  /// 4. 辅助文字（降透明度而非改色相，默认使用 onSurfaceVariant）。
   static TextStyle caption(ThemeData theme, {Color? color}) =>
       (theme.textTheme.bodySmall ?? const TextStyle(fontSize: 12)).copyWith(
-        color: color ?? theme.colorScheme.outline,
+        color: color ?? theme.colorScheme.onSurfaceVariant,
       );
 
   /// 5. 等宽数字（计数/时间/百分比防横向抖动）。
