@@ -18,6 +18,7 @@ import 'core/theme/glass_tokens.dart';
 import 'core/theme/liquid_glass_shader.dart';
 import 'core/theme/tokens.dart';
 import 'core/ui/apple_ui.dart' show ApplePageBackground;
+import 'core/ui/glass_transition.dart' show buildGlassTransitionPage;
 import 'core/together/together_data.dart' show TogetherRecord;
 import 'features/account/profile_page.dart';
 import 'features/settings/appearance_page.dart';
@@ -154,6 +155,27 @@ Future<void> _initAudio(ProviderContainer container) async {
   }
 }
 
+/// 二级页统一转场页构建器：开启动效时走玻璃轻缩放滑入（禁用外层 OpacityLayer，
+/// 避免 Impeller 破坏页内液态玻璃折射）；关闭动效或系统减弱动效时零动画直切。
+Page<void> buildSecondaryRoutePage(
+  BuildContext context,
+  GoRouterState state,
+  Widget child,
+) =>
+    context.motionOn
+        ? buildGlassTransitionPage<void>(key: state.pageKey, child: child)
+        : NoTransitionPage<void>(key: state.pageKey, child: child);
+
+GoRoute _secondaryRoute({
+  required String path,
+  required Widget Function(BuildContext context, GoRouterState state) builder,
+}) =>
+    GoRoute(
+      path: path,
+      pageBuilder: (context, state) =>
+          buildSecondaryRoutePage(context, state, builder(context, state)),
+    );
+
 /// 认证驱动的路由重定向：checking → splash；out → /login；authed → 主框架。
 final routerProvider = Provider<GoRouter>((ref) {
   final notifier = ValueNotifier(0);
@@ -214,80 +236,77 @@ final routerProvider = Provider<GoRouter>((ref) {
       ),
       // 2.4.3 双卡二级页：首页历史卡/年报卡 context.push 进入；
       // AppBar 自动返回按钮 + 系统手势都能回上一页。
-      GoRoute(
-        path: '/on-this-day',
-        pageBuilder: (context, state) => context.motionOn
-            ? MaterialPage(key: state.pageKey, child: const OnThisDayPage())
-            : NoTransitionPage(key: state.pageKey, child: const OnThisDayPage()),
-      ),
-      GoRoute(path: '/yearbook', builder: (_, _) => const YearbookPage()),
+      _secondaryRoute(
+          path: '/on-this-day', builder: (_, _) => const OnThisDayPage()),
+      _secondaryRoute(path: '/yearbook', builder: (_, _) => const YearbookPage()),
       // 聊天（悄悄话）：二级页，Shell AppBar 私聊图标 push 进入（对齐 Web 顶栏入口）
-      GoRoute(path: '/messages', builder: (_, _) => const MessagesPage()),
-      GoRoute(path: '/profile', builder: (_, _) => const ProfilePage()),
+      _secondaryRoute(path: '/messages', builder: (_, _) => const MessagesPage()),
+      _secondaryRoute(path: '/profile', builder: (_, _) => const ProfilePage()),
       // 2.4.0 设置拆分段：全量长设置页退役，/settings 由设置主页接管
       // （分组索引 + 关于页脚）；六张内容独立页挂子路径，一律 push。
-      GoRoute(path: '/settings', builder: (_, _) => const SettingsHomePage()),
-      GoRoute(
+      _secondaryRoute(
+          path: '/settings', builder: (_, _) => const SettingsHomePage()),
+      _secondaryRoute(
           path: '/settings/theme', builder: (_, _) => const AppearancePage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/cover', builder: (_, _) => const CoverPage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/links', builder: (_, _) => const LinksPage()),
       // 2.4.5 乙组第 3 项：消息通知独立页（权限/服务状态/测试通知/小米放行引导）
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/notify',
           builder: (_, _) => const NotifySettingsPage()),
       // 2.8.0 P1 / 真改版式令：落入四页签报备中心「设置」页签（tab 3），兼容旧路由
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/peer-share',
           builder: (_, _) => const PeerHubPage(initialTab: 3)),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/export', builder: (_, _) => const ExportPage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/invite', builder: (_, _) => const InvitePage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/space', builder: (_, _) => const SpaceInfoPage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/chat-wallpaper',
           builder: (_, _) => const ChatWallpaperPage()),
-      GoRoute(
+      _secondaryRoute(
           path: '/settings/chat-bubble',
           builder: (_, _) => const ChatBubblePage()),
       // 「数据管理与通知渠道」章 段 A：通知渠道 / 通知中心二级页。
       // 一律 context.push（主页在路由栈）；AppBar 自动返回按钮 +
       // 系统返回手势都能回上一页（widget 用例两条独立路径）。
-      GoRoute(path: '/channels', builder: (_, _) => const ChannelsPage()),
-      GoRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
+      _secondaryRoute(path: '/channels', builder: (_, _) => const ChannelsPage()),
+      _secondaryRoute(path: '/notices', builder: (_, _) => const NoticesPage()),
       // 「数据管理与通知渠道」章 段 C（2.2.7）：完整备份与存储占用
       // （仅 admin；非 admin 直达由上方 redirect 挡回 /settings）。
       // 一律 context.push 语义，AppBar 自动返回 + 系统手势可回。
-      GoRoute(path: '/backups', builder: (_, _) => const BackupsPage()),
+      _secondaryRoute(path: '/backups', builder: (_, _) => const BackupsPage()),
       // 条目 8 段 8-A（D1）：生理期独立二级页。hub 🌸 宽卡与聊天 ⊕ 面板
       // 两入口都 context.push('/period')；AppBar 自动返回 + 系统手势可回上一页。
-      GoRoute(path: '/period', builder: (_, _) => const PeriodPage()),
+      _secondaryRoute(path: '/period', builder: (_, _) => const PeriodPage()),
       // 条目 8 段 C：生理数据分析独立二级页。主页 analysis-entry 卡
       // context.push('/period/analysis')；AppBar 自动返回 + 系统手势可回主页。
-      GoRoute(
+      _secondaryRoute(
         path: '/period/analysis',
         builder: (_, _) => const PeriodAnalysisPage(),
       ),
       // 条目 7 段 7-A / 7-B / 7-C：个人角落五个二级页（一律 context.push，
       // 主页在栈；AppBar 自动返回按钮 + 系统手势都能回上一页）
-      GoRoute(
+      _secondaryRoute(
         path: '/personal/diary-form',
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
           return DiaryFormPage(record: extra['record'] as TogetherRecord?);
         },
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/personal/publish',
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
           return DraftPublishPage(draft: extra['draft']! as TogetherRecord);
         },
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/personal/surprise-form',
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
@@ -295,11 +314,11 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       // 7-C 个人心愿：创建表单 / 解锁页（push，不是 go/pushReplacement）
-      GoRoute(
+      _secondaryRoute(
         path: '/personal/wish-form',
         builder: (_, _) => const PersonalWishFormPage(),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/personal/wish-unlock',
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
@@ -310,55 +329,69 @@ final routerProvider = Provider<GoRouter>((ref) {
         },
       ),
       // 「我们」工具页（条目 6 · 段 A/B）：hub 宫格 push 进入，二级页规范
-      GoRoute(path: '/together/mood', builder: (_, _) => const MoodPage()),
-      GoRoute(path: '/together/note', builder: (_, _) => const NotePage()),
-      GoRoute(path: '/together/wish', builder: (_, _) => const WishPage()),
-      GoRoute(
+      _secondaryRoute(
+          path: '/together/mood', builder: (_, _) => const MoodPage()),
+      _secondaryRoute(
+          path: '/together/note', builder: (_, _) => const NotePage()),
+      _secondaryRoute(
+          path: '/together/wish', builder: (_, _) => const WishPage()),
+      _secondaryRoute(
         path: '/together/anniversary',
         builder: (_, _) => const AnniversaryPage(),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/together/calendar',
         builder: (_, _) => const CalendarPage(),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/together/question',
         builder: (_, _) => const QuestionPage(),
       ),
-      GoRoute(path: '/together/habit', builder: (_, _) => const HabitPage()),
-      GoRoute(path: '/together/quest', builder: (_, _) => const QuestPage()),
-      GoRoute(path: '/together/trips', builder: (_, _) => const TripPage()),
-      GoRoute(path: '/together/trips/:id', builder: (_, state) => TripPage(id: state.pathParameters['id']!)),
-      GoRoute(path: '/together/ledger', builder: (_, _) => const LedgerPage()),
-      GoRoute(path: '/together/music', builder: (_, _) => const MusicPage()),
-      GoRoute(path: '/watch', builder: (_, _) => const WatchRoomPage()),
-      GoRoute(path: '/watch/browse', builder: (_, _) => const WatchBrowserPage()),
-      GoRoute(path: '/watch/plugins', builder: (_, _) => const WatchPluginManagerPage()),
-      GoRoute(
+      _secondaryRoute(
+          path: '/together/habit', builder: (_, _) => const HabitPage()),
+      _secondaryRoute(
+          path: '/together/quest', builder: (_, _) => const QuestPage()),
+      _secondaryRoute(
+          path: '/together/trips', builder: (_, _) => const TripPage()),
+      _secondaryRoute(
+          path: '/together/trips/:id',
+          builder: (_, state) => TripPage(id: state.pathParameters['id']!)),
+      _secondaryRoute(
+          path: '/together/ledger', builder: (_, _) => const LedgerPage()),
+      _secondaryRoute(
+          path: '/together/music', builder: (_, _) => const MusicPage()),
+      _secondaryRoute(path: '/watch', builder: (_, _) => const WatchRoomPage()),
+      _secondaryRoute(
+          path: '/watch/browse', builder: (_, _) => const WatchBrowserPage()),
+      _secondaryRoute(
+          path: '/watch/plugins',
+          builder: (_, _) => const WatchPluginManagerPage()),
+      _secondaryRoute(
         path: '/together/dashboard',
         builder: (_, _) => const DashboardPage(),
       ),
-      GoRoute(path: '/together/weekly', builder: (_, _) => const WeeklyPage()),
+      _secondaryRoute(
+          path: '/together/weekly', builder: (_, _) => const WeeklyPage()),
       // 2.8.0 / 真改版式令：一屏四页签报备中心（今日/轨迹/手机/设置），
       // 全部既有路径映射到对应 initialTab，零断链。
-      GoRoute(
+      _secondaryRoute(
         path: '/together/peer-report',
         builder: (_, _) => const PeerHubPage(initialTab: 0),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/together/peer-report/track',
         builder: (_, _) => const PeerHubPage(initialTab: 1),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/together/peer-report/phone',
         builder: (_, _) => const PeerHubPage(initialTab: 2),
       ),
       // 报备设置页的两个子页：对方视角预览 / 敏感软件多选
-      GoRoute(
+      _secondaryRoute(
         path: '/settings/peer-share/preview',
         builder: (_, _) => const PeerPreviewPage(),
       ),
-      GoRoute(
+      _secondaryRoute(
         path: '/settings/peer-share/sensitive',
         builder: (_, _) => const PeerSensitivePage(),
       ),
@@ -366,7 +399,7 @@ final routerProvider = Provider<GoRouter>((ref) {
       // InteractiveViewer 缩放 + 下拉跟手关闭 + 计数/caption/预加载 + 下载顶部通知。
       // 二级页一律 context.push：保留主页在路由栈，返回按钮/系统手势回网格。
       // 2.9.2 照片地图（规格 §3.2）：二级页 push，系统返回回相册。
-      GoRoute(
+      _secondaryRoute(
         path: '/album/map',
         builder: (_, state) {
           final extra = (state.extra as Map?) ?? const {};
