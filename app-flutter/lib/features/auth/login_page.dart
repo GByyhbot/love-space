@@ -109,17 +109,17 @@ class _LoginPageState extends ConsumerState<LoginPage> {
         SafeArea(
           child: Center(
             child: SingleChildScrollView(
-              padding: const EdgeInsets.all(28),
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 32),
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 380),
             child: GlassForm(child: Form(
               key: _form,
               // 2.4.1 第 6 项④：表单进毛玻璃卡。
               child: Container(
-              padding: const EdgeInsets.all(18),
+              padding: const EdgeInsets.all(22),
               decoration: BoxDecoration(
-                color: cs.surface.withValues(alpha: 0.6),
-                borderRadius: BorderRadius.circular(18),
+                color: cs.surface.withValues(alpha: 0.92),
+                borderRadius: BorderRadius.circular(26),
                 border: Border.all(
                     color: cs.outlineVariant.withValues(alpha: 0.7)),
               ),
@@ -134,28 +134,28 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                       height: 64,
                       decoration: BoxDecoration(
                         shape: BoxShape.circle,
-                        color: cs.surface.withValues(alpha: 0.55),
+                        color: cs.primaryContainer,
                         border: Border.all(
                             color: cs.outlineVariant.withValues(alpha: 0.9)),
                       ),
                       child: Icon(Icons.favorite_rounded,
-                          size: 28, color: cs.primary),
+                          size: 30, color: cs.onPrimaryContainer),
                     ),
                   ),
                   const SizedBox(height: 14),
                   Text('恋爱空间', textAlign: TextAlign.center,
                       // 标题字距拉开（约 3）。
                       style: theme.textTheme.headlineMedium
-                          ?.copyWith(letterSpacing: 3)),
+                          ?.copyWith(letterSpacing: 3, fontWeight: FontWeight.w700)),
                   const SizedBox(height: 4),
                   Text('把喜欢，写进每一天', textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   const SizedBox(height: 30),
                   Text(_title, textAlign: TextAlign.center,
                       style: theme.textTheme.titleLarge),
                   const SizedBox(height: 4),
                   Text(_subtitle, textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   const SizedBox(height: 22),
                   if (_mode != AuthMode.login) ...[
                     TextFormField(
@@ -309,7 +309,7 @@ class _LoginPageState extends ConsumerState<LoginPage> {
                   ),
                   const SizedBox(height: Spacing.gap),
                   Text('私密记录 · 只属于彼此', textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+                      style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ],
               ),
               ),

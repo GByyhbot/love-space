@@ -694,7 +694,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               side.halted.isPaused
                   ? '对方暂停期间不采集，恢复后也不补报这段。'
                   : '位置与足迹共享关闭时不显示任何位置，也不保留历史。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             FilledButton.tonal(
@@ -980,7 +980,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                     Text(
                       '已移动 ${_km(_effectiveDisplayDistanceM(side)!)}',
                       style: tabularStyle(
-                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                        theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),
                   ],
@@ -1071,7 +1071,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                               '已移动 ${_km(_effectiveDisplayDistanceM(side)!)}',
                               style: tabularStyle(
                                 theme.textTheme.labelSmall?.copyWith(
-                                  color: cs.outline,
+                                  color: cs.onSurfaceVariant,
                                 ),
                               ),
                             ),
@@ -1089,7 +1089,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
               padding: const EdgeInsets.fromLTRB(4, 8, 4, 2),
               child: Text(
                 '仅街区共享：只显示网格位置，不提供精确点位与距离',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
           if (side.stays.isNotEmpty) ...[
@@ -1211,7 +1211,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                       '$spanText · ${triggerLabelZh(n.trigger)}'
                       '${n.durationSec >= 300 ? ' · 停留 ${_dur(n.durationSec)}' : ''}',
                       style: tabularStyle(
-                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                        theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),
                   ],
@@ -1230,7 +1230,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
         cs,
         child: Text(
           '这一天暂无长时停留点（停留 5 分钟以上自动归档）',
-          style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+          style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
         ),
       );
     }
@@ -1321,7 +1321,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
                       '${_clock(s.arrivedAt)}'
                       '${s.ongoing ? ' – 至今' : ' – ${_clock(s.leftAt!)}'}',
                       style: tabularStyle(
-                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                        theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                       ),
                     ),
                   ],

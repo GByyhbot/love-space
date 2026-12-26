@@ -264,7 +264,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
             side.halted.isPaused
                 ? '暂停期间不采集，恢复后也不补报这段。'
                 : '对方关闭手机使用共享时不显示任何使用数据。',
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           ),
           const SizedBox(height: 12),
           FilledButton.tonal(
@@ -298,7 +298,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                   Text(
                     '开启后才能在本机统计每日亮屏与软件使用时长',
                     style:
-                        theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                        theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ],
               ),
@@ -448,7 +448,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
               label,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: Spacing.xs),
             FittedBox(
@@ -615,7 +615,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
               t,
               style: tabularStyle(
                 theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.outline, fontSize: 10),
+                    ?.copyWith(color: cs.onSurfaceVariant, fontSize: 10),
               ),
             ),
           ],
@@ -623,7 +623,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         const SizedBox(height: 4),
         Text(
           '点击柱条看各时段分钟数 · 00:00–05:59 为凌晨警示色',
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
         ),
       ]),
     );
@@ -679,7 +679,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
             Text(
               '已折叠 ${side.foldedCount} 条 <10s',
               style: tabularStyle(
-                theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
         ]),
@@ -689,11 +689,11 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
             side.topApps != null
                 ? '对方仅共享 Top5 排行，不展示精确打开时间流'
                 : '对方仅共享亮屏数据（不含应用明细）',
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           )
         else if (sessions.isEmpty)
           Text('今天还没有应用使用记录',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline))
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))
         else
           for (var i = 0; i < sessions.length; i++)
             _sessionRow(theme, cs, sessions[i], isLast: i == sessions.length - 1),
@@ -713,7 +713,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         const SizedBox(height: 10),
         if (top == null || top.isEmpty)
           Text('暂无排行（对方未共享应用记录）',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline))
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))
         else
           for (final t in top) _topRow(theme, cs, t, top.first.sec),
       ]),
@@ -767,7 +767,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                 Text(
                   _clock(s.start ?? s.ts),
                   style: tabularStyle(
-                    theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                    theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ),
               ],
@@ -827,7 +827,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
               Text(
                 durationTextZh(t.sec),
                 style: tabularStyle(
-                  theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                  theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ),
             ]),
@@ -858,7 +858,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
         const SizedBox(height: 10),
         if (list.isEmpty)
           Text('今天没有网络切换记录',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline))
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))
         else
           for (var i = 0; i < math.min(20, list.length); i++) ...[
             if (i > 0)
@@ -898,7 +898,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
                 Text(
                   _clock(list[i].ts),
                   style: tabularStyle(
-                    theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                    theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ),
               ]),
@@ -945,7 +945,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
   Widget _hintCard(ThemeData theme, ColorScheme cs, String text) => _card(
         cs,
         child: Text(text,
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
       );
 
   Widget _card(

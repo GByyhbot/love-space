@@ -81,7 +81,7 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
           children: [
             Text('每个重要的日子，都认真对待。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             if (anns.isEmpty)
               // 空态共享语言（2.4.7 乙组）：AppEmptyView，文案逐字保留。
@@ -175,7 +175,7 @@ class _AnniversaryPageState extends ConsumerState<AnniversaryPage> {
                 '${annualLabel(r.body['annual'])}'
                 ' · 提前 ${r.body['remind_days'] ?? 1} 天提醒',
                 style: theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.outline),
+                    ?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
             // 倒计时主题色浅底胶囊（2.4.7 乙组；文案逐字保留）。

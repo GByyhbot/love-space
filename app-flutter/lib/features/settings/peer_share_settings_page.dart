@@ -386,7 +386,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                       child: Text('保存中…',
                           key: const Key('peer-share-saving'),
                           style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.outline)),
+                              ?.copyWith(color: cs.onSurfaceVariant)),
                     ),
                 ],
               ),
@@ -486,7 +486,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
               '已勾选 ${_settings?.policy.sensitivePkgs.length ?? 0} 个 · '
               '在对方那边只显示「其他应用」',
               style: tabularStyle(
-                theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
             trailing: const Icon(Icons.chevron_right),
@@ -516,7 +516,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
           const SizedBox(height: 8),
           if (_audit.isEmpty)
             Text('还没有调整记录',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline))
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant))
           else
             for (final a in _audit.take(20))
               Padding(
@@ -530,7 +530,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                         _fmt(a.ts),
                         style: tabularStyle(
                           theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.outline),
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ),
                     ),

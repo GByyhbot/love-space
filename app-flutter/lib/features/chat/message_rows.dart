@@ -588,7 +588,7 @@ class _PendingBubbleRow extends ConsumerWidget {
     } else if (row.isUploading) {
       status = Text('上传中 ${(row.progress * 100).clamp(0, 100).round()}%',
           style: theme.textTheme.bodySmall
-              ?.copyWith(color: theme.colorScheme.outline));
+              ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
     } else {
       status = Icon(Icons.schedule_rounded,
           size: 14, color: theme.colorScheme.outline, semanticLabel: '发送中');

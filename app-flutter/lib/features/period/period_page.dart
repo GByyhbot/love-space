@@ -172,7 +172,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
               // headBar 副标题
               Text(periodHeadingSub,
                   style:
-                      theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+                      theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
               const SizedBox(height: Spacing.md),
               // hero 状态卡
               _heroCard(context, d, rows, today, utcNow),
@@ -231,7 +231,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                   const SizedBox(height: 2),
                   Text('记下第一天，周期预测和日历就会亮起来',
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline)),
+                          ?.copyWith(color: cs.onSurfaceVariant)),
                 ],
               ),
             ),
@@ -293,7 +293,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     children: [
                       Text(greetWord(utcNow),
                           style: theme.textTheme.bodySmall
-                              ?.copyWith(color: cs.outline)),
+                              ?.copyWith(color: cs.onSurfaceVariant)),
                       if (ph != null)
                         Container(
                           padding: const EdgeInsets.symmetric(
@@ -402,7 +402,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                     _predictionBasis(d),
                     key: const Key('period-prediction-basis'),
                     style: tabularStyle(theme.textTheme.labelSmall
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
                   ),
                 ],
               ),
@@ -491,7 +491,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
             ),
           ),
           Text(fert[1],
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
         ],
       ),
       const SizedBox(height: 3),
@@ -581,7 +581,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
         ),
         child: Column(children: [
           Text(label,
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: 3),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -597,7 +597,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
               const SizedBox(width: 2),
               Text(unit,
                   style:
-                      theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+                      theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
             ],
           ),
         ]),
@@ -775,7 +775,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
               const SizedBox(height: 4),
               Text(warnBlockNote,
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
             ]),
       ),
     );
@@ -813,7 +813,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                 const SizedBox(height: 2),
                 Text('周期、流量、痛经、体温的变化',
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
               ]),
         ),
         Container(
@@ -866,7 +866,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                 Text('${grid.year} 年',
                     maxLines: 1,
                     style: tabularStyle(theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.outline))),
+                        ?.copyWith(color: cs.onSurfaceVariant))),
               ]),
             ),
             IconButton(
@@ -1036,7 +1036,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
       swatch,
       const SizedBox(width: 5),
       Text(label,
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
     ]);
   }
 
@@ -1304,7 +1304,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                         '未来日期暂不支持记录经期',
                         textAlign: TextAlign.right,
                         style: theme.textTheme.bodySmall
-                            ?.copyWith(color: cs.outline),
+                            ?.copyWith(color: cs.onSurfaceVariant),
                       )
                     : Wrap(
                         alignment: WrapAlignment.end,
@@ -1647,7 +1647,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
             ),
           const SizedBox(height: 2),
           Text(summary.note,
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
         ]),
       ),
     );
@@ -1728,7 +1728,7 @@ class _PeriodPageState extends ConsumerState<PeriodPage> {
                           const SizedBox(height: 3),
                           Text(subtitle,
                               style: tabularStyle(theme.textTheme.labelSmall
-                                  ?.copyWith(color: cs.outline))),
+                                  ?.copyWith(color: cs.onSurfaceVariant))),
                         ]),
                   ),
                   LiquidGlassPopupMenuButton<String>(

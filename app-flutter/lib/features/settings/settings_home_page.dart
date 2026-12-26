@@ -137,7 +137,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
                 padding: const EdgeInsets.only(left: 4, bottom: 14),
                 child: Text(
                   '管理空间、账号和数据。',
-                  style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                  style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ),
               AppleGroupedSection(
@@ -350,7 +350,7 @@ class _SettingsHomePageState extends ConsumerState<SettingsHomePage> {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: cs.outline),
+                  ?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
         ),

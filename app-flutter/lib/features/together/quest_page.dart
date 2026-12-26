@@ -83,7 +83,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
           children: [
             Text('一件小事，也是一个故事。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             if (total > 0) ...[
               Card(
@@ -104,7 +104,7 @@ class _QuestPageState extends ConsumerState<QuestPage> {
                         Text(
                           '$pct% · ${pct >= 100 ? '全部做完了，可以写新的清单了' : pct >= 50 ? '已经过半，继续' : '慢慢来，一件一件做'}',
                           style: theme.textTheme.labelSmall
-                              ?.copyWith(color: cs.outline),
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ]),
                 ),

@@ -132,7 +132,7 @@ class ToolScaffold extends ConsumerWidget {
           children: [
             Text(subtitle,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             // 三态优先级：loading → error（可重试）→ empty → data。
             // 已出数据后的局部刷新失败维持行内错误文本（AppErrorText）。
@@ -221,7 +221,7 @@ class ToolTile extends ConsumerWidget {
             Expanded(
               child: Text('$authorName · $dateLabel',
                   style: theme.textTheme.labelSmall
-                      ?.copyWith(color: theme.colorScheme.outline)),
+                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             ),
             if (own || music)
               LiquidGlassPopupMenuButton<String>(

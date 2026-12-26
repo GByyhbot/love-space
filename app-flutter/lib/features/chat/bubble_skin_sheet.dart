@@ -363,7 +363,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: theme.textTheme.labelSmall?.copyWith(
-                              color: cs.outline,
+                              color: cs.onSurfaceVariant,
                             ),
                           ),
                         ),
@@ -390,7 +390,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: theme.textTheme.labelSmall?.copyWith(
-                                  color: cs.outline,
+                                  color: cs.onSurfaceVariant,
                                 ),
                               ),
                             ],
@@ -607,7 +607,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
           child: Text(
             '服务器上还没有气泡素材。把图放进数据卷的 bubbles/ 目录，按包分文件夹即可。',
             textAlign: TextAlign.center,
-            style: theme.textTheme.bodyMedium?.copyWith(color: cs.outline),
+            style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
           ),
         ),
       );
@@ -745,7 +745,7 @@ class _BubbleSkinSheetState extends ConsumerState<BubbleSkinSheet> {
                 _mode == ChatBubbleMode.none
                     ? '无气泡纯文字'
                     : '未选择皮肤（使用默认气泡）',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             )
           else

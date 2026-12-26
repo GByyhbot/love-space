@@ -101,13 +101,13 @@ class _ExportPageState extends ConsumerState<ExportPage> {
                         child: Text(
                           '导出中…',
                           style: Theme.of(context).textTheme.labelSmall
-                              ?.copyWith(color: cs.outline),
+                              ?.copyWith(color: cs.onSurfaceVariant),
                         ),
                       ),
                     Text(
                       exportCardNote,
                       style: Theme.of(context).textTheme.bodySmall
-                          ?.copyWith(color: cs.outline),
+                          ?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),

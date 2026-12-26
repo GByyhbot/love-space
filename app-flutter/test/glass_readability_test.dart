@@ -9,6 +9,7 @@ import 'package:love_space/core/theme/glass_theme.dart';
 import 'package:love_space/core/theme/glass_tokens.dart';
 import 'package:love_space/core/ui/apple_ui.dart';
 import 'package:love_space/core/ui/glass_dialog.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 import 'package:love_space/features/shell/web_chrome.dart';
 
 void main() {
@@ -367,7 +368,23 @@ void main() {
     );
   });
 
-  testWidgets('液态玻璃前景文字随背后明暗自动切换深墨/亮白（浅色遇暗图切白，深色遇白图切深）', (tester) async {
+  testWidgets('顶栏跟随照片切换前景色，底栏文字与叠加后的底色保持足够对比度', (tester) async {
+    void checkDockContrast(Color text, int gray) {
+      final probe = tester.widget<GlassAdaptiveToneProbe>(
+        find.ancestor(of: find.text('时光'), matching: find.byType(GlassAdaptiveToneProbe)).first,
+      );
+      final background = Color.alphaBlend(
+        probe.surfaceOverlayColor!,
+        Color.fromARGB(255, gray, gray, gray),
+      );
+      final ink = Color.alphaBlend(text, background).computeLuminance();
+      final paper = background.computeLuminance();
+      final ratio = ink > paper
+          ? (ink + .05) / (paper + .05)
+          : (paper + .05) / (ink + .05);
+      expect(ratio, greaterThanOrEqualTo(4.5));
+    }
+
     GlassLuminanceMap solidMap(int gray) {
       final rgba = Uint8List(4 * 4 * 4);
       for (var i = 0; i < 16; i++) {
@@ -427,13 +444,26 @@ void main() {
     );
     await tester.pumpAndSettle();
 
+    // 直接检查常规导航的绘制层，选中项和展开抽屉有各自的底色。
+    final bars = tester.widgetList<LiquidGlassBackdrop>(
+      find.byType(LiquidGlassBackdrop),
+    ).where((bar) => bar.role == GlassRole.chromeTop || bar.role == GlassRole.dock);
+    expect(bars.map((bar) => bar.role), containsAll([GlassRole.chromeTop, GlassRole.dock]));
+    for (final bar in bars) {
+      final surface = bar.child as Container;
+      final decoration = surface.decoration! as BoxDecoration;
+      expect(decoration.color?.a, 0);
+      expect(decoration.gradient, isNull);
+      expect(surface.foregroundDecoration, isNull);
+    }
+
     // 初始浅背景 -> 深墨字
     sampler.setTestLuminanceMap(solidMap(235));
     await tester.pumpAndSettle();
     final lightTitle = DefaultTextStyle.of(tester.element(find.text('设置'))).style.color!;
     final lightDock = tester.widget<Text>(find.text('时光')).style!.color!;
     expect(lightTitle.computeLuminance(), lessThan(0.25));
-    expect(lightDock.computeLuminance(), lessThan(0.25));
+    checkDockContrast(lightDock, 235);
 
     // 深色照片滑到玻璃下 -> 自动切换为亮白字
     sampler.setTestLuminanceMap(solidMap(24));
@@ -441,7 +471,7 @@ void main() {
     final darkPhotoTitle = DefaultTextStyle.of(tester.element(find.text('设置'))).style.color!;
     final darkPhotoDock = tester.widget<Text>(find.text('时光')).style!.color!;
     expect(darkPhotoTitle.computeLuminance(), greaterThan(0.75));
-    expect(darkPhotoDock.computeLuminance(), greaterThan(0.75));
+    checkDockContrast(darkPhotoDock, 24);
 
     // 2) 深色主题下遇到纯白高光背景 -> 自动切换为深墨字
     await tester.pumpWidget(
@@ -487,7 +517,7 @@ void main() {
     final brightPhotoTitle = DefaultTextStyle.of(tester.element(find.text('设置'))).style.color!;
     final brightPhotoDock = tester.widget<Text>(find.text('时光')).style!.color!;
     expect(brightPhotoTitle.computeLuminance(), lessThan(0.25));
-    expect(brightPhotoDock.computeLuminance(), lessThan(0.25));
+    checkDockContrast(brightPhotoDock, 242);
   });
 
   test('菜单/弹窗/抽屉共享同口径晶透玻璃渐变与外扩清透阴影（BlurStyle.outer）', () {

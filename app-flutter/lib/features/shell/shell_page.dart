@@ -27,6 +27,7 @@ import '../../core/sse/sse_client.dart';
 import '../../core/theme/app_icons.dart';
 import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/motion.dart';
+import '../../core/theme/glass_theme.dart' show MotionPolicyX;
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
 import '../album/album_page.dart';
@@ -73,6 +74,8 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     '我们',
     '角落',
   ];
+
+  late final _home = HomePage(onGoTab: _selectTab);
 
   void _selectTab(int tab) {
     if (tab == _tab) return;
@@ -322,11 +325,16 @@ class _ShellPageState extends ConsumerState<ShellPage> {
     // IndexedStack 常驻五个 tab：时光列表/筛选状态切页不丢（时光页状态
     // 挂 keepAlive controller，双保险）；条目 7 段 7-A 新增「角落」第 5 页。
     final pages = [
-      HomePage(onGoTab: _selectTab),
-      TimelinePage(active: _tab == 1, dockHidden: dockHidden),
-      AlbumPage(active: _tab == 2),
+      _home,
+      if (_tab != 1)
+        const TimelinePage(active: false, dockHidden: false)
+      else if (dockHidden)
+        const TimelinePage(active: true, dockHidden: true)
+      else
+        const TimelinePage(active: true, dockHidden: false),
+      _tab == 2 ? const AlbumPage(active: true) : const AlbumPage(active: false),
       // 条目 6 段 B：hub 宫格（纪念日展示卡直达管理页 /together/anniversary）
-      TogetherPage(active: _tab == 3),
+      _tab == 3 ? const TogetherPage(active: true) : const TogetherPage(active: false),
       // 条目 7 段 7-A：个人角落（页内 diary / draft 两 tab；发布 post 由控制器
       // 显式触发时光重拉，无需 active 门控，故不传 active 死参数）
       const PersonalPage(),
@@ -430,7 +438,7 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 ignoring: !_drawerOpen,
                 child: AnimatedOpacity(
                   opacity: _drawerOpen ? 1 : 0,
-                  duration: Motion.base,
+                  duration: context.motionOn ? Motion.base : Duration.zero,
                   curve: Curves.easeOut,
                   child: GestureDetector(
                     behavior: HitTestBehavior.opaque,
@@ -456,7 +464,9 @@ class _ShellPageState extends ConsumerState<ShellPage> {
                 child: AnimatedSlide(
                   key: const Key('shell-dock-opacity'),
                   offset: dockHidden ? const Offset(0, 1.5) : Offset.zero,
-                  duration: dockHidden ? Motion.fast : Motion.base,
+                  duration: !context.motionOn
+                      ? Duration.zero
+                      : dockHidden ? Motion.fast : Motion.base,
                   curve: Curves.easeOutCubic,
                   child: WebDock(
                     key: const Key('shell-dock'),

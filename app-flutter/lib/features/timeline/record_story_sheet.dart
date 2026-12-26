@@ -257,7 +257,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                       postHeaderDate(
                           bodyDate: dateStr, created: cur.created),
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: theme.colorScheme.outline)),
+                          ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ]),
               ),
               Container(
@@ -348,7 +348,7 @@ class _RecordStorySheetState extends ConsumerState<_RecordStorySheet> {
                     padding: const EdgeInsets.symmetric(vertical: 8),
                     child: Text('还没有评论，来说点什么吧',
                         style: theme.textTheme.bodySmall
-                            ?.copyWith(color: theme.colorScheme.outline)),
+                            ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                   ),
                 for (final c in cur.comments)
                   Row(children: [

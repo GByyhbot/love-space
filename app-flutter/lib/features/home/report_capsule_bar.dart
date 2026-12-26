@@ -223,7 +223,7 @@ class _ReportCapsuleBarState extends ConsumerState<ReportCapsuleBar> {
             child: Text(
               recentLine,
               key: const Key('report-capsule-recent'),
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),

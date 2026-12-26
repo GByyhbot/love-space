@@ -77,7 +77,7 @@ class _InviteCardState extends ConsumerState<InviteCard> {
           Text(
               '生成专属邀请链接，私下发给另一半。邀请仅可使用一次，二十四小时内有效；重新生成会让旧链接失效。',
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 12),
           OutlinedButton(
             onPressed: _inviting ? null : _createInvite,

@@ -219,7 +219,7 @@ class _NotifySettingsPageState extends ConsumerState<NotifySettingsPage> {
             Text(
               '提示：小米 HyperOS 的省电策略较强，放行三步做完是后台收通知'
               '的前提；若极端省电下仍收不到，属系统限制。',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
         ),

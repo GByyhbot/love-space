@@ -345,7 +345,7 @@ class _OtdPreviewRow extends StatelessWidget {
                     size: 14, color: theme.colorScheme.outline),
                 const SizedBox(width: 4),
                 Text('照片', style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.outline)),
+                    color: theme.colorScheme.onSurfaceVariant)),
               ])
             : Text(
                 text.isEmpty ? (kindLabel[record.kind] ?? '一份回忆') : text,

@@ -126,7 +126,7 @@ class _PeerPreviewPageState extends ConsumerState<PeerPreviewPage> {
                     Text(
                       '分档在「报备设置」里调；预览与对方端读同一套裁剪口径。',
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline),
+                          ?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -209,7 +209,7 @@ class _PeerPreviewPageState extends ConsumerState<PeerPreviewPage> {
   Widget _line(ThemeData theme, ColorScheme cs, String text) => Padding(
         padding: const EdgeInsets.only(top: 2),
         child: Text(text,
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
       );
 
   Widget _card(ThemeData theme, ColorScheme cs,

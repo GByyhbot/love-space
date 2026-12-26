@@ -280,7 +280,7 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
             Text(
               // config 不回传：只说明「服务端已保存配置」，绝不展示明文凭据。
               '${channelLabel(c.kind)} · ${c.enabled ? '已启用' : '已停用'} · 服务端已保存配置',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: 4),
             Text(
@@ -290,7 +290,7 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
             const SizedBox(height: 4),
             Text(
               '${quietLabel(c.quietStart, c.quietEnd)} · 最短间隔 ${c.interval} 秒',
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: Spacing.gap),
             Row(
@@ -377,7 +377,7 @@ class _ChannelsPageState extends ConsumerState<ChannelsPage> {
                   Text(
                     '$detail · 尝试 ${d.attempts} 次',
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.outline),
+                        ?.copyWith(color: cs.onSurfaceVariant),
                   ),
                 ],
               ),

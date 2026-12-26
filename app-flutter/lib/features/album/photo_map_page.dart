@@ -532,7 +532,7 @@ class _PhotoMapPageState extends ConsumerState<PhotoMapPage> {
           Text('地图暂时打不开', style: Theme.of(context).textTheme.titleMedium),
           const SizedBox(height: 6),
           Text('照片位置仍在，可在相册里按时间浏览。',
-              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               textAlign: TextAlign.center),
         ]),
       ),

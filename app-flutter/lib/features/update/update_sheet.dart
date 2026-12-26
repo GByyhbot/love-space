@@ -250,7 +250,9 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
         if (_phase == _Phase.downloading) ...[
           const SizedBox(height: Spacing.gap),
           LinearProgressIndicator(
-            value: _total > 0 ? _received / _total : null,
+            value: _total > 0 ? (_received / _total).clamp(0.0, 1.0) : null,
+            minHeight: 6,
+            borderRadius: BorderRadius.circular(6),
           ),
           const SizedBox(height: 4),
           Text(
@@ -260,7 +262,7 @@ class _UpdateSheetState extends ConsumerState<_UpdateSheet> {
             style: AppType.numeric(
               theme,
               base: theme.textTheme.bodySmall,
-              color: theme.colorScheme.outline,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
           if (_channelStatus.isNotEmpty)

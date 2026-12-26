@@ -457,7 +457,10 @@ class _GlassAdaptiveToneProbeState extends State<GlassAdaptiveToneProbe> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    final next = GlassBackdropHost.maybeOf(context);
+    // 隐藏标签不参与坐标换算，重新显示时按当前背景重新取样。
+    final next = TickerMode.valuesOf(context).enabled
+        ? GlassBackdropHost.maybeOf(context)
+        : null;
     if (next != _sampler) {
       _sampler?.removeListener(_recompute);
       _sampler = next;

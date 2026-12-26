@@ -809,7 +809,7 @@ class PaDotMatrix extends StatelessWidget {
                       style: Theme.of(context)
                           .textTheme
                           .labelSmall
-                          ?.copyWith(color: cs.outline))),
+                          ?.copyWith(color: cs.onSurfaceVariant))),
               Wrap(
                 spacing: 5,
                 children: [

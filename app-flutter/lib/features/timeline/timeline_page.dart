@@ -435,16 +435,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                     : Colors.white.withValues(alpha: dark ? 0.28 : 0.76)),
             width: active ? 1.5 : GlassStrokeTokens.cardRimWidth,
           ),
-          boxShadow: reduced
-              ? null
-              : <BoxShadow>[
-                  BoxShadow(
-                    blurStyle: BlurStyle.outer,
-                    color: Colors.black.withValues(alpha: dark ? 0.20 : 0.055),
-                    blurRadius: 8,
-                    offset: const Offset(0, 2),
-                  ),
-                ],
+
         ),
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -455,7 +446,7 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.labelMedium?.copyWith(
                       color: active ? cs.primary : cs.onSurfaceVariant,
-                      fontWeight: active ? FontWeight.w600 : FontWeight.w500,
+                      fontWeight: active ? FontWeight.w700 : FontWeight.w500,
                     )),
           ),
           const SizedBox(width: 4),

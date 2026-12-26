@@ -616,7 +616,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
                 dist,
                 key: const Key('peer-distance'),
                 style: tabularStyle(
-                  theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                  theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ),
             ),
@@ -856,7 +856,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           Row(children: [
             Text(
               '手机使用速览',
-              style: theme.textTheme.labelMedium?.copyWith(color: cs.outline),
+              style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
             const Spacer(),
             Text(
@@ -915,7 +915,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
                 delta,
                 key: const Key('peer-usage-delta'),
                 style: tabularStyle(
-                  theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                  theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
                 ),
               ),
             ],
@@ -1015,7 +1015,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: tabularStyle(
-                theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+                theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               ),
             ),
           ],
@@ -1024,7 +1024,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           const SizedBox(height: 4),
           Text(
             names.take(5).join(' → '),
-            style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
@@ -1034,7 +1034,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           Text(
             '今日报备 ${d.peerTodayPoints} 点',
             style: tabularStyle(
-              theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+              theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
             ),
           ),
         ],
@@ -1067,7 +1067,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           Row(children: [
             Text(
               '今日足迹',
-              style: theme.textTheme.labelMedium?.copyWith(color: cs.outline),
+              style: theme.textTheme.labelMedium?.copyWith(color: cs.onSurfaceVariant),
             ),
             const Spacer(),
             Text(
@@ -1117,7 +1117,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
 
   Widget _hintLine(ThemeData theme, ColorScheme cs, String text) => Text(
         text,
-        style: theme.textTheme.bodyMedium?.copyWith(color: cs.outline),
+        style: theme.textTheme.bodyMedium?.copyWith(color: cs.onSurfaceVariant),
       );
 
   Widget _bigStat(ThemeData theme, ColorScheme cs,
@@ -1142,7 +1142,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           label,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
         ),
       ]);
 
@@ -1581,7 +1581,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           Expanded(
             child: Text(
               line,
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1590,7 +1590,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
         Text(
           relativeTimeZh(e.ts),
           style: tabularStyle(
-            theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           ),
         ),
       ]),
@@ -1608,7 +1608,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
           Expanded(
             child: Text(
               e.placeName,
-              style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+              style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
             ),
@@ -1651,7 +1651,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
         Text(
           relativeTimeZh(e.ts),
           style: tabularStyle(
-            theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+            theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
           ),
         ),
       ]),
@@ -1676,14 +1676,14 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
       return Text(
         ack == null ? '等待对方回应' : '对方已收到 ${ack.emoji}',
         key: Key('report-ack-state-${e.id}'),
-        style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+        style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
       );
     }
     if (ack != null) {
       return Text(
         '已回应 ${ack.emoji}',
         key: Key('report-ack-state-${e.id}'),
-        style: theme.textTheme.bodySmall?.copyWith(color: cs.outline),
+        style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant),
       );
     }
     final busy = _ackingId == e.id;
@@ -1740,7 +1740,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
               width: 96,
               child: Text(label,
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
             ),
             Expanded(
               child: Text(

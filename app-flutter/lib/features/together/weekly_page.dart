@@ -103,7 +103,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
             alignment: Alignment.centerLeft,
             child: Text('把这一周，收进一封小小的信。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
           ),
         ),
         Padding(
@@ -252,7 +252,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
             const Spacer(),
             Text('❤️ ${r.likeCount} · 💬 ${r.commentCount}',
                 style: theme.textTheme.labelSmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
           ]),
           if (title.isNotEmpty) ...[
             const SizedBox(height: Spacing.gap),
@@ -263,7 +263,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
             Text(content,
                 maxLines: 3, overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
           ],
         ]),
       ),
@@ -292,7 +292,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
                           maxLines: 2,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.labelSmall
-                              ?.copyWith(color: theme.colorScheme.outline)),
+                              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                       const SizedBox(height: 4),
                       FittedBox(
                         fit: BoxFit.scaleDown,
@@ -311,7 +311,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
                               padding: const EdgeInsets.only(bottom: 2),
                               child: Text(unit,
                                   style: theme.textTheme.labelSmall
-                                      ?.copyWith(color: theme.colorScheme.outline)),
+                                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                             ),
                           ],
                         ),
@@ -342,7 +342,7 @@ class _WeeklyPageState extends ConsumerState<WeeklyPage> {
 
   Widget _meta(ThemeData theme, String text) => Text(text,
       style: theme.textTheme.bodySmall
-          ?.copyWith(color: theme.colorScheme.outline));
+          ?.copyWith(color: theme.colorScheme.onSurfaceVariant));
 
   Widget _bar(ThemeData theme, double ratio) {
     return ClipRRect(

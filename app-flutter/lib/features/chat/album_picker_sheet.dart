@@ -225,7 +225,7 @@ class _AlbumSheetState extends ConsumerState<_AlbumSheet> {
           child: Text('相册里还没有照片。先用上面的「上传」传一张，或者去相册页传。',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         ),
       );
     }

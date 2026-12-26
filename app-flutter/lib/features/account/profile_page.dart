@@ -300,7 +300,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                       : Text('点击更换头像',
                           key: const ValueKey('upload-idle'),
                           style: theme.textTheme.bodySmall
-                              ?.copyWith(color: theme.colorScheme.outline)),
+                              ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
                 ),
                 const SizedBox(height: 10),
                 // 居中昵称 + 身份 chip（@账号名 · 角色）。
@@ -317,7 +317,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
                   child: Text(
                     '@${me.user.username} · $roleLabel',
                     style: theme.textTheme.labelSmall
-                        ?.copyWith(color: theme.colorScheme.outline),
+                        ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                   ),
                 ),
                 const SizedBox(height: 14),
@@ -395,7 +395,7 @@ class _ProfilePageState extends ConsumerState<ProfilePage> {
           Text(_appVersionLabel,
               textAlign: TextAlign.center,
               style: theme.textTheme.bodySmall
-                  ?.copyWith(color: theme.colorScheme.outline)),
+                  ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           const SizedBox(height: 24),
         ],
       ),
@@ -477,7 +477,7 @@ class _UploadProgressLine extends StatelessWidget {
           style: Theme.of(context)
               .textTheme
               .labelSmall
-              ?.copyWith(color: cs.outline),
+              ?.copyWith(color: cs.onSurfaceVariant),
         ),
       ),
       const SizedBox(height: 6),
@@ -594,7 +594,7 @@ class _PersonLine extends StatelessWidget {
       Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(user.name, style: theme.textTheme.titleSmall),
         Text('@${user.username}${user.admin ? ' · 管理员' : ''}',
-            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline)),
+            style: theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       ])),
     ]);
   }

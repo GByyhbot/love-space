@@ -41,7 +41,7 @@ class InvitePage extends ConsumerWidget {
                       Text(
                         '这个空间已经有两个人了，不需要再发邀请。想换设备登录，直接用各自的账号就行。',
                         style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                            color: Theme.of(context).colorScheme.outline),
+                            color: Theme.of(context).colorScheme.onSurfaceVariant),
                       ),
                     ],
                   ),

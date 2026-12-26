@@ -29,14 +29,18 @@ class AppErrorView extends StatelessWidget {
     final content = Padding(
       padding: const EdgeInsets.symmetric(horizontal: Spacing.lg, vertical: 48),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Icon(Icons.error_outline_rounded,
-            size: 44, color: theme.colorScheme.error),
+        CircleAvatar(
+          radius: 32,
+          backgroundColor: theme.colorScheme.errorContainer,
+          child: Icon(Icons.error_outline_rounded,
+              size: 32, color: theme.colorScheme.onErrorContainer),
+        ),
         const SizedBox(height: Spacing.md),
         Text(detail,
             textAlign: TextAlign.center,
-            style: AppType.caption(theme, color: theme.colorScheme.error)),
+            style: AppType.body(theme)),
         const SizedBox(height: Spacing.gap),
-        OutlinedButton.icon(
+        FilledButton.tonalIcon(
           onPressed: onRetry,
           icon: const Icon(Icons.refresh_rounded, size: 18),
           label: const Text('重试'),

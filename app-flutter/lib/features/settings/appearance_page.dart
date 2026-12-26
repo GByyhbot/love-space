@@ -154,7 +154,7 @@ class _AppearancePageState extends ConsumerState<AppearancePage> {
                         style: Theme.of(context)
                             .textTheme
                             .labelSmall
-                            ?.copyWith(color: cs.outline)),
+                            ?.copyWith(color: cs.onSurfaceVariant)),
                     trailing: JellySwitch(
                       value: _motion,
                       onChanged: (v) {

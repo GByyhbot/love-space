@@ -92,7 +92,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
               // `:676-677` page-heading
               Text(analysisHeadingDesc,
                   style: theme.textTheme.bodySmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
               const SizedBox(height: 12),
               if (view.isEmpty)
                 _emptyCard(context, cs)
@@ -102,7 +102,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                 const SizedBox(height: Spacing.gap),
                 Text(analysisFoot,
                     style: theme.textTheme.bodySmall
-                        ?.copyWith(color: cs.outline)),
+                        ?.copyWith(color: cs.onSurfaceVariant)),
               ],
             ],
           ],
@@ -121,7 +121,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                   style: Theme.of(context)
                       .textTheme
                       .bodySmall
-                      ?.copyWith(color: cs.outline)),
+                      ?.copyWith(color: cs.onSurfaceVariant)),
               const SizedBox(height: 12),
               FilledButton(
                 style: FilledButton.styleFrom(
@@ -158,7 +158,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                   const SizedBox(height: 4),
                   Text(o.note,
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline)),
+                          ?.copyWith(color: cs.onSurfaceVariant)),
                   const SizedBox(height: Spacing.gap),
                   ClipRRect(
                     borderRadius: BorderRadius.circular(4),
@@ -172,7 +172,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                   const SizedBox(height: 4),
                   Text(o.completeLine,
                       style: tabularStyle(theme.textTheme.labelSmall
-                          ?.copyWith(color: cs.outline))),
+                          ?.copyWith(color: cs.onSurfaceVariant))),
                 ]),
           ),
         ]),
@@ -208,13 +208,13 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                   if (o.warnsNote != null)
                     Text(o.warnsNote!,
                         style: theme.textTheme.labelSmall
-                            ?.copyWith(color: cs.outline)),
+                            ?.copyWith(color: cs.onSurfaceVariant)),
                 ]),
           ),
         ],
         const SizedBox(height: 10),
         Text(o.mini,
-            style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+            style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       ]),
     );
   }
@@ -231,7 +231,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
         ),
         child: Column(children: [
           Text(label,
-              style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+              style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
           const SizedBox(height: 2),
           Row(
             mainAxisSize: MainAxisSize.min,
@@ -244,7 +244,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
               const SizedBox(width: 2),
               Text('天',
                   style:
-                      theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+                      theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
             ],
           ),
         ]),
@@ -312,7 +312,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
                   style: Theme.of(context)
                       .textTheme
                       .labelSmall
-                      ?.copyWith(color: Theme.of(context).colorScheme.outline)),
+                      ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
           ]),
           const SizedBox(height: 10),
           body,
@@ -420,7 +420,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
           ]),
         ),
       Text(c.mini,
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       const SizedBox(height: Spacing.gap),
       for (final r in c.rows)
         Padding(
@@ -463,7 +463,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
     final cs = theme.colorScheme;
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
       Text(label,
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       const SizedBox(height: 2),
       Wrap(crossAxisAlignment: WrapCrossAlignment.center, children: [
         Text(value, style: theme.textTheme.titleSmall),
@@ -501,7 +501,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
       ]),
       const SizedBox(height: Spacing.gap),
       Text(l.mini,
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       const SizedBox(height: Spacing.gap),
       PaChart(svg: chart),
     ]);
@@ -556,7 +556,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: cs.outline)),
+                  ?.copyWith(color: cs.onSurfaceVariant)),
         ]),
       Row(mainAxisSize: MainAxisSize.min, children: [
         Container(
@@ -571,7 +571,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
             style: Theme.of(context)
                 .textTheme
                 .labelSmall
-                ?.copyWith(color: cs.outline)),
+                ?.copyWith(color: cs.onSurfaceVariant)),
       ]),
     ]);
   }
@@ -635,7 +635,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
             style: Theme.of(context)
                 .textTheme
                 .labelSmall
-                ?.copyWith(color: cs.outline)),
+                ?.copyWith(color: cs.onSurfaceVariant)),
       ],
     ]);
   }
@@ -648,7 +648,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
       Text(view.sexLine ?? '', style: theme.textTheme.bodySmall),
       const SizedBox(height: Spacing.gap),
       Text('近 6 个月',
-          style: theme.textTheme.labelSmall?.copyWith(color: cs.outline)),
+          style: theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant)),
       const SizedBox(height: Spacing.gap),
       PaChart(svg: view.monthlyChart!),
     ]);
@@ -683,7 +683,7 @@ class _PeriodAnalysisPageState extends ConsumerState<PeriodAnalysisPage> {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: cs.outline)),
+                  ?.copyWith(color: cs.onSurfaceVariant)),
         ]),
     ]);
   }
@@ -726,7 +726,7 @@ class _ScoreRing extends StatelessWidget {
                 style: Theme.of(context)
                     .textTheme
                     .labelSmall
-                    ?.copyWith(color: cs.outline)),
+                    ?.copyWith(color: cs.onSurfaceVariant)),
           ]),
         ),
       ),

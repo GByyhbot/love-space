@@ -138,7 +138,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                 isPersonal
                     ? '我的个人日常开销（仅自己可见），随时可一键加入共同账单。'
                     : '一起花的钱，也是共同生活的一部分。',
-                style: theme.textTheme.bodySmall?.copyWith(color: cs.outline)),
+                style: theme.textTheme.bodySmall?.copyWith(color: cs.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             // 账本切换：共同账单 / 我的账单（与全站统一液态玻璃分段器）
             SettingsSegmented<String>(
@@ -184,7 +184,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                                 Text(
                                     '${isCurrent ? '本月' : '$mm 月'}${isPersonal ? '我花了' : '一起花了'}',
                                     style: theme.textTheme.labelSmall
-                                        ?.copyWith(color: cs.outline)),
+                                        ?.copyWith(color: cs.onSurfaceVariant)),
                                 Text(ledgerMoney(sum.monthTotal),
                                     style: theme.textTheme.headlineSmall
                                         ?.copyWith(color: cs.primary)),
@@ -195,7 +195,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                               children: [
                                 Text('累计记录',
                                     style: theme.textTheme.labelSmall
-                                        ?.copyWith(color: cs.outline)),
+                                        ?.copyWith(color: cs.onSurfaceVariant)),
                                 Text(ledgerMoney(sum.allTotal),
                                     style: theme.textTheme.headlineSmall),
                               ]),
@@ -204,7 +204,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                       const SizedBox(height: Spacing.gap),
                       Text('这个月 ${sum.monthCount} 笔${sum.monthCount == 0 ? '，还没记过' : ''}',
                           style: theme.textTheme.labelSmall
-                              ?.copyWith(color: cs.outline)),
+                              ?.copyWith(color: cs.onSurfaceVariant)),
                       if (!isPersonal) ...[
                         // 当月按人（付款人=作者）
                         for (final (author, v) in sum.byUser)
@@ -212,7 +212,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                               sum.monthTotal > 0 ? v / sum.monthTotal : 0, v),
                         Text('这个月谁付的；合计 ${ledgerMoney(sum.monthTotal)}。',
                             style: theme.textTheme.labelSmall
-                                ?.copyWith(color: cs.outline)),
+                                ?.copyWith(color: cs.onSurfaceVariant)),
                         const SizedBox(height: 10),
                         Text('累计谁花得多', style: theme.textTheme.titleSmall),
                         for (final (author, v) in sum.allByUser)
@@ -249,7 +249,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                               ),
                               Text('${int.parse(key.substring(5))}月',
                                   style: theme.textTheme.labelSmall
-                                      ?.copyWith(color: cs.outline)),
+                                      ?.copyWith(color: cs.onSurfaceVariant)),
                             ]),
                           ),
                       ]),
@@ -433,7 +433,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                               Text(
                                 sourceAppLabel(item.sourceApp),
                                 style: theme.textTheme.labelSmall
-                                    ?.copyWith(color: cs.outline),
+                                    ?.copyWith(color: cs.onSurfaceVariant),
                               ),
                           ],
                         ),
@@ -453,7 +453,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: theme.textTheme.labelSmall
-                                  ?.copyWith(color: cs.outline),
+                                  ?.copyWith(color: cs.onSurfaceVariant),
                             ),
                           ),
                       ],
@@ -571,7 +571,7 @@ class _LedgerPageState extends ConsumerState<LedgerPage>
                   Text(
                     '单号 ${orderNo.length > 10 ? "…${orderNo.substring(orderNo.length - 8)}" : orderNo}',
                     style:
-                        theme.textTheme.labelSmall?.copyWith(color: cs.outline),
+                        theme.textTheme.labelSmall?.copyWith(color: cs.onSurfaceVariant),
                   ),
               ],
             ),

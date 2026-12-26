@@ -28,7 +28,7 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
     with SingleTickerProviderStateMixin {
   late final _animation = AnimationController(
     vsync: this,
-    duration: Motion.base,
+    duration: Motion.reverse,
     value: 1,
   );
   double _direction = 1;
@@ -85,7 +85,7 @@ class _MotionIndexedStackState extends State<MotionIndexedStack>
                       ? Motion.springCurve.transform(_animation.value)
                       : 1.0;
                   return Transform.translate(
-                    offset: Offset((1 - progress) * 10 * _direction, 0),
+                    offset: Offset((1 - progress) * 8 * _direction, 0),
                     child: child,
                   );
                 },

@@ -115,7 +115,7 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
                       children: [
                         Text('空间名称',
                             style: theme.textTheme.bodySmall
-                                ?.copyWith(color: cs.outline)),
+                                ?.copyWith(color: cs.onSurfaceVariant)),
                         const SizedBox(width: 10),
                         Expanded(
                           child: Text(me?.spaceName ?? '…',
@@ -153,7 +153,7 @@ class _SpaceInfoPageState extends ConsumerState<SpaceInfoPage> {
                     Text(
                       '日期决定首页「在一起第几天」从哪天算起。',
                       style: theme.textTheme.bodySmall
-                          ?.copyWith(color: cs.outline),
+                          ?.copyWith(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),

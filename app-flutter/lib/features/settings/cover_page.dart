@@ -184,7 +184,7 @@ class _CoverPageState extends ConsumerState<CoverPage> {
               style: Theme.of(context)
                   .textTheme
                   .labelSmall
-                  ?.copyWith(color: cs.outline),
+                  ?.copyWith(color: cs.onSurfaceVariant),
             ),
           ],
         ),

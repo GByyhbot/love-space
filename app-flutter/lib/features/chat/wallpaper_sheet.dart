@@ -245,7 +245,7 @@ class WallpaperSheetState extends ConsumerState<WallpaperSheet> {
             // 右端固定百分比读数。
             Text('${_dim.round()}%',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
           ]),
           const SizedBox(height: Spacing.gap),
           // 2.4.2 第 1 项：面板内说明文案已删（与设置独立页分区末尾注脚

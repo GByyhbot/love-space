@@ -69,7 +69,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
           children: [
             Text('可以写下自己的问题，也可以从内置题目里挑一个。双方回答后才揭晓彼此的答案。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             if (questions.isEmpty)
               // 空态共享语言（2.4.7 甲组）：AppEmptyView，文案逐字保留。
@@ -99,7 +99,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
                               ? '两个人的答案都到齐啦'
                               : '双方回答后，才会揭晓彼此的答案',
                           style: theme.textTheme.labelSmall
-                              ?.copyWith(color: theme.colorScheme.outline),
+                              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                         ),
                         ..._answerBoxes(context, r, me),
                       ]),
@@ -139,7 +139,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
         padding: const EdgeInsets.only(top: 6),
         child: Text('对方的答案要等 TA 也回答后才会揭晓。',
             style: theme.textTheme.labelSmall
-                ?.copyWith(color: theme.colorScheme.outline)),
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
       ));
     }
     // 写下/修改我的答案：双方都可答、可改（服务端 ON CONFLICT UPDATE）
@@ -164,7 +164,7 @@ class _QuestionPageState extends ConsumerState<QuestionPage> {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text(label,
             style: theme.textTheme.labelSmall
-                ?.copyWith(color: theme.colorScheme.outline)),
+                ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
         const SizedBox(height: 2),
         Text(content, style: theme.textTheme.bodyMedium),
       ]),
@@ -399,7 +399,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
           children: [
             Text('和你一起，成为更好的我们。',
                 style: theme.textTheme.bodySmall
-                    ?.copyWith(color: theme.colorScheme.outline)),
+                    ?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
             const SizedBox(height: Spacing.gap),
             if (habits.isEmpty)
               // 空态共享语言（2.4.7 甲组）：AppEmptyView，文案逐字保留。
@@ -430,7 +430,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
                           '${r.checks.length} 次用心坚持 · 今天 '
                           '${r.checks.where((c) => c['day'] == today).map((c) => c['author']).toSet().length}/2 人完成',
                           style: theme.textTheme.labelSmall
-                              ?.copyWith(color: theme.colorScheme.outline),
+                              ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                         ),
                         // 对方状态（今天是否已打卡）——双方可见口径
                         if (me != null)
@@ -441,7 +441,7 @@ class _HabitPageState extends ConsumerState<HabitPage> {
                                 child: Text(
                                   '${u.name}今天${_checkedToday(r, u.id, today) ? '已打卡 ✓' : '还没打卡'}',
                                   style: theme.textTheme.labelSmall
-                                      ?.copyWith(color: theme.colorScheme.outline),
+                                      ?.copyWith(color: theme.colorScheme.onSurfaceVariant),
                                 ),
                               ),
                         Padding(
