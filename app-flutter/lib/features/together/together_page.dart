@@ -81,7 +81,6 @@ class _TogetherPageState extends ConsumerState<TogetherPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 const PageHeading(
-                  chapter: JournalChapter.together,
                   title: '关于我们，还有好多好多',
                   subtitle: '把喜欢落在实处，把日子过成纪念。',
                 ),

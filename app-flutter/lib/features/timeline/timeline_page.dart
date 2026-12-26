@@ -159,7 +159,6 @@ class _TimelinePageState extends ConsumerState<TimelinePage> {
         // 共享常量）；第 7 项：删除「记录此刻」按钮（发布统一走 Dock 上滑
         // 抽屉，功能不受影响）。
         PageHeading(
-          chapter: JournalChapter.timeline,
           title: '时光慢慢，爱意满满',
           subtitle: '那些一起走过的日子，都在这里。',
           trailing: IconButton.filledTonal(

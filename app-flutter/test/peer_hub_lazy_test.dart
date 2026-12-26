@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:love_space/core/api/api_client.dart' as api;
 import 'package:love_space/core/sse/sse_client.dart'
     show SseEvent, sseEventsProvider;
+import 'package:love_space/core/ui/apple_ui.dart';
+import 'package:love_space/core/ui/liquid_glass.dart';
 import 'package:love_space/features/settings/peer_share_settings_page.dart';
 import 'package:love_space/features/together/peer_hub_page.dart';
 import 'package:love_space/features/together/peer_report_page.dart';
@@ -104,6 +106,13 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
+    final bar = tester.widget<AppleGlassAppBar>(find.byType(AppleGlassAppBar));
+    expect(bar.clearCapsules, isTrue);
+    final dock = tester.widget<LiquidGlassSurface>(
+      find.byKey(const Key('peer-hub-tabbar')),
+    );
+    expect(dock.tint, Colors.transparent);
+    expect(dock.showTopSheen, isFalse);
     expect(find.byType(PeerReportPage), findsOneWidget);
     expect(find.byType(PeerTrackPage), findsNothing,
         reason: '未选中轨迹页签前不得创建轨迹页及其 AndroidView');

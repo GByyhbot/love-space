@@ -394,7 +394,6 @@ class _PersonalPageState extends ConsumerState<PersonalPage> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           // 2.4.1 第 9 项：标题行统一引用共享 PageHeading 组件。
           const PageHeading(
-            chapter: JournalChapter.personal,
             title: '我的小角落',
             subtitle: '有些心事留给自己，有些惊喜留给未来。',
           ),

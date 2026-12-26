@@ -229,7 +229,6 @@ class _AlbumPageState extends ConsumerState<AlbumPage> {
                             key: _headingKey,
                             padding: const EdgeInsets.symmetric(horizontal: 16),
                             child: PageHeading(
-                              chapter: JournalChapter.album,
                               title: '把喜欢的瞬间，装进口袋',
                               subtitle: '每一张照片，都是我们走过的日子。',
                               embedded: true,
@@ -1445,7 +1444,6 @@ double albumThumbRadius(int cols) => cols == 4 ? 12.0 : 14.0;
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: PageHeading(
-              chapter: JournalChapter.album,
               title: '把喜欢的瞬间，装进口袋',
               subtitle: '每一张照片，都是我们走过的日子。',
               embedded: true,
