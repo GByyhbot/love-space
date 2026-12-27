@@ -44,7 +44,9 @@ const icon = name => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><
 const state = {page:'home', tab:'', me:null, records:[], photos:[], notices:[], channels:[], deliveries:[], webpush:null, nativePush:null, dashboard:null, weekly:null, weekOffset:0, periodDay:'', timelinePosts:[],timelineCursor:null,timelineHasMore:false,timelineSkeleton:false,timelineAutoLoaded:false,vtNext:false,stream:null, online:navigator.onLine, linkRoutes:null, linkProbing:false,
  /* 2.9.2/2.9.7 相册：按需请求的当前页照片与游标（按时间视图固定 taken 口径）*/
  albumPhotos:null, albumNextCursor:null, albumHasMore:false,
- albumTotal:0, albumLoading:false, mapPhotosBackup:null};
+ albumTotal:0, albumLoading:false, mapPhotosBackup:null,
+ unlockedAlbumScopes:{shared:false,personal:false}, albumLockStatus:null, albumCols:3,
+ peerData:null, watchState:null};
 let modalCleanup = null, focusReturn = null, refreshing = false;
 
 function clearUserLocalData(userId) {
@@ -74,6 +76,12 @@ async function clearPrivateSession(userId) {
   }
  } catch {}
  state.records=[]; state.photos=[]; state.notices=[]; state.channels=[]; state.deliveries=[];
+ state.unlockedAlbumScopes={shared:false,personal:false};
+ state.albumLockStatus=null;
+ state.peerData=null;
+ state.watchState=null;
+ scrollByRoute.clear();
+ if(typeof closeQuickDrawer==='function')closeQuickDrawer();
 }
 
 async function api(path, options = {}) {
@@ -112,7 +120,7 @@ const avatar = (id, extra='') => {const u=person(id);return `<span class="avatar
 const dateLabel = timestamp => new Date(timestamp*1000).toLocaleString('zh-CN',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const daysBetween = (a,b) => Math.round((new Date(b+'T00:00:00Z')-new Date(a+'T00:00:00Z'))/86400000);
-const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'音乐'};
+const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'音乐',trip:'双人旅记'};
 /* 心情的六种表情：首页快捷记录和心情手记的完整表单共用同一份，选项别分叉 */
 const MOOD_OPTIONS=[['☀️','☀️ 开心'],['🥰','🥰 想你'],['😌','😌 平静'],['✨','✨ 小确幸'],['☁️','☁️ 有点低落'],['🌧️','🌧️ 想要抱抱'],['🌱','🌱 充满期待'],['🌊','🌊 疲惫'],['😵','😵 压力大'],['🥱','🥱 无聊']];
 const recordsOf = kind => state.records.filter(r=>r.kind===kind);
@@ -149,10 +157,11 @@ function applyFontScale() {
  const root = document.documentElement;
  if (pref === 'large' || pref === 'xl') root.dataset.fs = pref; else delete root.dataset.fs;
 }
-/* 手机浏览器的地址栏 / APK 状态栏颜色跟着主题走，别再写死一粉一黑 */
+/* 手机浏览器的地址栏 / APK 状态栏颜色跟着海岸手账顶部渐变走 */
 function themeBgColor() {
- const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
- return /^#[0-9a-fA-F]{6}$/.test(bg) ? bg : (document.documentElement.classList.contains('dark') ? '#211a1e' : '#f8e9ef');
+ const top = getComputedStyle(document.documentElement).getPropertyValue('--canvas-top').trim();
+ if (/^#[0-9a-fA-F]{6}$/.test(top)) return top;
+ return document.documentElement.classList.contains('dark') ? '#30242f' : '#f7ded9';
 }
 function syncMetaThemeColor() {
  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', themeBgColor());
@@ -261,9 +270,16 @@ async function boot() {
   try {state.me = await api('/me');} catch {state.me=null;}
   if (!state.me) return renderAuth(status,invite);
   history.replaceState(null,'',location.pathname+location.hash);
-  state.page=location.hash.slice(1).split('/')[0] || 'home';
-  if (!['home','timeline','albums','messages','together','personal','settings','notices','channels','backups','imports','importdetail','dashboard','weekly','figure','linkcheck'].includes(state.page)) state.page='home';
+  const parsedInit = parseHashRoute(location.hash);
+  state.page = parsedInit.page;
+  state.tab = parsedInit.tab;
+  state.routeParam = parsedInit.param;
+  if(state.page==='backups'&&!state.me.user.admin){
+   state.page='settings';state.tab='';state.routeParam='';
+   history.replaceState(null,'',location.pathname+'#settings');
+  }
   await refreshData();
+  await loadSpecial();
   /* 首屏进时光页：先画骨架屏再补数据。数据到达后 revealTimeline() 在骨架原地
      交叉换内容（骨架淡出 + 卡片错开浮现），不走整页重绘。 */
   let revealed=false;
@@ -331,47 +347,220 @@ async function loadTimeline(reset=false) {
   const byId=new Map(state.records.filter(r=>r.kind!=='post').map(r=>[r.id,r]));for(const record of state.timelinePosts)byId.set(record.id,record);state.records=[...byId.values()];
  } finally {state.timelineLoading=false;}
 }
+/* ── App 3.9.2 路由解析与滚动位置记忆 ────────────────────────────── */
+const KNOWN_PAGES = new Set(['home','timeline','albums','messages','together','personal','settings','notices','channels','backups','imports','importdetail','dashboard','weekly','figure','linkcheck','on-this-day','yearbook','memories','watch','profile']);
+const NAV_ORDER = ['home','timeline','albums','together','personal'];
+const TAB_TITLES = {home:'首页',timeline:'时光',albums:'相册',together:'我们',personal:'角落',messages:'私聊',settings:'设置',notices:'通知',channels:'通知渠道',backups:'备份与存储',imports:'聊天导入',importdetail:'记录详情',dashboard:'数据看板',weekly:'回忆周报',figure:'摆拍参考',linkcheck:'链路检测','on-this-day':'历史上的今天',yearbook:'年度回忆',memories:'我们的回忆',watch:'一起看',profile:'账号资料'};
+const scrollByRoute = new Map();
+let quickDrawerOpen = false;
+function routeKey(page=state.page, tab=state.tab, param=state.routeParam||''){
+ return [page||'home', tab||'', param||''].filter(Boolean).join('/');
+}
+function formatHashRoute(page, tab='', param=''){
+ if(page==='home'&&!tab&&!param)return '#home';
+ if(page==='together'&&tab==='peer-report'){
+  if(!param||param==='today')return '#together/peer-report';
+  return '#together/peer-report/'+param;
+ }
+ if(page==='together'&&tab==='trips'&&param)return '#together/trips/'+encodeURIComponent(param);
+ if(page==='albums'&&tab==='map')return '#albums/map'+(param?'?trips=1':'');
+ if(page==='settings'&&tab==='peer-share'&&param)return '#settings/peer-share/'+param;
+ return '#'+[page,tab,param].filter(Boolean).join('/');
+}
+function parseHashRoute(rawHash){
+ const clean=String(rawHash||'').replace(/^#/,'').trim();
+ if(!clean)return {page:'home',tab:'',param:''};
+ const [pathPart,queryPart='']=clean.split('?');
+ const qs=new URLSearchParams(queryPart);
+ const segs=pathPart.split('/').filter(Boolean);
+ const p0=segs[0]||'home', p1=segs[1]||'', p2=segs[2]||'';
+ if(p0==='album'&&p1==='map')return {page:'albums',tab:'map',param:qs.get('trips')==='1'?'trips':''};
+ if(p0==='albums'&&p1==='map')return {page:'albums',tab:'map',param:qs.get('trips')==='1'?'trips':''};
+ if(p0==='together'&&p1==='dashboard')return {page:'dashboard',tab:'',param:''};
+ if(p0==='together'&&p1==='weekly')return {page:'weekly',tab:'',param:''};
+ if(p0==='together'&&p1==='peer-report')return {page:'together',tab:'peer-report',param:p2||'today'};
+ if(p0==='together'&&p1==='trips')return {page:'together',tab:'trips',param:p2?decodeURIComponent(p2):''};
+ if(p0==='settings'&&p1==='peer-share')return {page:'together',tab:'peer-report',param:p2||'settings'};
+ if(p0==='watch')return {page:'watch',tab:p1||'room',param:p2||''};
+ if(p0==='memories')return {page:'memories',tab:p1||'list',param:p2||''};
+ if(p0==='period')return {page:'together',tab:p1==='analysis'?'period-analysis':'period',param:''};
+ if(p0==='personal'&&p1==='wish-form')return {page:'personal',tab:'personal-wish',param:'new'};
+ if(p0==='personal'&&p1==='wish-unlock')return {page:'personal',tab:'personal-wish',param:p2||''};
+ if(!KNOWN_PAGES.has(p0))return {page:'home',tab:'',param:''};
+ return {page:p0,tab:p1,param:p2};
+}
+function quickDrawerActions(){
+ return [
+  ['post',' 发动态 ','tone-rose','edit'],
+  ['photo',' 传照片 ','tone-sky','photo'],
+  ['mood',' 记心情 ','tone-amber','smile'],
+  ['diary',' 写日记 ','tone-indigo','book'],
+  ['surprise',' 留惊喜 ','tone-purple','gift'],
+  ['ledger',' 记一笔 ','tone-emerald','transfer'],
+ ];
+}
+function composerGridHtml(){
+ return `<div class="composer-grid">${quickDrawerActions().map(([actId,lbl,tone,ico])=>`<button type="button" class="composer-tile" data-action="quick-pick" data-id="${actId}"><span class="composer-tile-badge ${tone}">${icon(ico)}</span><span>${lbl.trim()}</span></button>`).join('')}</div>`;
+}
+function setQuickDrawer(open){
+ quickDrawerOpen=!!open;
+ const sb=$('.sidebar'),scrim=$('#composer-scrim');
+ if(sb)sb.classList.toggle('drawer-open',quickDrawerOpen);
+ if(scrim)scrim.classList.toggle('open',quickDrawerOpen);
+}
+function openQuickDrawer(){
+ if(matchMedia('(min-width:641px)').matches){
+  openModal('记录此刻',`<div class="quick-compose-modal">${composerGridHtml()}</div>`);
+  return;
+ }
+ setQuickDrawer(true);
+}
+function closeQuickDrawer(){setQuickDrawer(false);}
+function onQuickDrawerPick(kind){
+ closeQuickDrawer();
+ if($('.quick-compose-modal'))closeModal();
+ if(kind==='post')return composer('post');
+ if(kind==='photo')return composer('post',null,{album:state.album||''});
+ if(kind==='mood')return quickMoodForm();
+ if(kind==='diary')return composer('diary');
+ if(kind==='surprise')return composer('surprise');
+ if(kind==='ledger')return navigate('together','ledger');
+}
+function isToolsSub(){
+ if(state.page==='figure'||['dashboard','weekly','settings','channels','backups','linkcheck','on-this-day','yearbook','memories','watch','profile'].includes(state.page))return true;
+ if(state.page==='together'&&!!state.tab)return true;
+ if(state.page==='albums'&&state.tab==='map')return true;
+ if(state.page==='settings'&&!!state.tab)return true;
+ return false;
+}
+function currentTitleText(){
+ if(state.page==='together'&&state.tab==='peer-report')return '报备中心';
+ if(state.page==='together'&&state.tab==='trips')return state.routeParam?'旅记详情':'双人旅记';
+ if(state.page==='together'&&state.tab==='period')return '生理期';
+ if(state.page==='together'&&state.tab==='period-analysis')return '周期分析';
+ if(state.page==='together'&&state.tab==='ledger')return '共同账本';
+ if(state.page==='together'&&state.tab==='music')return '音乐';
+ if(state.page==='albums'&&state.tab==='map')return '照片地图';
+ if(state.page==='watch'&&state.tab==='browse')return '选片源';
+ if(state.page==='watch'&&state.tab==='plugins')return '来源管理';
+ if(state.page==='memories'&&state.tab==='stories')return '回忆故事';
+ if(state.page==='memories'&&state.tab==='annual')return '年度回忆';
+ return TAB_TITLES[state.page]||'恋爱空间';
+}
+function syncTopbarTitle(){
+ const pill=$('.topbar-title-pill');
+ if(!pill)return;
+ pill.textContent=currentTitleText();
+ const scrolled=(window.scrollY||0)>28;
+ pill.classList.toggle('visible',scrolled);
+}
+function wireDockGestures(sidebar){
+ if(!sidebar||sidebar.dataset.dockGestures)return;
+ sidebar.dataset.dockGestures='1';
+ let sy=0,dy=0,tracking=false;
+ sidebar.addEventListener('touchstart',e=>{
+  if(!matchMedia('(max-width:640px)').matches)return;
+  if(e.touches.length!==1)return;
+  tracking=true;sy=e.touches[0].clientY;dy=0;
+ },{passive:true});
+ sidebar.addEventListener('touchmove',e=>{
+  if(!tracking)return;
+  dy=e.touches[0].clientY-sy;
+ },{passive:true});
+ sidebar.addEventListener('touchend',()=>{
+  if(!tracking)return;tracking=false;
+  if(!quickDrawerOpen&&dy<=-44)setQuickDrawer(true);
+  else if(quickDrawerOpen&&dy>=44)setQuickDrawer(false);
+ },{passive:true});
+}
+function syncShellChrome(){
+ const shell=$('#app .shell');
+ if(!shell)return;
+ const isDark=document.documentElement.classList.contains('dark');
+ const navActive=NAV_ORDER.includes(state.page)?state.page:(['settings','channels','backups','notices','imports','importdetail','linkcheck','dashboard','weekly','figure','watch','memories'].includes(state.page)?'together':(state.page==='on-this-day'||state.page==='yearbook'?'home':(state.page==='profile'?'personal':'home')));
+ shell.classList.toggle('chat-full',state.page==='messages');
+ shell.classList.toggle('figure-full',state.page==='figure');
+ const toolsSub=isToolsSub();
+ shell.classList.toggle('cal-full',state.page==='together'&&state.tab==='calendar');
+ $$('.nav button[data-nav]',shell).forEach(b=>{
+  const on=b.dataset.nav===navActive;
+  b.classList.toggle('active',on);
+  if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+ });
+ const topbar=$('.topbar',shell);
+ if(topbar){
+  topbar.classList.toggle('has-back',toolsSub);
+  const backBtn=$('.topbar-back',topbar);
+  if(toolsSub&&!backBtn){
+   const b=document.createElement('button');
+   b.type='button';b.className='nav-back topbar-back';b.dataset.action='tools-back';b.setAttribute('aria-label','返回');b.innerHTML=icon('back');
+   const left=$('.topbar-left',topbar);if(left)left.prepend(b);else topbar.prepend(b);
+  }else if(!toolsSub&&backBtn){backBtn.remove();}
+  const dt=$('.desktop-date',topbar);
+  if(dt)dt.textContent=new Date().toLocaleDateString('zh-CN',{timeZone:state.me.space.timezone,month:'long',day:'numeric',weekday:'long'})+' · 今天也要好好相爱';
+  const dk=$('#dark-toggle',topbar);
+  if(dk)dk.innerHTML=icon(isDark?'sun':'moon');
+  const chatBtn=$('button[data-nav="messages"]',topbar);
+  if(chatBtn){
+   const cnt=state.me.chat_unread&&state.page!=='messages'?state.me.chat_unread:0;
+   const oldB=$('.badge',chatBtn);
+   if(cnt){const txt=cnt>99?'99+':String(cnt);if(oldB)oldB.textContent=txt;else chatBtn.insertAdjacentHTML('beforeend',`<span class="badge">${txt}</span>`);}
+   else oldB?.remove();
+  }
+  const noticeBtn=$('button[data-nav="notices"]',topbar);
+  if(noticeBtn){
+   const cnt=state.me.unread||0;
+   const oldB=$('.badge',noticeBtn);
+   if(cnt){const txt=cnt>99?'99+':String(cnt);if(oldB)oldB.textContent=txt;else noticeBtn.insertAdjacentHTML('beforeend',`<span class="badge">${txt}</span>`);}
+   else oldB?.remove();
+  }
+  const profBtn=$('.profile-btn',shell);
+  if(profBtn){const strong=$('strong',profBtn);if(strong)strong.textContent=state.me.user.name;}
+ }
+ let off=$('.offline-banner',shell);
+ const main=$('.main',shell);
+ if(!state.online&&!off&&main){
+  off=document.createElement('div');off.className='offline-banner';off.textContent='网络暂时断开，正在等待重连。未发送的文字会为你保留。';
+  const pageEl=$('#page',main);main.insertBefore(off,pageEl);
+ }else if(state.online&&off){off.remove();}
+ syncTopbarTitle();
+}
 function renderShell() {
- // 图库页整页挂着一个 iframe（正在挑姿势 / AI 合成台正在出图）：整页 innerHTML 替换会把
- // iframe 整个销毁重建，任务直接断，用户看到的就是「页面自己在快速刷新，来不及点生成」。
- // 这一页不依赖主站数据即时变化、结构也固定，已经渲染过就跳过；切页时 state.page 变了，
- // 判断自然不成立，会正常重绘。
  if (state.page==='figure' && $('#app .figure-page')) return;
- // 整页 innerHTML 替换会把滚动位置清零。SSE 每来一条就重渲染一次的话，
- // 正在翻相册/看时光的人会被不断弹回顶部——所以重渲染前后把位置接回去。
- // 主动切页时 navigate() 会在之后显式 scrollTo(0,0)，不受这里影响。
  const keepScroll=window.scrollY||0;
-  const navs=[['home','home','首页'],['timeline','book','时光'],['albums','photo','相册'],['together','heart','我们']];
- const navActive=['personal','settings','channels','backups','notices','imports','importdetail','linkcheck'].includes(state.page)?'together':state.page;
- const navHtml=navs.map(([id,ico,label])=>`<button data-nav="${id}" class="${navActive===id?'active':''}" ${navActive===id?'aria-current="page"':''}>${icon(ico)}<span>${label}</span></button>`);navHtml.splice(2,0,`<button class="nav-fab" data-action="compose" aria-label="记录此刻">${icon('plus')}<span>记录</span></button>`);
- // 「我们」的子工具页（figure/dashboard/weekly 或 together 带 tab）在导航栏最左侧放「回到我们」，
- // 取代原先各页顶部那排 back 条（已移除），回到 together 根页。
- const toolsSub=state.page==='figure'||['dashboard','weekly','settings','channels','backups','linkcheck'].includes(state.page)||(state.page==='together'&&!!state.tab);
-/* 返回按钮已移至顶部 topbar（renderShell 内 has-back 分支注入），此处不再在侧边栏/底部 tab 栏注入 */
-/* 主题 / 动效 / 字号：class 与 data-fs 都从白名单推导，先全清再挂一个。
-   之前这里写着 theme-peach / theme-lavender 三选一的白名单，主题加了以后
-   theme-lemon 之类会落到 theme-rose 兜底——换了跟没换一样。 */
  const themeNow=THEME_IDS.includes(state.me.space.theme)?state.me.space.theme:(state.me.space.theme==='custom'?'custom':'rose'),root=document.documentElement;
  ['reduced-motion','theme-custom',...THEME_IDS.map(id=>'theme-'+id)].forEach(c=>root.classList.remove(c));
  root.classList.add('theme-'+themeNow);
  if(!state.me.space.motion)root.classList.add('reduced-motion');
  applyFontScale();
  document.body.className=state.page==='messages'?('chat-full'+(chatBgIsPhoto()?' chat-immersive':'')):(state.page==='together'&&state.tab==='calendar'?'cal-full':(state.page==='figure'?'figure-full':''));
- /* className 是整体覆盖写的，会把 syncKeyboard 加的 kb-open 一起冲掉；键盘还开着就补回来 */
+ document.body.classList.toggle('peer-hub-active',state.page==='together'&&state.tab==='peer-report');
  if(parseFloat(document.documentElement.style.getPropertyValue('--kb-h'))>90)document.body.classList.add('kb-open');
  applyCustomColor(state.me.space.theme,state.me.space.custom_color);
  syncMetaThemeColor();
- $('#app').innerHTML=`<div class="shell${state.page==='messages'?' chat-full':''}${state.page==='figure'?' figure-full':''}"><aside class="sidebar"><div class="brand"><img src="/static/icon.svg" alt=""><div><strong>恋爱空间</strong><small>LOVE, EVERY DAY</small></div></div><nav class="nav" aria-label="主要导航"><span class="nav-pill" aria-hidden="true"><i></i></span>${navHtml.join('')}</nav><div class="sidebar-bottom"><div class="little-note"><span>❀</span><br>把喜欢，写进每一天。<br>little things, lasting love</div><button class="profile-btn" data-nav="personal">${avatar(state.me.user.id)}<div><strong>${esc(state.me.user.name)}</strong><small>我的小角落 ${icon('arrow')}</small></div></button></div></aside><main class="main"><header class="topbar${toolsSub?' has-back':''}">${toolsSub?`<button class="nav-back topbar-back" data-action="tools-back" aria-label="回到我们">${icon('back')}</button>`:''}<span class="desktop-date">${new Date().toLocaleDateString('zh-CN',{timeZone:state.me.space.timezone,month:'long',day:'numeric',weekday:'long'})} · 今天也要好好相爱</span><div class="topbar-right"><span class="pill">${icon('lock')} 双人私密空间</span><button class="icon-btn" id="dark-toggle" data-action="toggle-dark" aria-label="切换深浅色">${icon(document.documentElement.classList.contains('dark')?'sun':'moon')}</button><button class="icon-btn" data-action="open-search" aria-label="搜索">${icon('search')}</button><button class="icon-btn" data-nav="messages" aria-label="私聊">${icon('chat')}${state.me.chat_unread&&state.page!=='messages'?`<span class="badge">${state.me.chat_unread>99?'99+':state.me.chat_unread}</span>`:''}</button><button class="icon-btn" data-nav="notices" aria-label="通知">${icon('bell')}${state.me.unread?`<span class="badge">${state.me.unread>99?'99+':state.me.unread}</span>`:''}</button><details class="more-menu account-menu"><summary class="mobile-profile" aria-label="打开账号菜单" title="账号菜单">${avatar(state.me.user.id)}</summary><div class="menu-pop account-popover"><div class="account-menu-heading"><strong>${esc(state.me.user.name)}</strong><small>我的账号</small></div><button data-action="profile">${icon('edit')} 账号资料</button><button data-nav="personal">${icon('lock')} 个人小角落</button><button data-nav="settings">${icon('gear')} 设置</button><button data-action="logout" class="danger account-logout">${icon('arrow')} 退出登录</button></div></details></div></header>${!state.online?'<div class="offline-banner">网络暂时断开，正在等待重连。未发送的文字会为你保留。</div>':''}<div id="page"></div><p class="footer-note">♡ 有你在，平凡的日子也闪闪发光。</p></main></div>`;
+
+ // 复用已挂载主壳，避免切页/SSE 时整壳销毁重建
+ let shell=$('#app .shell');
+ if(!shell){
+  const navs=[['home','home','首页'],['timeline','book','时光'],['albums','photo','相册'],['together','heart','我们'],['personal','lock','角落']];
+  const navHtml=navs.map(([id,ico,label])=>`<button type="button" data-nav="${id}">${icon(ico)}<span>${label}</span></button>`).join('')+`<button type="button" class="nav-compose-desktop" data-action="quick-drawer" aria-label="记录此刻">${icon('plus')}<span>记录此刻</span></button>`;
+  $('#app').innerHTML=`<div class="shell-edge-top" aria-hidden="true"></div><div class="shell-edge-bottom" aria-hidden="true"></div><div class="composer-scrim" id="composer-scrim" data-action="quick-drawer-close" aria-hidden="true"></div><div class="shell"><aside class="sidebar"><div class="brand"><img src="/static/icon.svg" alt=""><div><strong>恋爱空间</strong><small>LOVE, EVERY DAY</small></div></div><div class="composer-drawer" id="composer-drawer" aria-label="记录此刻">${composerGridHtml()}</div><button type="button" class="dock-handle-row" data-action="quick-drawer-toggle" aria-label="展开或收起记录此刻"><span class="dock-handle-bar" aria-hidden="true"></span></button><nav class="nav" aria-label="主要导航"><span class="nav-pill" aria-hidden="true"><i></i></span>${navHtml}</nav><div class="sidebar-bottom"><div class="little-note"><span>❀</span><br>把喜欢，写进每一天。<br>little things, lasting love</div><button type="button" class="profile-btn" data-nav="profile">${avatar(state.me.user.id)}<div><strong>${esc(state.me.user.name)}</strong><small>账号资料 ${icon('arrow')}</small></div></button></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><span class="topbar-title-pill" aria-live="polite"></span><span class="desktop-date"></span></div><div class="topbar-right"><span class="pill">${icon('lock')} 双人私密空间</span><div class="topbar-right-capsule"><button type="button" class="icon-btn" id="dark-toggle" data-action="toggle-dark" aria-label="切换深浅色">${icon('moon')}</button><button type="button" class="icon-btn" data-action="open-search" aria-label="搜索">${icon('search')}</button><button type="button" class="icon-btn" data-nav="notices" aria-label="通知">${icon('bell')}</button><button type="button" class="icon-btn" data-nav="messages" aria-label="私聊">${icon('chat')}</button><button type="button" class="icon-btn" data-nav="settings" aria-label="设置">${icon('gear')}</button><details class="more-menu account-menu"><summary class="mobile-profile" aria-label="打开账号菜单" title="账号菜单">${avatar(state.me.user.id)}</summary><div class="menu-pop account-popover"><div class="account-menu-heading"><strong>${esc(state.me.user.name)}</strong><small>我的账号</small></div><button type="button" data-nav="profile">${icon('edit')} 账号资料</button><button type="button" data-nav="personal">${icon('lock')} 个人小角落</button><button type="button" data-nav="settings">${icon('gear')} 设置</button><button type="button" data-action="logout" class="danger account-logout">${icon('arrow')} 退出登录</button></div></details></div></div></header><div id="page"></div><p class="footer-note">♡ 有你在，平凡的日子也闪闪发光。</p></main></div>`;
+  wireDockGestures($('#app .sidebar'));
+  if(!window.__titleScrollBound){
+   window.__titleScrollBound=true;
+   window.addEventListener('scroll',()=>syncTopbarTitle(),{passive:true});
+  }
+ }
+ syncShellChrome();
  renderPage();
  navPillSync(false);
- if(keepScroll>0)window.scrollTo({top:keepScroll});
- /* 顶栏颜色随页面变（聊天页 --surface / 其它页 --bg），状态栏要跟着走，
-    否则从其它页进聊天页会留下一条色差。值没变时 syncStatusBar 内部会直接返回。 */
+ requestAnimationFrame(()=>navPillSync(false));
+ if(keepScroll>0&&!state._restoreScrollPending)window.scrollTo({top:keepScroll});
  syncStatusBar();
 }
 
 function renderPage() {
- const pages={home:homePage,timeline:timelinePage,albums:albumsPage,messages:messagesPage,together:togetherPage,personal:personalPage,settings:settingsPage,notices:noticesPage,channels:channelsPage,backups:backupsPage,imports:importsPage,importdetail:importDetailPage,dashboard:dashboardPage,weekly:weeklyPage,figure:figurePage,linkcheck:linkCheckPage};
+ const pages={home:homePage,timeline:timelinePage,albums:albumsPage,messages:messagesPage,together:togetherPage,personal:personalPage,settings:settingsPage,notices:noticesPage,channels:channelsPage,backups:backupsPage,imports:importsPage,importdetail:importDetailPage,dashboard:dashboardPage,weekly:weeklyPage,figure:figurePage,linkcheck:linkCheckPage,'on-this-day':typeof onThisDayPage==='function'?onThisDayPage:homePage,yearbook:typeof yearbookPage==='function'?yearbookPage:homePage,memories:typeof memoriesPage==='function'?memoriesPage:homePage,watch:typeof watchPage==='function'?watchPage:homePage,profile:typeof profilePage==='function'?profilePage:settingsPage};
  $('#page').innerHTML=(pages[state.page] || homePage)();
  /* 重绘会把 #chat-fn 整个换掉：动画状态（rAF、--fn-h、body.fn-open）必须一起清，
     否则残留的 rAF 会继续往新节点写高度，body 上还会挂着 fn-open（⊕ 变成 ✕）。 */
@@ -379,7 +568,15 @@ function renderPage() {
  /* 消息区高度监听统一在这里挂/换：不在聊天页时它自己 disconnect 掉，不留野观察者 */
  watchChatLog();
  if(state.page==='timeline')paintTimelineExtras();
- if(state.page==='albums'){setupBlurUp();setupAlbumScroll();if(state.albumView==='map'&&window.PhotoMap)PhotoMap.open(state.album||'');}
+ if(state.page==='albums'){
+  setupBlurUp();setupAlbumScroll();
+  if((state.albumView==='map'||state.tab==='map')&&window.PhotoMap&&!isAlbumLocked(state.album||'')){
+   PhotoMap.open(state.album||'',state.routeParam==='trips'||!!state.mapShowTrips);
+  }
+ }
+ if(state.page==='together'&&state.tab==='peer-report'&&typeof bindPeerPage==='function')bindPeerPage();
+ if(state.page==='together'&&state.tab==='trips'&&typeof bindTripPage==='function')bindTripPage();
+ if(state.page==='watch'&&typeof bindWatchPage==='function')bindWatchPage();
  if(state.page==='messages') {
   const ta=$('#chat-text');
   ta.value=localStorage.getItem('chat-text:'+state.me.user.id)||'';
@@ -399,7 +596,8 @@ function renderPage() {
  }
  if(state.page==='importdetail') initImportLog();
  syncStatusBarOverlay();
-  if(state.page==='home'){measureHero();loadOnThisDay();loadYearbook();}
+  if(state.page==='on-this-day'){const di=$('#otd-date-input');if(di)di.onchange=async()=>{state.otdDate=(di.value||'').slice(5)||today().slice(5);await loadSpecial();renderPage();};}
+  if(state.page==='home'){measureHero();loadOnThisDay();loadYearbook();if(typeof loadPeerHome==='function')loadPeerHome();}
   if(state.page==='together'&&state.tab==='calendar') loadCalendar();
   /* 自定义清单表单：questPage 渲染后单独绑定 submit（不走 data-action 代理） */
   if(state.page==='together'&&state.tab==='quest'){const qf=$('#quest-custom-form');if(qf&&!qf.dataset.bound){qf.dataset.bound='1';qf.onsubmit=async e=>{e.preventDefault();const input=$('#quest-custom-input');const title=input.value.trim();if(!title)return;try{await post('/records',{kind:'quest',body:{title,category:'自定义',done:false},client_id:uuid()});input.value='';await refresh();toast('已加入清单');}catch(err){toast(err.message);}};}}
@@ -418,7 +616,6 @@ let navDepth=0;
    用快弹簧（带 ≤8% 过冲）先到，后沿晚 60ms 用慢弹簧跟上，途中自然拉长；
    拉长时内层高度压扁到 75% 再回，像水滴被拉开；新选中的图标先缩到 0.72 再弹回。
    只在手机底部导航生效（桌面侧栏 display:none），SSE 重绘时瞬移不播动画。 */
-const NAV_ORDER=['home','timeline','albums','together'];
 function navPillSync(animate,oldRect){
  const nav=$('.nav'),pill=$('.nav-pill');
  if(!nav||!pill)return;
@@ -470,11 +667,46 @@ function renderShellVT(){
  const finish=()=>{if(id===shellTransitionId)clear();};
  vt.finished.then(finish,finish);
 }
-async function navigate(page,tab='') {if(!state.me)return;const prevPage=state.page;if(page!=='messages')state.chatReturn={page,tab};if(page==='messages'&&state.me){state.me.chat_unread=0;post('/notices/read?event=chat').catch(()=>{});/* 进聊天不主动弹输入法：先把上一页可能还活着的焦点交还，再渲染 */if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();}state.page=page;state.tab=tab;state.vtNext=prevPage!==page&&prevPage!=='messages'&&page!=='messages'&&prevPage!=='figure'&&page!=='figure';
-/* 页面内容沿点击方向轻推：都在底部导航序列里时，新页从点击的那一侧淡入（26px，250ms） */
-const di=NAV_ORDER.indexOf(page),pi=NAV_ORDER.indexOf(prevPage);
-state.vtDir=(di>=0&&pi>=0&&di!==pi)?(di>pi?'vt-from-right':'vt-from-left'):'';
-if(location.hash!=='#'+page){location.hash=page;navDepth++;}try{if(page==='timeline'&&state.timelinePosts.length===0){state.timelineSkeleton=true;renderShellVT();await loadTimeline(true);state.timelineSkeleton=false;if(state.page==='timeline'&&location.hash==='#'+page){revealTimeline();window.scrollTo({top:0});}return;}if(page==='timeline')await loadTimeline(true);await loadSpecial();renderShellVT();}catch(e){toast(e.message);}}
+async function navigate(page,tab='',param='',opts={}) {
+ if(!state.me)return;
+ closeQuickDrawer();
+ // 管理员权限前端守卫：非 admin 直达 #backups 重定向回 #settings，不发敏感请求
+ if(page==='backups'&&!state.me.user.admin){
+  page='settings';tab='';param='';
+  toast('仅空间管理员可查看备份与存储');
+ }
+ const prevPage=state.page,prevTab=state.tab,prevParam=state.routeParam||'';
+ const prevKey=routeKey(prevPage,prevTab,prevParam);
+ if(prevPage!=='messages')scrollByRoute.set(prevKey,window.scrollY||0);
+ if(page!=='messages')state.chatReturn={page,tab,param};
+ if(page==='messages'&&state.me){
+  state.me.chat_unread=0;
+  post('/notices/read?event=chat').catch(()=>{});
+  if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
+ }
+ state.page=page;state.tab=tab;state.routeParam=param||'';
+ const nextKey=routeKey(page,tab,param);
+ const restoreTarget=(opts.restoreScroll||(!opts.resetScroll&&NAV_ORDER.includes(page)&&!tab))?(scrollByRoute.get(nextKey)||0):0;
+ state._restoreScrollPending=restoreTarget>0;
+ state.vtNext=prevPage!==page&&prevPage!=='messages'&&page!=='messages'&&prevPage!=='figure'&&page!=='figure';
+ const di=NAV_ORDER.indexOf(page),pi=NAV_ORDER.indexOf(prevPage);
+ state.vtDir=(di>=0&&pi>=0&&di!==pi)?(di>pi?'vt-from-right':'vt-from-left'):'';
+ const targetHash=formatHashRoute(page,tab,param);
+ if(!opts.fromHash&&location.hash!==targetHash){location.hash=targetHash;navDepth++;}
+ try{
+  if(page==='timeline'&&state.timelinePosts.length===0){
+   state.timelineSkeleton=true;renderShellVT();
+   await loadTimeline(true);state.timelineSkeleton=false;
+   if(state.page==='timeline'&&routeKey()===nextKey){revealTimeline();window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;}
+   return;
+  }
+  if(page==='timeline')await loadTimeline(true);
+  await loadSpecial();
+  renderShellVT();
+  if(restoreTarget>0){requestAnimationFrame(()=>{window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;});}
+  else{state._restoreScrollPending=false;}
+ }catch(e){state._restoreScrollPending=false;toast(e.message);}
+}
 /* 返回上一页：走浏览器后退，**不要**再 push 一条新的 hash。
    以前聊天里「返回」写的是 navigate('messages')，等于在历史里又压了一条 #messages，
    于是栈变成 [ #home, #messages, #messages ]——安卓实体返回键每按一次就在这两个界面
@@ -482,12 +714,12 @@ if(location.hash!=='#'+page){location.hash=page;navDepth++;}try{if(page==='timel
    万一历史里确实没有上一页（深链直进），history.back() 什么也不会发生，
    220ms 后按 fallback 兜底；真没有上一页时 back() 还可能把整个 App 退掉，
    所以先用 navDepth/history.length 挡一层。 */
-function goBack(fallback='home',tab=''){
+function goBack(fallback='home',tab='',param=''){
  const ok=navDepth>0&&history.length>1;
- if(!ok)return navigate(fallback,tab);
+ if(!ok)return navigate(fallback,tab,param,{restoreScroll:true});
  const before=location.hash;
  history.back();navDepth--;
- setTimeout(()=>{if(location.hash===before)navigate(fallback,tab);},220);
+ setTimeout(()=>{if(location.hash===before)navigate(fallback,tab,param,{restoreScroll:true});},220);
 }
 /* 摆拍参考：整页一屏（body/shell 加 figure-full 修饰类），iframe 直接吃掉标题以下的
    全部空间——不再套 .card 的边框/圆角/内边距，下方不留白。 */
@@ -513,12 +745,21 @@ async function loadSpecial(){
  // 设置页只要一行摘要；非管理员 /api/storage 会 403，所以只在 admin 时才请求。
  // 备份页那一路已经拉完整数据，这里命中缓存就够了。
  if(state.page==='settings'&&state.me.user.admin){try{state.storage=await api('/storage');}catch{state.storage=null;}}
- // 非管理员直接改 hash 进备份页时 /api/backups 会 403，别让整页崩掉
- if(state.page==='backups'){try{state.backups=await api('/backups');}catch{state.backups=[];}try{state.storage=await api('/storage');}catch{state.storage=null;}}
+ // 非管理员直接改 hash 进备份页时直接拦截，零敏感请求
+ if(state.page==='backups'&&state.me.user.admin){try{state.backups=await api('/backups');}catch{state.backups=[];}try{state.storage=await api('/storage');}catch{state.storage=null;}}
  if(state.page==='personal'&&state.tab==='trash')state.trash=await api('/records?trash=true&kind='+Object.keys(kindLabel).join(','));
  if(state.page==='imports'||state.page==='importdetail')state.imports=await api('/imports');
  if(state.page==='dashboard')state.dashboard=await api('/dashboard');
  if(state.page==='weekly')state.weekly=await api('/weekly?offset='+(state.weekOffset||0));
+ if(state.page==='on-this-day'){try{state.otdData=await api('/on-this-day?date='+encodeURIComponent(state.otdDate||today().slice(5)));}catch{state.otdData=[];}}
+ if(state.page==='yearbook'){try{state.yearbookData=await api('/yearbook');}catch{state.yearbookData=null;}}
+ if(state.page==='memories'){
+  const ep=state.tab==='stories'?'/memories/stories':state.tab==='annual'?'/memories/annual':'/memories';
+  try{state.memoriesData=await api(ep);}catch{state.memoriesData={};}
+ }
+ if(state.page==='albums'){try{state.albumLockStatus=await api('/album-lock/status');}catch{}}
+ if(state.page==='together'&&state.tab==='peer-report'&&typeof loadPeerTabData==='function')await loadPeerTabData(false);
+ if(state.page==='watch'&&typeof loadWatchData==='function')await loadWatchData(false);
 }
 async function refresh(render=true){if(refreshing){state.pendingRefresh=true;return;}refreshing=true;try{await refreshData();if(state.page==='timeline')await loadTimeline(true);await loadSpecial();if(render)renderShell();}finally{refreshing=false;}/* 刷新期间若有新事件被排队，完成后立刻补一轮，事件不再丢失 */if(state.pendingRefresh){state.pendingRefresh=false;handleServerEvent();}}
 
@@ -770,10 +1011,10 @@ function homePage() {
     这里再用两个圆把画面的左上角占掉，既挡住照片又抢戏；名字之间那颗小心形
     已经把「两个人」说清楚了。 */
  const heroNames=partner?`${esc(user.name)}<span class="hero-amp" aria-hidden="true">♥</span>${esc(partner.name)}`:'等你，把另一半邀请进来';
- const heroCopy=`<section class="hero">${space.cover?coverImg(space.cover,space.cover_pos):'<img class="hero-art" src="/static/garden.svg" alt="两只小兔子守着共同的小家">'}<div class="hero-mask"></div><button type="button" class="hero-crop" data-action="cover-pick" aria-label="${space.cover?'更换封面照片':'设置一张照片当封面'}" title="${space.cover?'更换背景':'设置背景'}">${icon('image')}<span>${space.cover?'更换背景':'设置背景'}</span></button><div class="hero-copy"><div class="hero-main"><span class="hero-names-text">${heroNames}</span>${partner?'':`<button class="link-btn" data-action="invite">发送邀请，让 TA 住进来 →</button>`}<div class="hero-days"><small>我们相恋</small><strong>${days??'—'}<em>天</em></strong></div><div class="hero-foot">${days===null?`<button class="link-btn" data-action="space">设置相恋日期 →</button>`:`<span class="hero-since">${esc(space.since)} 起 · 今天也要好好相爱</span><button class="link-btn" data-action="love-card">存一张天数卡片 →</button>`}</div></div></div></section>`;
+ const heroCopy=`<section class="hero">${space.cover?coverImg(space.cover,space.cover_pos):'<img class="hero-art hero-coast" src="/static/coast.png" alt="海岸手账插画">'}<div class="hero-mask"></div><button type="button" class="hero-crop" data-action="cover-pick" aria-label="${space.cover?'更换封面照片':'设置一张照片当封面'}" title="${space.cover?'更换背景':'设置背景'}">${icon('image')}<span>${space.cover?'更换背景':'设置背景'}</span></button><div class="hero-copy"><div class="hero-main"><span class="hero-names-text">${heroNames}</span>${partner?'':`<button class="link-btn" data-action="invite">发送邀请，让 TA 住进来 →</button>`}<div class="hero-days"><small>我们相恋</small><strong>${days??'—'}<em>天</em></strong></div><div class="hero-foot">${days===null?`<button class="link-btn" data-action="space">设置相恋日期 →</button>`:`<span class="hero-since">${esc(space.since)} 起 · 今天也要好好相爱</span><button class="link-btn" data-action="love-card">存一张天数卡片 →</button>`}</div></div></div></section>`;
  const composeCta=`<button class="compose-cta" data-action="compose">${icon('edit')} 记录此刻</button>`;
  const homeHeading=heading('我们的每一天','一半是生活，一半是你。','compose','记录此刻','edit').replace('page-heading','page-heading home-heading');
- return `${homeHeading}${heroCopy}${todayCard}${habitCard}${composeCta}${dailyQuoteBlock()}
+ return `${homeHeading}${heroCopy}${todayCard}<div id="peer-home-slot">${typeof peerQuickBarHtml==='function'?peerQuickBarHtml():''}</div>${habitCard}${composeCta}${dailyQuoteBlock()}
  <div class="home-grid"><div class="home-main"><section><div class="section-heading"><h2>${icon('book')} 最近的小美好</h2><button class="link-btn" data-nav="timeline">所有时光 ${icon('arrow')}</button></div>${posts.length?posts.map(recordCard).join(''):`<div class="card">${empty('故事，从这一刻开始','一张照片、一句想说的话，都是值得收藏的小美好。','compose')}</div>`}</section>
  <section class="on-this-day" id="on-this-day"><div class="loading-heart" style="font-size:var(--fs-xl)">♡</div><p class="meta meta-center">正在翻看这一天的回忆…</p></section>
  <section class="yearbook" id="yearbook"><h2>📖 今年的我们</h2><div class="yearbook-summary"><p>点开看看，这一年我们一起写下了什么。</p><span class="yearbook-toggle-row">${button('展开小年报','expand-yearbook','soft small','arrow')}</span></div></section></div>
@@ -912,7 +1153,7 @@ function timelinePage() {
  const active=[['author','作者'],['date','日期'],['media','类型']].filter(([k])=>f[k]).length+(f.q?1:0);
  const chips=[f.q?`<span class="filter-chip">“${esc(f.q)}”</span>`:'',f.author?`<span class="filter-chip">${esc(person(f.author).name)}</span>`:'',f.date?`<span class="filter-chip">${esc(f.date)}</span>`:'',f.media?`<span class="filter-chip">${{image:'照片',video:'视频',audio:'语音'}[f.media]}</span>`:''].join('');
  const listHtml=posts.length?posts.map(recordCard).join(''):(state.timelineSkeleton?timelineSkeletonCards():empty(f.q||active?'没有符合条件的记录':'这一页，留给新的故事',f.q||active?'换个条件，或清除筛选再试试。':'可以发照片、文字、视频，或者留下一段声音。','compose'));
- return `${heading('时光慢慢，爱意满满','那些一起走过的日子，都在这里。','compose','记录此刻','edit')}<div class="filters"><input id="filter-q" placeholder="搜索我们的故事…" value="${esc(f.q||'')}" aria-label="搜索动态"><details class="filter-box" ${(['author','date','media'].some(k=>f[k]))?'open':''}><summary>${icon('calendar')} 筛选${active?`<span class="filter-chip">${active}</span>`:''}</summary><div class="filter-body">${chips}<select id="filter-author" aria-label="按作者筛选"><option value="">两个人的时光</option>${state.me.users.map(u=>`<option value="${u.id}" ${f.author===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select><input id="filter-date" type="date" value="${esc(f.date||'')}" aria-label="按日期筛选"><select id="filter-media" aria-label="按类型筛选"><option value="">所有记录</option>${[['image','照片'],['video','视频'],['audio','语音']].map(([id,label])=>`<option value="${id}" ${f.media===id?'selected':''}>${label}</option>`).join('')}</select>${active?button('清除筛选','clear-filters','small secondary'):''}</div></details></div><div id="timeline-list">${listHtml}</div><div id="timeline-sentinel" class="timeline-sentinel" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
+ return `${heading('时光慢慢，爱意满满','那些一起走过的日子，都在这里。','compose','记录此刻','edit')}<div class="inline-actions" style="margin:-8px 0 12px"><button type="button" class="chip-btn" data-nav="memories">✨ 我们的回忆</button><button type="button" class="chip-btn" data-nav="on-this-day">📖 历史上的今天</button><button type="button" class="chip-btn" data-nav="yearbook">📊 年度回忆</button></div><div class="filters"><input id="filter-q" placeholder="搜索我们的故事…" value="${esc(f.q||'')}" aria-label="搜索动态"><details class="filter-box" ${(['author','date','media'].some(k=>f[k]))?'open':''}><summary>${icon('calendar')} 筛选${active?`<span class="filter-chip">${active}</span>`:''}</summary><div class="filter-body">${chips}<select id="filter-author" aria-label="按作者筛选"><option value="">两个人的时光</option>${state.me.users.map(u=>`<option value="${u.id}" ${f.author===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select><input id="filter-date" type="date" value="${esc(f.date||'')}" aria-label="按日期筛选"><select id="filter-media" aria-label="按类型筛选"><option value="">所有记录</option>${[['image','照片'],['video','视频'],['audio','语音']].map(([id,label])=>`<option value="${id}" ${f.media===id?'selected':''}>${label}</option>`).join('')}</select>${active?button('清除筛选','clear-filters','small secondary'):''}</div></details></div><div id="timeline-list">${listHtml}</div><div id="timeline-sentinel" class="timeline-sentinel" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
 }
 /* 信息流骨架屏：形状对齐真实卡片（34px 圆头像、名字/日期两行、标题条、正文条、16:10 图片块）。
    扫光不落在每个块上，整条列表共用一道 1.5s 的斜向光带（.timeline-skeleton::after），免得各闪各的。 */
@@ -975,11 +1216,55 @@ async function loadMoreTimeline(){
   if(!state.timelineHasMore&&s)s.outerHTML='<div class="timeline-end">没有更多了</div>';
  }
 }
-/* 照片格子：相册页的「按相册」和「按时间」共用一份，避免两套 markup 走偏 */
+function isAlbumLocked(albumId){
+ if(!albumId)return false;
+ const rec=recordsOf('album').find(a=>a.id===albumId);
+ const mode=rec?.body?.lock_mode;
+ if(mode!=='shared'&&mode!=='personal')return false;
+ return !(state.unlockedAlbumScopes&&state.unlockedAlbumScopes[mode]);
+}
+function albumLockGateHtml(albumId){
+ const rec=recordsOf('album').find(a=>a.id===albumId);
+ const mode=rec?.body?.lock_mode||'shared';
+ const configured=mode==='personal'?state.albumLockStatus?.personal_configured:state.albumLockStatus?.shared_configured;
+ const scopeLabel=mode==='personal'?'个人私密相册':'共享加密相册';
+ return `<div class="album-lock-gate">
+  <div class="lock-icon">${icon('lock')}</div>
+  <h2>${esc(rec?.body?.title||scopeLabel)}已锁定</h2>
+  <p class="meta">${scopeLabel}受密码保护。网页端使用密码解锁（不使用原生生物识别），解锁状态仅保留在当前页面内存，退出或点击「立即上锁」会立刻重新锁定。</p>
+  <div class="inline-actions" style="justify-content:center">
+   ${configured
+    ?`<button type="button" class="button primary" data-action="album-lock-unlock" data-scope="${mode}">输入密码解锁</button>`
+    :`<button type="button" class="button primary" data-action="album-lock-setup" data-scope="${mode}">先设置加密密码</button>`}
+   <button type="button" class="button secondary" data-action="album-filter" data-id="">返回全部照片</button>
+  </div>
+ </div>`;
+}
+function openAlbumLockUnlock(scope){
+ const label=scope==='personal'?'个人私密相册':'共享加密相册';
+ simpleForm(`解锁${label}`,`<label>请输入加密密码<input type="password" name="password" minlength="4" maxlength="32" required autofocus></label>`,async(data)=>{
+  const res=await post('/album-lock/verify',{scope,password:data.password});
+  if(!res.ok)throw new Error(res.detail||'密码不正确');
+  state.unlockedAlbumScopes={...(state.unlockedAlbumScopes||{}),[scope]:true};
+  state.albumPhotos=null;state.albumNextCursor=null;
+  toast('相册已解锁');
+ },'解锁');
+}
+function openAlbumLockPassword(scope){
+ const configured=scope==='personal'?state.albumLockStatus?.personal_configured:state.albumLockStatus?.shared_configured;
+ const label=scope==='personal'?'个人私密相册':'共享加密相册';
+ simpleForm(`${configured?'修改':'设置'}${label}密码`,
+  `${configured?'<label>原密码<input type="password" name="old_password" minlength="4" maxlength="32" required></label>':''}
+   <label>新密码（4–32 位）<input type="password" name="password" minlength="4" maxlength="32" required></label>`,
+  async(data)=>{
+   const res=await post('/album-lock/password',{scope,password:data.password,old_password:data.old_password||''});
+   state.albumLockStatus={shared_configured:res.shared_configured,personal_configured:res.personal_configured};
+   toast('相册锁密码已更新');
+  },'保存密码');
+}
 function photoGrid(list){
- /* blur-up：图片框尺寸由 aspect-ratio 提前占死，加载前后布局不跳。
-   src 先挂在 data-src 上，距进入视口 300px 才真正发请求（setupBlurUp）。 */
- return `<div class="photo-grid">${list.map(p=>`<button class="photo-item" data-action="photo" data-id="${p.id}"><img class="blur-up" loading="lazy" decoding="async" data-src="/media/${p.id}?preview=true" alt="${esc(p.caption||p.name)}"><span>${esc(p.date||'属于我们的瞬间')}</span></button>`).join('')}</div>`;
+ const cols=state.albumCols===4?' cols-4':'';
+ return `<div class="photo-grid${cols}">${list.map(p=>`<button class="photo-item" data-action="photo" data-id="${p.id}"><img class="blur-up" loading="lazy" decoding="async" data-src="/media/${p.id}?preview=true" alt="${esc(p.caption||p.name)}"><span>${esc(p.date||'属于我们的瞬间')}</span></button>`).join('')}</div>`;
 }
 /* blur-up 收尾：给视口外 300px 内的占位图真正派 src；观察器挂在全局，
    每次重绘先断旧的再挂新的，不留野观察者。不支持 IO 的老 WebView 直接全量加载。 */
@@ -995,14 +1280,19 @@ function setupBlurUp(){
    照片上传时没存 EXIF 拍摄地，「按地点」做不了真地图，所以按时间这条线做扎实：
    月份分组不依赖任何手工维护，翻老照片时最直觉。 */
 function albumsPage() {
- const selected=state.album||'',view=state.albumView||'album';
+ const selected=state.album||'',view=state.tab==='map'?'map':(state.albumView||'album');
  const albums=recordsOf('album');
  const list=state.albumPhotos;
- const views=`<div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button><button data-action="album-map" class="${view==='map'?'active':''}">🗺 地图</button></div>`;
- const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${list?(state.albumTotal||list.length):state.photos.length}</button>${albums.map(a=>`<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${esc(a.body.title)}</button>`).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
- const editRow=selected?`<div class="inline-actions" style="margin:0 0 18px">${button('编辑相册','edit-record','small secondary','edit',`data-id="${selected}"`)}${button('删除相册分类','delete-record','small secondary','trash',`data-id="${selected}"`)}</div>`:'';
+ const anyUnlocked=Boolean(state.unlockedAlbumScopes?.shared||state.unlockedAlbumScopes?.personal);
+ const selectedLocked=isAlbumLocked(selected);
+ const views=`<div class="album-sortbar"><div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button><button data-action="album-map" class="${view==='map'?'active':''}">🗺 地图</button></div>${view!=='map'?`<button type="button" class="chip-btn" data-action="album-density">${state.albumCols===4?'4 列':'3 列'}</button>`:''}${view==='date'?'<button type="button" class="chip-btn" data-action="album-month-jump">跳月份</button>':''}${anyUnlocked?'<button type="button" class="chip-btn" data-action="album-lock-clear">立即上锁</button>':''}<button type="button" class="chip-btn" data-action="album-dup-check">查重</button></div>`;
+ const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${list?(state.albumTotal||list.length):state.photos.length}</button>${albums.map(a=>{const lm=a.body?.lock_mode;return `<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${lm==='personal'?'🔒 ':lm==='shared'?'🔐 ':''}${esc(a.body.title)}</button>`;}).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
+ const editRow=selected?`<div class="inline-actions" style="margin:0 0 18px">${button('编辑相册','edit-record','small secondary','edit',`data-id="${selected}"`)}${button('删除相册分类','delete-record','small secondary','trash',`data-id="${selected}"`)}${recordsOf('album').find(a=>a.id===selected)?.body?.lock_mode?button('管理密码','album-lock-setup','small soft','lock',`data-scope="${recordsOf('album').find(a=>a.id===selected).body.lock_mode}"`):''}</div>`:'';
+ if(selectedLocked)return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。')}${views}${chips}${albumLockGateHtml(selected)}`;
  if(view==='map'){
+  const showTrips=state.routeParam==='trips'||!!state.mapShowTrips;
   return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。','upload-album','上传照片','photo')}${views}
+   <div class="inline-actions" style="margin:0 0 10px"><button type="button" class="chip-btn${showTrips?' active':''}" data-action="album-trips-toggle">${showTrips?'✓ 已叠加共同旅行足迹':'叠加共同旅行足迹'}</button></div>
    <div class="photo-map-wrap">
     <button class="photo-map-back" data-action="album-view" data-view="album">← 回相册</button>
     <span id="photo-map-count" class="photo-map-count"></span>
@@ -1017,7 +1307,6 @@ function albumsPage() {
  } else if(!list.length){
   body=empty('每一张，都是喜欢你的证据','直接上传，或在发布动态时添加照片，都会收藏在这里。','upload-album','上传第一张照片');
  } else if(view==='date'){
-  // 2.9.7：按时间视图固定按拍摄时间（taken_at）分月、无拍摄时间沉底
   const groups={};
   list.forEach(p=>{
    const stamp=p.taken_at||0;
@@ -1026,7 +1315,7 @@ function albumsPage() {
   });
   body=Object.keys(groups).sort((a,b)=>{if(!a)return 1;if(!b)return -1;return b.localeCompare(a);}).map(key=>{
    const title=key?`${key.slice(0,4)} 年 ${Number(key.slice(5))} 月`:'无拍摄时间';
-   return `<section class="album-group"><h3 class="album-group-head">${title}<small>${groups[key].length} 张</small></h3>${photoGrid(groups[key])}</section>`;
+   return `<section class="album-group" data-month-key="${key||'none'}"><h3 class="album-group-head">${title}<small>${groups[key].length} 张</small></h3>${photoGrid(groups[key])}</section>`;
   }).join('');
   if(state.albumHasMore)body+=`<div class="album-more" data-album-more>正在加载更多…</div>`;
  } else {
@@ -1172,7 +1461,7 @@ function postForm(path,formData,onProgress){
   xhr.send(formData);});
 }
 /* 记录类型的图标：年报、看板这些"按类型聚合"的地方共用一份，别各写一张表 */
-const KIND_EMOJI={post:'📝',diary:'📔',draft:'📄',surprise:'🎁',anniversary:'📅',wish:'✨',personal_wish:'💝',mood:'🌤',note:'💌',question:'💭',habit:'🌱',quest:'💫',ledger:'💰',period:'🌸',music:'🎵',album:'📷',chat:'💬'};
+const KIND_EMOJI={post:'📝',diary:'📔',draft:'📄',surprise:'🎁',anniversary:'📅',wish:'✨',personal_wish:'💝',mood:'🌤',note:'💌',question:'💭',habit:'🌱',quest:'💫',ledger:'💰',period:'🌸',music:'🎵',album:'📷',chat:'💬',trip:'🧳'};
 const WEEKDAY_LABEL=['周一','周二','周三','周四','周五','周六','周日'];
 /* 小年报：基础计数之外，给"这一年是怎么过的"——记录了几天、最长连续多少天、
    最勤的月份与星期、记得最多的类型、收到的回应、常写的字、最常出现的心情。
@@ -1334,6 +1623,8 @@ function calendarPage(){
 }
 const toolsList=[['calendar','🗓️','共同年历','重要的日子，一眼看清'],['anniversary','📅','纪念日','每个重要的日子，都认真对待'],['quest','💫','恋爱清单','一起做完这些小事，就是我们的故事'],['wish','✨','共同愿望','把一起想做的事，一件件实现'],['ledger','💰','共同账本','为了彼此花过的钱，也是一段回忆'],['personal-wish','💝','个人心愿','对方看得到心愿名称，输入一次密码后就能读到内容'],['mood','🌤','心情手记','晴天雨天，都想陪着你'],['note','💌','悄悄留言','有些喜欢，值得慢慢读'],['question','💭','情侣问答','每天再多了解彼此一点'],['music','🎵','音乐','一起听歌，收藏喜欢的旋律'],['habit','🌱','共同打卡','和你一起，成为更好的我们']];
 function togetherPage() {
+ if(state.tab==='peer-report'&&typeof peerHubPage==='function')return peerHubPage();
+ if(state.tab==='trips'&&typeof tripsPage==='function')return tripsPage();
  if(state.tab==='calendar')return calendarPage();
  if(state.tab==='personal-wish')return personalWishPage();
  if(state.tab==='quest')return questPage();
@@ -1342,7 +1633,38 @@ function togetherPage() {
  if(state.tab==='period-analysis')return periodAnalysisPage();
  if(state.tab==='music')return musicPage();
  if(state.tab){const meta=toolsList.find(x=>x[0]===state.tab);if(meta)return `${heading(meta[2],meta[3],'new-'+state.tab,'添加'+({anniversary:'纪念日',wish:'愿望',mood:'心情',note:'留言',question:'问题',habit:'目标'}[state.tab]))}${state.tab==='question'?'<p class="hint">可以写下自己的问题，也可以从内置题目里挑一个。双方回答后才揭晓彼此的答案。</p>':''}${recordsOf(state.tab).length?recordsOf(state.tab).map(recordCard).join(''):empty('给我们，多一点小小的仪式感',meta[3],'new-'+state.tab,'现在开始')}`;}
- return `${heading('关于我们，还有好多好多','把喜欢落在实处，把日子过成纪念。')}<div class="tools-grid"><button class="tool-card tool-card-wide" data-action="tool-period"><span class="tool-emoji">🌸</span><span class="tool-wide-copy"><h3>生理期</h3><p>记下周期，把照顾提前一点</p></span><span class="tool-wide-go">${icon('arrow')}</span></button><button class="tool-card" data-nav="dashboard"><span class="tool-emoji">📊</span><h3>数据看板</h3><p>我们的点滴，都在这里</p></button><button class="tool-card" data-nav="weekly"><span class="tool-emoji">✉️</span><h3>回忆周报</h3><p>把这一周，收进一封信</p></button><button class="tool-card" data-nav="figure"><span class="tool-emoji">📸</span><h3>情侣摆拍参考</h3><p>照着姿势参考，拍一张</p></button>${toolsList.map(([id,emoji,title,desc])=>`<button class="tool-card" data-action="tool-${id}"><span class="tool-emoji">${emoji}</span><h3>${title}</h3><p>${desc}</p></button>`).join('')}</div><div class="section-heading settings-section-heading"><h2>${icon('gear')} 设置</h2></div><div class="tools-grid settings-tools"><button class="tool-card" data-action="space"><span class="tool-emoji">🏡</span><h3>空间信息</h3><p>空间名称与相恋日期</p></button><button class="tool-card" data-action="theme-form"><span class="tool-emoji">🎨</span><h3>主题与外观</h3><p>主题色、夜间模式与动效</p></button><button class="tool-card" data-action="home-bg"><span class="tool-emoji">🖼️</span><h3>主页背景</h3><p>换一张首页封面照片</p></button><button class="tool-card" data-action="chat-bg"><span class="tool-emoji">🌄</span><h3>聊天背景</h3><p>聊天壁纸与文字对比度</p></button><button class="tool-card" data-action="chat-bubble"><span class="tool-emoji">💬</span><h3>聊天气泡</h3><p>两千多款气泡皮肤随手挑</p></button>${state.me.users.length<2?`<button class="tool-card" data-action="invite"><span class="tool-emoji">💌</span><h3>邀请另一半入住</h3><p>把你们的专属空间分享给 TA</p></button>`:''}<button class="tool-card" data-nav="channels"><span class="tool-emoji">🔔</span><h3>提醒设置</h3><p>通知渠道与提醒偏好</p></button><button class="tool-card" data-nav="settings"><span class="tool-emoji">⚙️</span><h3>全部设置</h3><p>账号资料、数据导出与备份</p></button></div>`;
+ const row=(attr,tone,ico,title,sub)=>`<button type="button" class="apple-row" ${attr}><span class="apple-row-icon ${tone}">${icon(ico)}</span><span class="apple-row-body"><strong>${title}</strong><small>${sub}</small></span>${icon('arrow').replace('class="icon"','class="apple-row-arrow"')}</button>`;
+ return `${heading('关于我们','把喜欢落在实处，把日子过成纪念。')}
+  <div class="tools-grid" style="margin-bottom:12px">
+   <button type="button" class="tool-card tool-card-wide" data-action="tool-period"><span class="tool-emoji">🌸</span><span class="tool-wide-copy"><h3>生理期</h3><p>记下周期与分析，把照顾提前一点</p></span><span class="tool-wide-go">${icon('arrow')}</span></button>
+   <button type="button" class="tool-card tool-card-wide" data-action="peer-go" data-id="today"><span class="tool-emoji">📍</span><span class="tool-wide-copy"><h3>报备中心</h3><p>今日状态、轨迹足迹、手机使用与隐私设置</p></span><span class="tool-wide-go">${icon('arrow')}</span></button>
+  </div>
+  <h2 class="apple-group-title">日常互动</h2>
+  <div class="apple-group">
+   ${row('data-action="tool-anniversary"','tone-rose','calendar','纪念日','每个重要的日子，都认真对待')}
+   ${row('data-action="tool-calendar"','tone-coral','calendar','共同年历','重要的日子，一眼看清')}
+   ${row('data-action="tool-mood"','tone-amber','smile','心情手记','晴天雨天，都想陪着你')}
+   ${row('data-action="tool-note"','tone-pink','chat','悄悄留言','有些喜欢，值得慢慢读')}
+   ${row('data-action="tool-wish"','tone-purple','star','共同愿望','把一起想做的事，一件件实现')}
+   ${row('data-action="tool-question"','tone-indigo','info','情侣问答','每天再多了解彼此一点')}
+   ${row('data-action="tool-habit"','tone-emerald','check','共同打卡','和你一起，成为更好的我们')}
+  </div>
+  <h2 class="apple-group-title">计划与回忆</h2>
+  <div class="apple-group">
+   ${row('data-action="tool-quest"','tone-rose','heart','恋爱清单','一起做完这些小事，就是我们的故事')}
+   ${row('data-action="tool-trips"','tone-teal','location','双人旅记','路线、地图、花费、行李与回忆')}
+   ${row('data-action="tool-ledger"','tone-emerald','transfer','共同账本','共同/个人范围切换与账单文本解析')}
+   ${row('data-action="tool-music"','tone-sky','music','音乐','歌单、歌词、收藏与在线设置')}
+   ${row('data-nav="watch"','tone-indigo','film','一起看','房间同步播放、片源与来源管理')}
+   ${row('data-nav="dashboard"','tone-blue','grid','数据看板','我们的点滴，都在这里')}
+   ${row('data-nav="weekly"','tone-amber','clock','回忆周报','把这一周，收进一封信')}
+  </div>
+  <h2 class="apple-group-title">回忆与扩展（含网页独有）</h2>
+  <div class="apple-group">
+   ${row('data-nav="memories"','tone-pink','star','我们的回忆','共同回忆、故事辑与年度回顾')}
+   ${row('data-nav="imports"','tone-slate','book','聊天记录导入（Web 独有）','导入微信 / QQ / 抖音聊天记录')}
+   ${row('data-nav="figure"','tone-purple','camera','情侣摆拍参考','照着姿势参考，拍一张')}
+  </div>`;
 }
 /* 恋爱清单：对齐「小恩爱 200+ 件小事」的思路，但只用 40 条精选做引子，
    不批量灌库——清单是两个人的，不是产品的。 */
@@ -1381,21 +1703,19 @@ const money=n=>'¥'+Number(n||0).toFixed(2);
 }
 
 function ledgerPage(){
- const items=recordsOf('ledger').slice().sort((a,b)=>String(b.body.date||'').localeCompare(String(a.body.date||'')));
+ const scope=state.ledgerScope==='mine'?'mine':'shared';
+ const rawItems=recordsOf('ledger').slice().sort((a,b)=>String(b.body.date||'').localeCompare(String(a.body.date||'')));
+ const items=scope==='mine'?rawItems.filter(r=>r.body.scope==='mine'&&r.author===state.me.user.id):rawItems.filter(r=>r.body.scope!=='mine');
  const nowMonth=today().slice(0,7);
  const month=state.ledgerMonth||nowMonth;
  const inMonth=items.filter(r=>String(r.body.date||'').slice(0,7)===month);
  const sum=rows=>rows.reduce((s,r)=>s+Number(r.body.amount||0),0);
  const monthTotal=sum(inMonth),allTotal=sum(items);
- /* 人均对比给两层：这个月谁花得多（当下最关心），和开账以来谁花得多（总量层面）。
-    付款人就是记录作者，所以直接按 author 聚合，不用额外字段。 */
  const byUser=state.me.users.map(u=>({u,v:sum(inMonth.filter(r=>r.author===u.id))}));
  const allByUser=state.me.users.map(u=>({u,v:sum(items.filter(r=>r.author===u.id))}));
  const byCat={};inMonth.forEach(r=>{const k=r.body.category||'其他';byCat[k]=(byCat[k]||0)+Number(r.body.amount||0);});
  const cats=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
  const catPeak=Math.max(1,...cats.map(c=>c[1]));
- /* 近六个月趋势：一根柱子一个月，高度按最大值归一。空月份也要占位，
-    否则"这个月没花钱"会从图上消失，看不出断档。 */
  const trend=[];
  for(let i=5;i>=0;i--){
   const d=new Date(month+'-01T00:00:00');d.setMonth(d.getMonth()-i);
@@ -1406,8 +1726,9 @@ function ledgerPage(){
  const [yy,mm]=month.split('-');
  const monthLabel=`${yy} 年 ${Number(mm)} 月`;
  const switcher=`<div class="ledger-month-switch"><button class="icon-btn" data-action="ledger-month" data-delta="-1" aria-label="上个月">${icon('back')}</button><strong>${monthLabel}${month===nowMonth?' · 本月':''}</strong><button class="icon-btn" data-action="ledger-month" data-delta="1" aria-label="下个月"${month>=nowMonth?' disabled':''}>${icon('arrow')}</button></div>`;
- const summary=items.length?`<section class="card"><div class="section-heading"><h2>💰 共同账本</h2>${switcher}</div><div class="stats-hero" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 6px"><div class="stat-card"><span>${month===nowMonth?'本月':Number(mm)+' 月'}一起花了</span><strong>${money(monthTotal)}</strong></div><div class="stat-card"><span>累计记录</span><strong>${money(allTotal)}</strong></div></div><div class="ledger-meta">这个月 ${inMonth.length} 笔${inMonth.length?'':'，还没记过'}</div>${byUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${monthTotal?Math.round(x.v/monthTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}<p class="small-note">这个月谁付的；合计 ${monthTotal?money(monthTotal):money(0)}。</p><div class="section-heading" style="margin-top:14px"><h2>最近六个月</h2></div><div class="ledger-trend">${trend.map(t=>`<div class="ledger-trend-col${t.key===month?' active':''}"><span class="lt-amount">${t.total?'¥'+Math.round(t.total):''}</span><div class="lt-bar"><i style="height:${Math.max(t.total?6:2,Math.round(t.total/trendPeak*100))}%"></i></div><span class="lt-label">${t.label}</span></div>`).join('')}</div><div class="section-heading" style="margin-top:14px"><h2>累计谁花得多</h2></div>${allByUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${allTotal?Math.round(x.v/allTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}${cats.length?`<div class="section-heading" style="margin-top:14px"><h2>花在哪</h2></div>${cats.map(([k,v])=>`<div class="stat-row"><span>${esc(k)}</span><div class="stat-bar"><i style="width:${Math.round(v/catPeak*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}`:''}<p class="small-note">付款人就是记录作者；金额只在你们两个人之间可见。</p></section>`:'';
- return `${heading('共同账本','一起花的钱，也是共同生活的一部分。','new-ledger','记一笔','book')}${summary}${items.length?items.map(recordCard).join(''):empty('账本还是空的','一起吃的那顿饭、一起买的那张票，都值得记下来。','new-ledger','记第一笔')}`;
+ const scopeBar=`<div class="subpage-bar"><div class="seg-toggle"><button type="button" class="${scope==='shared'?'active':''}" data-action="ledger-scope" data-id="shared">共同账单</button><button type="button" class="${scope==='mine'?'active':''}" data-action="ledger-scope" data-id="mine">我的账单</button></div><button type="button" class="button soft small" data-action="ledger-auto-parse">自动记账解析</button></div>`;
+ const summary=items.length?`<section class="card"><div class="section-heading"><h2>💰 ${scope==='mine'?'我的账单':'共同账本'}</h2>${switcher}</div><div class="stats-hero" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 6px"><div class="stat-card"><span>${month===nowMonth?'本月':Number(mm)+' 月'}花了</span><strong>${money(monthTotal)}</strong></div><div class="stat-card"><span>累计记录</span><strong>${money(allTotal)}</strong></div></div><div class="ledger-meta">这个月 ${inMonth.length} 笔${inMonth.length?'':'，还没记过'}</div>${scope==='shared'?byUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${monthTotal?Math.round(x.v/monthTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')+'<p class="small-note">这个月谁付的；合计 '+money(monthTotal)+'。</p>':''}<div class="section-heading" style="margin-top:14px"><h2>最近六个月</h2></div><div class="ledger-trend">${trend.map(t=>`<div class="ledger-trend-col${t.key===month?' active':''}"><span class="lt-amount">${t.total?'¥'+Math.round(t.total):''}</span><div class="lt-bar"><i style="height:${Math.max(t.total?6:2,Math.round(t.total/trendPeak*100))}%"></i></div><span class="lt-label">${t.label}</span></div>`).join('')}</div>${scope==='shared'?`<div class="section-heading" style="margin-top:14px"><h2>累计谁花得多</h2></div>${allByUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${allTotal?Math.round(x.v/allTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}`:''}${cats.length?`<div class="section-heading" style="margin-top:14px"><h2>花在哪</h2></div>${cats.map(([k,v])=>`<div class="stat-row"><span>${esc(k)}</span><div class="stat-bar"><i style="width:${Math.round(v/catPeak*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}`:''}</section>`:'';
+ return `${heading('共同账本','一起花的钱，也是共同生活的一部分。','new-ledger','记一笔','book')}${scopeBar}${summary}${items.length?items.map(recordCard).join(''):empty('账本还是空的','可以手动记一笔，或粘贴支付文本自动解析。','new-ledger','记第一笔')}`;
 }
 
 /* ── 生理期：已拆分到 static/period.js（原 1846–2667 行）── */
@@ -1585,25 +1906,142 @@ async function useLinkRoute(url){
  }
  toast('切换线路需要在 App 内操作');
 }
+function onThisDayPage(){
+ const day=state.otdDate||today().slice(5);
+ const groups=state.otdData||[];
+ return `${heading('历史上的今天','翻开往年的这一天，看看那时我们在做什么。')}
+  <div class="subpage-bar">
+   <input type="date" id="otd-date-input" value="${today().slice(0,4)}-${day}" style="width:auto;min-height:38px">
+   <button type="button" class="chip-btn" data-action="otd-today">回到今天</button>
+  </div>
+  ${groups.length?groups.map(g=>`<section class="card"><h3>${g.is_today?'今天':esc(g.year+' 年')}</h3>${(g.items||[]).map(it=>`<button type="button" class="otd-item" data-action="otd-detail" data-id="${it.id}"><span class="otd-year">${esc(kindLabel[it.kind]||'记录')}</span><span class="otd-snippet">${esc(it.body?.title||it.body?.content||'查看详情')}</span></button>`).join('')}</section>`).join(''):`<section class="card">${empty('这一天还没有回忆','换一个日期看看，或今天写下一条新故事。')}</section>`}`;
+}
+function yearbookPage(){
+ const d=state.yearbookData;
+ return `${heading('年度回忆报告','把这一年的点点滴滴，整理成一本小年报。')}
+  <div class="inline-actions" style="margin:-6px 0 14px">
+   <button type="button" class="button soft small" data-nav="memories/annual">查看双人年度回忆</button>
+  </div>
+  <section class="card">${d?yearbookBody(d):'<p class="meta">正在整理年度回忆…</p>'}</section>`;
+}
+function memoriesPage(){
+ const tab=state.tab||'list';
+ const data=state.memoriesData||{};
+ const items=data.items||data.stories||data.records||[];
+ const tabs=`<div class="sub-tabs">
+  <button type="button" class="${tab==='list'?'active':''}" data-nav="memories">全部回忆</button>
+  <button type="button" class="${tab==='stories'?'active':''}" data-nav="memories/stories">回忆故事</button>
+  <button type="button" class="${tab==='annual'?'active':''}" data-nav="memories/annual">年度回忆</button>
+ </div>`;
+ return `${heading('我们的回忆','跨年月翻看共同走过的温暖片段。')}${tabs}
+  ${items.length?`<div class="grid-auto">${items.map(it=>`<article class="card"><h3>${esc(it.title||it.body?.title||it.label||it.date||'回忆片段')}</h3><p class="meta">${esc(it.date||it.subtitle||it.month||'')}</p>${it.snippet||it.content||it.body?.content?`<p class="card-text">${esc(it.snippet||it.content||it.body?.content)}</p>`:''}${it.id?`<div class="inline-actions"><button type="button" class="link-btn" data-action="otd-detail" data-id="${esc(it.id)}">查看详情 ${icon('arrow')}</button></div>`:''}</article>`).join('')}</div>`:`<section class="card">${empty('暂时没有可展示的回忆片段','多记录动态、照片与旅行，回忆辑会自动长出来。')}</section>`}`;
+}
+function profilePage(){
+ const u=state.me.user;
+ const paired=state.me.users.length>=2;
+ return `${heading('账号资料','管理头像、昵称、密码与登录状态。')}
+  <section class="card">
+   <div class="card-header">${avatar(u.id)}<div><strong>${esc(u.name)}</strong><small>@${esc(u.username)} · ${u.admin?'空间管理员':'空间成员'}</small></div></div>
+   <div class="inline-actions">
+    <button type="button" class="button primary small" data-action="profile">编辑头像、昵称与密码</button>
+    ${!paired?'<button type="button" class="button soft small" data-action="invite">邀请另一半入住</button>':''}
+    <button type="button" class="button danger small" data-action="logout">退出登录</button>
+   </div>
+  </section>`;
+}
+function settingsSubpageMarkup(tab){
+ const s=state.me.space||{};
+ if(tab==='notify'){
+  const perm=('Notification' in window)?Notification.permission:'unsupported';
+  const permText={granted:'已允许',denied:'已拒绝',default:'尚未询问',unsupported:'浏览器不支持'}[perm]||perm;
+  return `${heading('消息通知','管理浏览器通知权限与 Web Push 提醒。')}
+   <div class="platform-note">${icon('info')}<span>Android 原生前台保活、小米/HyperOS 后台放行引导仅适用于原生 App；网页端使用浏览器通知与 Web Push。</span></div>
+   <section class="card"><div class="section-heading"><h2>浏览器通知权限</h2><span class="status-pill ${perm==='granted'?'sent':'pending'}">${permText}</span></div>
+   <div class="inline-actions"><button type="button" class="button primary small" data-nav="channels">管理 Web Push 与外部渠道</button></div></section>`;
+ }
+ if(tab==='export'){
+  return `${heading('数据导出','打包下载你有权查看的记录、媒体与日历。')}
+   <div class="apple-group">
+    <a class="apple-row" href="/api/export" download><span class="apple-row-icon tone-blue">${icon('download')}</span><span class="apple-row-body"><strong>记录与媒体包（ZIP）</strong><small>导出可见记录与原始附件</small></span></a>
+    <a class="apple-row" href="/api/export/markdown" download><span class="apple-row-icon tone-purple">${icon('book')}</span><span class="apple-row-body"><strong>Markdown 知识库（第二大脑）</strong><small>适合导入 Obsidian / Logseq</small></span></a>
+    <a class="apple-row" href="/api/export/ics" download><span class="apple-row-icon tone-emerald">${icon('calendar')}</span><span class="apple-row-body"><strong>日历订阅（.ics）</strong><small>纪念日与计划可导入系统日历</small></span></a>
+   </div>`;
+ }
+ if(tab==='invite'){
+  return `${heading('邀请另一半入住','生成 24 小时一次性邀请链接。')}
+   <section class="card"><p class="meta">仅在空间未满两人时可生成邀请链接。</p><div class="inline-actions"><button type="button" class="button primary small" data-action="invite">生成邀请链接</button></div></section>`;
+ }
+ if(tab==='space')return `${heading('空间信息','空间名称与相恋起始日期。')}<section class="card"><p class="meta">当前名称：<strong>${esc(s.name||'')}</strong> · 相恋日期：<strong>${esc(s.since||'未设置')}</strong></p><div class="inline-actions"><button type="button" class="button primary small" data-action="space">修改空间信息</button></div></section>`;
+ if(tab==='theme')return `${heading('主题与外观','7 套内置主题、自定义色、深浅色、字号与减弱动画。')}<section class="card"><p class="meta">当前主题：<strong>${esc(themeMeta(s.theme,s.custom_color).name)}</strong></p><div class="inline-actions"><button type="button" class="button primary small" data-action="theme-form">打开主题设置</button></div></section>`;
+ if(tab==='cover')return `${heading('主页背景','默认海岸手账插画或自定义合照封面与构图。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="home-bg">更换主页背景</button><button type="button" class="button soft small" data-action="cover-crop">调整构图</button></div></section>`;
+ if(tab==='chat-wallpaper')return `${heading('聊天背景','选择内置壁纸或自定义照片并调节暗度。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="chat-bg">设置聊天背景</button></div></section>`;
+ if(tab==='chat-bubble')return `${heading('聊天气泡','挑选聊天气泡皮肤与字色镜像。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="chat-bubble">选择气泡皮肤</button></div></section>`;
+ if(tab==='links')return linkCheckPage();
+ return '';
+}
 function settingsPage() {
+ if(state.tab){const sub=settingsSubpageMarkup(state.tab);if(sub)return sub;}
  const v=state.appVersion||{};
- /* 存储占用以前只存在于「数据管理 → 完整备份与迁移」里面，外面连个数字都没有，
-    等于埋了三层还看不见。管理员在设置页就地给一行摘要，点一下进详情。 */
  const st=state.storage;
  const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
  const isAdmin=!!state.me.user.admin;
- const storageStrip=isAdmin&&st?`<button class="storage-strip" data-nav="backups"><span class="storage-strip-icon">${icon('gear')}</span><span class="storage-strip-body"><strong>已用 ${fmtSize(st.total||0)}</strong><small>可用 ${fmtSize(st.disk_free||0)} · ${st.record_count||0} 条记录 · ${st.media_count||0} 个媒体文件</small></span><span class="storage-strip-more">存储占用与备份 ${icon('arrow')}</span></button>`:'';
- return `${heading('设置','管理空间、账号和数据。')}<div class="settings-grid"><section class="card"><h2>${icon('home')} 空间设置</h2><div class="setting-list"><button data-action="space">空间名称与相恋日期 ${icon('arrow')}</button>${state.me.users.length<2?`<button data-action="invite">邀请另一半 ${icon('arrow')}</button>`:''}<button data-nav="channels">通知渠道与提醒偏好 ${icon('arrow')}</button></div><p class="small-note">名称和日期是两个人共用的；通知渠道只影响你自己收到的提醒。</p></section><section class="card"><h2>${icon('image')} 外观与背景</h2><div class="setting-list"><button data-action="theme-form">主题与外观 ${icon('arrow')}</button><button data-action="home-bg">主页背景 ${icon('arrow')}</button><button data-action="chat-bg">聊天背景 ${icon('arrow')}</button><button data-action="chat-bubble">聊天气泡 ${icon('arrow')}</button></div><p class="small-note">主题色、主页封面、聊天壁纸和气泡皮肤各管一摊，改哪样只动哪样，不用整张表一起提交。夜间模式只记在这台设备上。</p></section><section class="card"><h2>${icon('gear')} 我的账号</h2><div class="setting-list"><button data-action="profile">头像、昵称与密码 ${icon('arrow')}</button><button data-action="logout">退出登录 ${icon('arrow')}</button></div></section><section class="card"><h2>${icon('chat')} 连接</h2><div class="setting-list"><button data-nav="linkcheck">链路检测与线路切换 ${icon('arrow')}</button></div><p class="small-note">平时 App 从哪条线路进来就用哪条，不会自动切换。进页面明显变慢、或某条线路连不上时，可以在这里测一遍响应速度并手动换一条——换过之后，下次打开会直接走新选的这条。</p></section><section class="card"><h2>${icon('download')} 数据管理</h2>${storageStrip}<div class="setting-list"><a href="/api/export" download>导出我有权查看的记录与原文件 ${icon('download')}</a><a href="/api/export/markdown" download>导出 Markdown 知识库（第二大脑） ${icon('download')}</a><a href="/api/export/ics" download>导出日历 .ics（纪念日与计划） ${icon('download')}</a>${state.me.user.admin?`<button data-nav="backups">完整备份与存储占用 ${icon('arrow')}</button>`:''}</div><p class="small-note">第二大脑是纯 Markdown 文件夹，可拖进 Obsidian / Logseq，也可直接给 AI 当长期记忆；只含你自己可见的内容，个人心愿只导出标题。私密日记按账号隔离，完整备份由服务器管理员管理。日历文件导进手机自带日历后，纪念日就能用系统提醒，比站内推送更稳。</p></section><section class="card"><h2>${icon('info')} 关于</h2><div class="setting-list"><div style="display:flex;align-items:center;gap:10px;padding:12px 0"><span class="stat-icon" style="font-size:var(--fs-h1)">💕</span><div><h3 style="margin:0;font-size:var(--fs-body)">恋爱空间</h3><p class="meta" style="margin:2px 0 0">${v.version?((state.apkVersion?'APK v'+esc(state.apkVersion)+' · ':'')+'网页 v'+esc(v.version)+(state.apkLatest&&state.apkVersion&&newerVer(state.apkLatest,state.apkVersion)?' · <span style="color:var(--danger)">可更新到 v'+esc(state.apkLatest)+'</span>':'')):'加载中…'}</p></div></div><button data-action="check-update">检查更新 ${icon('arrow')}</button><button data-action="copy-apk-link">复制 App 下载链接 ${icon('arrow')}</button><button data-action="kb-diag">复制键盘诊断数据 ${icon('download')}</button></div><p class="small-note">网页功能自动更新；原生功能（如后台通知）需下载新版 APK，可在检查更新中获取，也可复制下载链接发给对方在手机浏览器打开。</p></section></div>`;
+ const row=(attr,tone,ico,title,sub)=>`<button type="button" class="apple-row" ${attr}><span class="apple-row-icon ${tone}">${icon(ico)}</span><span class="apple-row-body"><strong>${title}</strong>${sub?`<small>${sub}</small>`:''}</span>${icon('arrow').replace('class="icon"','class="apple-row-arrow"')}</button>`;
+ const storageStrip=isAdmin&&st?`<button class="storage-strip" data-nav="backups"><span class="storage-strip-icon">${icon('gear')}</span><span class="storage-strip-body"><strong>已用 ${fmtSize(st.total||0)}</strong><small>可用 ${fmtSize(st.disk_free||0)} · ${st.record_count||0} 条记录 · ${st.media_count||0} 个媒体文件</small></span><span class="storage-strip-more">备份与存储 ${icon('arrow')}</span></button>`:'';
+ return `${heading('设置','管理外观、连接、隐私与数据。')}
+  <h2 class="apple-group-title">外观</h2>
+  <div class="apple-group">
+   ${row('data-nav="settings/space"','tone-rose','home','空间信息','名称与相恋日期')}
+   ${row('data-nav="settings/theme"','tone-purple','sun','主题与外观','7 套配色、自定义色、深浅色与字号')}
+   ${row('data-nav="settings/cover"','tone-amber','image','主页背景','海岸手账默认图或合照封面构图')}
+   ${row('data-nav="settings/chat-wallpaper"','tone-sky','photo','聊天背景','聊天壁纸与暗度')}
+   ${row('data-nav="settings/chat-bubble"','tone-pink','chat','聊天气泡','气泡皮肤与字色镜像')}
+  </div>
+  <h2 class="apple-group-title">连接与提醒</h2>
+  <div class="apple-group">
+   ${row('data-nav="channels"','tone-coral','bell','提醒渠道','10 种外部渠道与发送日志')}
+   ${row('data-nav="settings/notify"','tone-amber','bell','消息通知','浏览器通知与 Web Push')}
+   ${row('data-nav="settings/links"','tone-blue','transfer','线路与连接','多线路测速与连接状态')}
+   ${row('data-action="tool-music"','tone-sky','music','在线音乐设置','在音乐页管理接口、登录与修复')}
+  </div>
+  <h2 class="apple-group-title">定位与陪伴</h2>
+  <div class="apple-group">
+   ${row('data-action="peer-go" data-id="settings"','tone-teal','location','报备设置','共享档位、常用地点、预设与审计')}
+  </div>
+  <h2 class="apple-group-title">数据与账号</h2>
+  ${storageStrip}
+  <div class="apple-group">
+   ${row('data-nav="settings/export"','tone-emerald','download','数据导出','ZIP / Markdown / ICS 下载')}
+   ${isAdmin?row('data-nav="backups"','tone-slate','gear','备份与存储','仅管理员可见 · 备份与清理未完成上传'):''}
+   ${state.me.users.length<2?row('data-nav="settings/invite"','tone-rose','heart','邀请另一半入住','生成 24 小时一次性邀请链接'):''}
+   ${row('data-nav="profile"','tone-indigo','edit','我的账号','头像、昵称、密码与退出')}
+  </div>
+  <h2 class="apple-group-title">关于</h2>
+  <div class="apple-group">
+   <div class="apple-row"><span class="apple-row-icon tone-rose">${icon('heart')}</span><span class="apple-row-body"><strong>恋爱空间 Web</strong><small>${v.version?('网页 v'+esc(v.version)+(state.apkVersion?' · APK v'+esc(state.apkVersion):'')):'加载中…'}</small></span></div>
+   ${row('data-action="check-update"','tone-blue','info','检查更新','查看服务端版本与 APK 信息')}
+   ${row('data-action="copy-apk-link"','tone-teal','download','复制 App 下载链接','发给对方或手机浏览器打开')}
+   ${row('data-action="kb-diag"','tone-slate','gear','复制键盘诊断数据','排查移动端输入法高度问题')}
+  </div>`;
 }
 function personalPage() {
- const tab=state.tab||'diary',tabs=[['diary','私密日记'],['draft','草稿箱'],['surprise','定时惊喜'],['trash','回收站']];
+ const tab=state.tab||'diary',tabs=[['diary','私密日记'],['draft','草稿箱'],['surprise','定时惊喜'],['trash','回收站'],['personal-wish','个人心愿']];
  let content='';
  if(tab==='settings')return settingsPage();
- if(tab==='trash')content=`<p class="hint">回收站里的内容不会自动删除，你可以随时恢复自己的记录。</p>${(state.trash||[]).length?state.trash.map(r=>`<article class="card"><h3>${esc(r.body.title||r.body.content||kindLabel[r.kind])}</h3><p class="meta">${kindLabel[r.kind]} · ${dateLabel(r.deleted)} 删除</p><div class="inline-actions">${button('恢复这份回忆','restore','soft small','clock',`data-id="${r.id}"`)}${button('彻底删除','purge','danger small','trash',`data-id="${r.id}"`)}</div></article>`).join(''):empty('回收站是空的','你的回忆都在好好保存。')}`;
- else content=`<p class="hint">${icon('lock')} ${tab==='surprise'?'到约定的时间，惊喜才会被另一半看见。':'这个角落只有你能看见。草稿主动发布后，才会进入共同空间。'}</p>${recordsOf(tab).length?recordsOf(tab).map(recordCard).join(''):empty(tab==='diary'?'给自己，留一点心里话':tab==='draft'?'还没写完的故事，在这里等你':'提前准备一份温柔的惊喜','慢慢写，不着急。',tab==='draft'?'compose':'new-'+tab,tab==='draft'?'写一份草稿':'开始记录')}`;
+ if(tab==='personal-wish')content=personalWishPage();
+ else if(tab==='trash')content=`<p class="hint">回收站里的内容不会自动删除，你可以随时恢复自己的记录。</p>${(state.trash||[]).length?state.trash.map(r=>`<article class="card"><h3>${esc(r.body.title||r.body.content||kindLabel[r.kind])}</h3><p class="meta">${kindLabel[r.kind]} · ${dateLabel(r.deleted)} 删除</p><div class="inline-actions">${button('恢复这份回忆','restore','soft small','clock',`data-id="${r.id}"`)}${button('彻底删除','purge','danger small','trash',`data-id="${r.id}"`)}</div></article>`).join(''):empty('回收站是空的','你的回忆都在好好保存。')}`;
+ else content=`<p class="hint">${icon('lock')} ${tab==='surprise'?'到约定的时间，惊喜才会被另一半看见。':'这个角落只有你能看见。草稿主动发布后，才会进入共同空间。'}</p>${recordsOf(tab).length?recordsOf(tab).map(r=>tab==='draft'?`<article class="card"><h3>${esc(r.body.title||r.body.content||'未命名草稿')}</h3><p class="meta">${dateLabel(r.created)}</p><div class="inline-actions">${button('继续编辑','edit-record','soft small','edit',`data-id="${r.id}"`)}${button('发布到时光','draft-publish','primary small','send',`data-id="${r.id}"`)}${button('删除','delete-record','danger small','trash',`data-id="${r.id}"`)}</div></article>`:recordCard(r)).join(''):empty(tab==='diary'?'给自己，留一点心里话':tab==='draft'?'还没写完的故事，在这里等你':'提前准备一份温柔的惊喜','慢慢写，不着急。',tab==='draft'?'compose':'new-'+tab,tab==='draft'?'写一份草稿':'开始记录')}`;
  return `${heading('我的小角落','有些心事留给自己，有些惊喜留给未来。',['diary','surprise'].includes(tab)?'new-'+tab:'',tab==='surprise'?'准备惊喜':'写日记')}<div class="tabs">${tabs.map(([id,label])=>`<button data-action="personal-tab" data-id="${id}" class="${tab===id?'active':''}">${label}</button>`).join('')}</div>${content}`;
 }
-function noticesPage(){const sysNotices=state.notices.filter(n=>n.event!=='chat'),readCount=sysNotices.filter(n=>n.seen).length;return `${heading('小小的提醒','每一份回应，都值得被看见。','read-notices','全部已读','check')}${readCount?`<div class="inline-actions" style="justify-content:flex-end;margin:-8px 0 16px">${button('删除已读提醒（'+readCount+'）','delete-read-notices','small secondary','trash')}</div>`:''}<div class="card">${sysNotices.length?sysNotices.map(n=>`<div class="notice ${n.seen?'':'unread'}"><span class="stat-icon">${icon(n.event==='chat'?'chat':'bell')}</span><div><p>${esc(n.title)}</p><small class="meta">${dateLabel(n.created)}</small></div>${n.record_id?`<button class="link-btn" style="margin-left:auto" data-action="notice-detail" data-id="${n.record_id}">查看 ${icon('arrow')}</button>`:''}</div>`).join(''):empty('还没有新的提醒','收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。')}</div>`;}
+function noticesPage(){
+ const sysNotices=state.notices.filter(n=>n.event!=='chat'),readCount=sysNotices.filter(n=>n.seen).length;
+ const groups={};
+ sysNotices.forEach(n=>{const k=n.event||'system';(groups[k]=groups[k]||[]).push(n);});
+ const groupHtml=Object.entries(groups).map(([ev,list])=>{
+  const unseen=list.filter(n=>!n.seen).length;
+  return `<details class="card notice-group" open><summary class="section-heading" style="cursor:pointer;margin:0"><h2>${icon('bell')} ${esc(eventLabel(ev))} ${unseen?`<span class="status-pill pending">${unseen} 未读</span>`:`<span class="meta">${list.length}</span>`}</h2></summary><div style="margin-top:8px">${list.map(n=>`<div class="notice ${n.seen?'':'unread'}"><span class="stat-icon">${icon('bell')}</span><div><p>${esc(n.title)}</p><small class="meta">${dateLabel(n.created)}</small></div><div class="inline-actions" style="margin-left:auto">${!n.seen?`<button type="button" class="link-btn" data-action="notice-read-one" data-id="${esc(n.id)}">已读</button>`:''}${n.record_id?`<button class="link-btn" data-action="notice-detail" data-id="${esc(n.record_id)}" data-nid="${esc(n.id)}">查看 ${icon('arrow')}</button>`:''}</div></div>`).join('')}</div></details>`;
+ }).join('');
+ return `${heading('小小的提醒','每一份回应，都值得被看见。','read-notices','全部已读','check')}${readCount?`<div class="inline-actions" style="justify-content:flex-end;margin:-8px 0 16px">${button('删除已读提醒（'+readCount+'）','delete-read-notices','small secondary','trash')}</div>`:''}${sysNotices.length?groupHtml:`<div class="card">${empty('还没有新的提醒','收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。')}</div>`}`;
+}
 const channelNames={smtp:'邮件',bark:'Bark',serverchan:'Server酱',pushplus:'PushPlus',wecom:'企业微信机器人',webhook:'自定义 Webhook',telegram:'Telegram',dingtalk:'钉钉机器人',feishu:'飞书机器人',ntfy:'ntfy'};
 const eventNames={chat:'聊天消息',comment:'点赞与评论',note:'留言',activity:'新动态与互动',anniversary:'纪念日',period:'生理期提醒',wish:'愿望到期',surprise:'惊喜公开',habit:'共同打卡',backup:'备份失败',storage:'空间不足',system:'系统消息',peer:'报备',peer_battery_low:'电量提醒',peer_alert:'定位守护',peer_report:'报备提醒',peer_report_ack:'报备回应'};
 /* 2.8.8 汉化批：未登记的事件一律回落中文通用词，绝不再回显英文原名 */
@@ -1613,7 +2051,22 @@ function channelsPage(){
  const webpushCard=native?'':`<section class="card webpush-card"><div class="section-heading"><h2>${icon('bell')} 浏览器系统通知</h2><span class="status-pill ${state.webpush?.local?'sent':'pending'}">${state.webpush?.local?'本设备已开启':(state.webpush?.devices?`已绑定 ${state.webpush.devices} 台设备`:'尚未开启')}</span></div><p class="meta">网页关闭或切到后台时，也可由系统送达提醒。锁屏通知只显示通用提示，不包含聊天或心愿内容。${/iphone|ipad|ipod/i.test(navigator.userAgent)?' iPhone/iPad 请先将恋爱空间添加到主屏幕，再开启通知。':''}</p>${!supported?'<p class="small-note">当前浏览器不支持网页系统通知，请使用支持通知的浏览器或配置其他通知渠道。</p>':state.webpush?.local?`<div class="inline-actions">${button('发送测试通知','test-webpush','small soft','bell')}${button('关闭本设备通知','disable-webpush','small secondary')}</div>`:button('开启本设备通知','enable-webpush','small primary','bell')}</section>`;
  return `${heading('不错过，每一份在意','让想念与提醒，抵达你喜欢的地方。','new-channel','添加渠道','bell')}${webpushCard}<p class="hint">可同时启用多个渠道，各自设置事件和免打扰时间。外部通知只发送提醒摘要，详情请登录空间查看。测试发送会跳过免打扰。</p><div class="channel-list">${state.channels.length?state.channels.map(c=>`<div class="card"><span class="stat-icon">${icon('bell')}</span><div><h3>${esc(c.name)}</h3><p class="meta">${channelNames[c.kind]} · ${c.quiet_start===c.quiet_end?'全天接收':c.quiet_start+':00–'+c.quiet_end+':00 免打扰'}<br>${c.events.map(x=>eventLabel(x)).join('、')}</p></div><div class="inline-actions">${button('测试','test-channel','small soft','',`data-id="${c.id}"`)}${button('移除','delete-channel','small secondary','',`data-id="${c.id}"`)}</div></div>`).join(''):empty('选择你的提醒方式','支持邮件、Bark、Server酱、PushPlus、企业微信、Telegram、钉钉、飞书、ntfy 和 Webhook。','new-channel','添加第一个渠道')}</div><section class="card"><div class="section-heading"><h2>最近发送记录</h2>${button('刷新','refresh','small secondary')}</div>${state.deliveries.length?state.deliveries.map(d=>`<div class="delivery"><div><p>${esc(d.title)} · ${esc(d.name)}</p><small class="meta">${d.error?esc(d.error):d.sent_at?dateLabel(d.sent_at):'等待发送'} · 尝试 ${d.attempts} 次</small></div><span class="status-pill ${d.status}">${({sent:'已发送',pending:'待发送',sending:'发送中',failed:'失败',merged:'已合并',skipped:'已跳过'})[d.status]}</span>${d.status==='failed'?button('重试','retry-delivery','small secondary','',`data-id="${d.id}"`):''}</div>`).join(''):'<p class="meta">配置好渠道后，点击测试即可验证能否收到通知。</p>'}</section>`;
 }
-function backupsPage(){const s=state.storage||{};const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';const pct=s.disk_total?Math.round((1-s.disk_free/s.disk_total)*100):0;const kindBars=[['image','照片'],['video','视频'],['audio','语音']].map(([k,l])=>{const v=s.media_by_kind?.[k]||0;const total=s.media_by_kind?Object.values(s.media_by_kind).reduce((a,b)=>a+b,0):0;return `<div class="storage-bar"><span>${l}</span><div class="bar-track"><div class="bar-fill" style="width:${total?Math.round(v/total*100):0}%"></div></div><span class="meta">${fmt(v)}</span></div>`;}).join('');return `${heading('让回忆，有一个安心的家','完整备份、迁移和恢复。','backup','立即备份','download')}<section class="card storage-panel"><div class="section-heading"><h2>${icon('gear')} 存储占用</h2></div><div class="storage-overview"><div class="storage-stat"><strong>${fmt(s.total||0)}</strong><small>已使用</small></div><div class="storage-stat"><strong>${fmt(s.disk_free||0)}</strong><small>可用空间</small></div><div class="storage-stat"><strong>${pct}%</strong><small>磁盘占用率</small></div></div>${kindBars}<div class="storage-meta"><p class="meta">数据库 ${fmt(s.db||0)} · 备份 ${fmt(s.backups||0)} · ${s.record_count||0} 条记录 · ${s.media_count||0} 个媒体文件</p></div></section><p class="hint">每天自动备份，保留最近七份成功备份。完整备份包含双方数据与渠道密钥，仅供服务器管理员妥善保管。恢复操作通过服务器命令进行，并恢复到新的空目录。</p><section class="card">${(state.backups||[]).length?state.backups.map(b=>`<div class="delivery"><div class="backup-name"><p>${esc(b.name)}${b.encrypted?' <span class="status-pill sent">🔒 已加密</span>':''}</p><small class="meta">${dateLabel(b.created)} · ${(b.size/1024/1024).toFixed(2)} MB</small></div><a class="button secondary small" href="/api/backups/${encodeURIComponent(b.name)}" download>${icon('download')} 下载</a></div>`).join(''):empty('备份还未生成','可以现在创建第一份完整备份。')}</section>`;}
+function backupsPage(){
+ const s=state.storage||{};
+ const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
+ const pct=s.disk_total?Math.round((1-s.disk_free/s.disk_total)*100):0;
+ const kindTotal=s.media_by_kind?Object.values(s.media_by_kind).reduce((a,b)=>a+b,0):0;
+ const kindBars=[['image','照片'],['video','视频'],['audio','语音']].map(([k,l])=>{const v=s.media_by_kind?.[k]||0;return `<div class="storage-bar"><span>${l}</span><div class="bar-track"><div class="bar-fill" style="width:${kindTotal?Math.round(v/kindTotal*100):0}%"></div></div><span class="meta">${fmt(v)}</span></div>`;}).join('');
+ return `${heading('让回忆，有一个安心的家','完整备份、迁移和恢复。','backup','立即备份','download')}
+  <section class="card storage-panel">
+   <div class="section-heading"><h2>${icon('gear')} 存储占用</h2><button type="button" class="button soft small" data-action="clear-partials">清理未完成的上传</button></div>
+   <div class="storage-overview"><div class="storage-stat"><strong>${fmt(s.total||0)}</strong><small>已使用</small></div><div class="storage-stat"><strong>${fmt(s.disk_free||0)}</strong><small>可用空间</small></div><div class="storage-stat"><strong>${pct}%</strong><small>磁盘占用率</small></div></div>
+   ${kindBars}
+   <div class="storage-meta"><p class="meta">数据库 ${fmt(s.db||0)} · 备份 ${fmt(s.backups||0)} · 未完成分片 ${fmt(s.partial_uploads||0)} · ${s.record_count||0} 条记录 · ${s.media_count||0} 个媒体文件</p></div>
+  </section>
+  <p class="hint">每天自动备份，保留最近七份成功备份。完整备份包含双方数据与渠道密钥，仅供服务器管理员妥善保管。恢复操作通过服务器命令进行，并恢复到新的空目录。</p>
+  <section class="card">${(state.backups||[]).length?state.backups.map(b=>`<div class="delivery"><div class="backup-name"><p>${esc(b.name)}${b.encrypted?' <span class="status-pill sent">🔒 已加密</span>':''}</p><small class="meta">${dateLabel(b.created)} · ${(b.size/1024/1024).toFixed(2)} MB</small></div><a class="button secondary small" href="/api/backups/${encodeURIComponent(b.name)}" download>${icon('download')} 下载</a></div>`).join(''):empty('备份还未生成','可以现在创建第一份完整备份。')}</section>`;
+}
 
 /* 图片/视频查看器要占满视口，靠 .viewer 这个显式 class 定样式
    （不用 CSS :has()，旧 WebView 不支持时会把舞台高度算塌） */
@@ -1961,6 +2414,7 @@ function recordForm(kind,record=null) {
  if(kind==='wish')fields+=`<div class="form-row">${selectField('分类','category',[['日常','日常'],['旅行','旅行'],['美食','美食'],['约会','约会'],['其他','其他']],b.category||'日常')}${field('约定日期（可选）','target',b.target||'','date')}</div>`;
  if(kind==='quest')fields+=`<div class="form-row">${selectField('分类','category',[['日常','日常'],['旅行','旅行'],['美食','美食'],['约会','约会'],['生活','生活'],['其他','其他']],b.category||'日常')}${field('计划日期（可选）','date',b.date||'','date')}</div>`;
  if(kind==='ledger')fields+=`<div class="form-row">${field('金额（元）','amount',b.amount??'','number','required min="0" max="100000000" step="0.01"')}${selectField('分类','category',[['餐饮','餐饮'],['交通','交通'],['旅行','旅行'],['礼物','礼物'],['生活','生活'],['娱乐','娱乐'],['其他','其他']],b.category||'餐饮')}</div>${field('花在哪天','date',b.date||today(),'date','required')}`;
+ if(kind==='album')fields+=selectField('隐私锁模式（修改仅限创建者）','lock_mode',[['none','普通相册（双方可见）'],['shared','共享加密相册（需共享密码解锁）'],['personal','个人私密相册（仅自己可见+独立密码）']],b.lock_mode||'none');
  if(kind!=='album')fields+=`<label>${kind==='mood'?'再说一句今天的心情':kind==='note'?'想对 TA 说的话':kind==='ledger'?'备注（可选）':'补充一些小细节（可选）'}<textarea name="content" maxlength="20000" ${kind==='note'?'required':''}>${esc(b.content||'')}</textarea></label>`;
  simpleForm(record?'编辑'+kindLabel[kind]:'添加'+kindLabel[kind],fields,async(data)=>{data={...b,...data};if(kind==='anniversary'){const annVal=data.annual;data.annual=annVal==='true'?true:annVal==='lunar'?'lunar':false;data.remind_days=Number(data.remind_days);}if(kind==='ledger')data.amount=Number(data.amount);if(record)await put('/records/'+record.id,{kind,body:data,base_body:record.body});else await post('/records',{kind,body:data,client_id:uuid()});});
  if(kind==='question')$('#preset-question').onchange=e=>{$('#simple-form [name=title]').value=e.target.value;};
@@ -2602,6 +3056,10 @@ async function act(action,id,el) {
  if(action==='open-search'){openSearchPanel();return;}
  if(action==='close-modal')return closePhotoViewer();
  if(action==='record-audio')return;
+ if(action==='quick-drawer'){openQuickDrawer();return;}
+ if(action==='quick-drawer-toggle'){setQuickDrawer(!quickDrawerOpen);return;}
+ if(action==='quick-drawer-close'){closeQuickDrawer();return;}
+ if(action==='quick-pick'){onQuickDrawerPick(id);return;}
  if(action==='compose')return composer();
  if(action==='upload-album')return composer('post',null,{album:state.album||''});
  // 点日历某一天：切到那天去记录（记录项在记录卡里改，日历只负责选日期）
@@ -2633,13 +3091,52 @@ async function act(action,id,el) {
  if(action==='unlock-personal-wish')return unlockPersonalWish(id);
  if(action.startsWith('tool-'))return navigate('together',action.slice(5));
  // 分析页是从生理期页进去的，顶栏返回就退回生理期，而不是跳回工具宫格
- if(action==='tools-back')return goBack('together',state.tab==='period-analysis'?'period':'');
+ if(action==='tools-back'){
+  if(state.page==='together'&&state.tab==='period-analysis')return goBack('together','period');
+  if(state.page==='together'&&state.tab==='trips'&&state.routeParam)return goBack('together','trips');
+  if(state.page==='watch'&&state.tab&&state.tab!=='room')return goBack('watch','room');
+  if(state.page==='memories'&&state.tab&&state.tab!=='list')return goBack('memories','list');
+  if(state.page==='settings'&&state.tab)return goBack('settings','');
+  if(state.page==='albums'&&state.tab==='map')return goBack('albums','');
+  if(state.page==='on-this-day'||state.page==='yearbook')return goBack('home','');
+  if(state.page==='profile')return goBack('home','');
+  return goBack('together','');
+ }
  if(action==='mood')return recordForm('mood');
  if(action==='mood-quick')return quickMoodForm();
  if(action==='mood-history')return navigate('together','mood');
  if(action==='personal-tab')return id==='settings'?navigate('settings'):navigate('personal',id);
  if(action==='album-filter'){state.album=id;state.albumPhotos=null;state.albumNextCursor=null;return renderPage();}
- if(action==='album-map'){state.albumView='map';state.albumPhotos=null;return renderPage();}
+ if(action.startsWith('peer-')&&typeof handlePeerAction==='function'){await handlePeerAction(action,id,el);return;}
+ if(action.startsWith('trip-')&&typeof handleTripAction==='function'){await handleTripAction(action,id,el);return;}
+ if(action.startsWith('watch-')&&typeof handleWatchAction==='function'){await handleWatchAction(action,id,el);return;}
+ if(action==='album-density'){state.albumCols=state.albumCols===4?3:4;return renderPage();}
+ if(action==='album-month-jump'){
+  const heads=[...document.querySelectorAll('.album-group[data-month-key]')].map(sec=>({key:sec.dataset.monthKey,label:sec.querySelector('h3')?.textContent||sec.dataset.monthKey}));
+  if(!heads.length)return toast('暂无可跳转的月份');
+  openModal('跳转到月份',`<div class="chip-row">${heads.map(h=>`<button type="button" class="chip-btn" data-action="album-month-go" data-id="${esc(h.key)}">${esc(h.label)}</button>`).join('')}</div>`);
+  return;
+ }
+ if(action==='album-month-go'){closeModal();const sec=document.querySelector(`.album-group[data-month-key="${CSS.escape(id)}"]`);if(sec)sec.scrollIntoView({behavior:'smooth',block:'start'});return;}
+ if(action==='album-lock-unlock')return openAlbumLockUnlock(el?.dataset?.scope||'shared');
+ if(action==='album-lock-setup')return openAlbumLockPassword(el?.dataset?.scope||'shared');
+ if(action==='album-lock-clear'){state.unlockedAlbumScopes={shared:false,personal:false};state.albumPhotos=null;toast('加密相册已重新上锁');return renderPage();}
+ if(action==='album-trips-toggle'){state.mapShowTrips=!state.mapShowTrips;state.routeParam=state.mapShowTrips?'trips':'';return renderPage();}
+ if(action==='album-dup-check'){
+  const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='image/*';inp.style.display='none';document.body.appendChild(inp);
+  inp.onchange=async()=>{
+   const fs=[...(inp.files||[])].slice(0,100);inp.remove();if(!fs.length)return;
+   try{
+    toast('正在计算指纹查重…');
+    const files=await Promise.all(fs.map(async f=>{const buf=await f.arrayBuffer();const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(b=>b.toString(16).padStart(2,'0')).join('');return {size:f.size,digest};}));
+    const res=await post('/photos/duplicates',{files});
+    const dupCount=(res.duplicates||[]).length;
+    toast(dupCount?`发现 ${dupCount} 张重复照片${res.complete?'':'（部分大文件未完整扫描）'}`:'未发现重复照片');
+   }catch(e){toast(e.message||'查重失败');}
+  };
+  inp.click();return;
+ }
+ if(action==='album-map'){state.albumView='map';state.albumPhotos=null;return navigate('albums','map',state.mapShowTrips?'trips':'');}
  if(action==='photo-map-close'){window.PhotoMap&&PhotoMap.closeDrawer();return;}
  if(action==='photo-map-open'){
   const drawer=el.closest('#photo-map-drawer');
@@ -2652,7 +3149,7 @@ async function act(action,id,el) {
   photoModal(ids[idx]);
   return;
  }
- if(action==='album-view'){const next=el.dataset.view==='date'?'date':'album';if(state.albumView!==next){state.albumView=next;state.albumPhotos=null;state.albumNextCursor=null;state.albumHasMore=false;}return renderPage();}
+ if(action==='album-view'){const next=el.dataset.view==='date'?'date':'album';state.albumView=next;if(state.tab==='map'){state.tab='';state.routeParam='';history.replaceState(null,'',location.pathname+'#albums');}state.albumPhotos=null;state.albumNextCursor=null;state.albumHasMore=false;return renderPage();}
  if(action==='edit-record')return recordForm(r.kind,r);
  if(action==='delete-record')return confirmAction('暂时收起这份回忆？',r.kind==='album'?'只删除相册分类，里面的照片仍会保留在全部照片中。':'记录会进入作者的回收站，回收站不会自动删除，可随时恢复。',async()=>{await del('/records/'+id);if(state.album===id)state.album='';});
  if(action==='restore'){await post('/records/'+id+'/restore');await refresh();return toast('回忆已恢复');}
@@ -2745,7 +3242,17 @@ async function act(action,id,el) {
    else toast('已是最新版本 v'+s.version);
   }
  }catch{openModal('检查更新失败','<p class="meta" style="margin:0">网络好像不太顺畅，点下方重试。</p><div class="form-actions" style="margin-top:12px"><button class="button primary" data-action="check-update">重试</button><button class="button soft" data-action="close-modal">取消</button></div>',{cleanup:null});}return;}
- if(action==='notice-detail'){closeModal();const detail=await api('/records/'+id);const unread=state.notices.filter(n=>n.record_id===id&&!n.seen);if(unread.length){try{await post('/notices/read?record_id='+encodeURIComponent(id));await refresh();}catch{}}if(detail.kind==='chat')return navigate('messages');openModal('这一刻的故事',recordCard(detail),{wide:true});return;}
+ if(action==='chat-asr'&&r){
+  const audio=(r.media||[]).find(m=>String(m.mime||'').startsWith('audio/'));
+  if(!audio)return toast('没有找到可转写的语音');
+  toast('正在识别语音文字…');
+  try{
+   const res=await post('/asr',{media_id:audio.id});
+   openModal('语音转文字',`<p class="answer-box">${esc(res.text||'未能识别出文字')}</p>${res.cached?'<p class="small-note" style="margin-top:8px">来自缓存结果</p>':''}`);
+  }catch(e){toast(e.message||'转文字失败');}
+  return;
+ }
+ if(action==='notice-detail'){closeModal();const nid=el?.dataset?.nid;if(nid){try{await post('/notices/'+encodeURIComponent(nid)+'/read',{});}catch{}}const detail=await api('/records/'+id);const unread=state.notices.filter(n=>n.record_id===id&&!n.seen);if(unread.length){try{await post('/notices/read?record_id='+encodeURIComponent(id));await refresh();}catch{}}if(detail.kind==='chat')return navigate('messages');openModal('这一刻的故事',recordCard(detail),{wide:true});return;}
  if(action==='chat-attachment')return composer('chat');
  /* ── 输入栏「更多功能」面板 ───────────────────────────────── */
 if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
@@ -2776,6 +3283,7 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
  }
  if(action==='chat-song'){fnCloseNow();return songPicker();}
  if(action==='song-tab'){state.songTab=id;$$('.ss-tab').forEach(b=>b.classList.toggle('active',b.dataset.id===id));return renderSongPane();}
+ if(action.startsWith('music-')&&typeof handleMusicExtraAction==='function'&&await handleMusicExtraAction(action,id,el))return;
  if(action.startsWith('music-'))return musicAction(action,el);
  if(action==='song-toggle')return songToggle(el);
  if(action==='song-try')return songTry(el);
@@ -2805,7 +3313,7 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
  if(action==='sticker-del'){setStickers(myStickers().filter(s=>s.mid!==id));return renderStickerTabs();}
  if(action==='sticker-send'){const dock=$('#sticker-dock');if(dock)dock.hidden=true;await sendChat({content:'',media:[id]});await refresh();scrollChat();return;}
  if(action==='sticker-pack-send'){const dock=$('#sticker-dock');if(dock)dock.hidden=true;await sendChat({content:'',sticker:id});await refresh();scrollChat();return;}
- if(action==='chat-back'){const ret=state.chatReturn||{page:'home',tab:''};return goBack(ret.page,ret.tab||'');}
+ if(action==='chat-back'){const ret=state.chatReturn||{page:'home',tab:'',param:''};return goBack(ret.page,ret.tab||'',ret.param||'');}
  if(action==='test-channel'){await post('/channels/'+id+'/test');toast('测试已加入发送队列，请稍后刷新日志');return;}
  if(action==='delete-channel')return confirmAction('移除这个通知渠道？','该渠道的配置和发送日志会一并移除。',()=>del('/channels/'+id));
  if(action==='retry-delivery'){await post('/deliveries/'+id+'/retry');return refresh();}
@@ -2828,6 +3336,45 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
    }
    if(action==='native-push-refresh'){await syncNativePush();state.nativePush=await PB.status();renderPage();return;}
   }catch(e){return toast(e.message||'操作失败，请稍后重试');}
+ }
+ if(action==='clear-partials'){
+  confirmAction('清理未完成的上传？','会移除服务器上过期的分片临时文件，不影响已保存的媒体。',async()=>{
+   await post('/storage/clear-partials',{});
+   state.storage=await api('/storage');
+   renderPage();toast('已清理未完成的上传');
+  });return;
+ }
+ if(action==='notice-read-one'){
+  await post('/notices/'+encodeURIComponent(id)+'/read',{});
+  await refresh();return;
+ }
+ if(action==='otd-today'){state.otdDate=today().slice(5);await loadSpecial();return renderPage();}
+ if(action==='ledger-scope'){state.ledgerScope=id==='mine'?'mine':'shared';return renderPage();}
+ if(action==='ledger-auto-parse'){
+  openModal('自动记账文本解析',`<div class="platform-note">${icon('info')}<span>Android 无障碍截屏自动识别为原生 App 能力；网页端可粘贴支付短信或账单文本，由服务端自动解析预填。</span></div>
+   <form id="ledger-parse-form" class="modal-form">
+    <label>支付文本<textarea name="text" rows="4" placeholder="例如：您在星巴克消费 38.50 元…" required></textarea></label>
+    <div id="ledger-parse-preview"></div>
+    <div class="form-actions"><button type="submit" class="button primary">解析并入账</button></div>
+   </form>`);
+  const f=$('#ledger-parse-form');
+  if(f)f.onsubmit=async e=>{
+   e.preventDefault();
+   const text=String(new FormData(f).get('text')||'').trim();
+   try{
+    const parsed=await post('/ledger/parse',{text});
+    const amt=Number(parsed.amount||0);
+    if(!(amt>0))throw new Error('未能从文本中识别出金额，请手动记账');
+    const res=await post('/ledger/auto',{amount:amt,category:parsed.category||'其他',date:parsed.date||today(),content:parsed.content||text.slice(0,120),merchant:parsed.merchant||'',item_name:parsed.item_name||'',order_no:parsed.order_no||'',source_app:parsed.source_app||'web',scope:state.ledgerScope||'shared',client_id:uuid()});
+    closeModal();await refresh();
+    toast(res.duplicate?'检测到重复账单，已合并/跳过':'已自动识别并记入账本 ¥'+amt.toFixed(2));
+   }catch(err){toast(err.message);}
+  };return;
+ }
+ if(action==='draft-publish'&&r){
+  const body={...r.body,date:r.body.date||today()};
+  await put('/records/'+r.id,{kind:'post',body,base_body:r.body});
+  await refresh();toast('草稿已发布到时光');return navigate('timeline');
  }
  if(action==='backup'){el.disabled=true;try{await post('/backups');await refresh();toast('完整备份已生成');}finally{el.disabled=false;}return;}
  if(action==='refresh')return refresh();
@@ -2873,13 +3420,23 @@ document.addEventListener('touchend',e=>{
  state.periodDay=shiftMonth(state.periodDay||today(),dx<0?1:-1);
  renderPage();
 },{passive:true});
-document.addEventListener('click',async e=>{$$('.more-menu[open]').forEach(d=>{if(!d.contains(e.target))d.removeAttribute('open');});const nav=e.target.closest('[data-nav]'),el=e.target.closest('[data-action]');try{if(nav||el)e.target.closest('.account-menu')?.removeAttribute('open');if(nav)return await navigate(nav.dataset.nav);if(el)await act(el.dataset.action,el.dataset.id||'',el);}catch(err){toast(err.message);}});
+document.addEventListener('click',async e=>{$$('.more-menu[open]').forEach(d=>{if(!d.contains(e.target))d.removeAttribute('open');});const nav=e.target.closest('[data-nav]'),el=e.target.closest('[data-action]');try{if(nav||el)e.target.closest('.account-menu')?.removeAttribute('open');if(nav){const pr=parseHashRoute('#'+nav.dataset.nav);return await navigate(pr.page,pr.tab,pr.param);}if(el)await act(el.dataset.action,el.dataset.id||'',el);}catch(err){toast(err.message);}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='chat-form')return;e.preventDefault();const input=$('#chat-text'),content=input.value.trim();if(!content)return;const btn=$('button[type=submit]',e.target);btn.disabled=true;try{const body={content,date:today(),media:[]};if(state.chatReply)body.reply_to=state.chatReply;await sendChat(body);state.chatReply=null;input.value='';localStorage.removeItem('chat-text:'+state.me.user.id);
  await refresh();syncCompose();
  }catch(err){toast(err.message);}finally{btn.disabled=false;}});
-document.addEventListener('input',e=>{if(e.target.id==='chat-text'){localStorage.setItem('chat-text:'+state.me.user.id,e.target.value);syncCompose();}if(e.target.id==='filter-q'){state.filters={...(state.filters||{}),q:e.target.value};clearTimeout(state.filterTimer);state.filterTimer=setTimeout(async()=>{const pos=$('#filter-q')?.selectionStart;try{await loadTimeline(true);renderPage();$('#filter-q')?.focus();$('#filter-q')?.setSelectionRange(pos,pos);}catch(err){toast(err.message);}},250);}});
+let lastTypingPing=0,typingHideTimer=null;
+window.onTypingEvent=(isTyping)=>{
+ const sub=$('#chat-peer-sub');
+ if(!sub||state.page!=='messages')return;
+ clearTimeout(typingHideTimer);
+ if(isTyping){
+  sub.textContent='对方正在输入…';
+  typingHideTimer=setTimeout(()=>{const s=$('#chat-peer-sub');if(s)s.textContent='我们的悄悄话 · 仅彼此可见';},4500);
+ }else{sub.textContent='我们的悄悄话 · 仅彼此可见';}
+};
+document.addEventListener('input',e=>{if(e.target.id==='chat-text'){localStorage.setItem('chat-text:'+state.me.user.id,e.target.value);syncCompose();if(e.target.value.trim()&&Date.now()-lastTypingPing>3000){lastTypingPing=Date.now();post('/typing',{typing:true}).catch(()=>{});}}if(e.target.id==='filter-q'){state.filters={...(state.filters||{}),q:e.target.value};clearTimeout(state.filterTimer);state.filterTimer=setTimeout(async()=>{const pos=$('#filter-q')?.selectionStart;try{await loadTimeline(true);renderPage();$('#filter-q')?.focus();$('#filter-q')?.setSelectionRange(pos,pos);}catch(err){toast(err.message);}},250);}});
 document.addEventListener('change',e=>{const map={'filter-author':'author','filter-date':'date','filter-media':'media'};if(map[e.target.id]){state.filters={...(state.filters||{}),[map[e.target.id]]:e.target.value};state.timelineCursor=null;loadTimeline(true).then(renderPage).catch(err=>toast(err.message));}});
-document.addEventListener('keydown',e=>{if(e.key==='Escape'){const menu=$('.more-menu[open]');if(menu){menu.removeAttribute('open');$('summary',menu)?.focus();}}if(e.key==='Escape'&&$('.modal'))closePhotoViewer();if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&$('.lightbox-body')){e.preventDefault();lbGo(e.key==='ArrowRight'?1:-1);return;}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target?.id==='chat-text'){e.preventDefault();const form=e.target.form||$('#chat-form'),btn=form&&$('button[type=submit]',form);if(form&&btn&&!btn.disabled)form.requestSubmit();}if(e.key==='Tab'&&$('.modal')){const els=$$('button,input,textarea,select,a[href]',$('.modal')).filter(el=>!el.disabled),first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&quickDrawerOpen){closeQuickDrawer();return;}if(e.key==='Escape'){const menu=$('.more-menu[open]');if(menu){menu.removeAttribute('open');$('summary',menu)?.focus();}}if(e.key==='Escape'&&$('.modal'))closePhotoViewer();if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&$('.lightbox-body')){e.preventDefault();lbGo(e.key==='ArrowRight'?1:-1);return;}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target?.id==='chat-text'){e.preventDefault();const form=e.target.form||$('#chat-form'),btn=form&&$('button[type=submit]',form);if(form&&btn&&!btn.disabled)form.requestSubmit();}if(e.key==='Tab'&&$('.modal')){const els=$$('button,input,textarea,select,a[href]',$('.modal')).filter(el=>!el.disabled),first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 // —— Android APK 系统通知桥（浏览器/PWA 无 Capacitor 时自动跳过，零影响）——
 /* 原生环境识别不能只赌 window.Capacitor：APK 是「远程加载模式」（server.url 指向线上站），
    Capacitor 的桥接脚本只注入由它本地服务器提供的页面，远程页面里 window.Capacitor 常常是空的，
@@ -3061,15 +3618,19 @@ async function handleServerEvent(flags,revision){
    if(state.page!=='messages'&&canRender)renderShell();
    return;
   }
+  const oldUnread=state.me.chat_unread||0;
   const chatOnly=flags.chat&&flags.other===false;
   if(chatOnly)await refreshChatOnly();else await refresh(false);
   if(state.page==='messages'&&$('#chat-log')){const log=$('#chat-log'),atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<100;paintChat(log);if(atBottom)scrollChat();state.me.chat_unread=0;post('/notices/read?event=chat').catch(()=>{});}
-  else if(canRender)renderShell();
+  else {
+   if(chatOnly&&state.me.chat_unread>oldUnread){toast('收到一条新悄悄话');}
+   if(canRender)renderShell();
+  }
   /* 系统弹窗/锁屏通知已停用：手机端通知改由第三方渠道（企业微信等）+ 浏览器 Web Push 送达；在聊天页停留时消息即时标记已读，后端不再推送 */
  }catch{}
 }
 let sseRetry=0;
-function connectEvents(){clearTimeout(state.sseTimer);state.stream?.close();const es=new EventSource('/api/events');state.stream=es;es.onopen=()=>{sseRetry=0;};es.onmessage=e=>{let rev='',flags={refresh:true,chat:true,other:true};try{const d=JSON.parse(e.data||'{}');rev=d.rev||'';/* 老服务端没有这些字段，等于"整站都变了"，按兼容处理 */flags={refresh:d.refresh===undefined?true:!!d.refresh,chat:d.chat===undefined?true:!!d.chat,other:d.other===undefined?true:!!d.other};}catch{}scheduleServerEvent(rev,flags);};/* 断线兜底：浏览器只自动重连“可恢复”断线（readyState=CONNECTING）；致命断流（401/代理掐断）进 CLOSED 后永不自愈 → 指数退避手动重建，1s 起步、30s 封顶，连上即清零 */
+function connectEvents(){clearTimeout(state.sseTimer);state.stream?.close();const es=new EventSource('/api/events');state.stream=es;es.onopen=()=>{sseRetry=0;};es.onmessage=e=>{let rev='',flags={refresh:true,chat:true,other:true};try{const d=JSON.parse(e.data||'{}');rev=d.rev||'';flags={refresh:d.refresh===undefined?true:!!d.refresh,chat:d.chat===undefined?true:!!d.chat,other:d.other===undefined?true:!!d.other,peer:!!d.peer,watch:!!d.watch,typing:!!d.typing};if(d.typing&&typeof window.onTypingEvent==='function')window.onTypingEvent(d.typing);if(d.peer&&typeof window.onPeerEvent==='function')window.onPeerEvent(d);if(d.watch&&typeof window.onWatchEvent==='function')window.onWatchEvent(d);}catch{}scheduleServerEvent(rev,flags);};/* 断线兜底：浏览器只自动重连“可恢复”断线（readyState=CONNECTING）；致命断流（401/代理掐断）进 CLOSED 后永不自愈 → 指数退避手动重建，1s 起步、30s 封顶，连上即清零 */
 es.onerror=()=>{if(es.readyState!==EventSource.CLOSED)return;state.stream=null;clearTimeout(state.sseTimer);sseRetry=sseRetry?Math.min(sseRetry*2,30):1;state.sseTimer=setTimeout(()=>{if(state.me)connectEvents();},sseRetry*1000);};}
 /* 回前台：SSE 可能已被系统挂死（尤其安卓 WebView 后台冻结）→ 死流重建 + 立即补刷一轮，兜住后台错过的消息 */
 document.addEventListener('visibilitychange',()=>{if(document.hidden||!state.me)return;syncNativePush();if(!state.stream||state.stream.readyState===EventSource.CLOSED)connectEvents();if(!ntfyWs||ntfyWs.readyState!==WebSocket.OPEN)connectNtfy();handleServerEvent();});
@@ -3077,12 +3638,17 @@ window.addEventListener('focus',()=>{if(document.hidden||!state.me)return;if(!st
 window.addEventListener('online',async()=>{state.online=true;try{await refresh();connectEvents();syncNativePush();}catch{}});
 window.addEventListener('offline',()=>{state.online=false;toast('网络断开，未发送内容会保留');});
 window.addEventListener('hashchange',()=>{
- const page=location.hash.slice(1);
- if(page){if(page!==state.page)navigate(page);return;}
- /* 退回到"入栈时那条没有 hash 的初始记录"：它其实就是首页。
-    以前这里 page 为空直接跳过，表现为"按了返回，地址栏变了、界面一动不动"。
-    也不能调 navigate('home')——那会再压一条 #home，返回键又开始走回头路。
-    就地把它替换成 #home，再正常渲染。 */
- if(state.page!=='home'){history.replaceState(null,'',location.pathname+'#home');navigate('home');}
+ const raw=location.hash;
+ if(!raw||raw==='#'){
+  if(state.page!=='home'||state.tab||state.routeParam){
+   history.replaceState(null,'',location.pathname+'#home');
+   navigate('home','','',{fromHash:true,restoreScroll:true});
+  }
+  return;
+ }
+ const r=parseHashRoute(raw);
+ if(r.page!==state.page||r.tab!==state.tab||r.param!==(state.routeParam||'')){
+  navigate(r.page,r.tab,r.param,{fromHash:true,restoreScroll:true});
+ }
 });
 boot();

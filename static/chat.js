@@ -41,6 +41,7 @@ function chatRows() {
   const ops=(mine&&Date.now()/1000-r.created<120?`<button data-action="recall-chat" data-id="${r.id}">撤回</button>`:'')
    +`<button data-action="chat-reply" data-id="${r.id}">引用</button>`
    +`<button data-action="chat-pin" data-id="${r.id}">${r.body.pinned?'取消置顶':'置顶'}</button>`
+   +((r.media||[]).some(m=>String(m.mime||'').startsWith('audio/'))?`<button data-action="chat-asr" data-id="${r.id}">转文字</button>`:'')
    +`<button data-action="chat-to-draft" data-id="${r.id}">记入时光</button>`;
   /* 位置消息：body.location = {lat,lng}，点开用高德 URI 打开地图（不依赖任何 KEY） */
   const loc=r.body.location&&typeof r.body.location.lat==='number'&&typeof r.body.location.lng==='number'?r.body.location:null;
@@ -278,12 +279,12 @@ function messagesPage() {
    <button type="button" class="fn-tile" data-action="tool-wish"><span class="fn-ico">${icon('star')}</span><b>共同愿望</b></button>
    <button type="button" class="fn-tile" data-action="tool-ledger"><span class="fn-ico">${icon('book')}</span><b>共同账本</b></button>
    <button type="button" class="fn-tile" data-action="tool-period"><span class="fn-ico">${icon('heart')}</span><b>生理期</b></button>
-   <button type="button" class="fn-tile" data-nav="dashboard"><span class="fn-ico">${icon('grid')}</span><b>数据看板</b></button>
-   <button type="button" class="fn-tile" data-nav="weekly"><span class="fn-ico">${icon('clock')}</span><b>回忆周报</b></button>
-   <button type="button" class="fn-tile" data-nav="figure"><span class="fn-ico">${icon('film')}</span><b>情侣摆拍</b></button>
+   <button type="button" class="fn-tile" data-action="peer-go" data-id="today"><span class="fn-ico">${icon('location')}</span><b>报备中心</b></button>
+   <button type="button" class="fn-tile" data-action="tool-trips"><span class="fn-ico">${icon('calendar')}</span><b>双人旅记</b></button>
+   <button type="button" class="fn-tile" data-nav="watch"><span class="fn-ico">${icon('film')}</span><b>一起看</b></button>
   </div>
  </div>`;
- return `<section class="chat-panel${bgOn?' has-wallpaper':''}${immersive?' immersive':''}${skinAttrs.cls}"${skinAttrs.style}>${chatWallpaper()}<header class="chat-header"><button class="icon-btn" data-action="chat-back" aria-label="返回">${icon('back')}</button>${partner?avatar(partner.id):'<span class="avatar">♡</span>'}<div><h3>${partner?esc(partner.name):'等待另一半加入'}</h3><small>我们的悄悄话 · 仅彼此可见</small></div><button class="icon-btn" data-action="chat-search" aria-label="搜索消息" title="搜索消息" style="margin-left:auto">${icon('search')}</button><button class="icon-btn" data-action="chat-bg" aria-label="聊天背景" title="聊天背景">${icon('photo')}</button><button class="icon-btn" data-nav="imports" aria-label="聊天记录">${icon('book')}</button></header><div class="chat-body">${pinnedBar}${searchBar}<div id="chat-log" class="chat-log" aria-live="polite">${chatRows()}</div></div><div id="sticker-dock" class="sticker-dock" hidden></div>${replyBar}${composeBar}${fnPanel}<input id="chat-file" type="file" accept="image/*,video/*" multiple hidden><input id="chat-shot" type="file" accept="image/*" capture="environment" hidden></section>`;
+ return `<section class="chat-panel${bgOn?' has-wallpaper':''}${immersive?' immersive':''}${skinAttrs.cls}"${skinAttrs.style}>${chatWallpaper()}<header class="chat-header"><button class="icon-btn" data-action="chat-back" aria-label="返回">${icon('back')}</button>${partner?avatar(partner.id):'<span class="avatar">♡</span>'}<div><h3>${partner?esc(partner.name):'等待另一半加入'}</h3><small id="chat-peer-sub">我们的悄悄话 · 仅彼此可见</small></div><button class="icon-btn" data-action="chat-search" aria-label="搜索消息" title="搜索消息" style="margin-left:auto">${icon('search')}</button><button class="icon-btn" data-action="chat-bg" aria-label="聊天背景" title="聊天背景">${icon('photo')}</button><button class="icon-btn" data-nav="imports" aria-label="聊天记录">${icon('book')}</button></header><div class="chat-body">${pinnedBar}${searchBar}<div id="chat-log" class="chat-log" aria-live="polite">${chatRows()}</div></div><div id="sticker-dock" class="sticker-dock" hidden></div>${replyBar}${composeBar}${fnPanel}<input id="chat-file" type="file" accept="image/*,video/*" multiple hidden><input id="chat-shot" type="file" accept="image/*" capture="environment" hidden></section>`;
 }
 function scrollChat(){const log=$('#chat-log');if(log){log.scrollTop=log.scrollHeight;watchChatVideos(log);}}
 /* ── 消息区始终「贴着」底边那块 ─────────────────────────────────────────────
