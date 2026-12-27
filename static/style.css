@@ -2792,9 +2792,9 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
 }
 
 /* ── 2.9.2 相册排序 + 照片地图（规格 §2.2 / §3.3）──────────────────── */
-.album-sortbar{display:flex;align-items:center;gap:8px;margin:0 0 14px}
-.album-sortbar .album-sort-label{font-size:12px;color:var(--ink3,#8b8f9a)}
-.album-sortbar .tabs{margin:0}
+.album-viewbar{display:flex;align-items:center;gap:8px;margin:0 0 14px}
+.album-viewbar .album-sort-label{font-size:12px;color:var(--ink3,#8b8f9a)}
+.album-viewbar .tabs{margin:0}
 .album-loading{padding:40px 0;text-align:center;color:var(--ink3,#8b8f9a);font-size:13px}
 .album-more{padding:18px 0;text-align:center;color:var(--ink3,#8b8f9a);font-size:12px}
 
@@ -3059,7 +3059,7 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
 .album-lock-gate p{max-width:420px;margin:8px auto 18px}
 .photo-grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
 @media (max-width:640px){.photo-grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}}
-.album-sortbar{flex-wrap:wrap}
+.album-viewbar{flex-wrap:wrap}
 
 /* 双人旅记 */
 .trip-photo-thumb{width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-top:8px;display:block}
