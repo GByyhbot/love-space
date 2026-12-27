@@ -116,7 +116,7 @@
     const latestHtml = latest
       ? `<button type="button" class="peer-latest-line" data-action="peer-go" data-id="today">
           <span>${esc(latest.emoji || '💬')} <strong>${esc(peerName)}</strong>：${esc(latest.summary || '')}${latest.note ? ' · ' + esc(latest.note) : ''}</span>
-          <small>${fmtTime(latest.ts)}${latest.ack_emoji ? ' · 已回应 ' + esc(latest.ack_emoji) : ''}</small>
+          <small>${fmtTime(latest.ts)}${(latest.ack?.emoji || latest.ack_emoji) ? ' · 已回应 ' + esc(latest.ack?.emoji || latest.ack_emoji) : ''}</small>
         </button>`
       : `<button type="button" class="peer-latest-line" data-action="peer-go" data-id="today">
           <span>进入报备中心，查看 ${esc(peerName)} 的今日状态与回应</span>
@@ -390,7 +390,7 @@
                 <small class="meta">${fmtTime(ev.ts)}</small>
               </div>
               <p>${esc(ev.summary || '')}${ev.note ? '<br><span class="meta">' + esc(ev.note) + '</span>' : ''}${ev.place_name ? ' <span class="status-pill">' + esc(ev.place_name) + '</span>' : ''}</p>
-              ${ev.ack_emoji ? `<p class="meta">回应：${esc(ev.ack_emoji)}</p>` : ''}
+              ${(ev.ack?.emoji || ev.ack_emoji) ? `<p class="meta">回应：${esc(ev.ack?.emoji || ev.ack_emoji)}</p>` : ''}
               ${canAck ? `<div class="inline-actions">${['❤️', '🫂', '👍'].map((em) => `<button type="button" class="chip-btn" data-action="peer-ack" data-id="${esc(ev.id)}" data-emoji="${em}">${em}</button>`).join('')}</div>` : ''}
             </article>`;
           }).join('')

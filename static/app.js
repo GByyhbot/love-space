@@ -274,6 +274,10 @@ async function boot() {
   state.page = parsedInit.page;
   state.tab = parsedInit.tab;
   state.routeParam = parsedInit.param;
+  if(state.page==='backups'&&!state.me.user.admin){
+   state.page='settings';state.tab='';state.routeParam='';
+   history.replaceState(null,'',location.pathname+'#settings');
+  }
   await refreshData();
   await loadSpecial();
   /* 首屏进时光页：先画骨架屏再补数据。数据到达后 revealTimeline() 在骨架原地
@@ -448,7 +452,7 @@ function syncTopbarTitle(){
  if(!pill)return;
  pill.textContent=currentTitleText();
  const scrolled=(window.scrollY||0)>28;
- pill.classList.toggle('visible',isToolsSub()||scrolled);
+ pill.classList.toggle('visible',scrolled);
 }
 function wireDockGestures(sidebar){
  if(!sidebar||sidebar.dataset.dockGestures)return;
@@ -530,6 +534,7 @@ function renderShell() {
  if(!state.me.space.motion)root.classList.add('reduced-motion');
  applyFontScale();
  document.body.className=state.page==='messages'?('chat-full'+(chatBgIsPhoto()?' chat-immersive':'')):(state.page==='together'&&state.tab==='calendar'?'cal-full':(state.page==='figure'?'figure-full':''));
+ document.body.classList.toggle('peer-hub-active',state.page==='together'&&state.tab==='peer-report');
  if(parseFloat(document.documentElement.style.getPropertyValue('--kb-h'))>90)document.body.classList.add('kb-open');
  applyCustomColor(state.me.space.theme,state.me.space.custom_color);
  syncMetaThemeColor();
@@ -549,6 +554,7 @@ function renderShell() {
  syncShellChrome();
  renderPage();
  navPillSync(false);
+ requestAnimationFrame(()=>navPillSync(false));
  if(keepScroll>0&&!state._restoreScrollPending)window.scrollTo({top:keepScroll});
  syncStatusBar();
 }
@@ -739,8 +745,8 @@ async function loadSpecial(){
  // 设置页只要一行摘要；非管理员 /api/storage 会 403，所以只在 admin 时才请求。
  // 备份页那一路已经拉完整数据，这里命中缓存就够了。
  if(state.page==='settings'&&state.me.user.admin){try{state.storage=await api('/storage');}catch{state.storage=null;}}
- // 非管理员直接改 hash 进备份页时 /api/backups 会 403，别让整页崩掉
- if(state.page==='backups'){try{state.backups=await api('/backups');}catch{state.backups=[];}try{state.storage=await api('/storage');}catch{state.storage=null;}}
+ // 非管理员直接改 hash 进备份页时直接拦截，零敏感请求
+ if(state.page==='backups'&&state.me.user.admin){try{state.backups=await api('/backups');}catch{state.backups=[];}try{state.storage=await api('/storage');}catch{state.storage=null;}}
  if(state.page==='personal'&&state.tab==='trash')state.trash=await api('/records?trash=true&kind='+Object.keys(kindLabel).join(','));
  if(state.page==='imports'||state.page==='importdetail')state.imports=await api('/imports');
  if(state.page==='dashboard')state.dashboard=await api('/dashboard');

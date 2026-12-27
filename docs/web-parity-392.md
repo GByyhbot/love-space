@@ -21,21 +21,27 @@
 | Node 单元与公式测试 | `node --test tests/hpp_android_bridge.test.mjs tests/music_web.test.mjs` + 3 个 `period_*.mjs` | ✅ 全通过（5/5 + 全部生理期用例） |
 | Playwright 冒烟 | `python tests/e2e/smoke.py`（Edge） | ✅ 24/24 通过 |
 | pytest 全量 | `python -m pytest -q` | 879 passed, 6 skipped, 2 failed（仅 `test_hpp_runner_env_strips_secrets_and_blocks_code_gen` 与 `test_hpp_runner_end_to_end_with_aes_image_and_hls`，均因本机未安装 Deno 报 503 `SANDBOX_UNAVAILABLE`，CI 环境安装 Deno） |
+| 阶段 5 专项 E2E | `python tests/e2e/parity_392.py` | ✅ 53/53 通过（双账号闭环、相册锁、旅记 409、个人心愿、一起看同步、自动记账解析、非 admin 零请求重定向、手机/桌面浅深色截图、防重叠断言、SW v311 与退出清理） |
+| 阶段 5 `smoke.py` | `python tests/e2e/smoke.py` | ✅ 24/24 通过 |
 
-### 基线性能指标（`390×844`，改造前）
+### 性能对比（`390×844`，基线 `4d4cfea` vs 改造后 `?v=311`）
 
-| 指标 | 基线耗时 (ms) | `shellReused`（是否复用壳层 DOM） |
-|---|---:|---|
-| 首页首屏渲染 | 545.5 | — |
-| 切到时光 `timeline` | 71.8 | `false`（整壳重建） |
-| 切到相册 `albums` | 46.1 | `false`（整壳重建） |
-| 切到我们 `together` | 95.0 | `false`（整壳重建） |
-| 切到角落 `personal` | 59.9 | `false`（整壳重建） |
-| 切回首页 `home` | 31.7 | `false`（整壳重建） |
-| 打开设置 `settings` | 78.2 | — |
-| 从设置返回 `home` | 19.7 | — |
-| 打开私聊 `messages` | 24.8 | — |
-| 从私聊返回 `home` | 30.7 | — |
+| 指标 | 基线耗时 (ms) | 改造后耗时 (ms) | `shellReused` 对比 |
+|---|---:|---:|---|
+| 首页首屏渲染 | 545.5 | 392.5 | — |
+| 切到时光 `timeline` | 71.8 | 65.9 | `false` → `true` |
+| 切到相册 `albums` | 46.1 | 63.4 | `false` → `true` |
+| 切到我们 `together` | 95.0 | 43.2 | `false` → `true` |
+| 切到角落 `personal` | 59.9 | 44.1 | `false` → `true` |
+| 切回首页 `home` | 31.7 | 90.1 | `false` → `true` |
+
+### 视觉验收截图（位于已 `.gitignore` 的 `test-results/parity-392/`）
+- `mobile-home-light.png` / `mobile-home-dark.png`：手机端海岸手账满幅背景、无整条底板顶/底栏、选中项玻璃胶囊、快捷报备条
+- `mobile-peer-today.png`：报备中心四栏无底板导航、`+` 悬浮互动按钮、浏览器平台说明
+- `mobile-trip-detail.png`：双人旅记详情页（5 子页签 + 天数选择 + 单行顶栏返回）
+- `mobile-watch.png`：一起看房间 16:9 舞台与同步控制条
+- `mobile-settings.png`：Apple 分组风格设置主页与彩色圆角徽章
+- `desktop-home-light.png` / `desktop-home-dark.png` / `desktop-together-dark.png`：桌面双栏布局与深浅色主题
 
 ---
 

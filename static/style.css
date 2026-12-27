@@ -2911,14 +2911,20 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
 .platform-note{display:flex;gap:8px;align-items:flex-start;padding:10px 13px;border-radius:14px;background:var(--amber-soft);color:var(--amber);font-size:var(--fs-sm);line-height:1.5;margin-bottom:13px}
 .platform-note .icon{width:16px;height:16px;margin-top:2px;flex-shrink:0}
 
+/* 桌面端与移动端顶栏均无整条底板 */
+.topbar{background:transparent!important;border:0!important;box-shadow:none!important}
+.desktop-date{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
 /* 移动端无整条底板 + 选中项玻璃胶囊 + 顶底防遮挡边缘 */
 @media (max-width:640px){
+  .topbar .desktop-date{display:none!important}
+  .hero .hero-art.hero-coast{inset:0!important;width:100%!important;height:100%!important;padding:0!important;opacity:1!important;object-fit:cover!important;object-position:62.5% 62%!important}
   .nav .nav-compose-desktop,.nav .nav-fab{display:none!important}
   /* 顶栏：去掉整条底板，仅右侧按钮组与滚动后的左标题胶囊呈玻璃态 */
-  .topbar{position:fixed;top:0;left:0;right:0;z-index:22;margin:0;padding:calc(6px + var(--safe-top, env(safe-area-inset-top, 0px))) calc(12px + env(safe-area-inset-right, 0px)) 6px calc(12px + env(safe-area-inset-left, 0px));background:transparent;border:0;box-shadow:none;pointer-events:none;min-height:calc(var(--shell-top-h) + var(--safe-top, env(safe-area-inset-top, 0px)))}
+  .topbar{position:fixed;top:0;left:0;right:0;z-index:22;margin:0;padding:calc(6px + var(--safe-top, env(safe-area-inset-top, 0px))) calc(12px + env(safe-area-inset-right, 0px)) 6px calc(12px + env(safe-area-inset-left, 0px));background:transparent!important;border:0!important;box-shadow:none!important;pointer-events:none;min-height:calc(var(--shell-top-h) + var(--safe-top, env(safe-area-inset-top, 0px)))}
   .topbar-left,.topbar-right,.topbar-back,.topbar-right-capsule{pointer-events:auto}
   .topbar-title-pill{display:inline-flex}
-  .topbar.has-back .topbar-title-pill{opacity:1;transform:translateY(0);pointer-events:auto}
+  .topbar.has-back .topbar-right-capsule #dark-toggle,.topbar.has-back .topbar-right-capsule [data-action="open-search"]{display:none}
   .topbar-back{background:var(--glass-pill-bg);border:1px solid var(--glass-pill-line);box-shadow:var(--glass-pill-shadow);backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25);color:var(--ink)}
   .topbar-right-capsule{gap:4px;padding:3px 5px;border-radius:999px;background:var(--glass-pill-bg);border:1px solid var(--glass-pill-line);box-shadow:var(--glass-pill-shadow);backdrop-filter:blur(12px) saturate(1.25);-webkit-backdrop-filter:blur(12px) saturate(1.25)}
   .topbar-right-capsule .icon-btn{width:38px;height:38px;background:transparent;border-color:transparent;box-shadow:none}
@@ -2927,6 +2933,7 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
   .topbar .account-menu>summary{width:36px;height:36px;padding:1px;border:1px solid var(--glass-pill-line);background:transparent}
   .topbar-right .pill{display:none}
   body.chat-full .topbar,body.chat-full .sidebar,body.chat-full .composer-scrim,body.chat-full .shell-edge-top,body.chat-full .shell-edge-bottom{display:none!important}
+  body.peer-hub-active .sidebar{display:none!important}
 
   /* 顶部和底部柔和渐变遮挡带：让滚动内容柔和隐没，绝不穿插到标题和底部标签之下 */
   .shell-edge-top{display:block;top:0;height:calc(var(--shell-top-h) + var(--safe-top, env(safe-area-inset-top, 0px)) + 16px);background:linear-gradient(180deg,var(--canvas-top) 0%,var(--canvas-top) 52%,transparent 100%)}
@@ -2939,7 +2946,8 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
   .shell.cal-full .main{padding-bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 12px)}
 
   /* 底部 5 栏 Dock：彻底去掉整条底板（无实色/边框/阴影），仅选中项呈液态玻璃胶囊 */
-  .sidebar{inset:auto calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));width:auto;height:auto;padding:2px 4px 4px;border:0;border-radius:24px;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;z-index:26;transition:background .24s var(--ease),box-shadow .24s var(--ease),padding .24s var(--ease)}
+  :root .sidebar:not(.drawer-open),:root.dark .sidebar:not(.drawer-open){background:transparent!important;border:0!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+  .sidebar{inset:auto calc(8px + env(safe-area-inset-right, 0px)) calc(8px + env(safe-area-inset-bottom, 0px)) calc(8px + env(safe-area-inset-left, 0px));width:auto;height:auto;padding:2px 4px 4px;border:0;border-radius:24px;background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none;box-shadow:none;z-index:26;transition:padding .24s var(--ease)}
   .sidebar.drawer-open{background:var(--glass-pill-bg);border:1px solid var(--glass-pill-line);box-shadow:0 16px 40px rgba(0,0,0,.20);backdrop-filter:blur(20px) saturate(1.35);-webkit-backdrop-filter:blur(20px) saturate(1.35);padding:12px 10px 8px}
   .dock-handle-row{display:flex;align-items:center;justify-content:center;width:100%;height:14px;padding:0;margin-bottom:2px;cursor:pointer;background:transparent}
   .dock-handle-bar{width:38px;height:4.5px;border-radius:999px;background:rgba(28,22,30,.28);transition:width .2s var(--ease),background .2s var(--ease)}
@@ -3011,17 +3019,18 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
 .peer-latest-line{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin-top:10px;padding:9px 12px;border-radius:12px;background:var(--soft);font-size:var(--fs-sm);color:var(--ink);text-align:left}
 .peer-latest-line small{color:var(--muted);white-space:nowrap}
 
-.peer-hub-page{padding-bottom:84px}
+.peer-hub-page{padding-bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 32px)}
 .peer-date-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
 .peer-bottom-dock{display:flex;justify-content:space-around;gap:6px;padding:8px 6px;margin-top:14px;background:transparent;border:0;box-shadow:none}
 .peer-bottom-dock button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;border-radius:16px;font-size:11px;font-weight:600;color:var(--ink-2);background:transparent;transition:all var(--speed)}
 .peer-bottom-dock button.active{color:var(--primary-dark);font-weight:700;background:var(--dock-selected-bg);border:1px solid var(--dock-selected-line);box-shadow:var(--dock-selected-shadow)}
 :root.dark .peer-bottom-dock button.active{color:#fff}
 .peer-bottom-dock .icon{width:20px;height:20px}
+.peer-fab{position:fixed;right:20px;bottom:28px;width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);box-shadow:0 8px 22px -4px var(--primary),0 2px 8px rgba(0,0,0,.22);z-index:20}
 @media (max-width:640px){
-  .peer-bottom-dock{position:sticky;bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 6px);z-index:12;margin-top:8px}
+  .peer-bottom-dock{position:fixed;left:8px;right:8px;bottom:calc(8px + env(safe-area-inset-bottom, 0px));z-index:26;margin:0;padding:4px;background:transparent;border:0;box-shadow:none}
+  .peer-fab{right:18px;bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 18px)}
 }
-.peer-fab{position:fixed;right:20px;bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 74px);width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);box-shadow:0 8px 22px -4px var(--primary),0 2px 8px rgba(0,0,0,.22);z-index:20}
 .peer-fab:active{transform:scale(.94)}
 .peer-poke-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .peer-poke-btn{justify-content:center;min-height:44px}
