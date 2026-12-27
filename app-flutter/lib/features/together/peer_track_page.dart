@@ -502,7 +502,7 @@ class _PeerTrackPageState extends ConsumerState<PeerTrackPage> {
           16,
           topInset + 12,
           16,
-          widget.embedded ? Spacing.pageBottom + 80 : Spacing.pageBottom,
+          widget.embedded ? Spacing.pageBottom + 16 : Spacing.pageBottom,
         ),
         children: [
           _topBar(theme, cs),

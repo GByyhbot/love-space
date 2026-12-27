@@ -164,7 +164,7 @@ class _PeerPhonePageState extends ConsumerState<PeerPhonePage>
             16,
             topInset + 12,
             16,
-            widget.embedded ? Spacing.pageBottom + 64 : Spacing.pageBottom,
+            Spacing.pageBottom,
           ),
           children: [
             _topBar(theme, cs, side),
