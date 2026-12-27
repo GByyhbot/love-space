@@ -100,19 +100,44 @@ Widget _wrap(Widget child) {
 }
 
 void main() {
+  testWidgets('报备四页签的正文在 Dock 上方截止，底栏没有整条玻璃底板', (tester) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.padding = const FakeViewPadding(top: 32, bottom: 24);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(_wrap(const PeerHubPage(initialTab: 0)));
+    await tester.pump();
+    for (var index = 0; index < 4; index++) {
+      await tester.tap(find.byKey(Key('peer-hub-tab-$index')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      final bar = tester.widget<AppleGlassAppBar>(
+        find.byType(AppleGlassAppBar),
+      );
+      expect(bar.clearCapsules, isTrue);
+      final dock = find.byKey(const Key('peer-hub-tabbar'));
+      final viewport = find.byKey(const Key('peer-hub-viewport'));
+      expect(tester.getTopLeft(viewport).dy, 32 + kToolbarHeight);
+      expect(
+        tester.getBottomLeft(viewport).dy,
+        lessThanOrEqualTo(tester.getTopLeft(dock).dy),
+      );
+      expect(
+        find.ancestor(of: dock, matching: find.byType(LiquidGlassSurface)),
+        findsNothing,
+      );
+      expect(tester.widget(dock), isA<Padding>());
+      expect(tester.getBottomLeft(dock).dy, lessThanOrEqualTo(780 - 24));
+      expect(tester.takeException(), isNull);
+    }
+  });
+
   testWidgets('PeerHubPage 默认打开今日页签时不创建轨迹页；切到轨迹页签后创建并保活',
       (tester) async {
     await tester.pumpWidget(_wrap(const PeerHubPage(initialTab: 0)));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
 
-    final bar = tester.widget<AppleGlassAppBar>(find.byType(AppleGlassAppBar));
-    expect(bar.clearCapsules, isTrue);
-    final dock = tester.widget<LiquidGlassSurface>(
-      find.byKey(const Key('peer-hub-tabbar')),
-    );
-    expect(dock.tint, Colors.transparent);
-    expect(dock.showTopSheen, isFalse);
     expect(find.byType(PeerReportPage), findsOneWidget);
     expect(find.byType(PeerTrackPage), findsNothing,
         reason: '未选中轨迹页签前不得创建轨迹页及其 AndroidView');

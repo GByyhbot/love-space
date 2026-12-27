@@ -81,32 +81,33 @@ class ApplePageBackground extends StatelessWidget {
   const ApplePageBackground({super.key, required this.child});
   final Widget child;
 
+  // An opaque canvas keeps the same depth when glass effects are disabled.
+  // The accent only nudges the warm and cool endpoints, even for grey seeds.
+  static LinearGradient gradientFor(ThemeData theme) {
+    final cs = theme.colorScheme;
+    final dark = theme.brightness == Brightness.dark;
+    return LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      stops: const [0, .40, 1],
+      colors: [
+        Color.alphaBlend(
+          cs.primary.withValues(alpha: dark ? .06 : .03),
+          dark ? const Color(0xff30242f) : const Color(0xfff7ded9),
+        ),
+        appleCanvasColor(theme),
+        Color.alphaBlend(
+          cs.secondary.withValues(alpha: .02),
+          dark ? const Color(0xff14262c) : const Color(0xffd5eeee),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final cs = theme.colorScheme;
-    final base = appleCanvasColor(theme);
-    if (GlassThemeExtension.of(context).effectiveReduceTransparency(context)) {
-      return ColoredBox(color: base, child: child);
-    }
     return DecoratedBox(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          stops: const [0, 0.32, 1],
-          colors: [
-            Color.alphaBlend(
-              cs.primary.withValues(alpha: theme.brightness == Brightness.dark ? .08 : .10),
-              base,
-            ),
-            base,
-            theme.brightness == Brightness.dark
-                ? Color.alphaBlend(cs.secondary.withValues(alpha: .025), base)
-                : const Color(0xffe2efef),
-          ],
-        ),
-      ),
+      decoration: BoxDecoration(gradient: gradientFor(Theme.of(context))),
       child: child,
     );
   }

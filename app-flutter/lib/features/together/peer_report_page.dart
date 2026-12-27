@@ -325,7 +325,7 @@ class _PeerReportPageState extends ConsumerState<PeerReportPage>
             16,
             topInset + 12,
             16,
-            widget.embedded ? Spacing.pageBottom + 64 : Spacing.pageBottom + 16,
+            widget.embedded ? Spacing.pageBottom : Spacing.pageBottom + 16,
           ),
           children: [
             _sideToggle(theme, cs),

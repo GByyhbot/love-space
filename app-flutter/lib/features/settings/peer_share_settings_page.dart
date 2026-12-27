@@ -345,7 +345,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final s = _settings;
-    final topInset = widget.embedded ? glassPageTopInset(context) : 0.0;
+    final topInset = widget.embedded ? ShellChromeScope.topInsetOf(context) : 0.0;
     final body = SafeArea(
         top: !widget.embedded,
         child: s == null
@@ -365,7 +365,7 @@ class _PeerShareSettingsPageState extends ConsumerState<PeerShareSettingsPage>
                   16,
                   topInset + 12,
                   16,
-                  widget.embedded ? Spacing.pageBottom + 64 : Spacing.pageBottom,
+                  Spacing.pageBottom,
                 ),
                 children: [
                   _statusStrip(theme, cs, s),

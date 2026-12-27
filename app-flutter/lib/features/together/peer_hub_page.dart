@@ -2,7 +2,7 @@
 ///
 /// 一屏四页签：`今日 / 轨迹 / 手机 / 设置`，使用 [IndexedStack] 常驻状态：
 /// · 顶栏：固定真毛玻璃 [AppleGlassAppBar]（返回键 + 当前页签标题 + 右侧副题）；
-/// · 底栏：固定液态玻璃四页签导航栏（[LiquidGlassSurface]，与 V3 原型一致）；
+/// Bottom navigation shares the canvas. Only the selected tab paints glass.
 /// · 悬浮 `+` 互动钮：今日 / 轨迹 / 手机三页可见（设置页隐藏，与 V3 原型一致），
 ///   点开「想 TA 一下」互动抽屉 [showPeerPokeSheet]。
 ///
@@ -17,12 +17,9 @@ import 'package:go_router/go_router.dart';
 
 import '../../core/theme/glass_luminance.dart';
 import '../../core/theme/glass_theme.dart';
-import '../../core/theme/glass_tokens.dart';
-import '../../core/theme/liquid_glass_shader.dart';
 import '../../core/theme/tokens.dart';
 import '../../core/ui/apple_ui.dart';
 import '../../core/ui/motion_indexed_stack.dart';
-import '../../core/ui/liquid_glass.dart';
 import '../../core/ui/pressable_scale.dart';
 import '../settings/peer_share_settings_page.dart';
 import '../shell/web_chrome.dart'
@@ -80,15 +77,6 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
   /// 轨迹页是否处于全屏（全屏时隐藏本壳的返回栏 / 底栏 / 悬浮 +）。
   bool _trackFullscreen = false;
 
-  late final ValueNotifier<LiquidGlassLensState> _lensNotifier =
-      ValueNotifier<LiquidGlassLensState>(LiquidGlassLensState.none);
-
-  @override
-  void dispose() {
-    _lensNotifier.dispose();
-    super.dispose();
-  }
-
   void _setTab(int index) {
     final next = index.clamp(0, 3);
     if (next == _tab) return;
@@ -128,6 +116,15 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
     final meta = _tabs[_tab];
     final hideChrome = _trackFullscreen && _tab == 1;
 
+    final dockHeight = bottomPad + ChromeMetrics.dockInset +
+        ChromeMetrics.navItemHeight + ChromeMetrics.dockPadding * 2;
+    final canvas = ApplePageBackground.gradientFor(theme);
+    final bodyHeight = MediaQuery.sizeOf(context).height;
+    final edge = Color.lerp(
+      canvas.colors[1],
+      canvas.colors.last,
+      (1 - dockHeight / (bodyHeight * (1 - canvas.stops![1]))).clamp(0.0, 1.0),
+    )!;
     return GlassBackdropHost(
       trigger: _tab,
       fallbackColor: appleCanvasColor(theme),
@@ -188,17 +185,48 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
             Positioned.fill(
               child: GlassBackdropContent(
                 child: ApplePageBackground(
-                  child: ShellChromeScope(
-                    topInset: hideChrome ? 0.0 : topInset,
-                    child: MotionIndexedStack(
-                      index: _tab,
-                      motion: _tab != 1,
-                      children: [for (var i = 0; i < 4; i++) _buildTab(i)],
+                  child: Padding(
+                    padding: EdgeInsets.only(
+                      top: hideChrome ? 0 : topInset,
+                      bottom: hideChrome ? 0 : dockHeight,
+                    ),
+                    child: ClipRect(
+                      key: const Key('peer-hub-viewport'),
+                      child: ShellChromeScope(
+                        topInset: 0,
+                        child: MotionIndexedStack(
+                          index: _tab,
+                          motion: _tab != 1,
+                          children: [for (var i = 0; i < 4; i++) _buildTab(i)],
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
+            if (!hideChrome &&
+                !GlassThemeExtension.of(context).effectiveReduceTransparency(context))
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: dockHeight,
+                height: 20,
+                child: IgnorePointer(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          edge.withValues(alpha: 0),
+                          edge,
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             // V3 悬浮 `+` 互动按钮（今日 / 轨迹 / 手机三页展示，设置页隐藏）
             if (_tab != 3 && !hideChrome)
               Positioned(
@@ -239,25 +267,19 @@ class _PeerHubPageState extends ConsumerState<PeerHubPage> {
                   ),
                 ),
               ),
-            // V3 底部四页签液态玻璃导航栏（全屏时让位；与主壳 Dock 同口径真模糊晶透玻璃，避免正文文字锐利穿透撞车）
+            // Keep the dock clear even when list text scrolls to its edge.
             if (!hideChrome)
               Positioned(
                 left: ChromeMetrics.dockInset,
                 right: ChromeMetrics.dockInset,
                 bottom: bottomPad + ChromeMetrics.dockInset,
-                child: LiquidGlassSurface(
+                child: Padding(
                   key: const Key('peer-hub-tabbar'),
-                  role: GlassRole.dock,
-                  tint: Colors.transparent,
-                  showTopSheen: false,
-                  borderRadius: BorderRadius.circular(ChromeMetrics.dockRadius),
                   padding: const EdgeInsets.all(ChromeMetrics.dockPadding),
-                  lensListenable: _lensNotifier,
                   child: DockSelectionTrack(
                     count: _tabs.length,
                     selection: _tab,
                     onSelect: _setTab,
-                    lensNotifier: _lensNotifier,
                     child: Row(
                       children: [
                         for (var i = 0; i < _tabs.length; i++)
