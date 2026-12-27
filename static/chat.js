@@ -5,7 +5,7 @@
 
    ⚠️ 和 app.js 共享全局作用域（两个都是 classic script，没走 ES module），
    $ / esc / api / state / icon / openModal 直接用。不用 module 的原因见 app.js 首部。
-   ⚠️ 必须排在 app.js 之前加载：app.js 末尾的 boot() 会调 messagesPage()/chatRows()。
+   ⚠️ 必须排在 app.js 之前加载：app.js 末尾的 boot() 会调 messagesPageModel()/chatRows()。
    ⚠️ 新增本类文件要同步 static/sw.js 的 BUNDLES，否则旧 worker 拿不到。
 
    留在 app.js 的两段（有意为之，别搬过来）：
@@ -237,55 +237,10 @@ function chatSkinAttrs(){
      互换时把两张图对调即可，不用另生成素材。 */
  const swap=chatSkinSwap(), left=swap?mirror:skin, right=swap?skin:mirror;
  return {cls:' skin-on'+(chatSkinFg()==='light'?' skin-light':''),
-         style:` style="--skin:url('/api/bubbles/${esc(left)}');--skin-r:url('/api/bubbles/${esc(right)}')"`};
+         style:`--skin:url('/api/bubbles/${esc(left)}');--skin-r:url('/api/bubbles/${esc(right)}')`};
 }
 
-function messagesPage() {
- const partner=state.me.users.find(u=>u.id!==state.me.user.id);
- const immersive=chatBgIsPhoto(),bgOn=!!myChatBg().bg,skinAttrs=chatSkinAttrs();
- /* 置顶条只显示最新的一条，点开跳过去；多条时给个总数，不挤占聊天区 */
- const pinned=recordsOf('chat').filter(r=>r.body.pinned&&!r.body.recalled).sort((a,b)=>b.created-a.created);
- const pinnedBar=pinned.length?`<button type="button" class="chat-pinned" data-action="chat-jump" data-id="${pinned[0].id}"><span class="cp-tag">📌 置顶</span><span class="cp-text">${esc((pinned[0].body.content||'一条附件').slice(0,42))}</span>${pinned.length>1?`<i>共 ${pinned.length} 条</i>`:''}</button>`:'';
- const searchBar=state.chatSearch?`<div class="chat-search-bar"><span>筛选「${esc(state.chatSearch)}」</span><button type="button" data-action="chat-search-clear">清除</button></div>`:'';
- const replyBar=state.chatReply?`<div class="chat-reply-bar"><i class="crb-mark" aria-hidden="true">↩</i><span>引用：${esc(state.chatReply.text||'一条消息')}</span><button type="button" class="icon-btn" data-action="chat-reply-cancel" aria-label="取消引用">${icon('close')}</button></div>`:'';
- /* ── 输入栏：中间胶囊输入框，右侧语音 / 表情 / 更多 ──────────
-    有文字时语音按钮让位给发送按钮（form.has-text 控制）。 */
- const composeBar=`<form id="chat-form" class="chat-compose">
-  <div class="compose-field"><textarea id="chat-text" name="content" placeholder="发消息" rows="1" maxlength="20000" aria-label="聊天内容" autocomplete="off" enterkeyhint="send"></textarea></div>
-  <button type="button" class="compose-ib compose-mic" data-action="chat-voice" aria-label="发语音" title="发语音">${icon('mic')}</button>
-  <button type="button" class="compose-ib compose-emoji" data-action="sticker-panel" aria-label="表情" title="表情">${icon('smile')}</button>
-  <button type="button" class="compose-ib compose-plus" data-action="chat-fn" aria-label="更多" title="更多" aria-expanded="false">${icon('plus')}${icon('close')}</button>
-  <button class="compose-send" type="submit" aria-label="发送消息" title="发送">${icon('send')}</button>
- </form>`;
- /* 面板只有网格：上方输入栏已经有一模一样的语音/表情/关闭，再加一行头就是重复。
-     点 ⊕ 再点一次即可收起，选完任一项也会自动收起。
-     16 个格子（4 行 × 4 个）按「发什么 → 分享什么 → 一起记什么 → 更多」四段分组，
-     每行语义一致，手指形成肌肉记忆后不用找。标签一律 ≤4 字且不换行（见 style.css
-     的 .fn-tile b），换行会让某一排比别的排高、四行总高跟着抖。
-     ⚠️ 加格子必须同步改 chat.js 的 fnHeight()：面板高度是按 .fn-grid 的实测高度算的，
-     内容一多，高度自动跟着长，不用手写数字 —— 但也别再加到 5 行，会高过键盘。 */
- const fnPanel=`<div id="chat-fn" class="fn-panel" hidden>
-  <div class="fn-grid">
-   <button type="button" class="fn-tile" data-action="chat-pick" data-id="media"><span class="fn-ico">${icon('image')}</span><b>相册</b></button>
-   <button type="button" class="fn-tile" data-action="chat-pick" data-id="camera"><span class="fn-ico">${icon('camera')}</span><b>拍摄</b></button>
-   <button type="button" class="fn-tile" data-action="chat-voice"><span class="fn-ico">${icon('mic')}</span><b>语音</b></button>
-   <button type="button" class="fn-tile" data-action="sticker-panel"><span class="fn-ico">${icon('smile')}</span><b>表情</b></button>
-   <button type="button" class="fn-tile" data-action="chat-locate"><span class="fn-ico">${icon('location')}</span><b>位置</b></button>
-   <button type="button" class="fn-tile" data-action="chat-song"><span class="fn-ico">${icon('music')}</span><b>音乐</b></button>
-   <button type="button" class="fn-tile" data-action="chat-search"><span class="fn-ico">${icon('search')}</span><b>搜消息</b></button>
-   <button type="button" class="fn-tile" data-action="chat-bg"><span class="fn-ico">${icon('photo')}</span><b>聊天背景</b></button>
-   <button type="button" class="fn-tile" data-action="tool-calendar"><span class="fn-ico">${icon('calendar')}</span><b>共同年历</b></button>
-   <button type="button" class="fn-tile" data-action="tool-quest"><span class="fn-ico">${icon('check')}</span><b>恋爱清单</b></button>
-   <button type="button" class="fn-tile" data-action="tool-wish"><span class="fn-ico">${icon('star')}</span><b>共同愿望</b></button>
-   <button type="button" class="fn-tile" data-action="tool-ledger"><span class="fn-ico">${icon('book')}</span><b>共同账本</b></button>
-   <button type="button" class="fn-tile" data-action="tool-period"><span class="fn-ico">${icon('heart')}</span><b>生理期</b></button>
-   <button type="button" class="fn-tile" data-action="peer-go" data-id="today"><span class="fn-ico">${icon('location')}</span><b>报备中心</b></button>
-   <button type="button" class="fn-tile" data-action="tool-trips"><span class="fn-ico">${icon('calendar')}</span><b>双人旅记</b></button>
-   <button type="button" class="fn-tile" data-nav="watch"><span class="fn-ico">${icon('film')}</span><b>一起看</b></button>
-  </div>
- </div>`;
- return `<section class="chat-panel${bgOn?' has-wallpaper':''}${immersive?' immersive':''}${skinAttrs.cls}"${skinAttrs.style}>${chatWallpaper()}<header class="chat-header"><button class="icon-btn" data-action="chat-back" aria-label="返回">${icon('back')}</button>${partner?avatar(partner.id):'<span class="avatar">♡</span>'}<div><h3>${partner?esc(partner.name):'等待另一半加入'}</h3><small id="chat-peer-sub">我们的悄悄话 · 仅彼此可见</small></div><button class="icon-btn" data-action="chat-search" aria-label="搜索消息" title="搜索消息" style="margin-left:auto">${icon('search')}</button><button class="icon-btn" data-action="chat-bg" aria-label="聊天背景" title="聊天背景">${icon('photo')}</button><button class="icon-btn" data-nav="imports" aria-label="聊天记录">${icon('book')}</button></header><div class="chat-body">${pinnedBar}${searchBar}<div id="chat-log" class="chat-log" aria-live="polite">${chatRows()}</div></div><div id="sticker-dock" class="sticker-dock" hidden></div>${replyBar}${composeBar}${fnPanel}<input id="chat-file" type="file" accept="image/*,video/*" multiple hidden><input id="chat-shot" type="file" accept="image/*" capture="environment" hidden></section>`;
-}
+function messagesPageModel(){return {state,chatBgIsPhoto,myChatBg,chatSkinAttrs,recordsOf,esc,icon,chatWallpaper,avatar};}
 function scrollChat(){const log=$('#chat-log');if(log){log.scrollTop=log.scrollHeight;watchChatVideos(log);}}
 /* ── 消息区始终「贴着」底边那块 ─────────────────────────────────────────────
    输入栏下面那块（键盘 / 功能面板 / 表情 dock）一变高变矮，消息区的 clientHeight
@@ -969,7 +924,7 @@ function syncBubblePick(){
   /* 预览必须跟聊天页用同一套左右规则，否则"预览看着对、进去反了" */
   const mirror=on?bpPick.replace(/\.png$/,'-r.png'):'';
   const left=bpSwap?mirror:bpPick, right=bpSwap?bpPick:mirror;
-  const style=on?` style="--skin:url('/api/bubbles/${esc(left)}');--skin-r:url('/api/bubbles/${esc(right)}')"`:'';
+  const style=on?` style="--skin:url('/api/bubbles/${esc(left)}');--skin-r:url('/api/bubbles/${esc(right)}')`:'';
   pv.innerHTML=`<div class="bp-preview-row"><div class="bp-bubble${cls}"${style}>今天下班去买菜，回来给你做番茄牛腩，路上有点堵</div></div>`
    +`<div class="bp-preview-row mine"><div class="bp-bubble mine${cls}"${style}>好呀，路上慢点</div></div>`;
  }

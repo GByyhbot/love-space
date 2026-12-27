@@ -136,12 +136,14 @@
   }
 
   async function loadPeerHome() {
-    if (!state.me) return;
+    if (!state.me || state.me.users.length<2) return;
+    const active = navigation.current();
     try {
       const [pr, ev] = await Promise.all([
         api('/peer/report-presets').catch(() => ({ presets: FALLBACK_PRESETS })),
         api('/peer/events?date=' + encodeURIComponent(today())).catch(() => null),
       ]);
+      if(!active())return;
       P.presets = pr?.presets?.length ? pr.presets : FALLBACK_PRESETS;
       const peerManual = (ev?.peer?.events || []).find((x) => x.type === 'manual_report');
       P.homeSummary = { latestPeerEvent: peerManual || null };
@@ -240,12 +242,21 @@
     return 'today';
   }
 
+  let peerRequest=0;
   async function loadPeerTabData(forceRender = false) {
-    if (!state.me || P.loading) return;
+    if (!state.me) return;
+    const active=navigation.current(), request=++peerRequest;
+    const current=()=>request===peerRequest && active();
+    P.unpaired=state.me.users.length<2;
+    if(P.unpaired){
+      P.error='邀请另一半加入空间后，就能查看彼此的报备。';
+      if(forceRender)renderPage();
+      return;
+    }
     const tab = currentPeerTab();
     const day = peerDay();
-    P.loading = true;
-    P.error = '';
+    const patch={};
+    patch.error = '';
     try {
       if (tab === 'today') {
         const [st, ev, sd, tr] = await Promise.all([
@@ -254,15 +265,15 @@
           api('/peer/state-daily?date=' + encodeURIComponent(day)),
           api('/peer/track?date=' + encodeURIComponent(day)).catch(() => null),
         ]);
-        P.status = st; P.events = ev; P.stateDaily = sd; P.track = tr;
+        patch.status = st; patch.events = ev; patch.stateDaily = sd; patch.track = tr;
       } else if (tab === 'track') {
         const [tr, st] = await Promise.all([
           api('/peer/track?date=' + encodeURIComponent(day)),
           api('/peer/status'),
         ]);
-        P.track = tr; P.status = st;
+        patch.track = tr; patch.status = st;
       } else if (tab === 'phone') {
-        P.usage = await api('/peer/usage-daily?date=' + encodeURIComponent(day));
+        patch.usage = await api('/peer/usage-daily?date=' + encodeURIComponent(day));
       } else if (tab === 'settings' || tab === 'sensitive') {
         const [cfg, places, audit, pr] = await Promise.all([
           api('/peer/settings'),
@@ -270,22 +281,23 @@
           api('/peer/policy-audit?limit=100'),
           api('/peer/report-presets'),
         ]);
-        P.settings = cfg; P.places = places; P.audit = audit; P.presets = pr?.presets || FALLBACK_PRESETS;
+        patch.settings = cfg; patch.places = places; patch.audit = audit; patch.presets = pr?.presets || FALLBACK_PRESETS;
       } else if (tab === 'preview') {
         const [cfg, usage, tr] = await Promise.all([
           api('/peer/settings'),
           api('/peer/usage-daily?date=' + encodeURIComponent(day)),
           api('/peer/track?date=' + encodeURIComponent(day)),
         ]);
-        P.settings = cfg; P.usage = usage; P.track = tr;
+        patch.settings = cfg; patch.usage = usage; patch.track = tr;
       }
     } catch (e) {
-      P.error = e.message || '报备数据拉取失败';
+      patch.error = e.message || '报备数据拉取失败';
     } finally {
-      P.loading = false;
+      if (!current()) return;
+      Object.assign(P,patch);
       if (forceRender && state.page === 'together' && state.tab === 'peer-report') {
         renderPage();
-        if (currentPeerTab() === 'track') initTrackMap();
+
       }
     }
   }
@@ -302,7 +314,7 @@
   function dateBar() {
     const cur = peerDay();
     const days = [];
-    for (let i = -6; i <= 0; i++) {
+    for (let i = 0; i >= -6; i--) {
       const d = fmtDay(i);
       days.push({ d, label: i === 0 ? '今天' : i === -1 ? '昨天' : d.slice(5) });
     }
@@ -312,19 +324,6 @@
       </div>
       <input type="date" id="peer-date-input" value="${cur}" max="${today()}" aria-label="选择日期" style="width:auto;min-height:36px;padding:4px 8px">
     </div>`;
-  }
-
-  function peerSubDock(activeTab) {
-    const norm = activeTab === 'preview' || activeTab === 'sensitive' ? 'settings' : activeTab;
-    const tabs = [
-      ['today', 'location', '今日'],
-      ['track', 'calendar', '轨迹'],
-      ['phone', 'phone', '手机'],
-      ['settings', 'gear', '设置'],
-    ];
-    return `<nav class="peer-bottom-dock" aria-label="报备中心导航">
-      ${tabs.map(([id, ico, label]) => `<button type="button" class="${norm === id ? 'active' : ''}" data-action="peer-tab" data-id="${id}">${icon(ico)}<span>${label}</span></button>`).join('')}
-    </nav>`;
   }
 
   /* ── Tab 0: 今日 ─────────────────────────────────────────── */
@@ -450,6 +449,7 @@
       host.innerHTML = `<p class="meta" style="padding:16px">${esc(e.message || '地图组件加载失败')}</p>`;
       return;
     }
+    if (!host.isConnected) return;
     if (P.map) { try { P.map.remove(); } catch {} P.map = null; P.marker = null; }
     P.map = L.map(host, { center: [34.5, 108.9], zoom: 4, attributionControl: false });
     L.tileLayer('https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}', { subdomains: '1234', maxZoom: 18 }).addTo(P.map);
@@ -653,33 +653,7 @@
   }
 
   /* ── 主入口 ─────────────────────────────────────────────── */
-  function peerHubPage() {
-    const tab = currentPeerTab();
-    if (!P.date) P.date = today();
-    let body = '';
-    if (P.error) body = `<section class="card"><h3>读取失败</h3><p class="meta">${esc(P.error)}</p><div class="inline-actions"><button type="button" class="button soft small" data-action="peer-reload">重试</button></div></section>`;
-    else if (tab === 'today') body = renderToday();
-    else if (tab === 'track') body = renderTrack();
-    else if (tab === 'phone') body = renderPhone();
-    else if (tab === 'preview') body = renderPreview();
-    else if (tab === 'sensitive') body = renderSensitive();
-    else body = renderSettings();
-
-    const showBar = ['today', 'track', 'phone'].includes(tab);
-    return `<div class="peer-hub-page">
-      <div class="subpage-bar">
-        <div>
-          <h1>报备中心</h1>
-          <p class="meta">${tab === 'settings' ? '共享策略、常用地点与审计日志' : tab === 'preview' ? '对方视角实时裁剪预览' : tab === 'sensitive' ? '敏感软件过滤' : '实时状态、轨迹足迹与手机使用'}</p>
-        </div>
-        ${showBar ? sideToggle() : ''}
-      </div>
-      ${['today', 'track', 'phone'].includes(tab) ? dateBar() : ''}
-      ${body}
-      ${showBar ? `<button type="button" class="peer-fab" data-action="peer-poke-open" aria-label="互动与报备">${icon('plus')}</button>` : ''}
-      ${peerSubDock(tab)}
-    </div>`;
-  }
+  window.peerHubPageModel=()=>({currentPeerTab,P,today,esc,renderToday,renderTrack,renderPhone,renderPreview,renderSensitive,renderSettings,sideToggle,dateBar});
 
   function bindPeerPage() {
     if (state.page !== 'together' || state.tab !== 'peer-report') { stopReplay(); return; }
@@ -864,7 +838,7 @@
   };
   window.peerQuickBarHtml = peerQuickBarHtml;
   window.loadPeerHome = loadPeerHome;
-  window.peerHubPage = peerHubPage;
+
   window.loadPeerTabData = loadPeerTabData;
   window.bindPeerPage = bindPeerPage;
   window.handlePeerAction = handlePeerAction;

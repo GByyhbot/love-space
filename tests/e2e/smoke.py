@@ -248,7 +248,7 @@ def run():
                         const txt = document.querySelector('#page')?.textContent || '';
                         return {
                             titled: document.querySelector('[data-music-library]') !== null && txt.includes('音乐'),
-                            page: typeof musicPage, card: typeof musicCard,
+                            page: typeof musicPageModel, card: typeof musicCard,
                             pick: typeof songPicker, send: typeof sendSong,
                         };
                     }""")
@@ -257,7 +257,7 @@ def run():
                     if isinstance(mus, dict):
                         ok(all(mus[k] != 'undefined' for k in ('page', 'card', 'pick', 'send')),
                            'music.js 的全局对 app.js 可见',
-                           f"musicPage={mus['page']} songPicker={mus['pick']}")
+                           f"musicPageModel={mus['page']} songPicker={mus['pick']}")
 
                     # ---- 10. 零运行时错误 ----
                     ok(not page_errors, '无 PAGEERROR', ' / '.join(page_errors[:3]))

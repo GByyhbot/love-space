@@ -106,11 +106,13 @@
     }
   }
 
-  async function loadInitialOverview() {
+  let mapRevision=0, drawerRevision=0;
+  async function loadInitialOverview(revision) {
     const params = new URLSearchParams({ zoom: '4' });
     if (S.album) params.set('album', S.album);
     try {
       const data = await api('/photos/map?' + params.toString());
+      if(revision!==mapRevision || S.lastKey)return;
       S.total = data.total_with_gps || 0;
       const cnt = el('photo-map-count');
       if (cnt) cnt.textContent = S.total ? `${S.total} 张带位置的照片` : '';
@@ -127,11 +129,13 @@
         applyBounds(data.bounds);
       }
     } catch (e) {
+      if(revision!==mapRevision)return;
       showOverlay(`照片位置没拉下来：${esc(e.message || '请稍后重试')}`);
     }
   }
 
   async function fetchClusters() {
+    const revision=mapRevision;
     if (!S.map) return;
     const vp = viewport();
     const params = new URLSearchParams({
@@ -145,12 +149,14 @@
     S.lastKey = key;
     try {
       const data = await api('/photos/map?' + key);
+      if(revision!==mapRevision || key!==S.lastKey)return;
       S.total = data.total_with_gps || 0;
       const cnt = el('photo-map-count');
       if (cnt) cnt.textContent = S.total ? `${S.total} 张带位置的照片` : '';
       hideOverlay();
       render(data.clusters || []);
     } catch (e) {
+      if(revision!==mapRevision)return;
       showOverlay(`照片位置没拉下来：${esc(e.message || '请稍后重试')}`);
     }
   }
@@ -183,12 +189,14 @@
 
   /** 簇照片抽屉：拿到 by-ids 后按拍摄时间新→旧铺网格。 */
   async function openDrawer(cluster) {
+    const revision=++drawerRevision;
     const drawer = el('photo-map-drawer');
     if (!drawer) return;
     drawer.hidden = false;
     drawer.innerHTML = '<div class="photo-map-drawer-inner"><div class="photo-map-drawer-head">正在取图…</div></div>';
     try {
       const photos = await post('/photos/by-ids', { ids: cluster.photo_ids || [] });
+      if(revision!==drawerRevision || !drawer.isConnected)return;
       const list = Array.isArray(photos) ? photos : [];
       if (!list.length) {
         drawer.innerHTML = '<div class="photo-map-drawer-inner"><div class="photo-map-drawer-head">这个位置的照片已经删掉了</div></div>';
@@ -203,17 +211,20 @@
       </div>`;
       drawer.dataset.photos = JSON.stringify(list.map((p) => p.id));
     } catch (e) {
+      if(revision!==drawerRevision)return;
       drawer.innerHTML = `<div class="photo-map-drawer-inner"><div class="photo-map-drawer-head">取图失败：${esc(e.message || '')}</div></div>`;
     }
   }
 
   function closeDrawer() {
+    drawerRevision++;
     const d = el('photo-map-drawer');
     if (d) { d.hidden = true; d.innerHTML = ''; }
   }
 
   /** 打开地图视图（相册顶栏「地图」或独立路由 #albums/map 调用）。 */
   async function open(album, showTrips = false) {
+    const revision=++mapRevision;
     S.album = album || '';
     S.showTrips = !!showTrips;
     S.fitted = false;
@@ -223,9 +234,10 @@
     try {
       await ensureLeaflet();
     } catch (e) {
-      showOverlay(esc(e.message || '地图组件加载失败'));
+      if(revision===mapRevision)showOverlay(esc(e.message || '地图组件加载失败'));
       return;
     }
+    if(revision!==mapRevision || !host.isConnected)return;
     if (!S.map || S.map.getContainer() !== host) {
       if (S.map) { try { S.map.remove(); } catch {} S.map = null; S.layer = null; S.tripLayer = null; }
       host.innerHTML = '';
@@ -243,9 +255,10 @@
       S.map.on('moveend zoomend', () => debounce(fetchClusters));
     }
     requestAnimationFrame(() => {
+      if(revision!==mapRevision || !S.map)return;
       S.map.invalidateSize();
       S.lastKey = '';
-      loadInitialOverview();
+      loadInitialOverview(revision);
       renderTripsLayer();
     });
   }
@@ -268,6 +281,10 @@
   }
 
   function close() {
+    mapRevision++;
+    clearTimeout(S.timer);
+    if(S.map)S.map.remove();
+    S.map=null;S.layer=null;S.tripLayer=null;
     closeDrawer();
     S.lastKey = '';
     S.fitted = false;

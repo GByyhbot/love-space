@@ -108,7 +108,7 @@ jobs:
         run: |
           export RUN_WORKER=false
           export E2E_ORIGIN=http://127.0.0.1:8321
-          for suite in smoke parity_392 vue_shell; do
+          for suite in smoke parity_392 vue_shell business_views; do
             # 每组用全新的空间，避免复用上一组创建的账号。
             DATA_DIR="$(mktemp -d)"
             export DATA_DIR

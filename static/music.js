@@ -434,27 +434,7 @@ function musicCard(r){
  const b=r.body||{},own=r.author===state.me.user.id,fav=!!b.fav;
  return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu"><button type="button" class="icon-btn" data-action="music-fav" data-id="${r.id}" aria-label="${fav?'取消收藏':'收藏'}" title="${fav?'取消收藏':'收藏'}">${fav?'❤️':'🤍'}</button><details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button><button data-action="music-repair" data-id="${r.id}">${icon('gear')} 修复音频</button>${own?`<button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button>`:''}</div></details></div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
 }
-function musicPage(){
- const q=(state.musicQuery||'').trim().toLowerCase(),favOnly=!!state.musicFavOnly;
- const allItems=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
- const items=allItems.filter(r=>{
-  if(favOnly&&!r.body?.fav)return false;
-  if(q&&!`${r.body?.title||''} ${r.body?.content||''} ${r.body?.song?.artist||''}`.toLowerCase().includes(q))return false;
-  return true;
- });
- const player=allItems.some(musicSource)?`<section class="card" data-music-library>${musicPanel()}</section>`:'<div data-music-library></div>';
- queueMicrotask(paintMusicProgress);
- return `${heading('音乐','一起听歌，收藏喜欢的旋律。','new-music','添加一首歌','heart')}
-  <div class="inline-actions" style="margin:-6px 0 12px">
-   <button type="button" class="chip-btn${favOnly?' active':''}" data-action="music-fav-filter">${favOnly?'❤️ 只看收藏':'🤍 只看收藏'}</button>
-   <button type="button" class="chip-btn" data-action="music-settings">在线音乐设置</button>
-   <button type="button" class="chip-btn" data-action="music-login">音乐账号登录</button>
-   <button type="button" class="chip-btn" data-action="music-drop-scan">扫描投递箱</button>
-  </div>
-  ${allItems.length?`<div class="filters" style="margin-bottom:12px"><input id="music-q" placeholder="搜索歌单中的歌曲…" value="${esc(state.musicQuery||'')}" aria-label="搜索歌单"></div>`:''}
-  ${player}
-  ${items.length?items.map(musicCard).join(''):empty(favOnly||q?'没有匹配的歌曲':'音乐库还空着',favOnly||q?'试试清空筛选条件。':'那首一听就想起对方的歌，值得放进来。','new-music','添加第一首')}`;
-}
+function musicPageModel(){return {state,recordsOf,musicSource,musicPanel,paintMusicProgress,esc,musicCard,empty};}
 async function openMusicSettings(){
  let cfg={};
  try{cfg=await api('/music/config');}catch(e){return toast(e.message);}
