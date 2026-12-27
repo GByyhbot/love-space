@@ -24,3 +24,25 @@ npm run build
 在仓库根目录按 .github/workflows/ci.yml 的 Web 任务启动本地 FastAPI 和 Chromium。每组测试使用独立的临时 DATA_DIR，关闭 RUN_WORKER，并把 E2E_ORIGIN 指向本地服务。测试会创建账号和修改数据，请勿指向生产环境。
 
 依次运行 tests/e2e 下的 smoke.py、parity_392.py、vue_shell.py 和 business_views.py，分别验证基本交互、双账号业务、Vue 页面切换和各路由的布局、重复刷新与异步交互。截图位于 test-results/views。
+
+### 电脑双浏览器播放测试
+
+使用本机已安装的 Chrome、Edge 和 FFmpeg。以下命令在仓库根目录运行，使用临时数据目录和无声测试片。watch_fixture 只在本地测试进程内模拟 Capy 上游，浏览器通过应用的鉴权、视频流和 Range 接口读取 MP4。
+
+```powershell
+$env:WATCH_TEST_CLIP = Join-Path $env:TEMP 'love-watch-test.mp4'
+ffmpeg -y -f lavfi -i testsrc2=size=320x180:rate=24 -t 18 -c:v libx264 -pix_fmt yuv420p -movflags +faststart $env:WATCH_TEST_CLIP
+$env:DATA_DIR = (New-Item -ItemType Directory (Join-Path $env:TEMP ([Guid]::NewGuid().ToString()))).FullName
+$env:RUN_WORKER = 'false'
+python -m uvicorn watch_fixture:app --app-dir tests/e2e --host 127.0.0.1 --port 18945
+```
+
+另开终端运行下列命令。每次测试使用空数据目录。测试结束后关闭本地测试服务。
+
+```powershell
+$env:WATCH_TEST_CLIP = Join-Path $env:TEMP 'love-watch-test.mp4'
+$env:E2E_ORIGIN = 'http://127.0.0.1:18945'
+python tests/e2e/watch_playback.py
+```
+
+截图位于 test-results/watch-desktop。测试覆盖双账号选片、倍速对齐、快速暂停、片源列表、取流、跳转和播放失败重试。外部服务的实际可达性需要单独检查。

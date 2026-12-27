@@ -560,7 +560,8 @@ def get_watch(user=Depends(current_user)):
     if st.get('playing'):
         elapsed = max(0.0, now() - float(st.get('updated') or 0))
         dur = float(st.get('duration') or 0)
-        st['position'] = min(float(st.get('position') or 0) + elapsed, dur if dur > 0 else 1e9)
+        rate = float(st.get('rate') or 1)
+        st['position'] = min(float(st.get('position') or 0) + elapsed * rate, dur if dur > 0 else 1e9)
     return st
 
 

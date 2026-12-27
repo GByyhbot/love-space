@@ -1,3 +1,4 @@
+import WatchVideo from './WatchVideo.vue'
 import { h } from 'vue'
 import { markup } from './ui'
 export default function watchRoomMarkup(props) {
@@ -11,7 +12,7 @@ export default function watchRoomMarkup(props) {
       h('div', {}, [
         h('h1', {}, ['一起看']),
         h('p', { class: 'meta' }, [
-          markup(r.title ? '正在播放：' + esc(r.title) : '选一段视频，和 TA 同步看吧'),
+          markup(r.title ? '房间影片：' + esc(r.title) : '选一段视频，和 TA 同步看吧'),
         ]),
       ]),
       h('div', { class: 'inline-actions', style: 'margin:0' }, [
@@ -27,21 +28,14 @@ export default function watchRoomMarkup(props) {
     h('section', { class: 'card watch-stage-card' }, [
       h('div', { class: 'watch-stage' }, [
         src
-          ? h('video', {
-              id: 'watch-video',
-              key: src,
-              src,
-              controls: true,
-              playsinline: true,
-              preload: 'metadata',
-            })
+          ? h(WatchVideo, { key: src, src })
           : markup(
               '<div class="watch-empty"><p>还没有选择影片</p><button type="button" class="button primary small" data-action="watch-nav" data-id="browse">去选片源</button></div>',
             ),
       ]),
       h('div', { class: 'watch-controls' }, [
         h('span', { class: 'meta' }, [
-          '进度 ',
+          '房间进度 ',
           markup(fmtClock(r.position)),
           markup(r.duration ? ' / ' + fmtClock(r.duration) : ''),
           ' · ',

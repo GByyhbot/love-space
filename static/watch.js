@@ -15,8 +15,6 @@
     browseDetail: null,
     browseQuery: '',
     diag: null,
-    syncing: false,
-    lastPushAt: 0,
   };
 
   const fmtClock = (s) => {
@@ -40,7 +38,7 @@
       } else if (sub === 'plugins' || sub === 'browse') {
         const [videos, sources, hpp] = await Promise.all([
           sub === 'browse' ? api('/media/videos?limit=60') : W.videos,
-          api('/drama-sources').catch(() => ({ services: [] })),
+          api('/drama-sources').catch(() => ({ services: [], unavailable: true })),
           api('/watch/sources').catch(() => null)
         ]);
         if (!current()) return;
@@ -72,31 +70,67 @@
 
   window.watchPageModel=()=>({state});
 
+  // Serialize writes so that a quick play/pause or seek cannot finish out of order.
+  let pendingWrite = Promise.resolve();
+  const expectedEvents = new WeakMap();
+
+  function pushProgress(v) {
+    const data = {
+      position: Number(v.currentTime || 0),
+      duration: Number.isFinite(v.duration) ? v.duration : 0,
+      playing: !v.paused && !v.ended,
+      rate: v.playbackRate,
+    };
+    const write = pendingWrite.then(async () => {
+      if (!v.isConnected || v !== $('#watch-video')) return;
+      const room = await put('/watch', data);
+      if (v.isConnected && v === $('#watch-video')) W.room = room;
+    });
+    pendingWrite = write.catch(() => {});
+    return write;
+  }
+
+  function applyProgress(v, room, play) {
+    const expected = expectedEvents.get(v);
+    const rate = Number(room.rate || 1);
+    if (rate >= 0.25 && rate <= 4 && rate !== v.playbackRate) {
+      expected.add('ratechange');
+      v.playbackRate = rate;
+    }
+    const position = Math.min(Number(room.position || 0), v.duration || Infinity);
+    if (Math.abs(v.currentTime - position) > 0.05) {
+      expected.add('seeked');
+      v.currentTime = position;
+    }
+    if (!play || room.playing !== v.paused) return;
+    if (room.playing) {
+      expected.add('play');
+      return v.play().catch(() => {
+        expected.delete('play');
+        throw Error('已定位到房间进度，请点击视频开始播放');
+      });
+    }
+    expected.add('pause');
+    v.pause();
+  }
+
   function bindWatchPage() {
     if (state.page !== 'watch') return;
     const v = $('#watch-video');
-    if (v && W.room && !v.dataset.bound) {
-      v.dataset.bound = '1';
-      v.addEventListener('loadedmetadata', () => {
-        if (W.room.position > 1 && Math.abs(v.currentTime - W.room.position) > 3) {
-          try { v.currentTime = Math.min(W.room.position, v.duration || W.room.position); } catch {}
-        }
-      });
-      const pushState = (playing) => {
-        if (W.syncing) return;
-        const nowTs = Date.now();
-        if (nowTs - W.lastPushAt < 800) return;
-        W.lastPushAt = nowTs;
-        put('/watch', {
-          position: Number(v.currentTime || 0),
-          duration: isFinite(v.duration) ? Number(v.duration) : 0,
-          playing,
-          rate: Number(v.playbackRate || 1),
-        }).then((st) => { W.room = st; }).catch(() => {});
+    if (v && W.room && !expectedEvents.has(v)) {
+      const expected = new Set();
+      expectedEvents.set(v, expected);
+      const restore = () => {
+        if (v.isConnected && v.paused) applyProgress(v, W.room, false);
       };
-      v.addEventListener('play', () => pushState(true));
-      v.addEventListener('pause', () => pushState(false));
-      v.addEventListener('seeked', () => pushState(!v.paused));
+      if (v.readyState >= 1) restore();
+      v.addEventListener('loadedmetadata', restore);
+      for (const type of ['play','pause','seeked','ratechange']) {
+        v.addEventListener(type, () => {
+          if (!v.isConnected || expected.delete(type)) return;
+          pushProgress(v).catch(() => toast('播放进度同步失败，请重试'));
+        });
+      }
     }
     const cf = $('#watch-chat-form');
     if (cf) {
@@ -117,22 +151,27 @@
   async function handleWatchAction(action, id, el) {
     if (action === 'watch-nav') return navigate('watch', id || 'room');
     if (action === 'watch-sync-pull') {
-      W.room = await api('/watch');
+      const active = navigation.current();
+      await pendingWrite;
+      const room = await api('/watch');
+      if (!active()) return true;
+      W.room = room;
+      renderPage();
       const v = $('#watch-video');
-      if (v && W.room && !v.dataset.bound) {
-      v.dataset.bound = '1';
-        W.syncing = true;
-        try { v.currentTime = Number(W.room.position || 0); } catch {}
-        if (W.room.playing) v.play().catch(() => {}); else v.pause();
-        setTimeout(() => { W.syncing = false; }, 400);
-      }
-      toast('已对齐房间进度');
+      if (!v) return toast('请先选择影片');
+      if (v.readyState < 1) return toast('视频正在加载，加载后请再次对齐');
+      await applyProgress(v, room, true);
+      if (active()) toast('已对齐房间进度');
       return true;
     }
     if (action === 'watch-sync-push') {
       const v = $('#watch-video');
-      W.room = await put('/watch', { position: v ? Number(v.currentTime || 0) : 0, duration: v && isFinite(v.duration) ? Number(v.duration) : 0, playing: v ? !v.paused : false });
-      toast('已同步当前进度给对方');
+      if (!v || v.readyState < 1) return toast('请先加载影片');
+      await pushProgress(v);
+      if (v.isConnected) {
+        renderPage();
+        toast('已同步当前进度给对方');
+      }
       return true;
     }
     if (action === 'watch-invite') {
@@ -142,20 +181,36 @@
       return true;
     }
     if (action === 'watch-pick-media') {
-      W.room = await put('/watch', { source_type: 'media', media: id, title: el?.dataset?.title || '空间视频', position: 0, playing: false });
+      W.room = await put('/watch', { source_type: 'media', media: id, title: el?.dataset?.title || '空间视频', position: 0, duration: 0, rate: 1, playing: false });
       return navigate('watch', 'room');
+    }
+    if (action === 'watch-retry-sources') {
+      const active = navigation.current();
+      const sources = await api('/drama-sources?refresh=true');
+      if (active()) {
+        W.dramaSources = sources;
+        W.browseItems = [];
+        W.activeCapy = null;
+        renderPage();
+      }
+      return true;
     }
     if (action === 'watch-capy-browse') {
       const sid = el?.dataset?.sid, pid = el?.dataset?.pid;
-      W.activeCapy = { sid, pid };
+      const active = navigation.current();
+      const selected = { sid, pid };
+      W.activeCapy = selected;
+      W.browseItems = [];
+      renderPage();
       const res = await api(`/dramas/${encodeURIComponent(sid)}/${encodeURIComponent(pid)}?page=1`);
+      if (!active() || W.activeCapy !== selected) return true;
       W.browseItems = res.items || res.list || [];
       renderPage();
       return true;
     }
     if (action === 'watch-capy-detail' && W.activeCapy) {
       const { sid, pid } = W.activeCapy;
-      W.room = await put('/watch', { source_type: 'capy', drama_src: sid, drama_provider: pid, drama_id: id, drama_ep: 1, title: el?.dataset?.title || id, position: 0, playing: false });
+      W.room = await put('/watch', { source_type: 'capy', drama_src: sid, drama_provider: pid, drama_id: id, drama_ep: 1, title: el?.dataset?.title || id, position: 0, duration: 0, rate: 1, playing: false });
       return navigate('watch', 'room');
     }
     if (action === 'watch-capy-add') {

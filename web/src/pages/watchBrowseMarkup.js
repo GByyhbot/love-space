@@ -42,20 +42,51 @@ export default function watchBrowseMarkup(props) {
     ]),
     h('section', { class: 'card' }, [
       h('div', { class: 'section-heading' }, [h('h2', {}, ['Happy Capy 剧集源'])]),
-      markup(
-        services.length
-          ? services
-              .map(
-                (s) => `<div style="margin-bottom:10px">
-          <strong>${esc(s.name || s.id)}</strong> <small class="meta">${esc(s.base || '')}</small>
-          <div class="chip-row" style="margin-top:6px">
-            ${(s.providers || []).map((p) => `<button type="button" class="chip-btn" data-action="watch-capy-browse" data-sid="${esc(s.id)}" data-pid="${esc(p.id)}">${esc(p.title || p.id)}</button>`).join('') || '<span class="meta">无可用提供商</span>'}
-          </div>
-        </div>`,
-              )
-              .join('')
-          : '<p class="meta">尚未配置剧集源，可前往「来源管理」添加。</p>',
-      ),
+      ...services.map((service) => {
+        const available = (service.providers || []).filter((p) => p.enabled !== false && p.usable !== false)
+        return h('div', { key: service.id }, [
+          h('strong', service.name || service.id),
+          h(
+            'div',
+            { class: 'chip-row' },
+            available.length
+              ? available.map((provider) =>
+                  h(
+                    'button',
+                    {
+                      type: 'button',
+                      key: provider.id,
+                      class: 'chip-btn',
+                      'data-action': 'watch-capy-browse',
+                      'data-sid': service.id,
+                      'data-pid': provider.id,
+                    },
+                    provider.title || provider.name || provider.id,
+                  ),
+                )
+              : h(
+                  'span',
+                  { class: 'meta' },
+                  service.online === false ? '服务暂时无法连接，请检查来源设置。' : '暂无可用片源',
+                ),
+          ),
+        ])
+      }),
+      !services.length &&
+        h('p', { class: 'meta' }, W.dramaSources?.unavailable ? '片源列表加载失败。' : '尚未配置剧集源。'),
+      (!services.length || services.some((s) => s.online === false)) &&
+        h('div', { class: 'inline-actions' }, [
+          h(
+            'button',
+            { type: 'button', class: 'button soft small', 'data-action': 'watch-retry-sources' },
+            '重新加载片源',
+          ),
+          h(
+            'button',
+            { type: 'button', class: 'chip-btn', 'data-action': 'watch-nav', 'data-id': 'plugins' },
+            '来源管理',
+          ),
+        ]),
     ]),
     markup(
       W.browseItems.length

@@ -3234,3 +3234,7 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
   #page .album-viewbar {gap:6px}
   #page .album-views {gap:5px}
 }
+
+.watch-stage .watch-error {position:absolute;justify-content:center;inset:0;background:#141318;padding:16px;text-align:center}
+.watch-error p {margin:0;line-height:1.5}
+.watch-error .inline-actions {margin:0;justify-content:center}
