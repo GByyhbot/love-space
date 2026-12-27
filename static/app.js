@@ -590,6 +590,7 @@ function renderPage() {
  }
  if(state.page==='importdetail') initImportLog();
  syncStatusBarOverlay();
+  if(state.page==='on-this-day'){const di=$('#otd-date-input');if(di)di.onchange=async()=>{state.otdDate=(di.value||'').slice(5)||today().slice(5);await loadSpecial();renderPage();};}
   if(state.page==='home'){measureHero();loadOnThisDay();loadYearbook();if(typeof loadPeerHome==='function')loadPeerHome();}
   if(state.page==='together'&&state.tab==='calendar') loadCalendar();
   /* 自定义清单表单：questPage 渲染后单独绑定 submit（不走 data-action 代理） */
@@ -744,6 +745,12 @@ async function loadSpecial(){
  if(state.page==='imports'||state.page==='importdetail')state.imports=await api('/imports');
  if(state.page==='dashboard')state.dashboard=await api('/dashboard');
  if(state.page==='weekly')state.weekly=await api('/weekly?offset='+(state.weekOffset||0));
+ if(state.page==='on-this-day'){try{state.otdData=await api('/on-this-day?date='+encodeURIComponent(state.otdDate||today().slice(5)));}catch{state.otdData=[];}}
+ if(state.page==='yearbook'){try{state.yearbookData=await api('/yearbook');}catch{state.yearbookData=null;}}
+ if(state.page==='memories'){
+  const ep=state.tab==='stories'?'/memories/stories':state.tab==='annual'?'/memories/annual':'/memories';
+  try{state.memoriesData=await api(ep);}catch{state.memoriesData={};}
+ }
  if(state.page==='albums'){try{state.albumLockStatus=await api('/album-lock/status');}catch{}}
  if(state.page==='together'&&state.tab==='peer-report'&&typeof loadPeerTabData==='function')await loadPeerTabData(false);
  if(state.page==='watch'&&typeof loadWatchData==='function')await loadWatchData(false);
@@ -1140,7 +1147,7 @@ function timelinePage() {
  const active=[['author','作者'],['date','日期'],['media','类型']].filter(([k])=>f[k]).length+(f.q?1:0);
  const chips=[f.q?`<span class="filter-chip">“${esc(f.q)}”</span>`:'',f.author?`<span class="filter-chip">${esc(person(f.author).name)}</span>`:'',f.date?`<span class="filter-chip">${esc(f.date)}</span>`:'',f.media?`<span class="filter-chip">${{image:'照片',video:'视频',audio:'语音'}[f.media]}</span>`:''].join('');
  const listHtml=posts.length?posts.map(recordCard).join(''):(state.timelineSkeleton?timelineSkeletonCards():empty(f.q||active?'没有符合条件的记录':'这一页，留给新的故事',f.q||active?'换个条件，或清除筛选再试试。':'可以发照片、文字、视频，或者留下一段声音。','compose'));
- return `${heading('时光慢慢，爱意满满','那些一起走过的日子，都在这里。','compose','记录此刻','edit')}<div class="filters"><input id="filter-q" placeholder="搜索我们的故事…" value="${esc(f.q||'')}" aria-label="搜索动态"><details class="filter-box" ${(['author','date','media'].some(k=>f[k]))?'open':''}><summary>${icon('calendar')} 筛选${active?`<span class="filter-chip">${active}</span>`:''}</summary><div class="filter-body">${chips}<select id="filter-author" aria-label="按作者筛选"><option value="">两个人的时光</option>${state.me.users.map(u=>`<option value="${u.id}" ${f.author===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select><input id="filter-date" type="date" value="${esc(f.date||'')}" aria-label="按日期筛选"><select id="filter-media" aria-label="按类型筛选"><option value="">所有记录</option>${[['image','照片'],['video','视频'],['audio','语音']].map(([id,label])=>`<option value="${id}" ${f.media===id?'selected':''}>${label}</option>`).join('')}</select>${active?button('清除筛选','clear-filters','small secondary'):''}</div></details></div><div id="timeline-list">${listHtml}</div><div id="timeline-sentinel" class="timeline-sentinel" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
+ return `${heading('时光慢慢，爱意满满','那些一起走过的日子，都在这里。','compose','记录此刻','edit')}<div class="inline-actions" style="margin:-8px 0 12px"><button type="button" class="chip-btn" data-nav="memories">✨ 我们的回忆</button><button type="button" class="chip-btn" data-nav="on-this-day">📖 历史上的今天</button><button type="button" class="chip-btn" data-nav="yearbook">📊 年度回忆</button></div><div class="filters"><input id="filter-q" placeholder="搜索我们的故事…" value="${esc(f.q||'')}" aria-label="搜索动态"><details class="filter-box" ${(['author','date','media'].some(k=>f[k]))?'open':''}><summary>${icon('calendar')} 筛选${active?`<span class="filter-chip">${active}</span>`:''}</summary><div class="filter-body">${chips}<select id="filter-author" aria-label="按作者筛选"><option value="">两个人的时光</option>${state.me.users.map(u=>`<option value="${u.id}" ${f.author===u.id?'selected':''}>${esc(u.name)}</option>`).join('')}</select><input id="filter-date" type="date" value="${esc(f.date||'')}" aria-label="按日期筛选"><select id="filter-media" aria-label="按类型筛选"><option value="">所有记录</option>${[['image','照片'],['video','视频'],['audio','语音']].map(([id,label])=>`<option value="${id}" ${f.media===id?'selected':''}>${label}</option>`).join('')}</select>${active?button('清除筛选','clear-filters','small secondary'):''}</div></details></div><div id="timeline-list">${listHtml}</div><div id="timeline-sentinel" class="timeline-sentinel" aria-hidden="true"><span class="dot"></span><span class="dot"></span><span class="dot"></span></div>`;
 }
 /* 信息流骨架屏：形状对齐真实卡片（34px 圆头像、名字/日期两行、标题条、正文条、16:10 图片块）。
    扫光不落在每个块上，整条列表共用一道 1.5s 的斜向光带（.timeline-skeleton::after），免得各闪各的。 */
@@ -1620,7 +1627,38 @@ function togetherPage() {
  if(state.tab==='period-analysis')return periodAnalysisPage();
  if(state.tab==='music')return musicPage();
  if(state.tab){const meta=toolsList.find(x=>x[0]===state.tab);if(meta)return `${heading(meta[2],meta[3],'new-'+state.tab,'添加'+({anniversary:'纪念日',wish:'愿望',mood:'心情',note:'留言',question:'问题',habit:'目标'}[state.tab]))}${state.tab==='question'?'<p class="hint">可以写下自己的问题，也可以从内置题目里挑一个。双方回答后才揭晓彼此的答案。</p>':''}${recordsOf(state.tab).length?recordsOf(state.tab).map(recordCard).join(''):empty('给我们，多一点小小的仪式感',meta[3],'new-'+state.tab,'现在开始')}`;}
- return `${heading('关于我们，还有好多好多','把喜欢落在实处，把日子过成纪念。')}<div class="tools-grid"><button class="tool-card tool-card-wide" data-action="tool-period"><span class="tool-emoji">🌸</span><span class="tool-wide-copy"><h3>生理期</h3><p>记下周期，把照顾提前一点</p></span><span class="tool-wide-go">${icon('arrow')}</span></button><button class="tool-card" data-nav="dashboard"><span class="tool-emoji">📊</span><h3>数据看板</h3><p>我们的点滴，都在这里</p></button><button class="tool-card" data-nav="weekly"><span class="tool-emoji">✉️</span><h3>回忆周报</h3><p>把这一周，收进一封信</p></button><button class="tool-card" data-nav="figure"><span class="tool-emoji">📸</span><h3>情侣摆拍参考</h3><p>照着姿势参考，拍一张</p></button>${toolsList.map(([id,emoji,title,desc])=>`<button class="tool-card" data-action="tool-${id}"><span class="tool-emoji">${emoji}</span><h3>${title}</h3><p>${desc}</p></button>`).join('')}</div><div class="section-heading settings-section-heading"><h2>${icon('gear')} 设置</h2></div><div class="tools-grid settings-tools"><button class="tool-card" data-action="space"><span class="tool-emoji">🏡</span><h3>空间信息</h3><p>空间名称与相恋日期</p></button><button class="tool-card" data-action="theme-form"><span class="tool-emoji">🎨</span><h3>主题与外观</h3><p>主题色、夜间模式与动效</p></button><button class="tool-card" data-action="home-bg"><span class="tool-emoji">🖼️</span><h3>主页背景</h3><p>换一张首页封面照片</p></button><button class="tool-card" data-action="chat-bg"><span class="tool-emoji">🌄</span><h3>聊天背景</h3><p>聊天壁纸与文字对比度</p></button><button class="tool-card" data-action="chat-bubble"><span class="tool-emoji">💬</span><h3>聊天气泡</h3><p>两千多款气泡皮肤随手挑</p></button>${state.me.users.length<2?`<button class="tool-card" data-action="invite"><span class="tool-emoji">💌</span><h3>邀请另一半入住</h3><p>把你们的专属空间分享给 TA</p></button>`:''}<button class="tool-card" data-nav="channels"><span class="tool-emoji">🔔</span><h3>提醒设置</h3><p>通知渠道与提醒偏好</p></button><button class="tool-card" data-nav="settings"><span class="tool-emoji">⚙️</span><h3>全部设置</h3><p>账号资料、数据导出与备份</p></button></div>`;
+ const row=(attr,tone,ico,title,sub)=>`<button type="button" class="apple-row" ${attr}><span class="apple-row-icon ${tone}">${icon(ico)}</span><span class="apple-row-body"><strong>${title}</strong><small>${sub}</small></span>${icon('arrow').replace('class="icon"','class="apple-row-arrow"')}</button>`;
+ return `${heading('关于我们','把喜欢落在实处，把日子过成纪念。')}
+  <div class="tools-grid" style="margin-bottom:12px">
+   <button type="button" class="tool-card tool-card-wide" data-action="tool-period"><span class="tool-emoji">🌸</span><span class="tool-wide-copy"><h3>生理期</h3><p>记下周期与分析，把照顾提前一点</p></span><span class="tool-wide-go">${icon('arrow')}</span></button>
+   <button type="button" class="tool-card tool-card-wide" data-action="peer-go" data-id="today"><span class="tool-emoji">📍</span><span class="tool-wide-copy"><h3>报备中心</h3><p>今日状态、轨迹足迹、手机使用与隐私设置</p></span><span class="tool-wide-go">${icon('arrow')}</span></button>
+  </div>
+  <h2 class="apple-group-title">日常互动</h2>
+  <div class="apple-group">
+   ${row('data-action="tool-anniversary"','tone-rose','calendar','纪念日','每个重要的日子，都认真对待')}
+   ${row('data-action="tool-calendar"','tone-coral','calendar','共同年历','重要的日子，一眼看清')}
+   ${row('data-action="tool-mood"','tone-amber','smile','心情手记','晴天雨天，都想陪着你')}
+   ${row('data-action="tool-note"','tone-pink','chat','悄悄留言','有些喜欢，值得慢慢读')}
+   ${row('data-action="tool-wish"','tone-purple','star','共同愿望','把一起想做的事，一件件实现')}
+   ${row('data-action="tool-question"','tone-indigo','info','情侣问答','每天再多了解彼此一点')}
+   ${row('data-action="tool-habit"','tone-emerald','check','共同打卡','和你一起，成为更好的我们')}
+  </div>
+  <h2 class="apple-group-title">计划与回忆</h2>
+  <div class="apple-group">
+   ${row('data-action="tool-quest"','tone-rose','heart','恋爱清单','一起做完这些小事，就是我们的故事')}
+   ${row('data-action="tool-trips"','tone-teal','location','双人旅记','路线、地图、花费、行李与回忆')}
+   ${row('data-action="tool-ledger"','tone-emerald','transfer','共同账本','共同/个人范围切换与账单文本解析')}
+   ${row('data-action="tool-music"','tone-sky','music','音乐','歌单、歌词、收藏与在线设置')}
+   ${row('data-nav="watch"','tone-indigo','film','一起看','房间同步播放、片源与来源管理')}
+   ${row('data-nav="dashboard"','tone-blue','grid','数据看板','我们的点滴，都在这里')}
+   ${row('data-nav="weekly"','tone-amber','clock','回忆周报','把这一周，收进一封信')}
+  </div>
+  <h2 class="apple-group-title">回忆与扩展（含网页独有）</h2>
+  <div class="apple-group">
+   ${row('data-nav="memories"','tone-pink','star','我们的回忆','共同回忆、故事辑与年度回顾')}
+   ${row('data-nav="imports"','tone-slate','book','聊天记录导入（Web 独有）','导入微信 / QQ / 抖音聊天记录')}
+   ${row('data-nav="figure"','tone-purple','camera','情侣摆拍参考','照着姿势参考，拍一张')}
+  </div>`;
 }
 /* 恋爱清单：对齐「小恩爱 200+ 件小事」的思路，但只用 40 条精选做引子，
    不批量灌库——清单是两个人的，不是产品的。 */
@@ -1659,21 +1697,19 @@ const money=n=>'¥'+Number(n||0).toFixed(2);
 }
 
 function ledgerPage(){
- const items=recordsOf('ledger').slice().sort((a,b)=>String(b.body.date||'').localeCompare(String(a.body.date||'')));
+ const scope=state.ledgerScope==='mine'?'mine':'shared';
+ const rawItems=recordsOf('ledger').slice().sort((a,b)=>String(b.body.date||'').localeCompare(String(a.body.date||'')));
+ const items=scope==='mine'?rawItems.filter(r=>r.body.scope==='mine'&&r.author===state.me.user.id):rawItems.filter(r=>r.body.scope!=='mine');
  const nowMonth=today().slice(0,7);
  const month=state.ledgerMonth||nowMonth;
  const inMonth=items.filter(r=>String(r.body.date||'').slice(0,7)===month);
  const sum=rows=>rows.reduce((s,r)=>s+Number(r.body.amount||0),0);
  const monthTotal=sum(inMonth),allTotal=sum(items);
- /* 人均对比给两层：这个月谁花得多（当下最关心），和开账以来谁花得多（总量层面）。
-    付款人就是记录作者，所以直接按 author 聚合，不用额外字段。 */
  const byUser=state.me.users.map(u=>({u,v:sum(inMonth.filter(r=>r.author===u.id))}));
  const allByUser=state.me.users.map(u=>({u,v:sum(items.filter(r=>r.author===u.id))}));
  const byCat={};inMonth.forEach(r=>{const k=r.body.category||'其他';byCat[k]=(byCat[k]||0)+Number(r.body.amount||0);});
  const cats=Object.entries(byCat).sort((a,b)=>b[1]-a[1]);
  const catPeak=Math.max(1,...cats.map(c=>c[1]));
- /* 近六个月趋势：一根柱子一个月，高度按最大值归一。空月份也要占位，
-    否则"这个月没花钱"会从图上消失，看不出断档。 */
  const trend=[];
  for(let i=5;i>=0;i--){
   const d=new Date(month+'-01T00:00:00');d.setMonth(d.getMonth()-i);
@@ -1684,8 +1720,9 @@ function ledgerPage(){
  const [yy,mm]=month.split('-');
  const monthLabel=`${yy} 年 ${Number(mm)} 月`;
  const switcher=`<div class="ledger-month-switch"><button class="icon-btn" data-action="ledger-month" data-delta="-1" aria-label="上个月">${icon('back')}</button><strong>${monthLabel}${month===nowMonth?' · 本月':''}</strong><button class="icon-btn" data-action="ledger-month" data-delta="1" aria-label="下个月"${month>=nowMonth?' disabled':''}>${icon('arrow')}</button></div>`;
- const summary=items.length?`<section class="card"><div class="section-heading"><h2>💰 共同账本</h2>${switcher}</div><div class="stats-hero" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 6px"><div class="stat-card"><span>${month===nowMonth?'本月':Number(mm)+' 月'}一起花了</span><strong>${money(monthTotal)}</strong></div><div class="stat-card"><span>累计记录</span><strong>${money(allTotal)}</strong></div></div><div class="ledger-meta">这个月 ${inMonth.length} 笔${inMonth.length?'':'，还没记过'}</div>${byUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${monthTotal?Math.round(x.v/monthTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}<p class="small-note">这个月谁付的；合计 ${monthTotal?money(monthTotal):money(0)}。</p><div class="section-heading" style="margin-top:14px"><h2>最近六个月</h2></div><div class="ledger-trend">${trend.map(t=>`<div class="ledger-trend-col${t.key===month?' active':''}"><span class="lt-amount">${t.total?'¥'+Math.round(t.total):''}</span><div class="lt-bar"><i style="height:${Math.max(t.total?6:2,Math.round(t.total/trendPeak*100))}%"></i></div><span class="lt-label">${t.label}</span></div>`).join('')}</div><div class="section-heading" style="margin-top:14px"><h2>累计谁花得多</h2></div>${allByUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${allTotal?Math.round(x.v/allTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}${cats.length?`<div class="section-heading" style="margin-top:14px"><h2>花在哪</h2></div>${cats.map(([k,v])=>`<div class="stat-row"><span>${esc(k)}</span><div class="stat-bar"><i style="width:${Math.round(v/catPeak*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}`:''}<p class="small-note">付款人就是记录作者；金额只在你们两个人之间可见。</p></section>`:'';
- return `${heading('共同账本','一起花的钱，也是共同生活的一部分。','new-ledger','记一笔','book')}${summary}${items.length?items.map(recordCard).join(''):empty('账本还是空的','一起吃的那顿饭、一起买的那张票，都值得记下来。','new-ledger','记第一笔')}`;
+ const scopeBar=`<div class="subpage-bar"><div class="seg-toggle"><button type="button" class="${scope==='shared'?'active':''}" data-action="ledger-scope" data-id="shared">共同账单</button><button type="button" class="${scope==='mine'?'active':''}" data-action="ledger-scope" data-id="mine">我的账单</button></div><button type="button" class="button soft small" data-action="ledger-auto-parse">自动记账解析</button></div>`;
+ const summary=items.length?`<section class="card"><div class="section-heading"><h2>💰 ${scope==='mine'?'我的账单':'共同账本'}</h2>${switcher}</div><div class="stats-hero" style="grid-template-columns:repeat(2,minmax(0,1fr));margin:0 0 6px"><div class="stat-card"><span>${month===nowMonth?'本月':Number(mm)+' 月'}花了</span><strong>${money(monthTotal)}</strong></div><div class="stat-card"><span>累计记录</span><strong>${money(allTotal)}</strong></div></div><div class="ledger-meta">这个月 ${inMonth.length} 笔${inMonth.length?'':'，还没记过'}</div>${scope==='shared'?byUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${monthTotal?Math.round(x.v/monthTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')+'<p class="small-note">这个月谁付的；合计 '+money(monthTotal)+'。</p>':''}<div class="section-heading" style="margin-top:14px"><h2>最近六个月</h2></div><div class="ledger-trend">${trend.map(t=>`<div class="ledger-trend-col${t.key===month?' active':''}"><span class="lt-amount">${t.total?'¥'+Math.round(t.total):''}</span><div class="lt-bar"><i style="height:${Math.max(t.total?6:2,Math.round(t.total/trendPeak*100))}%"></i></div><span class="lt-label">${t.label}</span></div>`).join('')}</div>${scope==='shared'?`<div class="section-heading" style="margin-top:14px"><h2>累计谁花得多</h2></div>${allByUser.map(x=>`<div class="stat-row"><span>${esc(x.u.name)}</span><div class="stat-bar"><i style="width:${allTotal?Math.round(x.v/allTotal*100):0}%"></i></div><b>${money(x.v)}</b></div>`).join('')}`:''}${cats.length?`<div class="section-heading" style="margin-top:14px"><h2>花在哪</h2></div>${cats.map(([k,v])=>`<div class="stat-row"><span>${esc(k)}</span><div class="stat-bar"><i style="width:${Math.round(v/catPeak*100)}%"></i></div><b>${money(v)}</b></div>`).join('')}`:''}</section>`:'';
+ return `${heading('共同账本','一起花的钱，也是共同生活的一部分。','new-ledger','记一笔','book')}${scopeBar}${summary}${items.length?items.map(recordCard).join(''):empty('账本还是空的','可以手动记一笔，或粘贴支付文本自动解析。','new-ledger','记第一笔')}`;
 }
 
 /* ── 生理期：已拆分到 static/period.js（原 1846–2667 行）── */
@@ -1863,25 +1900,142 @@ async function useLinkRoute(url){
  }
  toast('切换线路需要在 App 内操作');
 }
+function onThisDayPage(){
+ const day=state.otdDate||today().slice(5);
+ const groups=state.otdData||[];
+ return `${heading('历史上的今天','翻开往年的这一天，看看那时我们在做什么。')}
+  <div class="subpage-bar">
+   <input type="date" id="otd-date-input" value="${today().slice(0,4)}-${day}" style="width:auto;min-height:38px">
+   <button type="button" class="chip-btn" data-action="otd-today">回到今天</button>
+  </div>
+  ${groups.length?groups.map(g=>`<section class="card"><h3>${g.is_today?'今天':esc(g.year+' 年')}</h3>${(g.items||[]).map(it=>`<button type="button" class="otd-item" data-action="otd-detail" data-id="${it.id}"><span class="otd-year">${esc(kindLabel[it.kind]||'记录')}</span><span class="otd-snippet">${esc(it.body?.title||it.body?.content||'查看详情')}</span></button>`).join('')}</section>`).join(''):`<section class="card">${empty('这一天还没有回忆','换一个日期看看，或今天写下一条新故事。')}</section>`}`;
+}
+function yearbookPage(){
+ const d=state.yearbookData;
+ return `${heading('年度回忆报告','把这一年的点点滴滴，整理成一本小年报。')}
+  <div class="inline-actions" style="margin:-6px 0 14px">
+   <button type="button" class="button soft small" data-nav="memories/annual">查看双人年度回忆</button>
+  </div>
+  <section class="card">${d?yearbookBody(d):'<p class="meta">正在整理年度回忆…</p>'}</section>`;
+}
+function memoriesPage(){
+ const tab=state.tab||'list';
+ const data=state.memoriesData||{};
+ const items=data.items||data.stories||data.records||[];
+ const tabs=`<div class="sub-tabs">
+  <button type="button" class="${tab==='list'?'active':''}" data-nav="memories">全部回忆</button>
+  <button type="button" class="${tab==='stories'?'active':''}" data-nav="memories/stories">回忆故事</button>
+  <button type="button" class="${tab==='annual'?'active':''}" data-nav="memories/annual">年度回忆</button>
+ </div>`;
+ return `${heading('我们的回忆','跨年月翻看共同走过的温暖片段。')}${tabs}
+  ${items.length?`<div class="grid-auto">${items.map(it=>`<article class="card"><h3>${esc(it.title||it.body?.title||it.label||it.date||'回忆片段')}</h3><p class="meta">${esc(it.date||it.subtitle||it.month||'')}</p>${it.snippet||it.content||it.body?.content?`<p class="card-text">${esc(it.snippet||it.content||it.body?.content)}</p>`:''}${it.id?`<div class="inline-actions"><button type="button" class="link-btn" data-action="otd-detail" data-id="${esc(it.id)}">查看详情 ${icon('arrow')}</button></div>`:''}</article>`).join('')}</div>`:`<section class="card">${empty('暂时没有可展示的回忆片段','多记录动态、照片与旅行，回忆辑会自动长出来。')}</section>`}`;
+}
+function profilePage(){
+ const u=state.me.user;
+ const paired=state.me.users.length>=2;
+ return `${heading('账号资料','管理头像、昵称、密码与登录状态。')}
+  <section class="card">
+   <div class="card-header">${avatar(u.id)}<div><strong>${esc(u.name)}</strong><small>@${esc(u.username)} · ${u.admin?'空间管理员':'空间成员'}</small></div></div>
+   <div class="inline-actions">
+    <button type="button" class="button primary small" data-action="profile">编辑头像、昵称与密码</button>
+    ${!paired?'<button type="button" class="button soft small" data-action="invite">邀请另一半入住</button>':''}
+    <button type="button" class="button danger small" data-action="logout">退出登录</button>
+   </div>
+  </section>`;
+}
+function settingsSubpageMarkup(tab){
+ const s=state.me.space||{};
+ if(tab==='notify'){
+  const perm=('Notification' in window)?Notification.permission:'unsupported';
+  const permText={granted:'已允许',denied:'已拒绝',default:'尚未询问',unsupported:'浏览器不支持'}[perm]||perm;
+  return `${heading('消息通知','管理浏览器通知权限与 Web Push 提醒。')}
+   <div class="platform-note">${icon('info')}<span>Android 原生前台保活、小米/HyperOS 后台放行引导仅适用于原生 App；网页端使用浏览器通知与 Web Push。</span></div>
+   <section class="card"><div class="section-heading"><h2>浏览器通知权限</h2><span class="status-pill ${perm==='granted'?'sent':'pending'}">${permText}</span></div>
+   <div class="inline-actions"><button type="button" class="button primary small" data-nav="channels">管理 Web Push 与外部渠道</button></div></section>`;
+ }
+ if(tab==='export'){
+  return `${heading('数据导出','打包下载你有权查看的记录、媒体与日历。')}
+   <div class="apple-group">
+    <a class="apple-row" href="/api/export" download><span class="apple-row-icon tone-blue">${icon('download')}</span><span class="apple-row-body"><strong>记录与媒体包（ZIP）</strong><small>导出可见记录与原始附件</small></span></a>
+    <a class="apple-row" href="/api/export/markdown" download><span class="apple-row-icon tone-purple">${icon('book')}</span><span class="apple-row-body"><strong>Markdown 知识库（第二大脑）</strong><small>适合导入 Obsidian / Logseq</small></span></a>
+    <a class="apple-row" href="/api/export/ics" download><span class="apple-row-icon tone-emerald">${icon('calendar')}</span><span class="apple-row-body"><strong>日历订阅（.ics）</strong><small>纪念日与计划可导入系统日历</small></span></a>
+   </div>`;
+ }
+ if(tab==='invite'){
+  return `${heading('邀请另一半入住','生成 24 小时一次性邀请链接。')}
+   <section class="card"><p class="meta">仅在空间未满两人时可生成邀请链接。</p><div class="inline-actions"><button type="button" class="button primary small" data-action="invite">生成邀请链接</button></div></section>`;
+ }
+ if(tab==='space')return `${heading('空间信息','空间名称与相恋起始日期。')}<section class="card"><p class="meta">当前名称：<strong>${esc(s.name||'')}</strong> · 相恋日期：<strong>${esc(s.since||'未设置')}</strong></p><div class="inline-actions"><button type="button" class="button primary small" data-action="space">修改空间信息</button></div></section>`;
+ if(tab==='theme')return `${heading('主题与外观','7 套内置主题、自定义色、深浅色、字号与减弱动画。')}<section class="card"><p class="meta">当前主题：<strong>${esc(themeMeta(s.theme,s.custom_color).name)}</strong></p><div class="inline-actions"><button type="button" class="button primary small" data-action="theme-form">打开主题设置</button></div></section>`;
+ if(tab==='cover')return `${heading('主页背景','默认海岸手账插画或自定义合照封面与构图。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="home-bg">更换主页背景</button><button type="button" class="button soft small" data-action="cover-crop">调整构图</button></div></section>`;
+ if(tab==='chat-wallpaper')return `${heading('聊天背景','选择内置壁纸或自定义照片并调节暗度。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="chat-bg">设置聊天背景</button></div></section>`;
+ if(tab==='chat-bubble')return `${heading('聊天气泡','挑选聊天气泡皮肤与字色镜像。')}<section class="card"><div class="inline-actions"><button type="button" class="button primary small" data-action="chat-bubble">选择气泡皮肤</button></div></section>`;
+ if(tab==='links')return linkCheckPage();
+ return '';
+}
 function settingsPage() {
+ if(state.tab){const sub=settingsSubpageMarkup(state.tab);if(sub)return sub;}
  const v=state.appVersion||{};
- /* 存储占用以前只存在于「数据管理 → 完整备份与迁移」里面，外面连个数字都没有，
-    等于埋了三层还看不见。管理员在设置页就地给一行摘要，点一下进详情。 */
  const st=state.storage;
  const fmtSize=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
  const isAdmin=!!state.me.user.admin;
- const storageStrip=isAdmin&&st?`<button class="storage-strip" data-nav="backups"><span class="storage-strip-icon">${icon('gear')}</span><span class="storage-strip-body"><strong>已用 ${fmtSize(st.total||0)}</strong><small>可用 ${fmtSize(st.disk_free||0)} · ${st.record_count||0} 条记录 · ${st.media_count||0} 个媒体文件</small></span><span class="storage-strip-more">存储占用与备份 ${icon('arrow')}</span></button>`:'';
- return `${heading('设置','管理空间、账号和数据。')}<div class="settings-grid"><section class="card"><h2>${icon('home')} 空间设置</h2><div class="setting-list"><button data-action="space">空间名称与相恋日期 ${icon('arrow')}</button>${state.me.users.length<2?`<button data-action="invite">邀请另一半 ${icon('arrow')}</button>`:''}<button data-nav="channels">通知渠道与提醒偏好 ${icon('arrow')}</button></div><p class="small-note">名称和日期是两个人共用的；通知渠道只影响你自己收到的提醒。</p></section><section class="card"><h2>${icon('image')} 外观与背景</h2><div class="setting-list"><button data-action="theme-form">主题与外观 ${icon('arrow')}</button><button data-action="home-bg">主页背景 ${icon('arrow')}</button><button data-action="chat-bg">聊天背景 ${icon('arrow')}</button><button data-action="chat-bubble">聊天气泡 ${icon('arrow')}</button></div><p class="small-note">主题色、主页封面、聊天壁纸和气泡皮肤各管一摊，改哪样只动哪样，不用整张表一起提交。夜间模式只记在这台设备上。</p></section><section class="card"><h2>${icon('gear')} 我的账号</h2><div class="setting-list"><button data-action="profile">头像、昵称与密码 ${icon('arrow')}</button><button data-action="logout">退出登录 ${icon('arrow')}</button></div></section><section class="card"><h2>${icon('chat')} 连接</h2><div class="setting-list"><button data-nav="linkcheck">链路检测与线路切换 ${icon('arrow')}</button></div><p class="small-note">平时 App 从哪条线路进来就用哪条，不会自动切换。进页面明显变慢、或某条线路连不上时，可以在这里测一遍响应速度并手动换一条——换过之后，下次打开会直接走新选的这条。</p></section><section class="card"><h2>${icon('download')} 数据管理</h2>${storageStrip}<div class="setting-list"><a href="/api/export" download>导出我有权查看的记录与原文件 ${icon('download')}</a><a href="/api/export/markdown" download>导出 Markdown 知识库（第二大脑） ${icon('download')}</a><a href="/api/export/ics" download>导出日历 .ics（纪念日与计划） ${icon('download')}</a>${state.me.user.admin?`<button data-nav="backups">完整备份与存储占用 ${icon('arrow')}</button>`:''}</div><p class="small-note">第二大脑是纯 Markdown 文件夹，可拖进 Obsidian / Logseq，也可直接给 AI 当长期记忆；只含你自己可见的内容，个人心愿只导出标题。私密日记按账号隔离，完整备份由服务器管理员管理。日历文件导进手机自带日历后，纪念日就能用系统提醒，比站内推送更稳。</p></section><section class="card"><h2>${icon('info')} 关于</h2><div class="setting-list"><div style="display:flex;align-items:center;gap:10px;padding:12px 0"><span class="stat-icon" style="font-size:var(--fs-h1)">💕</span><div><h3 style="margin:0;font-size:var(--fs-body)">恋爱空间</h3><p class="meta" style="margin:2px 0 0">${v.version?((state.apkVersion?'APK v'+esc(state.apkVersion)+' · ':'')+'网页 v'+esc(v.version)+(state.apkLatest&&state.apkVersion&&newerVer(state.apkLatest,state.apkVersion)?' · <span style="color:var(--danger)">可更新到 v'+esc(state.apkLatest)+'</span>':'')):'加载中…'}</p></div></div><button data-action="check-update">检查更新 ${icon('arrow')}</button><button data-action="copy-apk-link">复制 App 下载链接 ${icon('arrow')}</button><button data-action="kb-diag">复制键盘诊断数据 ${icon('download')}</button></div><p class="small-note">网页功能自动更新；原生功能（如后台通知）需下载新版 APK，可在检查更新中获取，也可复制下载链接发给对方在手机浏览器打开。</p></section></div>`;
+ const row=(attr,tone,ico,title,sub)=>`<button type="button" class="apple-row" ${attr}><span class="apple-row-icon ${tone}">${icon(ico)}</span><span class="apple-row-body"><strong>${title}</strong>${sub?`<small>${sub}</small>`:''}</span>${icon('arrow').replace('class="icon"','class="apple-row-arrow"')}</button>`;
+ const storageStrip=isAdmin&&st?`<button class="storage-strip" data-nav="backups"><span class="storage-strip-icon">${icon('gear')}</span><span class="storage-strip-body"><strong>已用 ${fmtSize(st.total||0)}</strong><small>可用 ${fmtSize(st.disk_free||0)} · ${st.record_count||0} 条记录 · ${st.media_count||0} 个媒体文件</small></span><span class="storage-strip-more">备份与存储 ${icon('arrow')}</span></button>`:'';
+ return `${heading('设置','管理外观、连接、隐私与数据。')}
+  <h2 class="apple-group-title">外观</h2>
+  <div class="apple-group">
+   ${row('data-nav="settings/space"','tone-rose','home','空间信息','名称与相恋日期')}
+   ${row('data-nav="settings/theme"','tone-purple','sun','主题与外观','7 套配色、自定义色、深浅色与字号')}
+   ${row('data-nav="settings/cover"','tone-amber','image','主页背景','海岸手账默认图或合照封面构图')}
+   ${row('data-nav="settings/chat-wallpaper"','tone-sky','photo','聊天背景','聊天壁纸与暗度')}
+   ${row('data-nav="settings/chat-bubble"','tone-pink','chat','聊天气泡','气泡皮肤与字色镜像')}
+  </div>
+  <h2 class="apple-group-title">连接与提醒</h2>
+  <div class="apple-group">
+   ${row('data-nav="channels"','tone-coral','bell','提醒渠道','10 种外部渠道与发送日志')}
+   ${row('data-nav="settings/notify"','tone-amber','bell','消息通知','浏览器通知与 Web Push')}
+   ${row('data-nav="settings/links"','tone-blue','transfer','线路与连接','多线路测速与连接状态')}
+   ${row('data-action="tool-music"','tone-sky','music','在线音乐设置','在音乐页管理接口、登录与修复')}
+  </div>
+  <h2 class="apple-group-title">定位与陪伴</h2>
+  <div class="apple-group">
+   ${row('data-action="peer-go" data-id="settings"','tone-teal','location','报备设置','共享档位、常用地点、预设与审计')}
+  </div>
+  <h2 class="apple-group-title">数据与账号</h2>
+  ${storageStrip}
+  <div class="apple-group">
+   ${row('data-nav="settings/export"','tone-emerald','download','数据导出','ZIP / Markdown / ICS 下载')}
+   ${isAdmin?row('data-nav="backups"','tone-slate','gear','备份与存储','仅管理员可见 · 备份与清理未完成上传'):''}
+   ${state.me.users.length<2?row('data-nav="settings/invite"','tone-rose','heart','邀请另一半入住','生成 24 小时一次性邀请链接'):''}
+   ${row('data-nav="profile"','tone-indigo','edit','我的账号','头像、昵称、密码与退出')}
+  </div>
+  <h2 class="apple-group-title">关于</h2>
+  <div class="apple-group">
+   <div class="apple-row"><span class="apple-row-icon tone-rose">${icon('heart')}</span><span class="apple-row-body"><strong>恋爱空间 Web</strong><small>${v.version?('网页 v'+esc(v.version)+(state.apkVersion?' · APK v'+esc(state.apkVersion):'')):'加载中…'}</small></span></div>
+   ${row('data-action="check-update"','tone-blue','info','检查更新','查看服务端版本与 APK 信息')}
+   ${row('data-action="copy-apk-link"','tone-teal','download','复制 App 下载链接','发给对方或手机浏览器打开')}
+   ${row('data-action="kb-diag"','tone-slate','gear','复制键盘诊断数据','排查移动端输入法高度问题')}
+  </div>`;
 }
 function personalPage() {
- const tab=state.tab||'diary',tabs=[['diary','私密日记'],['draft','草稿箱'],['surprise','定时惊喜'],['trash','回收站']];
+ const tab=state.tab||'diary',tabs=[['diary','私密日记'],['draft','草稿箱'],['surprise','定时惊喜'],['trash','回收站'],['personal-wish','个人心愿']];
  let content='';
  if(tab==='settings')return settingsPage();
- if(tab==='trash')content=`<p class="hint">回收站里的内容不会自动删除，你可以随时恢复自己的记录。</p>${(state.trash||[]).length?state.trash.map(r=>`<article class="card"><h3>${esc(r.body.title||r.body.content||kindLabel[r.kind])}</h3><p class="meta">${kindLabel[r.kind]} · ${dateLabel(r.deleted)} 删除</p><div class="inline-actions">${button('恢复这份回忆','restore','soft small','clock',`data-id="${r.id}"`)}${button('彻底删除','purge','danger small','trash',`data-id="${r.id}"`)}</div></article>`).join(''):empty('回收站是空的','你的回忆都在好好保存。')}`;
- else content=`<p class="hint">${icon('lock')} ${tab==='surprise'?'到约定的时间，惊喜才会被另一半看见。':'这个角落只有你能看见。草稿主动发布后，才会进入共同空间。'}</p>${recordsOf(tab).length?recordsOf(tab).map(recordCard).join(''):empty(tab==='diary'?'给自己，留一点心里话':tab==='draft'?'还没写完的故事，在这里等你':'提前准备一份温柔的惊喜','慢慢写，不着急。',tab==='draft'?'compose':'new-'+tab,tab==='draft'?'写一份草稿':'开始记录')}`;
+ if(tab==='personal-wish')content=personalWishPage();
+ else if(tab==='trash')content=`<p class="hint">回收站里的内容不会自动删除，你可以随时恢复自己的记录。</p>${(state.trash||[]).length?state.trash.map(r=>`<article class="card"><h3>${esc(r.body.title||r.body.content||kindLabel[r.kind])}</h3><p class="meta">${kindLabel[r.kind]} · ${dateLabel(r.deleted)} 删除</p><div class="inline-actions">${button('恢复这份回忆','restore','soft small','clock',`data-id="${r.id}"`)}${button('彻底删除','purge','danger small','trash',`data-id="${r.id}"`)}</div></article>`).join(''):empty('回收站是空的','你的回忆都在好好保存。')}`;
+ else content=`<p class="hint">${icon('lock')} ${tab==='surprise'?'到约定的时间，惊喜才会被另一半看见。':'这个角落只有你能看见。草稿主动发布后，才会进入共同空间。'}</p>${recordsOf(tab).length?recordsOf(tab).map(r=>tab==='draft'?`<article class="card"><h3>${esc(r.body.title||r.body.content||'未命名草稿')}</h3><p class="meta">${dateLabel(r.created)}</p><div class="inline-actions">${button('继续编辑','edit-record','soft small','edit',`data-id="${r.id}"`)}${button('发布到时光','draft-publish','primary small','send',`data-id="${r.id}"`)}${button('删除','delete-record','danger small','trash',`data-id="${r.id}"`)}</div></article>`:recordCard(r)).join(''):empty(tab==='diary'?'给自己，留一点心里话':tab==='draft'?'还没写完的故事，在这里等你':'提前准备一份温柔的惊喜','慢慢写，不着急。',tab==='draft'?'compose':'new-'+tab,tab==='draft'?'写一份草稿':'开始记录')}`;
  return `${heading('我的小角落','有些心事留给自己，有些惊喜留给未来。',['diary','surprise'].includes(tab)?'new-'+tab:'',tab==='surprise'?'准备惊喜':'写日记')}<div class="tabs">${tabs.map(([id,label])=>`<button data-action="personal-tab" data-id="${id}" class="${tab===id?'active':''}">${label}</button>`).join('')}</div>${content}`;
 }
-function noticesPage(){const sysNotices=state.notices.filter(n=>n.event!=='chat'),readCount=sysNotices.filter(n=>n.seen).length;return `${heading('小小的提醒','每一份回应，都值得被看见。','read-notices','全部已读','check')}${readCount?`<div class="inline-actions" style="justify-content:flex-end;margin:-8px 0 16px">${button('删除已读提醒（'+readCount+'）','delete-read-notices','small secondary','trash')}</div>`:''}<div class="card">${sysNotices.length?sysNotices.map(n=>`<div class="notice ${n.seen?'':'unread'}"><span class="stat-icon">${icon(n.event==='chat'?'chat':'bell')}</span><div><p>${esc(n.title)}</p><small class="meta">${dateLabel(n.created)}</small></div>${n.record_id?`<button class="link-btn" style="margin-left:auto" data-action="notice-detail" data-id="${n.record_id}">查看 ${icon('arrow')}</button>`:''}</div>`).join(''):empty('还没有新的提醒','收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。')}</div>`;}
+function noticesPage(){
+ const sysNotices=state.notices.filter(n=>n.event!=='chat'),readCount=sysNotices.filter(n=>n.seen).length;
+ const groups={};
+ sysNotices.forEach(n=>{const k=n.event||'system';(groups[k]=groups[k]||[]).push(n);});
+ const groupHtml=Object.entries(groups).map(([ev,list])=>{
+  const unseen=list.filter(n=>!n.seen).length;
+  return `<details class="card notice-group" open><summary class="section-heading" style="cursor:pointer;margin:0"><h2>${icon('bell')} ${esc(eventLabel(ev))} ${unseen?`<span class="status-pill pending">${unseen} 未读</span>`:`<span class="meta">${list.length}</span>`}</h2></summary><div style="margin-top:8px">${list.map(n=>`<div class="notice ${n.seen?'':'unread'}"><span class="stat-icon">${icon('bell')}</span><div><p>${esc(n.title)}</p><small class="meta">${dateLabel(n.created)}</small></div><div class="inline-actions" style="margin-left:auto">${!n.seen?`<button type="button" class="link-btn" data-action="notice-read-one" data-id="${esc(n.id)}">已读</button>`:''}${n.record_id?`<button class="link-btn" data-action="notice-detail" data-id="${esc(n.record_id)}" data-nid="${esc(n.id)}">查看 ${icon('arrow')}</button>`:''}</div></div>`).join('')}</div></details>`;
+ }).join('');
+ return `${heading('小小的提醒','每一份回应，都值得被看见。','read-notices','全部已读','check')}${readCount?`<div class="inline-actions" style="justify-content:flex-end;margin:-8px 0 16px">${button('删除已读提醒（'+readCount+'）','delete-read-notices','small secondary','trash')}</div>`:''}${sysNotices.length?groupHtml:`<div class="card">${empty('还没有新的提醒','收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。')}</div>`}`;
+}
 const channelNames={smtp:'邮件',bark:'Bark',serverchan:'Server酱',pushplus:'PushPlus',wecom:'企业微信机器人',webhook:'自定义 Webhook',telegram:'Telegram',dingtalk:'钉钉机器人',feishu:'飞书机器人',ntfy:'ntfy'};
 const eventNames={chat:'聊天消息',comment:'点赞与评论',note:'留言',activity:'新动态与互动',anniversary:'纪念日',period:'生理期提醒',wish:'愿望到期',surprise:'惊喜公开',habit:'共同打卡',backup:'备份失败',storage:'空间不足',system:'系统消息',peer:'报备',peer_battery_low:'电量提醒',peer_alert:'定位守护',peer_report:'报备提醒',peer_report_ack:'报备回应'};
 /* 2.8.8 汉化批：未登记的事件一律回落中文通用词，绝不再回显英文原名 */
@@ -1891,7 +2045,22 @@ function channelsPage(){
  const webpushCard=native?'':`<section class="card webpush-card"><div class="section-heading"><h2>${icon('bell')} 浏览器系统通知</h2><span class="status-pill ${state.webpush?.local?'sent':'pending'}">${state.webpush?.local?'本设备已开启':(state.webpush?.devices?`已绑定 ${state.webpush.devices} 台设备`:'尚未开启')}</span></div><p class="meta">网页关闭或切到后台时，也可由系统送达提醒。锁屏通知只显示通用提示，不包含聊天或心愿内容。${/iphone|ipad|ipod/i.test(navigator.userAgent)?' iPhone/iPad 请先将恋爱空间添加到主屏幕，再开启通知。':''}</p>${!supported?'<p class="small-note">当前浏览器不支持网页系统通知，请使用支持通知的浏览器或配置其他通知渠道。</p>':state.webpush?.local?`<div class="inline-actions">${button('发送测试通知','test-webpush','small soft','bell')}${button('关闭本设备通知','disable-webpush','small secondary')}</div>`:button('开启本设备通知','enable-webpush','small primary','bell')}</section>`;
  return `${heading('不错过，每一份在意','让想念与提醒，抵达你喜欢的地方。','new-channel','添加渠道','bell')}${webpushCard}<p class="hint">可同时启用多个渠道，各自设置事件和免打扰时间。外部通知只发送提醒摘要，详情请登录空间查看。测试发送会跳过免打扰。</p><div class="channel-list">${state.channels.length?state.channels.map(c=>`<div class="card"><span class="stat-icon">${icon('bell')}</span><div><h3>${esc(c.name)}</h3><p class="meta">${channelNames[c.kind]} · ${c.quiet_start===c.quiet_end?'全天接收':c.quiet_start+':00–'+c.quiet_end+':00 免打扰'}<br>${c.events.map(x=>eventLabel(x)).join('、')}</p></div><div class="inline-actions">${button('测试','test-channel','small soft','',`data-id="${c.id}"`)}${button('移除','delete-channel','small secondary','',`data-id="${c.id}"`)}</div></div>`).join(''):empty('选择你的提醒方式','支持邮件、Bark、Server酱、PushPlus、企业微信、Telegram、钉钉、飞书、ntfy 和 Webhook。','new-channel','添加第一个渠道')}</div><section class="card"><div class="section-heading"><h2>最近发送记录</h2>${button('刷新','refresh','small secondary')}</div>${state.deliveries.length?state.deliveries.map(d=>`<div class="delivery"><div><p>${esc(d.title)} · ${esc(d.name)}</p><small class="meta">${d.error?esc(d.error):d.sent_at?dateLabel(d.sent_at):'等待发送'} · 尝试 ${d.attempts} 次</small></div><span class="status-pill ${d.status}">${({sent:'已发送',pending:'待发送',sending:'发送中',failed:'失败',merged:'已合并',skipped:'已跳过'})[d.status]}</span>${d.status==='failed'?button('重试','retry-delivery','small secondary','',`data-id="${d.id}"`):''}</div>`).join(''):'<p class="meta">配置好渠道后，点击测试即可验证能否收到通知。</p>'}</section>`;
 }
-function backupsPage(){const s=state.storage||{};const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';const pct=s.disk_total?Math.round((1-s.disk_free/s.disk_total)*100):0;const kindBars=[['image','照片'],['video','视频'],['audio','语音']].map(([k,l])=>{const v=s.media_by_kind?.[k]||0;const total=s.media_by_kind?Object.values(s.media_by_kind).reduce((a,b)=>a+b,0):0;return `<div class="storage-bar"><span>${l}</span><div class="bar-track"><div class="bar-fill" style="width:${total?Math.round(v/total*100):0}%"></div></div><span class="meta">${fmt(v)}</span></div>`;}).join('');return `${heading('让回忆，有一个安心的家','完整备份、迁移和恢复。','backup','立即备份','download')}<section class="card storage-panel"><div class="section-heading"><h2>${icon('gear')} 存储占用</h2></div><div class="storage-overview"><div class="storage-stat"><strong>${fmt(s.total||0)}</strong><small>已使用</small></div><div class="storage-stat"><strong>${fmt(s.disk_free||0)}</strong><small>可用空间</small></div><div class="storage-stat"><strong>${pct}%</strong><small>磁盘占用率</small></div></div>${kindBars}<div class="storage-meta"><p class="meta">数据库 ${fmt(s.db||0)} · 备份 ${fmt(s.backups||0)} · ${s.record_count||0} 条记录 · ${s.media_count||0} 个媒体文件</p></div></section><p class="hint">每天自动备份，保留最近七份成功备份。完整备份包含双方数据与渠道密钥，仅供服务器管理员妥善保管。恢复操作通过服务器命令进行，并恢复到新的空目录。</p><section class="card">${(state.backups||[]).length?state.backups.map(b=>`<div class="delivery"><div class="backup-name"><p>${esc(b.name)}${b.encrypted?' <span class="status-pill sent">🔒 已加密</span>':''}</p><small class="meta">${dateLabel(b.created)} · ${(b.size/1024/1024).toFixed(2)} MB</small></div><a class="button secondary small" href="/api/backups/${encodeURIComponent(b.name)}" download>${icon('download')} 下载</a></div>`).join(''):empty('备份还未生成','可以现在创建第一份完整备份。')}</section>`;}
+function backupsPage(){
+ const s=state.storage||{};
+ const fmt=b=>b>=1073741824?(b/1073741824).toFixed(2)+' GB':(b/1048576).toFixed(1)+' MB';
+ const pct=s.disk_total?Math.round((1-s.disk_free/s.disk_total)*100):0;
+ const kindTotal=s.media_by_kind?Object.values(s.media_by_kind).reduce((a,b)=>a+b,0):0;
+ const kindBars=[['image','照片'],['video','视频'],['audio','语音']].map(([k,l])=>{const v=s.media_by_kind?.[k]||0;return `<div class="storage-bar"><span>${l}</span><div class="bar-track"><div class="bar-fill" style="width:${kindTotal?Math.round(v/kindTotal*100):0}%"></div></div><span class="meta">${fmt(v)}</span></div>`;}).join('');
+ return `${heading('让回忆，有一个安心的家','完整备份、迁移和恢复。','backup','立即备份','download')}
+  <section class="card storage-panel">
+   <div class="section-heading"><h2>${icon('gear')} 存储占用</h2><button type="button" class="button soft small" data-action="clear-partials">清理未完成的上传</button></div>
+   <div class="storage-overview"><div class="storage-stat"><strong>${fmt(s.total||0)}</strong><small>已使用</small></div><div class="storage-stat"><strong>${fmt(s.disk_free||0)}</strong><small>可用空间</small></div><div class="storage-stat"><strong>${pct}%</strong><small>磁盘占用率</small></div></div>
+   ${kindBars}
+   <div class="storage-meta"><p class="meta">数据库 ${fmt(s.db||0)} · 备份 ${fmt(s.backups||0)} · 未完成分片 ${fmt(s.partial_uploads||0)} · ${s.record_count||0} 条记录 · ${s.media_count||0} 个媒体文件</p></div>
+  </section>
+  <p class="hint">每天自动备份，保留最近七份成功备份。完整备份包含双方数据与渠道密钥，仅供服务器管理员妥善保管。恢复操作通过服务器命令进行，并恢复到新的空目录。</p>
+  <section class="card">${(state.backups||[]).length?state.backups.map(b=>`<div class="delivery"><div class="backup-name"><p>${esc(b.name)}${b.encrypted?' <span class="status-pill sent">🔒 已加密</span>':''}</p><small class="meta">${dateLabel(b.created)} · ${(b.size/1024/1024).toFixed(2)} MB</small></div><a class="button secondary small" href="/api/backups/${encodeURIComponent(b.name)}" download>${icon('download')} 下载</a></div>`).join(''):empty('备份还未生成','可以现在创建第一份完整备份。')}</section>`;
+}
 
 /* 图片/视频查看器要占满视口，靠 .viewer 这个显式 class 定样式
    （不用 CSS :has()，旧 WebView 不支持时会把舞台高度算塌） */
@@ -3067,7 +3236,17 @@ async function act(action,id,el) {
    else toast('已是最新版本 v'+s.version);
   }
  }catch{openModal('检查更新失败','<p class="meta" style="margin:0">网络好像不太顺畅，点下方重试。</p><div class="form-actions" style="margin-top:12px"><button class="button primary" data-action="check-update">重试</button><button class="button soft" data-action="close-modal">取消</button></div>',{cleanup:null});}return;}
- if(action==='notice-detail'){closeModal();const detail=await api('/records/'+id);const unread=state.notices.filter(n=>n.record_id===id&&!n.seen);if(unread.length){try{await post('/notices/read?record_id='+encodeURIComponent(id));await refresh();}catch{}}if(detail.kind==='chat')return navigate('messages');openModal('这一刻的故事',recordCard(detail),{wide:true});return;}
+ if(action==='chat-asr'&&r){
+  const audio=(r.media||[]).find(m=>String(m.mime||'').startsWith('audio/'));
+  if(!audio)return toast('没有找到可转写的语音');
+  toast('正在识别语音文字…');
+  try{
+   const res=await post('/asr',{media_id:audio.id});
+   openModal('语音转文字',`<p class="answer-box">${esc(res.text||'未能识别出文字')}</p>${res.cached?'<p class="small-note" style="margin-top:8px">来自缓存结果</p>':''}`);
+  }catch(e){toast(e.message||'转文字失败');}
+  return;
+ }
+ if(action==='notice-detail'){closeModal();const nid=el?.dataset?.nid;if(nid){try{await post('/notices/'+encodeURIComponent(nid)+'/read',{});}catch{}}const detail=await api('/records/'+id);const unread=state.notices.filter(n=>n.record_id===id&&!n.seen);if(unread.length){try{await post('/notices/read?record_id='+encodeURIComponent(id));await refresh();}catch{}}if(detail.kind==='chat')return navigate('messages');openModal('这一刻的故事',recordCard(detail),{wide:true});return;}
  if(action==='chat-attachment')return composer('chat');
  /* ── 输入栏「更多功能」面板 ───────────────────────────────── */
 if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
@@ -3098,6 +3277,7 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
  }
  if(action==='chat-song'){fnCloseNow();return songPicker();}
  if(action==='song-tab'){state.songTab=id;$$('.ss-tab').forEach(b=>b.classList.toggle('active',b.dataset.id===id));return renderSongPane();}
+ if(action.startsWith('music-')&&typeof handleMusicExtraAction==='function'&&await handleMusicExtraAction(action,id,el))return;
  if(action.startsWith('music-'))return musicAction(action,el);
  if(action==='song-toggle')return songToggle(el);
  if(action==='song-try')return songTry(el);
@@ -3151,6 +3331,45 @@ if(action==='chat-fn'){const p=$('#chat-fn');if(!p)return;
    if(action==='native-push-refresh'){await syncNativePush();state.nativePush=await PB.status();renderPage();return;}
   }catch(e){return toast(e.message||'操作失败，请稍后重试');}
  }
+ if(action==='clear-partials'){
+  confirmAction('清理未完成的上传？','会移除服务器上过期的分片临时文件，不影响已保存的媒体。',async()=>{
+   await post('/storage/clear-partials',{});
+   state.storage=await api('/storage');
+   renderPage();toast('已清理未完成的上传');
+  });return;
+ }
+ if(action==='notice-read-one'){
+  await post('/notices/'+encodeURIComponent(id)+'/read',{});
+  await refresh();return;
+ }
+ if(action==='otd-today'){state.otdDate=today().slice(5);await loadSpecial();return renderPage();}
+ if(action==='ledger-scope'){state.ledgerScope=id==='mine'?'mine':'shared';return renderPage();}
+ if(action==='ledger-auto-parse'){
+  openModal('自动记账文本解析',`<div class="platform-note">${icon('info')}<span>Android 无障碍截屏自动识别为原生 App 能力；网页端可粘贴支付短信或账单文本，由服务端自动解析预填。</span></div>
+   <form id="ledger-parse-form" class="modal-form">
+    <label>支付文本<textarea name="text" rows="4" placeholder="例如：您在星巴克消费 38.50 元…" required></textarea></label>
+    <div id="ledger-parse-preview"></div>
+    <div class="form-actions"><button type="submit" class="button primary">解析并入账</button></div>
+   </form>`);
+  const f=$('#ledger-parse-form');
+  if(f)f.onsubmit=async e=>{
+   e.preventDefault();
+   const text=String(new FormData(f).get('text')||'').trim();
+   try{
+    const parsed=await post('/ledger/parse',{text});
+    const amt=Number(parsed.amount||0);
+    if(!(amt>0))throw new Error('未能从文本中识别出金额，请手动记账');
+    const res=await post('/ledger/auto',{amount:amt,category:parsed.category||'其他',date:parsed.date||today(),content:parsed.content||text.slice(0,120),merchant:parsed.merchant||'',item_name:parsed.item_name||'',order_no:parsed.order_no||'',source_app:parsed.source_app||'web',scope:state.ledgerScope||'shared',client_id:uuid()});
+    closeModal();await refresh();
+    toast(res.duplicate?'检测到重复账单，已合并/跳过':'已自动识别并记入账本 ¥'+amt.toFixed(2));
+   }catch(err){toast(err.message);}
+  };return;
+ }
+ if(action==='draft-publish'&&r){
+  const body={...r.body,date:r.body.date||today()};
+  await put('/records/'+r.id,{kind:'post',body,base_body:r.body});
+  await refresh();toast('草稿已发布到时光');return navigate('timeline');
+ }
  if(action==='backup'){el.disabled=true;try{await post('/backups');await refresh();toast('完整备份已生成');}finally{el.disabled=false;}return;}
  if(action==='refresh')return refresh();
  if(action==='expand-yearbook'||action==='collapse-yearbook'){
@@ -3195,11 +3414,21 @@ document.addEventListener('touchend',e=>{
  state.periodDay=shiftMonth(state.periodDay||today(),dx<0?1:-1);
  renderPage();
 },{passive:true});
-document.addEventListener('click',async e=>{$$('.more-menu[open]').forEach(d=>{if(!d.contains(e.target))d.removeAttribute('open');});const nav=e.target.closest('[data-nav]'),el=e.target.closest('[data-action]');try{if(nav||el)e.target.closest('.account-menu')?.removeAttribute('open');if(nav)return await navigate(nav.dataset.nav);if(el)await act(el.dataset.action,el.dataset.id||'',el);}catch(err){toast(err.message);}});
+document.addEventListener('click',async e=>{$$('.more-menu[open]').forEach(d=>{if(!d.contains(e.target))d.removeAttribute('open');});const nav=e.target.closest('[data-nav]'),el=e.target.closest('[data-action]');try{if(nav||el)e.target.closest('.account-menu')?.removeAttribute('open');if(nav){const pr=parseHashRoute('#'+nav.dataset.nav);return await navigate(pr.page,pr.tab,pr.param);}if(el)await act(el.dataset.action,el.dataset.id||'',el);}catch(err){toast(err.message);}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='chat-form')return;e.preventDefault();const input=$('#chat-text'),content=input.value.trim();if(!content)return;const btn=$('button[type=submit]',e.target);btn.disabled=true;try{const body={content,date:today(),media:[]};if(state.chatReply)body.reply_to=state.chatReply;await sendChat(body);state.chatReply=null;input.value='';localStorage.removeItem('chat-text:'+state.me.user.id);
  await refresh();syncCompose();
  }catch(err){toast(err.message);}finally{btn.disabled=false;}});
-document.addEventListener('input',e=>{if(e.target.id==='chat-text'){localStorage.setItem('chat-text:'+state.me.user.id,e.target.value);syncCompose();}if(e.target.id==='filter-q'){state.filters={...(state.filters||{}),q:e.target.value};clearTimeout(state.filterTimer);state.filterTimer=setTimeout(async()=>{const pos=$('#filter-q')?.selectionStart;try{await loadTimeline(true);renderPage();$('#filter-q')?.focus();$('#filter-q')?.setSelectionRange(pos,pos);}catch(err){toast(err.message);}},250);}});
+let lastTypingPing=0,typingHideTimer=null;
+window.onTypingEvent=(isTyping)=>{
+ const sub=$('#chat-peer-sub');
+ if(!sub||state.page!=='messages')return;
+ clearTimeout(typingHideTimer);
+ if(isTyping){
+  sub.textContent='对方正在输入…';
+  typingHideTimer=setTimeout(()=>{const s=$('#chat-peer-sub');if(s)s.textContent='我们的悄悄话 · 仅彼此可见';},4500);
+ }else{sub.textContent='我们的悄悄话 · 仅彼此可见';}
+};
+document.addEventListener('input',e=>{if(e.target.id==='chat-text'){localStorage.setItem('chat-text:'+state.me.user.id,e.target.value);syncCompose();if(e.target.value.trim()&&Date.now()-lastTypingPing>3000){lastTypingPing=Date.now();post('/typing',{typing:true}).catch(()=>{});}}if(e.target.id==='filter-q'){state.filters={...(state.filters||{}),q:e.target.value};clearTimeout(state.filterTimer);state.filterTimer=setTimeout(async()=>{const pos=$('#filter-q')?.selectionStart;try{await loadTimeline(true);renderPage();$('#filter-q')?.focus();$('#filter-q')?.setSelectionRange(pos,pos);}catch(err){toast(err.message);}},250);}});
 document.addEventListener('change',e=>{const map={'filter-author':'author','filter-date':'date','filter-media':'media'};if(map[e.target.id]){state.filters={...(state.filters||{}),[map[e.target.id]]:e.target.value};state.timelineCursor=null;loadTimeline(true).then(renderPage).catch(err=>toast(err.message));}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&quickDrawerOpen){closeQuickDrawer();return;}if(e.key==='Escape'){const menu=$('.more-menu[open]');if(menu){menu.removeAttribute('open');$('summary',menu)?.focus();}}if(e.key==='Escape'&&$('.modal'))closePhotoViewer();if((e.key==='ArrowLeft'||e.key==='ArrowRight')&&$('.lightbox-body')){e.preventDefault();lbGo(e.key==='ArrowRight'?1:-1);return;}if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target?.id==='chat-text'){e.preventDefault();const form=e.target.form||$('#chat-form'),btn=form&&$('button[type=submit]',form);if(form&&btn&&!btn.disabled)form.requestSubmit();}if(e.key==='Tab'&&$('.modal')){const els=$$('button,input,textarea,select,a[href]',$('.modal')).filter(el=>!el.disabled),first=els[0],last=els.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}});
 // —— Android APK 系统通知桥（浏览器/PWA 无 Capacitor 时自动跳过，零影响）——
@@ -3383,10 +3612,14 @@ async function handleServerEvent(flags,revision){
    if(state.page!=='messages'&&canRender)renderShell();
    return;
   }
+  const oldUnread=state.me.chat_unread||0;
   const chatOnly=flags.chat&&flags.other===false;
   if(chatOnly)await refreshChatOnly();else await refresh(false);
   if(state.page==='messages'&&$('#chat-log')){const log=$('#chat-log'),atBottom=log.scrollHeight-log.scrollTop-log.clientHeight<100;paintChat(log);if(atBottom)scrollChat();state.me.chat_unread=0;post('/notices/read?event=chat').catch(()=>{});}
-  else if(canRender)renderShell();
+  else {
+   if(chatOnly&&state.me.chat_unread>oldUnread){toast('收到一条新悄悄话');}
+   if(canRender)renderShell();
+  }
   /* 系统弹窗/锁屏通知已停用：手机端通知改由第三方渠道（企业微信等）+ 浏览器 Web Push 送达；在聊天页停留时消息即时标记已读，后端不再推送 */
  }catch{}
 }

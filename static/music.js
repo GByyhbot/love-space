@@ -431,15 +431,116 @@ document.addEventListener('input',event=>{
 });
 function songMedia(r){return (r.media||[]).find(m=>String(m.mime||'').startsWith('audio/'))||null;}
 function musicCard(r){
- const b=r.body||{},own=r.author===state.me.user.id;
- return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu"><details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button>${own?`<button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button>`:''}</div></details></div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
+ const b=r.body||{},own=r.author===state.me.user.id,fav=!!b.fav;
+ return `<article class="card music-card kind-music"><div class="card-header">${avatar(r.author)}<div><strong>${esc(person(r.author).name)} 放进来的歌</strong><small>${esc(dateLabel(r.created))}</small></div><div class="card-menu"><button type="button" class="icon-btn" data-action="music-fav" data-id="${r.id}" aria-label="${fav?'取消收藏':'收藏'}" title="${fav?'取消收藏':'收藏'}">${fav?'❤️':'🤍'}</button><details class="more-menu"><summary aria-label="更多操作" title="更多操作">⋯</summary><div class="menu-pop"><button data-action="edit-record" data-id="${r.id}">${icon('edit')} 编辑</button><button data-action="music-repair" data-id="${r.id}">${icon('gear')} 修复音频</button>${own?`<button data-action="delete-record" data-id="${r.id}" class="danger">${icon('trash')} 删除</button>`:''}</div></details></div></div><h3 class="card-title">${esc(b.title||'未命名')}</h3>${b.content?`<p class="card-text">${esc(b.content)}</p>`:''}${musicSource(r)?`<button class="button soft" data-action="music-play" data-id="${esc(r.id)}">播放</button>`:'<p class="small-note">这首歌还没有音频文件。</p>'}</article>`;
 }
 function musicPage(){
- const items=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
- const player=items.some(musicSource)?`<section class="card" data-music-library>${musicPanel()}</section>`:'<div data-music-library></div>';
+ const q=(state.musicQuery||'').trim().toLowerCase(),favOnly=!!state.musicFavOnly;
+ const allItems=recordsOf('music').slice().sort((a,b)=>b.created-a.created);
+ const items=allItems.filter(r=>{
+  if(favOnly&&!r.body?.fav)return false;
+  if(q&&!`${r.body?.title||''} ${r.body?.content||''} ${r.body?.song?.artist||''}`.toLowerCase().includes(q))return false;
+  return true;
+ });
+ const player=allItems.some(musicSource)?`<section class="card" data-music-library>${musicPanel()}</section>`:'<div data-music-library></div>';
  queueMicrotask(paintMusicProgress);
- return `${heading('音乐','一起听歌，收藏喜欢的旋律。','new-music','添加一首歌','heart')}${player}${items.length?items.map(musicCard).join(''):empty('音乐库还空着','那首一听就想起对方的歌，值得放进来。','new-music','添加第一首')}`;
+ return `${heading('音乐','一起听歌，收藏喜欢的旋律。','new-music','添加一首歌','heart')}
+  <div class="inline-actions" style="margin:-6px 0 12px">
+   <button type="button" class="chip-btn${favOnly?' active':''}" data-action="music-fav-filter">${favOnly?'❤️ 只看收藏':'🤍 只看收藏'}</button>
+   <button type="button" class="chip-btn" data-action="music-settings">在线音乐设置</button>
+   <button type="button" class="chip-btn" data-action="music-login">音乐账号登录</button>
+   <button type="button" class="chip-btn" data-action="music-drop-scan">扫描投递箱</button>
+  </div>
+  ${allItems.length?`<div class="filters" style="margin-bottom:12px"><input id="music-q" placeholder="搜索歌单中的歌曲…" value="${esc(state.musicQuery||'')}" aria-label="搜索歌单"></div>`:''}
+  ${player}
+  ${items.length?items.map(musicCard).join(''):empty(favOnly||q?'没有匹配的歌曲':'音乐库还空着',favOnly||q?'试试清空筛选条件。':'那首一听就想起对方的歌，值得放进来。','new-music','添加第一首')}`;
 }
+async function openMusicSettings(){
+ let cfg={};
+ try{cfg=await api('/music/config');}catch(e){return toast(e.message);}
+ simpleForm('在线音乐设置',
+  `<label>默认音源<select name="provider">${['netease','kugou','qq','kuwo','migu','lx'].map(p=>`<option value="${p}" ${(cfg.provider||'netease')===p?'selected':''}>${p}</option>`).join('')}</select></label>
+   <label>自定义接口地址（可选）<input name="api_base" type="url" value="${esc(cfg.api_base||'')}"></label>
+   <label>音质偏好<select name="quality">${['standard','higher','exhigh','lossless'].map(q=>`<option value="${q}" ${(cfg.quality||'higher')===q?'selected':''}>${q}</option>`).join('')}</select></label>
+   <label>LX 音源脚本地址（可选）<input name="lx_script" value="${esc(cfg.lx_script||'')}"></label>
+   <label class="switch-row">分享时自动下载缓存<input type="checkbox" name="auto_download" ${cfg.auto_download!==false?'checked':''}></label>
+   <div class="inline-actions"><button type="button" class="button soft small" id="music-test-btn">测试当前配置</button></div>`,
+  async(data)=>{
+   await put('/music/config',{provider:data.provider,api_base:data.api_base||'',quality:data.quality,lx_script:data.lx_script||'',auto_download:!!data.auto_download});
+   toast('在线音乐设置已保存');
+  });
+ const tb=$('#music-test-btn');
+ if(tb)tb.onclick=async()=>{try{const r=await post('/music/test',{});toast(r.ok?'测试成功：'+(r.sample_title||r.provider):('测试失败：'+(r.error||'')));}catch(e){toast(e.message);}};
+}
+async function openMusicLogin(){
+ let st={};
+ try{st=await api('/music/login/status');}catch{}
+ const ne=st.netease||{};
+ openModal('音乐账号登录',`<section class="card" style="box-shadow:none;margin:0;padding:8px 0">
+  <p class="meta">网易云音乐：<strong>${ne.logged_in?`已登录（${esc(ne.nickname||'')} ${esc(ne.vip_label||'')}）`:'未登录'}</strong></p>
+  <div class="inline-actions" style="margin-top:10px">
+   <button type="button" class="button primary small" id="music-qr-btn">获取网易云扫码登录</button>
+  </div>
+  <div id="music-qr-box" style="margin-top:12px;text-align:center"></div>
+ </section>`);
+ const qb=$('#music-qr-btn');
+ if(qb)qb.onclick=async()=>{
+  const box=$('#music-qr-box');if(!box)return;
+  try{
+   const r=await post('/music/login',{platform:'netease',action:'qr'});
+   box.innerHTML=r.image?`<img src="${esc(r.image)}" alt="登录二维码" style="width:180px;height:180px;border-radius:12px"><p class="meta">请使用网易云音乐 App 扫码确认</p>`:'<p class="meta">未获取到二维码</p>';
+   if(r.ticket){
+    const timer=setInterval(async()=>{
+     if(!$('#music-qr-box')){clearInterval(timer);return;}
+     try{
+      const p=await post('/music/login',{platform:'netease',action:'poll',ticket:r.ticket});
+      if(p.status==='success'||p.status==='ok'){clearInterval(timer);toast('网易云登录成功：'+(p.nickname||''));closeModal();}
+     }catch{}
+    },2500);
+   }
+  }catch(e){box.innerHTML=`<p class="meta">${esc(e.message)}</p>`;}
+ };
+}
+async function handleMusicExtraAction(action,id,el){
+ if(action==='music-fav-filter'){state.musicFavOnly=!state.musicFavOnly;renderPage();return true;}
+ if(action==='music-settings'){await openMusicSettings();return true;}
+ if(action==='music-login'){await openMusicLogin();return true;}
+ if(action==='music-drop-scan'){
+  try{const res=await post('/music-drop/scan',{});toast(`投递箱扫描完成：新增 ${res.added||res.imported||0} 首`);await refresh();}catch(e){toast(e.message);}
+  return true;
+ }
+ if(action==='music-fav'){
+  const r=recordsOf('music').find(x=>x.id===id);if(!r)return true;
+  await put('/records/'+r.id,{kind:'music',body:{...r.body,fav:!r.body?.fav},base_body:r.body});
+  await refresh();return true;
+ }
+ if(action==='music-repair'){
+  const r=recordsOf('music').find(x=>x.id===id);if(!r)return true;
+  toast('正在搜索可替换音源…');
+  try{
+   const q=await api('/music/search?q='+encodeURIComponent(r.body?.title||''));
+   const items=q.items||q.results||[];
+   if(!items.length)return toast('没有找到可替换的音源');
+   openModal('修复音频：'+esc(r.body?.title||''),items.slice(0,8).map((it,i)=>`<div class="peer-usage-row"><div><strong>${esc(it.title||it.name||'')}</strong><small class="meta">${esc(it.artist||'')}</small></div><button type="button" class="button soft small" data-action="music-replace-pick" data-id="${esc(id)}" data-idx="${i}">替换</button></div>`).join(''));
+   state._musicRepairList=items;
+  }catch(e){toast(e.message);}
+  return true;
+ }
+ if(action==='music-replace-pick'){
+  const it=(state._musicRepairList||[])[Number(el?.dataset?.idx||0)];if(!it)return true;
+  try{
+   const aud=await post('/music/audition',{title:it.title||it.name||'',artist:it.artist||'',provider:it.provider||'netease',song_id:String(it.id||it.song_id||''),src:it.src||'',art:it.art||'',dur:it.dur||0});
+   const mid=aud.mid||aud.id||aud.media_id;
+   if(!mid)throw new Error('试听下载未返回媒体 ID');
+   await post('/music/library/'+encodeURIComponent(id)+'/replace',{mid,updated:Date.now(),provider:it.provider||'netease',song_id:String(it.id||it.song_id||'')});
+   closeModal();await refresh();toast('音频已修复替换');
+  }catch(e){toast(e.message);}
+  return true;
+ }
+ return false;
+}
+if(typeof window!=='undefined')window.handleMusicExtraAction=handleMusicExtraAction;
+if(typeof document!=='undefined'&&document.addEventListener)document.addEventListener('input',e=>{if(e.target?.id==='music-q'){state.musicQuery=e.target.value;renderPage();const inp=$('#music-q');if(inp){inp.focus();inp.setSelectionRange(inp.value.length,inp.value.length);}}});
 function musicForm(record=null){
  const b=record?.body||{};
  openModal(record?'编辑这首歌':'添加一首歌',`<form class="modal-form" id="music-form"><label>歌名<input name="title" required maxlength="120" value="${esc(b.title||'')}" placeholder="例如：晚安"></label><label>歌手，或者想说的话<input name="content" maxlength="200" value="${esc(b.content||'')}" placeholder="例如：陈奕迅 · 那年冬天一直循环"></label><label>音频文件${record?'（不换就留空）':''}<input name="file" type="file" accept="audio/*" ${record?'':'required'}></label><p class="small-note">建议 mp3，单曲控制在 10 MB 以内，手机流量也不会太心疼。</p>${formError()}${modalActions()}</form>`);

@@ -62,31 +62,31 @@
 | 1 | `/splash` | 启动恢复态 | `GET /api/status`（公开）、`GET /api/me`（登录） | 已对齐 | `index.html` 启动加载屏 | `smoke.py` 首屏通过 |
 | 2 | `/login` | 登录 / 初始化 / 邀请加入 | `POST /api/setup`、`POST /api/login`、`POST /api/join` | 已对齐 | 完整支持 | 双账号建立与登录回归 |
 | 3 | `/home` | 首页、封面裁切、导出恋爱卡片、今日心情、快捷报备条 | `GET /api/me`、`GET /api/on-this-day`、`GET /api/yearbook`、`GET /api/peer/report-presets`、`POST /api/peer/report` | 部分 | 缺 `coast.png` 默认封面、缺快捷报备条 | 截图验证 + 双账号报备回归 |
-| 4 | `/on-this-day` | 历史上的今天独立二级页（选日期/回今天/故事详情） | `GET /api/on-this-day?date=` | 部分 | 目前内嵌首页，无独立页与日期选择 | `#on-this-day` 可直达与切日期 |
-| 5 | `/yearbook` | 年度回忆报告页 + 跳转双人年度回忆 | `GET /api/yearbook?year=`、`GET /api/memories/annual` | 部分 | 目前仅首页折叠卡 | `#yearbook` 与 `#memories/annual` 可用 |
-| 6 | `/messages` | 私聊、引用/置顶/撤回/搜索、语音/位置/图片/贴纸/歌曲、正在输入、ASR、壁纸、气泡 | `GET/POST /api/records(kind=chat)`、`POST /api/typing`、`POST /api/asr`、`POST /api/records/{id}/recall\|pin\|like`、`GET /api/bubbles`、`GET /api/media/images` | 部分 | 缺 `POST /api/typing` + SSE `typing`、缺语音 `转文字` ASR、缺非聊天页新消息横幅、16 宫格缺报备/旅记/一起看 | `smoke.py` + `parity_392.py` 双端同步/去重/ASR |
-| 7 | `/profile` | 账号资料、头像、修改密码、退出登录 | `PUT /api/profile`（本人）、`POST /api/logout` | 部分 | 目前为弹窗，需支持独立 `#profile` 路由 | `#profile` 可保存资料并清缓存退出 |
-| 8 | `/settings` | 设置主页（分组索引 + 关于页脚 + APK 下载/检查更新） | `GET /api/status`、`GET /api/storage`（仅 admin） | 部分 | 目前为大杂烩单页，非分组索引 | 改为清晰分组索引 + 独立子页 |
-| 9 | `/settings/theme` | 7 套主题 + 自定义色 + 浅深色 + 字号 + 减弱动画 | `PUT /api/space`（全量合并） | 部分 | 目前内嵌设置页 | `#settings/theme` 独立页，实时预览保存 |
-| 10 | `/settings/cover` | 主页背景封面选择与平移缩放裁切 | `POST /api/media`、`PUT /api/space`（`cover`, `cover_pos`） | 部分 | 目前内嵌设置页 | `#settings/cover` 支持默认海岸图与自定义封面 |
-| 11 | `/settings/links` | 线路与连接测速 | `GET /api/routes` | 已对齐 | Web 端受 CORS 限制走 `no-cors` 探测；切线路仅 APK 原生支持 | `#settings/links` 测速正常、明确平台差异 |
-| 12 | `/settings/notify` | 浏览器通知权限、Web Push 订阅/退订/测试 | `GET /api/webpush`、`PUT /api/webpush/subscription`、`POST /api/webpush/unsubscribe`、`POST /api/webpush/test` | 部分 | 目前混在 `#channels`；原生前台保活仅 App | `#settings/notify` 独立页 + 平台差异说明 |
+| 4 | `/on-this-day` | 历史上的今天独立二级页（选日期/回今天/故事详情） | `GET /api/on-this-day?date=` | 已对齐 | 阶段 4 已实现 `#on-this-day` 独立页与日期选择 | `parity_392.py` |
+| 5 | `/yearbook` | 年度回忆报告页 + 跳转双人年度回忆 | `GET /api/yearbook?year=`、`GET /api/memories/annual` | 已对齐 | 阶段 4 已实现 `#yearbook` 与 `#memories/annual` | `parity_392.py` |
+| 6 | `/messages` | 私聊、引用/置顶/撤回/搜索、语音/位置/图片/贴纸/歌曲、正在输入、ASR、壁纸、气泡 | `GET/POST /api/records(kind=chat)`、`POST /api/typing`、`POST /api/asr`、`POST /api/records/{id}/recall\|pin\|like`、`GET /api/bubbles`、`GET /api/media/images` | 已对齐 | 阶段 4 已补齐 typing/ASR/新消息提示/16宫格报备旅记一起看 | `smoke.py` + `parity_392.py` |
+| 7 | `/profile` | 账号资料、头像、修改密码、退出登录 | `PUT /api/profile`（本人）、`POST /api/logout` | 已对齐 | 阶段 4 已实现独立 `#profile` 路由 | `parity_392.py` |
+| 8 | `/settings` | 设置主页（分组索引 + 关于页脚 + APK 下载/检查更新） | `GET /api/status`、`GET /api/storage`（仅 admin） | 已对齐 | 阶段 4 已改为分组索引 | `parity_392.py` |
+| 9 | `/settings/theme` | 7 套主题 + 自定义色 + 浅深色 + 字号 + 减弱动画 | `PUT /api/space`（全量合并） | 已对齐 | 阶段 4 已拆出 `#settings/theme` | `parity_392.py` |
+| 10 | `/settings/cover` | 主页背景封面选择与平移缩放裁切 | `POST /api/media`、`PUT /api/space`（`cover`, `cover_pos`） | 已对齐 | 阶段 4 已拆出 `#settings/cover` | `parity_392.py` |
+| 11 | `/settings/links` | 线路与连接测速 | `GET /api/routes` | 已对齐 | `#settings/links` 测速正常、明确平台差异 | `parity_392.py` |
+| 12 | `/settings/notify` | 浏览器通知权限、Web Push 订阅/退订/测试 | `GET /api/webpush`、`PUT /api/webpush/subscription`、`POST /api/webpush/unsubscribe`、`POST /api/webpush/test` | 已对齐 | 阶段 4 已拆出 `#settings/notify` + 平台差异说明 | `parity_392.py` |
 | 13 | `/settings/peer-share` | 报备设置（映射报备中心 tab 3） | `GET/PUT /api/peer/settings`、`GET/PUT /api/peer/places`、`GET/PUT /api/peer/home`、`GET /api/peer/policy-audit` | 已对齐 | 阶段 3 已在 `static/peer.js` 实现策略、常用地点、预设、停止共享与审计流水 | `parity_392.py` 双账号回归 |
-| 14 | `/settings/export` | 数据导出（ZIP / Markdown / ICS） | `GET /api/export`、`GET /api/export/markdown`、`GET /api/export/ics` | 部分 | 目前内嵌设置页 | `#settings/export` 独立页并保留下载按钮 |
-| 15 | `/settings/invite` | 邀请另一半入住（24h 一次性链接） | `POST /api/invite`（未满 2 人） | 部分 | 目前为弹窗 | `#settings/invite` 独立页支持生成与复制 |
-| 16 | `/settings/space` | 空间信息（名称、纪念起始日） | `PUT /api/space`（全量合并） | 部分 | 目前内嵌设置页 | `#settings/space` 独立页 |
-| 17 | `/settings/chat-wallpaper` | 聊天背景设置 | `PUT /api/space`（`chat_bg*`） | 部分 | 目前内嵌设置/聊天弹窗 | `#settings/chat-wallpaper` 独立页 |
-| 18 | `/settings/chat-bubble` | 聊天气泡皮肤选择 | `GET /api/bubbles`、`PUT /api/profile` / `PUT /api/space` | 部分 | 目前为弹窗 | `#settings/chat-bubble` 独立页 |
+| 14 | `/settings/export` | 数据导出（ZIP / Markdown / ICS） | `GET /api/export`、`GET /api/export/markdown`、`GET /api/export/ics` | 已对齐 | 阶段 4 已拆出 `#settings/export` | `parity_392.py` |
+| 15 | `/settings/invite` | 邀请另一半入住（24h 一次性链接） | `POST /api/invite`（未满 2 人） | 已对齐 | 阶段 4 已拆出 `#settings/invite` | `parity_392.py` |
+| 16 | `/settings/space` | 空间信息（名称、纪念起始日） | `PUT /api/space`（全量合并） | 已对齐 | 阶段 4 已拆出 `#settings/space` | `parity_392.py` |
+| 17 | `/settings/chat-wallpaper` | 聊天背景设置 | `PUT /api/space`（`chat_bg*`） | 已对齐 | 阶段 4 已拆出 `#settings/chat-wallpaper` | `parity_392.py` |
+| 18 | `/settings/chat-bubble` | 聊天气泡皮肤选择 | `GET /api/bubbles`、`PUT /api/profile` / `PUT /api/space` | 已对齐 | 阶段 4 已拆出 `#settings/chat-bubble` | `parity_392.py` |
 | 19 | `/channels` | 外部通知渠道（10 种渠道、12+ 事件、静默时段、发送记录重试） | `GET/POST/DELETE /api/channels`、`POST /api/channels/{id}/test`、`GET /api/deliveries`、`POST /api/deliveries/{id}/retry` | 已对齐 | 保留 Web Push 入口，核对事件表一致 | `test_i18n_batch_288.py` + 页面回归 |
-| 20 | `/notices` | 通知中心（按事件分组折叠、单条已读跳转、全部已读、删除已读） | `GET /api/notices`、`POST /api/notices/{id}/read`、`POST /api/notices/read`、`DELETE /api/notices/read` | 部分 | 目前平铺无分组折叠与单条已读直达 | 分组折叠 + 单条标记已读跳转 |
-| 21 | `/backups` | 完整备份与存储占用（仅管理员） | `GET /api/backups`、`POST /api/backups`、`GET /api/backups/{name}`、`GET /api/storage`、`POST /api/storage/clear-partials` | 部分 | 非 admin 直达未先拦截重定向；缺「清理未完成的上传」 | 非 admin 自动跳 `#settings` 且零请求；admin 完整操作 |
+| 20 | `/notices` | 通知中心（按事件分组折叠、单条已读跳转、全部已读、删除已读） | `GET /api/notices`、`POST /api/notices/{id}/read`、`POST /api/notices/read`、`DELETE /api/notices/read` | 已对齐 | 阶段 4 已实现分组折叠与单条已读直达 | `parity_392.py` |
+| 21 | `/backups` | 完整备份与存储占用（仅管理员） | `GET /api/backups`、`POST /api/backups`、`GET /api/backups/{name}`、`GET /api/storage`、`POST /api/storage/clear-partials` | 已对齐 | 阶段 4 已补齐非 admin 零请求重定向与清理未完成上传 | `parity_392.py` |
 | 22 | `/period` | 生理期主页面 | `GET/POST/PUT/DELETE /api/records(kind=period)`、`POST /api/records/{id}/restore` | 已对齐 | 核对软删恢复与最新卡片文案 | `smoke.py` + 3 个 `period_*.mjs` 全过 |
 | 23 | `/period/analysis` | 生理数据分析（13 节图表报告） | 同上（纯前端同源计算） | 已对齐 | 核对与 App 指标一致性 | 页面渲染无报错 |
 | 24 | `/personal/diary-form` | 新建/编辑私密日记 | `POST/PUT /api/records(kind=diary)` | 已对齐 | 通过弹窗编辑，补深链支持 | `#personal/diary-form` 可用 |
-| 25 | `/personal/publish` | 草稿发布到时光 | `POST/PUT /api/records(kind=post)` | 部分 | 需补「编辑并一键发布到时光」明确路径 | 草稿可编辑后发布并从草稿移除 |
+| 25 | `/personal/publish` | 草稿发布到时光 | `POST/PUT /api/records(kind=post)` | 已对齐 | 阶段 4 草稿箱增加「发布到时光」 | `parity_392.py` |
 | 26 | `/personal/surprise-form` | 新建/编辑定时惊喜 | `POST/PUT /api/records(kind=surprise)` | 已对齐 | 补深链支持 | `#personal/surprise-form` 可用 |
-| 27 | `/personal/wish-form` | 创建个人加密心愿（6–128 位密码） | `POST /api/personal-wishes` | 部分 | 目前挂在「我们」页签下 | 移入「角落 → 个人心愿」并保留旧别名 |
-| 28 | `/personal/wish-unlock` | 伴侣解锁个人心愿 | `POST /api/personal-wishes/{rid}/unlock`（错误限流） | 部分 | 同上 | 双账号创建 + 错密拒绝 + 正密解锁 |
+| 27 | `/personal/wish-form` | 创建个人加密心愿（6–128 位密码） | `POST /api/personal-wishes` | 已对齐 | 阶段 4 已移入「角落 → 个人心愿」并保留旧别名 | `parity_392.py` |
+| 28 | `/personal/wish-unlock` | 伴侣解锁个人心愿 | `POST /api/personal-wishes/{rid}/unlock`（错误限流） | 已对齐 | 同上 | `parity_392.py` 双账号解锁 |
 | 29 | `/together/mood` | 每日心情 | `GET/POST/PUT/DELETE /api/records(kind=mood)` | 已对齐 | 核对零占位按钮 | 页面 CRUD 正常 |
 | 30 | `/together/note` | 悄悄留言 | `GET/POST/PUT/DELETE /api/records(kind=note)` | 已对齐 | 核对零占位按钮 | 页面 CRUD 正常 |
 | 31 | `/together/wish` | 共同愿望 | `GET/POST/PUT/DELETE /api/records(kind=wish)` | 已对齐 | 核对完成态与发动态联动 | 页面 CRUD 正常 |
@@ -97,8 +97,8 @@
 | 36 | `/together/quest` | 恋爱清单（40 灵感 + 自定义 + 进度条） | `GET/POST/PUT/DELETE /api/records(kind=quest)` | 已对齐 | 进度与记录时刻联动 | 页面 CRUD 正常 |
 | 37 | `/together/trips` | 双人旅记列表（创建/编辑/预报/AI 规划/顺延/导出） | `GET/POST/PUT/DELETE /api/records(kind=trip)`、`POST /api/trips/weather`、`POST /api/trips/plan` | 已对齐 | 阶段 3 已在 `static/trips.js` 实现 | `parity_392.py` |
 | 38 | `/together/trips/:id` | 旅记详情（行程/地图/花费/行李/回忆 5 页签） | `PUT /api/records/{id}`（乐观锁 409）、`DELETE /api/trips/{rid}/revisions/{rev}`、`POST /api/trips/road`、`POST /api/trips/places`、`POST /api/media` | 已对齐 | 阶段 3 已在 `static/trips.js` 实现（严格匹配 Pydantic 字段、小票上传、双人偏好与确认） | `parity_392.py` |
-| 39 | `/together/ledger` | 共同账本（共同/我的范围、统计、自动记账解析） | `GET/POST/PUT/DELETE /api/records(kind=ledger)`、`POST /api/ledger/parse`、`POST /api/ledger/auto` | 部分 | 缺 `共同账单/我的账单` 切换，缺粘贴账单文本解析入账 | 阶段 4 补齐（无障碍截屏列平台限制） |
-| 40 | `/together/music` | 音乐库、播放器、歌词、收藏、在线设置、登录、修复 | `GET/POST/PUT/DELETE /api/records(kind=music)`、`/api/music/config`、`/api/music/test`、`/api/music/search`、`/api/music/lyrics`、`/api/music/audition`、`/api/music/import`、`/api/music/library/{rid}/replace`、`/api/music/login*`、`/api/music-drop/scan` | 部分 | 缺收藏筛选、在线音乐设置、账号登录弹窗、试听修复替换、投递箱扫描 | `music_web.test.mjs` + `smoke.py` + 阶段 4 补全 |
+| 39 | `/together/ledger` | 共同账本（共同/我的范围、统计、自动记账解析） | `GET/POST/PUT/DELETE /api/records(kind=ledger)`、`POST /api/ledger/parse`、`POST /api/ledger/auto` | 已对齐 | 阶段 4 补齐范围切换与粘贴文本解析入账（无障碍截屏列平台限制） | `parity_392.py` |
+| 40 | `/together/music` | 音乐库、播放器、歌词、收藏、在线设置、登录、修复 | `GET/POST/PUT/DELETE /api/records(kind=music)`、`/api/music/config`、`/api/music/test`、`/api/music/search`、`/api/music/lyrics`、`/api/music/audition`、`/api/music/import`、`/api/music/library/{rid}/replace`、`/api/music/login*`、`/api/music-drop/scan` | 已对齐 | 阶段 4 补齐搜索/收藏/设置/扫码登录/修复替换/投递箱扫描 | `music_web.test.mjs` + `smoke.py` |
 | 41 | `/watch` | 一起看房间（16:9 舞台、播放同步、邀请、边看边聊） | `GET/PUT /api/watch`、`GET /api/media/videos`、SSE `watch`/`chat` | 已对齐 | 阶段 3 已在 `static/watch.js` 实现 | `parity_392.py` 双端同步 |
 | 42 | `/watch/browse` | 片源浏览（空间视频 + Happy Capy + 可选 HPP 聚合搜索） | `GET /api/drama-sources`、`GET /api/dramas/{sid}/{provider}*`、`GET /api/drama-check/*`、可选 `/api/watch/search` & `/api/watch/hpp/*` | 已对齐 | 阶段 3 已实现并兼容 `WATCH_SERVER_HPP=0` 诚实提示 | `parity_392.py` |
 | 43 | `/watch/plugins` | 来源管理（Capy 服务增删启停代理诊断 + 可选 HPP 订阅） | `POST/DELETE /api/drama-sources`、`PUT /api/drama-sources/enabled\|proxy`、`GET /api/drama-sources/diagnostics`、可选 `/api/watch/hpp/*` & `/api/watch/proxy*` | 已对齐 | 阶段 3 已实现并明确服务端开关状态 | `parity_392.py` |
@@ -118,9 +118,9 @@
 
 | 页面 | Web 路由 | 后端 API | 基线状态 | 计划 |
 |---|---|---|---|---|
-| 我们的回忆 | `#memories` | `GET /api/memories` | 缺失 | 阶段 4 实现 |
-| 回忆故事 | `#memories/stories` | `GET /api/memories/stories` | 缺失 | 阶段 4 实现 |
-| 双人年度回忆 | `#memories/annual` | `GET /api/memories/annual` | 缺失 | 阶段 4 实现 |
+| 我们的回忆 | `#memories` | `GET /api/memories` | 已对齐 | 阶段 4 已实现 |
+| 回忆故事 | `#memories/stories` | `GET /api/memories/stories` | 已对齐 | 阶段 4 已实现 |
+| 双人年度回忆 | `#memories/annual` | `GET /api/memories/annual` | 已对齐 | 阶段 4 已实现 |
 
 ---
 
