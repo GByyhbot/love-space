@@ -46,3 +46,5 @@ android-app/
 
 # ---- UI 盘点截图（含真实聊天与照片，绝不入库）----
 ui-screenshots-*/
+
+/web/node_modules/

@@ -55,6 +55,10 @@ function clearUserLocalData(userId) {
  for (const key of Object.keys(localStorage)) if (prefixes.some(prefix => key.startsWith(prefix))) localStorage.removeItem(key);
 }
 async function clearPrivateSession(userId) {
+ navigation.clear();
+ navDepth=0;
+ quickDrawerOpen=false;
+ webUI.reset();
  if(songAudio){songAudio.pause();songReset();songAudio.removeAttribute('src');songAudio.load();}
  libraryPlayer.order=[];libraryPlayer.lyrics=false;libraryPlayer.mode=0;
  clearUserLocalData(userId);
@@ -80,7 +84,6 @@ async function clearPrivateSession(userId) {
  state.albumLockStatus=null;
  state.peerData=null;
  state.watchState=null;
- scrollByRoute.clear();
  if(typeof closeQuickDrawer==='function')closeQuickDrawer();
 }
 
@@ -210,6 +213,7 @@ function applyDarkMode() {
   const dark = pref === 'on' || (pref === 'auto' && window.matchMedia('(prefers-color-scheme: dark)').matches);
   document.documentElement.classList.toggle('dark', dark);
   refreshCustomColor();
+  if(state.me && $('#app .shell'))syncShellChrome();
   syncMetaThemeColor();
   syncStatusBar();
 }
@@ -290,13 +294,19 @@ async function boot() {
   }
   if(!revealed)renderShell();
   connectEvents(); connectNtfy(); syncNativePush(); startKeepAlive();
- } catch(e) {$('#app').innerHTML=empty('暂时无法连接空间',e.message,'reload','重新连接');}
+ } catch(e) {webUI.reset();$('#app').innerHTML=empty('暂时无法连接空间',e.message,'reload','重新连接');}
 }
 
 function renderAuth(status, invite) {
  const mode = !status.initialized ? 'setup' : invite ? 'join' : 'login';
- $('#app').innerHTML=`<main class="auth-page"><section class="auth-card"><div class="auth-art"><div class="brand"><img src="/static/icon.svg" alt=""><div><strong>恋爱空间</strong><small>LOVE, EVERY DAY</small></div></div><h1>把平凡的小日子，<br>收藏成我们的故事。</h1><img class="garden" src="/static/garden.svg" alt="两只小兔子在温暖的小屋前相伴"><p>一屋 · 两人 · 三餐 · 四季<br>这里，装着我们所有的小美好。</p></div><form id="auth-form" class="auth-form"><h2>${mode==='setup'?'开启我们的小世界':mode==='join'?'赴一场两个人的约定':'好久不见，亲爱的'}</h2><p>${mode==='setup'?'先创建你的账号，再邀请另一半入住。':mode==='join'?'你的另一半正在这个小世界里等你。':'登录，继续书写属于你们的故事。'}</p>${mode!=='login'?'<label>你的昵称<input name="name" required maxlength="30" placeholder="希望 TA 怎么称呼你"></label>':''}<label>登录账号<input name="username" required minlength="3" maxlength="40" pattern="[a-zA-Z0-9_.@-]+" autocomplete="username" placeholder="英文、数字，至少 3 位"></label><label>密码<input name="password" type="password" required minlength="10" maxlength="128" autocomplete="${mode==='login'?'current-password':'new-password'}" placeholder="至少 10 个字符"></label>${mode==='setup'&&status.setup_token_required?'<label>初始化口令<input name="token" type="password" required placeholder="部署时设置的 SETUP_TOKEN"></label>':''}<div class="form-error" role="alert"></div><button class="button primary" type="submit">${mode==='login'?'回到我们的小世界':mode==='join'?'接受邀请，成为我们':'创建恋爱空间'} ${icon('arrow')}</button><div class="auth-foot">${icon('lock')} 私密记录 · 只属于彼此</div></form></section></main>`;
- $('#auth-form').onsubmit=async e=>{e.preventDefault();const form=e.currentTarget,b=$('button[type=submit]',form);b.disabled=true;try {const data=Object.fromEntries(new FormData(form));if(invite)data.token=invite;await post('/'+mode,data);await boot();}catch(err){$('.form-error',form).textContent=err.message;}finally{b.disabled=false;}};
+ webUI.auth({
+  mode, needsToken: !!status.setup_token_required,
+  async submit(data) {
+   if(mode==='join')data.token=invite;
+   await post('/'+mode,data);
+   await boot();
+  }
+ });
 }
 
 async function allRecordPages(path, limit=1000) {
@@ -348,65 +358,17 @@ async function loadTimeline(reset=false) {
  } finally {state.timelineLoading=false;}
 }
 /* ── App 3.9.2 路由解析与滚动位置记忆 ────────────────────────────── */
-const KNOWN_PAGES = new Set(['home','timeline','albums','messages','together','personal','settings','notices','channels','backups','imports','importdetail','dashboard','weekly','figure','linkcheck','on-this-day','yearbook','memories','watch','profile']);
-const NAV_ORDER = ['home','timeline','albums','together','personal'];
-const TAB_TITLES = {home:'首页',timeline:'时光',albums:'相册',together:'我们',personal:'角落',messages:'私聊',settings:'设置',notices:'通知',channels:'通知渠道',backups:'备份与存储',imports:'聊天导入',importdetail:'记录详情',dashboard:'数据看板',weekly:'回忆周报',figure:'摆拍参考',linkcheck:'链路检测','on-this-day':'历史上的今天',yearbook:'年度回忆',memories:'我们的回忆',watch:'一起看',profile:'账号资料'};
-const scrollByRoute = new Map();
+const webUI = LoveWeb.connect($('#app'), paths);
+const {parseHashRoute, formatHashRoute} = LoveWeb;
+const navigation = LoveWeb.createNavigation();
 let quickDrawerOpen = false;
-function routeKey(page=state.page, tab=state.tab, param=state.routeParam||''){
- return [page||'home', tab||'', param||''].filter(Boolean).join('/');
-}
-function formatHashRoute(page, tab='', param=''){
- if(page==='home'&&!tab&&!param)return '#home';
- if(page==='together'&&tab==='peer-report'){
-  if(!param||param==='today')return '#together/peer-report';
-  return '#together/peer-report/'+param;
- }
- if(page==='together'&&tab==='trips'&&param)return '#together/trips/'+encodeURIComponent(param);
- if(page==='albums'&&tab==='map')return '#albums/map'+(param?'?trips=1':'');
- if(page==='settings'&&tab==='peer-share'&&param)return '#settings/peer-share/'+param;
- return '#'+[page,tab,param].filter(Boolean).join('/');
-}
-function parseHashRoute(rawHash){
- const clean=String(rawHash||'').replace(/^#/,'').trim();
- if(!clean)return {page:'home',tab:'',param:''};
- const [pathPart,queryPart='']=clean.split('?');
- const qs=new URLSearchParams(queryPart);
- const segs=pathPart.split('/').filter(Boolean);
- const p0=segs[0]||'home', p1=segs[1]||'', p2=segs[2]||'';
- if(p0==='album'&&p1==='map')return {page:'albums',tab:'map',param:qs.get('trips')==='1'?'trips':''};
- if(p0==='albums'&&p1==='map')return {page:'albums',tab:'map',param:qs.get('trips')==='1'?'trips':''};
- if(p0==='together'&&p1==='dashboard')return {page:'dashboard',tab:'',param:''};
- if(p0==='together'&&p1==='weekly')return {page:'weekly',tab:'',param:''};
- if(p0==='together'&&p1==='peer-report')return {page:'together',tab:'peer-report',param:p2||'today'};
- if(p0==='together'&&p1==='trips')return {page:'together',tab:'trips',param:p2?decodeURIComponent(p2):''};
- if(p0==='settings'&&p1==='peer-share')return {page:'together',tab:'peer-report',param:p2||'settings'};
- if(p0==='watch')return {page:'watch',tab:p1||'room',param:p2||''};
- if(p0==='memories')return {page:'memories',tab:p1||'list',param:p2||''};
- if(p0==='period')return {page:'together',tab:p1==='analysis'?'period-analysis':'period',param:''};
- if(p0==='personal'&&p1==='wish-form')return {page:'personal',tab:'personal-wish',param:'new'};
- if(p0==='personal'&&p1==='wish-unlock')return {page:'personal',tab:'personal-wish',param:p2||''};
- if(!KNOWN_PAGES.has(p0))return {page:'home',tab:'',param:''};
- return {page:p0,tab:p1,param:p2};
-}
-function quickDrawerActions(){
- return [
-  ['post',' 发动态 ','tone-rose','edit'],
-  ['photo',' 传照片 ','tone-sky','photo'],
-  ['mood',' 记心情 ','tone-amber','smile'],
-  ['diary',' 写日记 ','tone-indigo','book'],
-  ['surprise',' 留惊喜 ','tone-purple','gift'],
-  ['ledger',' 记一笔 ','tone-emerald','transfer'],
- ];
-}
 function composerGridHtml(){
- return `<div class="composer-grid">${quickDrawerActions().map(([actId,lbl,tone,ico])=>`<button type="button" class="composer-tile" data-action="quick-pick" data-id="${actId}"><span class="composer-tile-badge ${tone}">${icon(ico)}</span><span>${lbl.trim()}</span></button>`).join('')}</div>`;
+ return `<div class="composer-grid">${LoveWeb.actions.map(([actId,lbl,tone,ico])=>`<button type="button" class="composer-tile" data-action="quick-pick" data-id="${actId}"><span class="composer-tile-badge tone-${tone}">${icon(ico)}</span><span>${lbl.trim()}</span></button>`).join('')}</div>`;
 }
 function setQuickDrawer(open){
+ if(quickDrawerOpen===!!open)return;
  quickDrawerOpen=!!open;
- const sb=$('.sidebar'),scrim=$('#composer-scrim');
- if(sb)sb.classList.toggle('drawer-open',quickDrawerOpen);
- if(scrim)scrim.classList.toggle('open',quickDrawerOpen);
+ if(state.me && $('#app .shell'))syncShellChrome();
 }
 function openQuickDrawer(){
  if(matchMedia('(min-width:641px)').matches){
@@ -426,104 +388,16 @@ function onQuickDrawerPick(kind){
  if(kind==='surprise')return composer('surprise');
  if(kind==='ledger')return navigate('together','ledger');
 }
-function isToolsSub(){
- if(state.page==='figure'||['dashboard','weekly','settings','channels','backups','linkcheck','on-this-day','yearbook','memories','watch','profile'].includes(state.page))return true;
- if(state.page==='together'&&!!state.tab)return true;
- if(state.page==='albums'&&state.tab==='map')return true;
- if(state.page==='settings'&&!!state.tab)return true;
- return false;
-}
-function currentTitleText(){
- if(state.page==='together'&&state.tab==='peer-report')return '报备中心';
- if(state.page==='together'&&state.tab==='trips')return state.routeParam?'旅记详情':'双人旅记';
- if(state.page==='together'&&state.tab==='period')return '生理期';
- if(state.page==='together'&&state.tab==='period-analysis')return '周期分析';
- if(state.page==='together'&&state.tab==='ledger')return '共同账本';
- if(state.page==='together'&&state.tab==='music')return '音乐';
- if(state.page==='albums'&&state.tab==='map')return '照片地图';
- if(state.page==='watch'&&state.tab==='browse')return '选片源';
- if(state.page==='watch'&&state.tab==='plugins')return '来源管理';
- if(state.page==='memories'&&state.tab==='stories')return '回忆故事';
- if(state.page==='memories'&&state.tab==='annual')return '年度回忆';
- return TAB_TITLES[state.page]||'恋爱空间';
-}
-function syncTopbarTitle(){
- const pill=$('.topbar-title-pill');
- if(!pill)return;
- pill.textContent=currentTitleText();
- const scrolled=(window.scrollY||0)>28;
- pill.classList.toggle('visible',scrolled);
-}
-function wireDockGestures(sidebar){
- if(!sidebar||sidebar.dataset.dockGestures)return;
- sidebar.dataset.dockGestures='1';
- let sy=0,dy=0,tracking=false;
- sidebar.addEventListener('touchstart',e=>{
-  if(!matchMedia('(max-width:640px)').matches)return;
-  if(e.touches.length!==1)return;
-  tracking=true;sy=e.touches[0].clientY;dy=0;
- },{passive:true});
- sidebar.addEventListener('touchmove',e=>{
-  if(!tracking)return;
-  dy=e.touches[0].clientY-sy;
- },{passive:true});
- sidebar.addEventListener('touchend',()=>{
-  if(!tracking)return;tracking=false;
-  if(!quickDrawerOpen&&dy<=-44)setQuickDrawer(true);
-  else if(quickDrawerOpen&&dy>=44)setQuickDrawer(false);
- },{passive:true});
-}
 function syncShellChrome(){
- const shell=$('#app .shell');
- if(!shell)return;
- const isDark=document.documentElement.classList.contains('dark');
- const navActive=NAV_ORDER.includes(state.page)?state.page:(['settings','channels','backups','notices','imports','importdetail','linkcheck','dashboard','weekly','figure','watch','memories'].includes(state.page)?'together':(state.page==='on-this-day'||state.page==='yearbook'?'home':(state.page==='profile'?'personal':'home')));
- shell.classList.toggle('chat-full',state.page==='messages');
- shell.classList.toggle('figure-full',state.page==='figure');
- const toolsSub=isToolsSub();
- shell.classList.toggle('cal-full',state.page==='together'&&state.tab==='calendar');
- $$('.nav button[data-nav]',shell).forEach(b=>{
-  const on=b.dataset.nav===navActive;
-  b.classList.toggle('active',on);
-  if(on)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');
+ const {user, space, unread, chat_unread} = state.me;
+ webUI.shell({
+  page:state.page, tab:state.tab, param:state.routeParam||'',
+  user:{...user,avatar:person(user.id).avatar}, online:state.online,
+  dark:document.documentElement.classList.contains('dark'),
+  unread:unread||0, chatUnread:chat_unread||0,
+  drawer:quickDrawerOpen, setDrawer:setQuickDrawer,
+  date:new Date().toLocaleDateString('zh-CN',{timeZone:space.timezone,month:'long',day:'numeric',weekday:'long'})
  });
- const topbar=$('.topbar',shell);
- if(topbar){
-  topbar.classList.toggle('has-back',toolsSub);
-  const backBtn=$('.topbar-back',topbar);
-  if(toolsSub&&!backBtn){
-   const b=document.createElement('button');
-   b.type='button';b.className='nav-back topbar-back';b.dataset.action='tools-back';b.setAttribute('aria-label','返回');b.innerHTML=icon('back');
-   const left=$('.topbar-left',topbar);if(left)left.prepend(b);else topbar.prepend(b);
-  }else if(!toolsSub&&backBtn){backBtn.remove();}
-  const dt=$('.desktop-date',topbar);
-  if(dt)dt.textContent=new Date().toLocaleDateString('zh-CN',{timeZone:state.me.space.timezone,month:'long',day:'numeric',weekday:'long'})+' · 今天也要好好相爱';
-  const dk=$('#dark-toggle',topbar);
-  if(dk)dk.innerHTML=icon(isDark?'sun':'moon');
-  const chatBtn=$('button[data-nav="messages"]',topbar);
-  if(chatBtn){
-   const cnt=state.me.chat_unread&&state.page!=='messages'?state.me.chat_unread:0;
-   const oldB=$('.badge',chatBtn);
-   if(cnt){const txt=cnt>99?'99+':String(cnt);if(oldB)oldB.textContent=txt;else chatBtn.insertAdjacentHTML('beforeend',`<span class="badge">${txt}</span>`);}
-   else oldB?.remove();
-  }
-  const noticeBtn=$('button[data-nav="notices"]',topbar);
-  if(noticeBtn){
-   const cnt=state.me.unread||0;
-   const oldB=$('.badge',noticeBtn);
-   if(cnt){const txt=cnt>99?'99+':String(cnt);if(oldB)oldB.textContent=txt;else noticeBtn.insertAdjacentHTML('beforeend',`<span class="badge">${txt}</span>`);}
-   else oldB?.remove();
-  }
-  const profBtn=$('.profile-btn',shell);
-  if(profBtn){const strong=$('strong',profBtn);if(strong)strong.textContent=state.me.user.name;}
- }
- let off=$('.offline-banner',shell);
- const main=$('.main',shell);
- if(!state.online&&!off&&main){
-  off=document.createElement('div');off.className='offline-banner';off.textContent='网络暂时断开，正在等待重连。未发送的文字会为你保留。';
-  const pageEl=$('#page',main);main.insertBefore(off,pageEl);
- }else if(state.online&&off){off.remove();}
- syncTopbarTitle();
 }
 function renderShell() {
  if (state.page==='figure' && $('#app .figure-page')) return;
@@ -540,17 +414,6 @@ function renderShell() {
  syncMetaThemeColor();
 
  // 复用已挂载主壳，避免切页/SSE 时整壳销毁重建
- let shell=$('#app .shell');
- if(!shell){
-  const navs=[['home','home','首页'],['timeline','book','时光'],['albums','photo','相册'],['together','heart','我们'],['personal','lock','角落']];
-  const navHtml=navs.map(([id,ico,label])=>`<button type="button" data-nav="${id}">${icon(ico)}<span>${label}</span></button>`).join('')+`<button type="button" class="nav-compose-desktop" data-action="quick-drawer" aria-label="记录此刻">${icon('plus')}<span>记录此刻</span></button>`;
-  $('#app').innerHTML=`<div class="shell-edge-top" aria-hidden="true"></div><div class="shell-edge-bottom" aria-hidden="true"></div><div class="composer-scrim" id="composer-scrim" data-action="quick-drawer-close" aria-hidden="true"></div><div class="shell"><aside class="sidebar"><div class="brand"><img src="/static/icon.svg" alt=""><div><strong>恋爱空间</strong><small>LOVE, EVERY DAY</small></div></div><div class="composer-drawer" id="composer-drawer" aria-label="记录此刻">${composerGridHtml()}</div><button type="button" class="dock-handle-row" data-action="quick-drawer-toggle" aria-label="展开或收起记录此刻"><span class="dock-handle-bar" aria-hidden="true"></span></button><nav class="nav" aria-label="主要导航"><span class="nav-pill" aria-hidden="true"><i></i></span>${navHtml}</nav><div class="sidebar-bottom"><div class="little-note"><span>❀</span><br>把喜欢，写进每一天。<br>little things, lasting love</div><button type="button" class="profile-btn" data-nav="profile">${avatar(state.me.user.id)}<div><strong>${esc(state.me.user.name)}</strong><small>账号资料 ${icon('arrow')}</small></div></button></div></aside><main class="main"><header class="topbar"><div class="topbar-left"><span class="topbar-title-pill" aria-live="polite"></span><span class="desktop-date"></span></div><div class="topbar-right"><span class="pill">${icon('lock')} 双人私密空间</span><div class="topbar-right-capsule"><button type="button" class="icon-btn" id="dark-toggle" data-action="toggle-dark" aria-label="切换深浅色">${icon('moon')}</button><button type="button" class="icon-btn" data-action="open-search" aria-label="搜索">${icon('search')}</button><button type="button" class="icon-btn" data-nav="notices" aria-label="通知">${icon('bell')}</button><button type="button" class="icon-btn" data-nav="messages" aria-label="私聊">${icon('chat')}</button><button type="button" class="icon-btn" data-nav="settings" aria-label="设置">${icon('gear')}</button><details class="more-menu account-menu"><summary class="mobile-profile" aria-label="打开账号菜单" title="账号菜单">${avatar(state.me.user.id)}</summary><div class="menu-pop account-popover"><div class="account-menu-heading"><strong>${esc(state.me.user.name)}</strong><small>我的账号</small></div><button type="button" data-nav="profile">${icon('edit')} 账号资料</button><button type="button" data-nav="personal">${icon('lock')} 个人小角落</button><button type="button" data-nav="settings">${icon('gear')} 设置</button><button type="button" data-action="logout" class="danger account-logout">${icon('arrow')} 退出登录</button></div></details></div></div></header><div id="page"></div><p class="footer-note">♡ 有你在，平凡的日子也闪闪发光。</p></main></div>`;
-  wireDockGestures($('#app .sidebar'));
-  if(!window.__titleScrollBound){
-   window.__titleScrollBound=true;
-   window.addEventListener('scroll',()=>syncTopbarTitle(),{passive:true});
-  }
- }
  syncShellChrome();
  renderPage();
  navPillSync(false);
@@ -560,8 +423,14 @@ function renderShell() {
 }
 
 function renderPage() {
- const pages={home:homePage,timeline:timelinePage,albums:albumsPage,messages:messagesPage,together:togetherPage,personal:personalPage,settings:settingsPage,notices:noticesPage,channels:channelsPage,backups:backupsPage,imports:importsPage,importdetail:importDetailPage,dashboard:dashboardPage,weekly:weeklyPage,figure:figurePage,linkcheck:linkCheckPage,'on-this-day':typeof onThisDayPage==='function'?onThisDayPage:homePage,yearbook:typeof yearbookPage==='function'?yearbookPage:homePage,memories:typeof memoriesPage==='function'?memoriesPage:homePage,watch:typeof watchPage==='function'?watchPage:homePage,profile:typeof profilePage==='function'?profilePage:settingsPage};
- $('#page').innerHTML=(pages[state.page] || homePage)();
+ const pages={home:homePage,timeline:timelinePage,albums:albumsPage,messages:messagesPage,together:togetherPage,personal:personalPage,settings:settingsPage,channels:channelsPage,backups:backupsPage,imports:importsPage,importdetail:importDetailPage,dashboard:dashboardPage,weekly:weeklyPage,figure:figurePage,linkcheck:linkCheckPage,'on-this-day':typeof onThisDayPage==='function'?onThisDayPage:homePage,yearbook:typeof yearbookPage==='function'?yearbookPage:homePage,memories:typeof memoriesPage==='function'?memoriesPage:homePage,watch:typeof watchPage==='function'?watchPage:homePage};
+ const outlet=$('#page');
+ if(!outlet||!state.me)return;
+ const {user,users}=state.me;
+ if(!webUI.page(outlet,state.page,{user:{...user,avatar:person(user.id).avatar},
+    paired:users.length>=2,notices:state.notices,eventLabel,dateLabel})){
+  outlet.innerHTML=(pages[state.page] || homePage)();
+ }
  /* 重绘会把 #chat-fn 整个换掉：动画状态（rAF、--fn-h、body.fn-open）必须一起清，
     否则残留的 rAF 会继续往新节点写高度，body 上还会挂着 fn-open（⊕ 变成 ✕）。 */
  fnStop();fnReset();
@@ -643,7 +512,7 @@ function navPillSync(animate,oldRect){
  if(ic){ic.style.animation='none';void ic.offsetWidth;ic.style.animation='nav-icon-pop .38s var(--ease-spring)';}
 }
 let shellTransitionId=0;
-function renderShellVT(){
+function renderShellVT(current=navigation.current()){
  const id=++shellTransitionId;
  const doc=document.documentElement;
  const clear=()=>doc.classList.remove('vt-page','vt-from-left','vt-from-right');
@@ -657,7 +526,7 @@ function renderShellVT(){
   const r=pl.getBoundingClientRect();return{left:r.left,width:r.width};})();
  doc.classList.add('vt-page');if(state.vtDir)doc.classList.add(state.vtDir);
  const vt=document.startViewTransition(()=>{
-  if(id!==shellTransitionId)return;
+  if(id!==shellTransitionId||!current())return;
   renderShell();
   window.scrollTo({top:0});
   requestAnimationFrame(()=>{if(id===shellTransitionId)navPillSync(true,oldPill);});
@@ -670,14 +539,14 @@ function renderShellVT(){
 async function navigate(page,tab='',param='',opts={}) {
  if(!state.me)return;
  closeQuickDrawer();
- // 管理员权限前端守卫：非 admin 直达 #backups 重定向回 #settings，不发敏感请求
- if(page==='backups'&&!state.me.user.admin){
-  page='settings';tab='';param='';
+ const next=LoveWeb.destination(page,tab,param,!!state.me.user.admin);
+ if(page==='backups' && next.page!=='backups'){
   toast('仅空间管理员可查看备份与存储');
+  if(opts.fromHash)history.replaceState(null,'',location.pathname+'#settings');
  }
- const prevPage=state.page,prevTab=state.tab,prevParam=state.routeParam||'';
- const prevKey=routeKey(prevPage,prevTab,prevParam);
- if(prevPage!=='messages')scrollByRoute.set(prevKey,window.scrollY||0);
+ const previous={page:state.page,tab:state.tab,param:state.routeParam};
+ const move=navigation.begin(previous,next,window.scrollY||0,opts);
+ ({page,tab,param}=next);
  if(page!=='messages')state.chatReturn={page,tab,param};
  if(page==='messages'&&state.me){
   state.me.chat_unread=0;
@@ -685,27 +554,27 @@ async function navigate(page,tab='',param='',opts={}) {
   if(document.activeElement&&document.activeElement.blur)document.activeElement.blur();
  }
  state.page=page;state.tab=tab;state.routeParam=param||'';
- const nextKey=routeKey(page,tab,param);
- const restoreTarget=(opts.restoreScroll||(!opts.resetScroll&&NAV_ORDER.includes(page)&&!tab))?(scrollByRoute.get(nextKey)||0):0;
+ const restoreTarget=move.scroll;
  state._restoreScrollPending=restoreTarget>0;
- state.vtNext=prevPage!==page&&prevPage!=='messages'&&page!=='messages'&&prevPage!=='figure'&&page!=='figure';
- const di=NAV_ORDER.indexOf(page),pi=NAV_ORDER.indexOf(prevPage);
- state.vtDir=(di>=0&&pi>=0&&di!==pi)?(di>pi?'vt-from-right':'vt-from-left'):'';
+ state.vtNext=move.transition;
+ state.vtDir=move.direction;
  const targetHash=formatHashRoute(page,tab,param);
  if(!opts.fromHash&&location.hash!==targetHash){location.hash=targetHash;navDepth++;}
  try{
   if(page==='timeline'&&state.timelinePosts.length===0){
-   state.timelineSkeleton=true;renderShellVT();
+   state.timelineSkeleton=true;renderShellVT(move.current);
    await loadTimeline(true);state.timelineSkeleton=false;
-   if(state.page==='timeline'&&routeKey()===nextKey){revealTimeline();window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;}
+   if(move.current()){revealTimeline();window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;}
    return;
   }
   if(page==='timeline')await loadTimeline(true);
+  if(!move.current())return;
   await loadSpecial();
-  renderShellVT();
-  if(restoreTarget>0){requestAnimationFrame(()=>{window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;});}
+  if(!move.current())return;
+  renderShellVT(move.current);
+  if(restoreTarget>0){requestAnimationFrame(()=>{if(!move.current())return;window.scrollTo({top:restoreTarget});state._restoreScrollPending=false;});}
   else{state._restoreScrollPending=false;}
- }catch(e){state._restoreScrollPending=false;toast(e.message);}
+ }catch(e){if(move.current()){state._restoreScrollPending=false;toast(e.message);}}
 }
 /* 返回上一页：走浏览器后退，**不要**再 push 一条新的 hash。
    以前聊天里「返回」写的是 navigate('messages')，等于在历史里又压了一条 #messages，
@@ -736,30 +605,28 @@ function figurePage() {
 }
 
 async function loadSpecial(){
- if(state.page==='channels'){
-  [state.channels,state.deliveries,state.webpush]=await Promise.all([api('/channels'),api('/deliveries'),api('/webpush')]);
-  state.webpush.local=false;
-  if(browserPushSupported()&&!isNativeApp()){try{state.webpush.local=Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription());}catch{}}
-  if(isNativeApp()){try{const push=nativePushBridge();state.nativePush=push?.status?await push.status():{available:false,error:'原生提醒插件不可用'};}catch{state.nativePush={available:false};}}
+ if(!state.me)return;
+ const current=navigation.current();
+ const {page,tab,routeParam:param}=state;
+ if(page==='together'&&tab==='peer-report')return loadPeerTabData(false);
+ if(page==='watch')return loadWatchData(false);
+ const patch=await LoveWeb.loadPageData({
+  page,tab,param,admin:!!state.me.user.admin,week:state.weekOffset||0,
+  date:page==='on-this-day'?(state.otdDate||today().slice(5)):'',
+  kinds:tab==='trash'?Object.keys(kindLabel):[],
+ },api);
+ if(!current())return;
+ if(page==='channels'){
+  patch.webpush.local=false;
+  if(browserPushSupported()&&!isNativeApp()){
+   try{patch.webpush.local=Boolean(await (await navigator.serviceWorker.ready).pushManager.getSubscription());}catch{}
+  }
+  if(isNativeApp()){
+   try{const push=nativePushBridge();patch.nativePush=push?.status?await push.status():{available:false,error:'原生提醒插件不可用'};}
+   catch{patch.nativePush={available:false};}
+  }
  }
- // 设置页只要一行摘要；非管理员 /api/storage 会 403，所以只在 admin 时才请求。
- // 备份页那一路已经拉完整数据，这里命中缓存就够了。
- if(state.page==='settings'&&state.me.user.admin){try{state.storage=await api('/storage');}catch{state.storage=null;}}
- // 非管理员直接改 hash 进备份页时直接拦截，零敏感请求
- if(state.page==='backups'&&state.me.user.admin){try{state.backups=await api('/backups');}catch{state.backups=[];}try{state.storage=await api('/storage');}catch{state.storage=null;}}
- if(state.page==='personal'&&state.tab==='trash')state.trash=await api('/records?trash=true&kind='+Object.keys(kindLabel).join(','));
- if(state.page==='imports'||state.page==='importdetail')state.imports=await api('/imports');
- if(state.page==='dashboard')state.dashboard=await api('/dashboard');
- if(state.page==='weekly')state.weekly=await api('/weekly?offset='+(state.weekOffset||0));
- if(state.page==='on-this-day'){try{state.otdData=await api('/on-this-day?date='+encodeURIComponent(state.otdDate||today().slice(5)));}catch{state.otdData=[];}}
- if(state.page==='yearbook'){try{state.yearbookData=await api('/yearbook');}catch{state.yearbookData=null;}}
- if(state.page==='memories'){
-  const ep=state.tab==='stories'?'/memories/stories':state.tab==='annual'?'/memories/annual':'/memories';
-  try{state.memoriesData=await api(ep);}catch{state.memoriesData={};}
- }
- if(state.page==='albums'){try{state.albumLockStatus=await api('/album-lock/status');}catch{}}
- if(state.page==='together'&&state.tab==='peer-report'&&typeof loadPeerTabData==='function')await loadPeerTabData(false);
- if(state.page==='watch'&&typeof loadWatchData==='function')await loadWatchData(false);
+ if(current())Object.assign(state,patch);
 }
 async function refresh(render=true){if(refreshing){state.pendingRefresh=true;return;}refreshing=true;try{await refreshData();if(state.page==='timeline')await loadTimeline(true);await loadSpecial();if(render)renderShell();}finally{refreshing=false;}/* 刷新期间若有新事件被排队，完成后立刻补一轮，事件不再丢失 */if(state.pendingRefresh){state.pendingRefresh=false;handleServerEvent();}}
 
@@ -1936,19 +1803,6 @@ function memoriesPage(){
  return `${heading('我们的回忆','跨年月翻看共同走过的温暖片段。')}${tabs}
   ${items.length?`<div class="grid-auto">${items.map(it=>`<article class="card"><h3>${esc(it.title||it.body?.title||it.label||it.date||'回忆片段')}</h3><p class="meta">${esc(it.date||it.subtitle||it.month||'')}</p>${it.snippet||it.content||it.body?.content?`<p class="card-text">${esc(it.snippet||it.content||it.body?.content)}</p>`:''}${it.id?`<div class="inline-actions"><button type="button" class="link-btn" data-action="otd-detail" data-id="${esc(it.id)}">查看详情 ${icon('arrow')}</button></div>`:''}</article>`).join('')}</div>`:`<section class="card">${empty('暂时没有可展示的回忆片段','多记录动态、照片与旅行，回忆辑会自动长出来。')}</section>`}`;
 }
-function profilePage(){
- const u=state.me.user;
- const paired=state.me.users.length>=2;
- return `${heading('账号资料','管理头像、昵称、密码与登录状态。')}
-  <section class="card">
-   <div class="card-header">${avatar(u.id)}<div><strong>${esc(u.name)}</strong><small>@${esc(u.username)} · ${u.admin?'空间管理员':'空间成员'}</small></div></div>
-   <div class="inline-actions">
-    <button type="button" class="button primary small" data-action="profile">编辑头像、昵称与密码</button>
-    ${!paired?'<button type="button" class="button soft small" data-action="invite">邀请另一半入住</button>':''}
-    <button type="button" class="button danger small" data-action="logout">退出登录</button>
-   </div>
-  </section>`;
-}
 function settingsSubpageMarkup(tab){
  const s=state.me.space||{};
  if(tab==='notify'){
@@ -2031,16 +1885,6 @@ function personalPage() {
  else if(tab==='trash')content=`<p class="hint">回收站里的内容不会自动删除，你可以随时恢复自己的记录。</p>${(state.trash||[]).length?state.trash.map(r=>`<article class="card"><h3>${esc(r.body.title||r.body.content||kindLabel[r.kind])}</h3><p class="meta">${kindLabel[r.kind]} · ${dateLabel(r.deleted)} 删除</p><div class="inline-actions">${button('恢复这份回忆','restore','soft small','clock',`data-id="${r.id}"`)}${button('彻底删除','purge','danger small','trash',`data-id="${r.id}"`)}</div></article>`).join(''):empty('回收站是空的','你的回忆都在好好保存。')}`;
  else content=`<p class="hint">${icon('lock')} ${tab==='surprise'?'到约定的时间，惊喜才会被另一半看见。':'这个角落只有你能看见。草稿主动发布后，才会进入共同空间。'}</p>${recordsOf(tab).length?recordsOf(tab).map(r=>tab==='draft'?`<article class="card"><h3>${esc(r.body.title||r.body.content||'未命名草稿')}</h3><p class="meta">${dateLabel(r.created)}</p><div class="inline-actions">${button('继续编辑','edit-record','soft small','edit',`data-id="${r.id}"`)}${button('发布到时光','draft-publish','primary small','send',`data-id="${r.id}"`)}${button('删除','delete-record','danger small','trash',`data-id="${r.id}"`)}</div></article>`:recordCard(r)).join(''):empty(tab==='diary'?'给自己，留一点心里话':tab==='draft'?'还没写完的故事，在这里等你':'提前准备一份温柔的惊喜','慢慢写，不着急。',tab==='draft'?'compose':'new-'+tab,tab==='draft'?'写一份草稿':'开始记录')}`;
  return `${heading('我的小角落','有些心事留给自己，有些惊喜留给未来。',['diary','surprise'].includes(tab)?'new-'+tab:'',tab==='surprise'?'准备惊喜':'写日记')}<div class="tabs">${tabs.map(([id,label])=>`<button data-action="personal-tab" data-id="${id}" class="${tab===id?'active':''}">${label}</button>`).join('')}</div>${content}`;
-}
-function noticesPage(){
- const sysNotices=state.notices.filter(n=>n.event!=='chat'),readCount=sysNotices.filter(n=>n.seen).length;
- const groups={};
- sysNotices.forEach(n=>{const k=n.event||'system';(groups[k]=groups[k]||[]).push(n);});
- const groupHtml=Object.entries(groups).map(([ev,list])=>{
-  const unseen=list.filter(n=>!n.seen).length;
-  return `<details class="card notice-group" open><summary class="section-heading" style="cursor:pointer;margin:0"><h2>${icon('bell')} ${esc(eventLabel(ev))} ${unseen?`<span class="status-pill pending">${unseen} 未读</span>`:`<span class="meta">${list.length}</span>`}</h2></summary><div style="margin-top:8px">${list.map(n=>`<div class="notice ${n.seen?'':'unread'}"><span class="stat-icon">${icon('bell')}</span><div><p>${esc(n.title)}</p><small class="meta">${dateLabel(n.created)}</small></div><div class="inline-actions" style="margin-left:auto">${!n.seen?`<button type="button" class="link-btn" data-action="notice-read-one" data-id="${esc(n.id)}">已读</button>`:''}${n.record_id?`<button class="link-btn" data-action="notice-detail" data-id="${esc(n.record_id)}" data-nid="${esc(n.id)}">查看 ${icon('arrow')}</button>`:''}</div></div>`).join('')}</div></details>`;
- }).join('');
- return `${heading('小小的提醒','每一份回应，都值得被看见。','read-notices','全部已读','check')}${readCount?`<div class="inline-actions" style="justify-content:flex-end;margin:-8px 0 16px">${button('删除已读提醒（'+readCount+'）','delete-read-notices','small secondary','trash')}</div>`:''}${sysNotices.length?groupHtml:`<div class="card">${empty('还没有新的提醒','收到留言、互动和纪念日提醒时，会出现在这里。聊天消息请在私聊中查看。')}</div>`}`;
 }
 const channelNames={smtp:'邮件',bark:'Bark',serverchan:'Server酱',pushplus:'PushPlus',wecom:'企业微信机器人',webhook:'自定义 Webhook',telegram:'Telegram',dingtalk:'钉钉机器人',feishu:'飞书机器人',ntfy:'ntfy'};
 const eventNames={chat:'聊天消息',comment:'点赞与评论',note:'留言',activity:'新动态与互动',anniversary:'纪念日',period:'生理期提醒',wish:'愿望到期',surprise:'惊喜公开',habit:'共同打卡',backup:'备份失败',storage:'空间不足',system:'系统消息',peer:'报备',peer_battery_low:'电量提醒',peer_alert:'定位守护',peer_report:'报备提醒',peer_report_ack:'报备回应'};
@@ -3052,7 +2896,7 @@ async function act(action,id,el) {
  if(action==='load-more-timeline'){await loadTimeline(false);return renderPage();}
  if(action==='week-prev'||action==='week-next'){const next=(state.weekOffset||0)+(action==='week-prev'?-1:1);if(next>0)return;state.weekOffset=next;state.weekly=null;renderPage();await loadSpecial();return renderPage();}
  if(action==='week-copy'){const w=state.weekly;if(!w)return;const text=[`${w.label}的回忆周报（${w.start} 至 ${w.end}）`,w.message,`记录 ${w.total} 条 · 照片 ${w.photos} 张 · 有记录 ${w.days_active} 天`,`喜欢 ${w.likes} 次 · 留言与评论 ${w.comments} 条`].join('\n');try{await navigator.clipboard.writeText(text);toast('周报文字已复制');}catch{toast('复制失败，请手动选择文字');}return;}
- if(action==='toggle-dark'){const pref=localStorage.getItem(DARK_KEY)||'auto';const isDark=document.documentElement.classList.contains('dark');localStorage.setItem(DARK_KEY,isDark?'off':'on');applyDarkMode();const btn=el||$('#dark-toggle');if(btn)btn.innerHTML=icon(document.documentElement.classList.contains('dark')?'sun':'moon');return;}
+ if(action==='toggle-dark'){const isDark=document.documentElement.classList.contains('dark');localStorage.setItem(DARK_KEY,isDark?'off':'on');applyDarkMode();return;}
  if(action==='open-search'){openSearchPanel();return;}
  if(action==='close-modal')return closePhotoViewer();
  if(action==='record-audio')return;

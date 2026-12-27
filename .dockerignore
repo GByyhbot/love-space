@@ -39,3 +39,5 @@ miniprogram/
 *.log
 *.md
 新界面设计方案.html
+
+web/node_modules/

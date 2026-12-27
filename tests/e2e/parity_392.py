@@ -238,13 +238,13 @@ def run():
                     # 验证 PWA SW 版本与旧缓存清理
                     sw_info = page.evaluate("""async () => {
                         if (!('serviceWorker' in navigator)) return { supported: false };
-                        const reg = await navigator.serviceWorker.register('/static/sw.js?v=311', { scope: '/' });
-                        await caches.open('love-space-v309');
+                        const reg = await Promise.race([navigator.serviceWorker.ready, new Promise((_, reject) => setTimeout(() => reject(new Error('Service Worker timeout')), 10000))]);
+                        const version = new URL(document.querySelector('script[src*="/static/app.js"]').src).search;
                         reg.active?.postMessage({ type: 'CLEAR_PRIVATE_CACHE' });
                         const keys = await caches.keys();
-                        return { supported: true, active: !!reg.active, scriptURL: reg.active?.scriptURL || '', keys };
+                        return { supported: true, active: !!reg.active && new URL(reg.active.scriptURL).search === version, scriptURL: reg.active?.scriptURL || '', keys };
                     }""")
-                    check(sw_info.get('supported'), 'Service Worker 注册可用', str(sw_info))
+                    check(sw_info.get('supported') and sw_info.get('active'), 'Service Worker 注册可用', str(sw_info))
 
                     # 验证退出清理 localStorage
                     page.evaluate("() => clearUserLocalData(state.me.user.id)")
