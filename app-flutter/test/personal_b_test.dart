@@ -670,10 +670,13 @@ void main() {
           reason: 'purge 走统一接口，服务端按 kind 分发 records/period');
       // 文案口径：回收站不自动删除（旧「30 天」口径作废）
       expect(page.contains('回收站里的内容不会自动删除'), isTrue);
-      final web = File('../static/app.js').readAsStringSync();
-      expect(web.contains("action==='purge'"), isTrue,
-          reason: 'Web 回收站同步补彻底删除按钮');
-      expect(web.contains('回收站里的内容不会自动删除'), isTrue);
+      final actions = File('../static/app.js').readAsStringSync();
+      final view = File('../web/src/pages/personalPage.js').readAsStringSync();
+      expect(actions.contains("action==='purge'"), isTrue,
+          reason: 'Web 回收站须处理彻底删除操作');
+      expect(view.contains("button('彻底删除', 'purge'"), isTrue,
+          reason: 'Web 回收站须提供彻底删除按钮');
+      expect(view.contains('回收站里的内容不会自动删除'), isTrue);
     });
   });
 }
