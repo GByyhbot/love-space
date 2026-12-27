@@ -71,7 +71,7 @@
 | 10 | `/settings/cover` | 主页背景封面选择与平移缩放裁切 | `POST /api/media`、`PUT /api/space`（`cover`, `cover_pos`） | 部分 | 目前内嵌设置页 | `#settings/cover` 支持默认海岸图与自定义封面 |
 | 11 | `/settings/links` | 线路与连接测速 | `GET /api/routes` | 已对齐 | Web 端受 CORS 限制走 `no-cors` 探测；切线路仅 APK 原生支持 | `#settings/links` 测速正常、明确平台差异 |
 | 12 | `/settings/notify` | 浏览器通知权限、Web Push 订阅/退订/测试 | `GET /api/webpush`、`PUT /api/webpush/subscription`、`POST /api/webpush/unsubscribe`、`POST /api/webpush/test` | 部分 | 目前混在 `#channels`；原生前台保活仅 App | `#settings/notify` 独立页 + 平台差异说明 |
-| 13 | `/settings/peer-share` | 报备设置（映射报备中心 tab 3） | `GET/PUT /api/peer/settings`、`GET/PUT /api/peer/places`、`GET/PUT /api/peer/home`、`GET /api/peer/policy-audit` | 缺失 | Web 端完全缺失 | 阶段 3 在 `static/peer.js` 完整实现 |
+| 13 | `/settings/peer-share` | 报备设置（映射报备中心 tab 3） | `GET/PUT /api/peer/settings`、`GET/PUT /api/peer/places`、`GET/PUT /api/peer/home`、`GET /api/peer/policy-audit` | 已对齐 | 阶段 3 已在 `static/peer.js` 实现策略、常用地点、预设、停止共享与审计流水 | `parity_392.py` 双账号回归 |
 | 14 | `/settings/export` | 数据导出（ZIP / Markdown / ICS） | `GET /api/export`、`GET /api/export/markdown`、`GET /api/export/ics` | 部分 | 目前内嵌设置页 | `#settings/export` 独立页并保留下载按钮 |
 | 15 | `/settings/invite` | 邀请另一半入住（24h 一次性链接） | `POST /api/invite`（未满 2 人） | 部分 | 目前为弹窗 | `#settings/invite` 独立页支持生成与复制 |
 | 16 | `/settings/space` | 空间信息（名称、纪念起始日） | `PUT /api/space`（全量合并） | 部分 | 目前内嵌设置页 | `#settings/space` 独立页 |
@@ -95,22 +95,22 @@
 | 34 | `/together/question` | 情侣问答（双盲揭晓） | `POST /api/records/{id}/answer` | 已对齐 | 题库 + 双盲揭晓 | 双账号验证 |
 | 35 | `/together/habit` | 共同打卡 | `POST /api/records/{id}/check`（每日幂等） | 已对齐 | 打卡与连胜显示 | 双账号验证 |
 | 36 | `/together/quest` | 恋爱清单（40 灵感 + 自定义 + 进度条） | `GET/POST/PUT/DELETE /api/records(kind=quest)` | 已对齐 | 进度与记录时刻联动 | 页面 CRUD 正常 |
-| 37 | `/together/trips` | 双人旅记列表（创建/编辑/预报/AI 规划/顺延/导出） | `GET/POST/PUT/DELETE /api/records(kind=trip)`、`POST /api/trips/weather`、`POST /api/trips/plan` | 缺失 | Web 端完全缺失 | 阶段 3 在 `static/trips.js` 完整实现 |
-| 38 | `/together/trips/:id` | 旅记详情（行程/地图/花费/行李/回忆 5 页签） | `PUT /api/records/{id}`（乐观锁 409）、`DELETE /api/trips/{rid}/revisions/{rev}`、`POST /api/trips/road`、`POST /api/trips/places`、`POST /api/media` | 缺失 | Web 端完全缺失 | 阶段 3 在 `static/trips.js` 完整实现 |
+| 37 | `/together/trips` | 双人旅记列表（创建/编辑/预报/AI 规划/顺延/导出） | `GET/POST/PUT/DELETE /api/records(kind=trip)`、`POST /api/trips/weather`、`POST /api/trips/plan` | 已对齐 | 阶段 3 已在 `static/trips.js` 实现 | `parity_392.py` |
+| 38 | `/together/trips/:id` | 旅记详情（行程/地图/花费/行李/回忆 5 页签） | `PUT /api/records/{id}`（乐观锁 409）、`DELETE /api/trips/{rid}/revisions/{rev}`、`POST /api/trips/road`、`POST /api/trips/places`、`POST /api/media` | 已对齐 | 阶段 3 已在 `static/trips.js` 实现（严格匹配 Pydantic 字段、小票上传、双人偏好与确认） | `parity_392.py` |
 | 39 | `/together/ledger` | 共同账本（共同/我的范围、统计、自动记账解析） | `GET/POST/PUT/DELETE /api/records(kind=ledger)`、`POST /api/ledger/parse`、`POST /api/ledger/auto` | 部分 | 缺 `共同账单/我的账单` 切换，缺粘贴账单文本解析入账 | 阶段 4 补齐（无障碍截屏列平台限制） |
 | 40 | `/together/music` | 音乐库、播放器、歌词、收藏、在线设置、登录、修复 | `GET/POST/PUT/DELETE /api/records(kind=music)`、`/api/music/config`、`/api/music/test`、`/api/music/search`、`/api/music/lyrics`、`/api/music/audition`、`/api/music/import`、`/api/music/library/{rid}/replace`、`/api/music/login*`、`/api/music-drop/scan` | 部分 | 缺收藏筛选、在线音乐设置、账号登录弹窗、试听修复替换、投递箱扫描 | `music_web.test.mjs` + `smoke.py` + 阶段 4 补全 |
-| 41 | `/watch` | 一起看房间（16:9 舞台、播放同步、邀请、边看边聊） | `GET/PUT /api/watch`、`GET /api/media/videos`、SSE `watch`/`chat` | 缺失 | Web 端完全缺失 | 阶段 3 在 `static/watch.js` 完整实现 |
-| 42 | `/watch/browse` | 片源浏览（空间视频 + Happy Capy + 可选 HPP 聚合搜索） | `GET /api/drama-sources`、`GET /api/dramas/{sid}/{provider}*`、`GET /api/drama-check/*`、可选 `/api/watch/search` & `/api/watch/hpp/*` | 缺失 | Web 端完全缺失 | 阶段 3 实现并兼容 `WATCH_SERVER_HPP=0` |
-| 43 | `/watch/plugins` | 来源管理（Capy 服务增删启停代理诊断 + 可选 HPP 订阅） | `POST/DELETE /api/drama-sources`、`PUT /api/drama-sources/enabled\|proxy`、`GET /api/drama-sources/diagnostics`、可选 `/api/watch/hpp/*` & `/api/watch/proxy*` | 缺失 | Web 端完全缺失 | 阶段 3 实现并明确服务端开关状态 |
+| 41 | `/watch` | 一起看房间（16:9 舞台、播放同步、邀请、边看边聊） | `GET/PUT /api/watch`、`GET /api/media/videos`、SSE `watch`/`chat` | 已对齐 | 阶段 3 已在 `static/watch.js` 实现 | `parity_392.py` 双端同步 |
+| 42 | `/watch/browse` | 片源浏览（空间视频 + Happy Capy + 可选 HPP 聚合搜索） | `GET /api/drama-sources`、`GET /api/dramas/{sid}/{provider}*`、`GET /api/drama-check/*`、可选 `/api/watch/search` & `/api/watch/hpp/*` | 已对齐 | 阶段 3 已实现并兼容 `WATCH_SERVER_HPP=0` 诚实提示 | `parity_392.py` |
+| 43 | `/watch/plugins` | 来源管理（Capy 服务增删启停代理诊断 + 可选 HPP 订阅） | `POST/DELETE /api/drama-sources`、`PUT /api/drama-sources/enabled\|proxy`、`GET /api/drama-sources/diagnostics`、可选 `/api/watch/hpp/*` & `/api/watch/proxy*` | 已对齐 | 阶段 3 已实现并明确服务端开关状态 | `parity_392.py` |
 | 44 | `/together/dashboard` | 数据看板 | `GET /api/dashboard` | 已对齐 | 核对图表与浅深色对比度 | 页面渲染正常 |
 | 45 | `/together/weekly` | 回忆周报（切周 + 一键复制文字版） | `GET /api/weekly?offset=` | 已对齐 | 核对 4 行文字复制格式 | 页面渲染与复制验证 |
-| 46 | `/together/peer-report` | 报备中心 · 今日（状态/使用摘要/足迹/事件流/回应/互动/SOS） | `GET /api/peer/status`、`/events`、`/state-daily`、`/usage-daily`、`/track`、`POST /api/peer/report`、`/events/{id}/ack`、`/sos` | 缺失 | Web 端完全缺失 | 阶段 3 双账号验证回应/400/422/SSE |
-| 47 | `/together/peer-report/track` | 报备中心 · 轨迹（14 天、Leaflet GCJ-02 地图、回放、street 降级） | `GET /api/peer/track?date=` | 缺失 | Web 端完全缺失 | 阶段 3 实现并验证回放与降级态 |
-| 48 | `/together/peer-report/phone` | 报备中心 · 手机使用（24h 图、时间流/Top5/网络记录、策略降级） | `GET /api/peer/usage-daily?date=` | 缺失 | Web 端完全缺失 | 阶段 3 实现并验证策略裁剪 |
-| 49 | `/settings/peer-share/preview` | 对方视角预览 | `GET /api/peer/settings`、`/usage-daily`、`/track` | 缺失 | Web 端完全缺失 | 阶段 3 实现客户端同口径裁剪预览 |
-| 50 | `/settings/peer-share/sensitive` | 敏感软件过滤清单 | `GET/PUT /api/peer/settings`（`policy.sensitivePkgs`） | 缺失 / 平台限制 | Web 不能枚举已装应用，但支持编辑已有包名清单并引导 App 选择 | 阶段 3 实现清单管理与平台说明 |
-| 51 | `/album/map` | 照片地图（独立路由 + 旅记足迹叠加 `?trips=1` + 隐私锁门禁） | `GET /api/photos/map`、`POST /api/photos/by-ids`、`GET /api/records(kind=trip)` | 部分 | 目前仅相册内切换，无独立路由、无旅记足迹叠加、无锁门禁 | 阶段 3 补齐 `#albums/map` 与足迹叠加 |
-| 52 | `/album/viewer` | 全屏照片查看器（缩放/左右滑/下拉关闭/删除/下载/隐私门禁） | `GET /media/{mid}`、`DELETE /api/records/{id}` | 部分 | 已有灯箱，缺少加密相册隐私门禁 | 阶段 3 补齐未解锁拦截与立即上锁 |
+| 46 | `/together/peer-report` | 报备中心 · 今日（状态/使用摘要/足迹/事件流/回应/互动/SOS） | `GET /api/peer/status`、`/events`、`/state-daily`、`/usage-daily`、`/track`、`POST /api/peer/report`、`/events/{id}/ack`、`/sos` | 已对齐 | 阶段 3 已在 `static/peer.js` 实现（含手动单次定位签到与平台说明） | `parity_392.py` |
+| 47 | `/together/peer-report/track` | 报备中心 · 轨迹（14 天、Leaflet GCJ-02 地图、回放、street 降级） | `GET /api/peer/track?date=` | 已对齐 | 阶段 3 已实现并复用 `PhotoMap.ensureLeaflet` | `parity_392.py` |
+| 48 | `/together/peer-report/phone` | 报备中心 · 手机使用（24h 图、时间流/Top5/网络记录、策略降级） | `GET /api/peer/usage-daily?date=` | 已对齐 | 阶段 3 已实现 | `parity_392.py` |
+| 49 | `/settings/peer-share/preview` | 对方视角预览 | `GET /api/peer/settings`、`/usage-daily`、`/track` | 已对齐 | 阶段 3 已实现 | `parity_392.py` |
+| 50 | `/settings/peer-share/sensitive` | 敏感软件过滤清单 | `GET/PUT /api/peer/settings`（`policy.sensitivePkgs`） | 平台限制（已提供替代） | 浏览器不可枚举已装应用，已支持编辑 `sensitive_pkgs` 并引导 App 选择 | `parity_392.py` |
+| 51 | `/album/map` | 照片地图（独立路由 + 旅记足迹叠加 `?trips=1` + 隐私锁门禁） | `GET /api/photos/map`、`POST /api/photos/by-ids`、`GET /api/records(kind=trip)` | 已对齐 | 阶段 3 补齐 `#albums/map` 与共同旅行足迹叠加 | `parity_392.py` |
+| 52 | `/album/viewer` | 全屏照片查看器（缩放/左右滑/下拉关闭/删除/下载/隐私门禁） | `GET /media/{mid}`、`DELETE /api/records/{id}` | 已对齐 | 阶段 3 补齐未解锁拦截与立即上锁 | `parity_392.py` |
 
 ---
 

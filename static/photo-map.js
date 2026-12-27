@@ -11,7 +11,7 @@
 
   const TILE = 'https://webrd0{s}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}';
   const DEBOUNCE_MS = 250;
-  const LEAFLET_VER = '309';
+  const LEAFLET_VER = '310';
   let leafletPromise = null;
 
   function ensureLeaflet() {
@@ -212,9 +212,10 @@
     if (d) { d.hidden = true; d.innerHTML = ''; }
   }
 
-  /** 打开地图视图（相册顶栏「地图」入口调用）。 */
-  async function open(album) {
+  /** 打开地图视图（相册顶栏「地图」或独立路由 #albums/map 调用）。 */
+  async function open(album, showTrips = false) {
     S.album = album || '';
+    S.showTrips = !!showTrips;
     S.fitted = false;
     hideOverlay();
     const host = el('photo-map');
@@ -225,7 +226,8 @@
       showOverlay(esc(e.message || '地图组件加载失败'));
       return;
     }
-    if (!S.map) {
+    if (!S.map || S.map.getContainer() !== host) {
+      if (S.map) { try { S.map.remove(); } catch {} S.map = null; S.layer = null; S.tripLayer = null; }
       host.innerHTML = '';
       // 用捕获阶段 error 监听替代行内 onerror，遵守主站 CSP script-src 'self'
       host.addEventListener('error', (e) => {
@@ -244,6 +246,24 @@
       S.map.invalidateSize();
       S.lastKey = '';
       loadInitialOverview();
+      renderTripsLayer();
+    });
+  }
+
+  function renderTripsLayer() {
+    if (!S.map || typeof L === 'undefined') return;
+    if (!S.tripLayer) S.tripLayer = L.layerGroup().addTo(S.map);
+    S.tripLayer.clearLayers();
+    if (!S.showTrips || typeof recordsOf !== 'function') return;
+    recordsOf('trip').forEach((rec) => {
+      const stops = (rec.body?.entries || []).filter((e) => e.type === 'stop' && typeof e.lat === 'number' && typeof e.lng === 'number');
+      stops.forEach((st) => {
+        const marker = L.circleMarker([st.lat, st.lng], {
+          radius: 7, color: '#fff', weight: 2, fillColor: '#2ea962', fillOpacity: 0.92,
+        }).addTo(S.tripLayer);
+        marker.bindPopup(`<strong>${esc(rec.body.title || '旅记')}</strong><br>${esc(st.name || '')}`);
+        marker.on('dblclick', () => { if (typeof navigate === 'function') navigate('together', 'trips', rec.id); });
+      });
     });
   }
 
@@ -253,5 +273,5 @@
     S.fitted = false;
   }
 
-  window.PhotoMap = { open, close, closeDrawer, openDrawer };
+  window.PhotoMap = { open, close, closeDrawer, openDrawer, ensureLeaflet };
 })();

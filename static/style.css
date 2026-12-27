@@ -3002,3 +3002,66 @@ html.vt-from-right::view-transition-new(root){animation-name:vt-in-right}
   .kv-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
   .album-views{margin-bottom:12px}
 }
+
+/* ── 阶段 3：报备中心、相册锁与照片地图增强、双人旅记、一起看 ── */
+.peer-home-bar{margin-bottom:14px}
+.peer-capsule-row{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none}
+.peer-capsule-row::-webkit-scrollbar{display:none}
+.peer-capsule,.peer-capsule-note{flex-shrink:0}
+.peer-latest-line{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;margin-top:10px;padding:9px 12px;border-radius:12px;background:var(--soft);font-size:var(--fs-sm);color:var(--ink);text-align:left}
+.peer-latest-line small{color:var(--muted);white-space:nowrap}
+
+.peer-hub-page{padding-bottom:84px}
+.peer-date-bar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+.peer-bottom-dock{display:flex;justify-content:space-around;gap:6px;padding:8px 6px;margin-top:14px;background:transparent;border:0;box-shadow:none}
+.peer-bottom-dock button{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-height:50px;border-radius:16px;font-size:11px;font-weight:600;color:var(--ink-2);background:transparent;transition:all var(--speed)}
+.peer-bottom-dock button.active{color:var(--primary-dark);font-weight:700;background:var(--dock-selected-bg);border:1px solid var(--dock-selected-line);box-shadow:var(--dock-selected-shadow)}
+:root.dark .peer-bottom-dock button.active{color:#fff}
+.peer-bottom-dock .icon{width:20px;height:20px}
+@media (max-width:640px){
+  .peer-bottom-dock{position:sticky;bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 6px);z-index:12;margin-top:8px}
+}
+.peer-fab{position:fixed;right:20px;bottom:calc(var(--shell-dock-h) + env(safe-area-inset-bottom, 0px) + 74px);width:50px;height:50px;border-radius:50%;display:grid;place-items:center;background:var(--primary);color:var(--on-primary);box-shadow:0 8px 22px -4px var(--primary),0 2px 8px rgba(0,0,0,.22);z-index:20}
+.peer-fab:active{transform:scale(.94)}
+.peer-poke-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.peer-poke-btn{justify-content:center;min-height:44px}
+.peer-event-item{padding:11px 0;border-bottom:1px dashed var(--line)}
+.peer-event-item:last-child{border-bottom:0}
+.peer-event-item.is-sos{background:var(--danger-soft);border-radius:12px;padding:10px 12px;border:1px solid var(--danger)}
+.peer-event-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:4px}
+.peer-stay-row,.peer-usage-row,.peer-audit-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:9px 0;border-bottom:1px dashed var(--line)}
+.peer-stay-row:last-child,.peer-usage-row:last-child,.peer-audit-row:last-child{border-bottom:0}
+.peer-stay-row small,.peer-usage-row small,.peer-audit-row small{display:block}
+.peer-track-map{height:min(52vh,380px);border-radius:14px;overflow:hidden;background:var(--soft)}
+.peer-track-card.is-full{position:fixed;inset:0;z-index:80;border-radius:0;margin:0;display:flex;flex-direction:column}
+.peer-track-card.is-full .peer-track-map{flex:1;height:auto}
+.peer-replay-bar{display:flex;align-items:center;gap:10px;margin-top:10px}
+.peer-replay-bar input{flex:1}
+.peer-hourly-chart{display:grid;grid-template-columns:repeat(24,minmax(0,1fr));gap:3px;height:120px;align-items:end;padding-top:8px}
+.peer-hour-col{display:flex;flex-direction:column;justify-content:flex-end;align-items:center;height:100%;gap:3px;padding:0;min-width:0}
+.peer-hour-col i{display:block;width:100%;border-radius:4px 4px 0 0;background:var(--soft-strong);transition:background var(--speed)}
+.peer-hour-col.active i{background:var(--primary)}
+.peer-hour-col span{font-size:9px;color:var(--muted);line-height:1;height:10px}
+
+/* 相册锁隐私门禁与 4 列密度 */
+.album-lock-gate{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:42px 24px;text-align:center;box-shadow:var(--shadow);margin:14px 0}
+.album-lock-gate .lock-icon{width:56px;height:56px;border-radius:18px;margin:0 auto 14px;display:grid;place-items:center;background:var(--soft);color:var(--primary)}
+.album-lock-gate .lock-icon .icon{width:28px;height:28px}
+.album-lock-gate p{max-width:420px;margin:8px auto 18px}
+.photo-grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+@media (max-width:640px){.photo-grid.cols-4{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}}
+.album-sortbar{flex-wrap:wrap}
+
+/* 双人旅记 */
+.trip-photo-thumb{width:100%;max-height:220px;object-fit:cover;border-radius:12px;margin-top:8px;display:block}
+.trip-pack-row{display:flex;align-items:center;gap:8px}
+.trip-pack-row .wish-line{flex:1}
+
+/* 一起看房间 */
+.watch-stage-card{padding:12px}
+.watch-stage{position:relative;aspect-ratio:16/9;background:#0d0d10;border-radius:14px;overflow:hidden;display:grid;place-items:center}
+.watch-stage video{width:100%;height:100%;object-fit:contain;display:block;background:#000}
+.watch-empty{color:#e6e6eb;text-align:center;display:flex;flex-direction:column;gap:12px;align-items:center}
+.watch-controls{display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap}
+.watch-chat-log{max-height:220px;overflow-y:auto;display:grid;gap:6px;padding:6px 0}
+.watch-chat-line{font-size:var(--fs-sm);line-height:1.5;overflow-wrap:anywhere}

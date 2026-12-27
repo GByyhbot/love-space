@@ -120,7 +120,7 @@ const avatar = (id, extra='') => {const u=person(id);return `<span class="avatar
 const dateLabel = timestamp => new Date(timestamp*1000).toLocaleString('zh-CN',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',month:'long',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:state.me?.space.timezone || 'Asia/Shanghai',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const daysBetween = (a,b) => Math.round((new Date(b+'T00:00:00Z')-new Date(a+'T00:00:00Z'))/86400000);
-const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'音乐'};
+const kindLabel = {post:'时光动态',diary:'私密日记',draft:'草稿',surprise:'定时惊喜',anniversary:'纪念日',wish:'共同愿望',personal_wish:'个人心愿',mood:'每日心情',note:'留言板',question:'情侣问答',habit:'共同打卡',chat:'聊天',album:'相册',quest:'恋爱清单',ledger:'共同账本',period:'生理期',music:'音乐',trip:'双人旅记'};
 /* 心情的六种表情：首页快捷记录和心情手记的完整表单共用同一份，选项别分叉 */
 const MOOD_OPTIONS=[['☀️','☀️ 开心'],['🥰','🥰 想你'],['😌','😌 平静'],['✨','✨ 小确幸'],['☁️','☁️ 有点低落'],['🌧️','🌧️ 想要抱抱'],['🌱','🌱 充满期待'],['🌊','🌊 疲惫'],['😵','😵 压力大'],['🥱','🥱 无聊']];
 const recordsOf = kind => state.records.filter(r=>r.kind===kind);
@@ -562,7 +562,15 @@ function renderPage() {
  /* 消息区高度监听统一在这里挂/换：不在聊天页时它自己 disconnect 掉，不留野观察者 */
  watchChatLog();
  if(state.page==='timeline')paintTimelineExtras();
- if(state.page==='albums'){setupBlurUp();setupAlbumScroll();if(state.albumView==='map'&&window.PhotoMap)PhotoMap.open(state.album||'');}
+ if(state.page==='albums'){
+  setupBlurUp();setupAlbumScroll();
+  if((state.albumView==='map'||state.tab==='map')&&window.PhotoMap&&!isAlbumLocked(state.album||'')){
+   PhotoMap.open(state.album||'',state.routeParam==='trips'||!!state.mapShowTrips);
+  }
+ }
+ if(state.page==='together'&&state.tab==='peer-report'&&typeof bindPeerPage==='function')bindPeerPage();
+ if(state.page==='together'&&state.tab==='trips'&&typeof bindTripPage==='function')bindTripPage();
+ if(state.page==='watch'&&typeof bindWatchPage==='function')bindWatchPage();
  if(state.page==='messages') {
   const ta=$('#chat-text');
   ta.value=localStorage.getItem('chat-text:'+state.me.user.id)||'';
@@ -582,7 +590,7 @@ function renderPage() {
  }
  if(state.page==='importdetail') initImportLog();
  syncStatusBarOverlay();
-  if(state.page==='home'){measureHero();loadOnThisDay();loadYearbook();}
+  if(state.page==='home'){measureHero();loadOnThisDay();loadYearbook();if(typeof loadPeerHome==='function')loadPeerHome();}
   if(state.page==='together'&&state.tab==='calendar') loadCalendar();
   /* 自定义清单表单：questPage 渲染后单独绑定 submit（不走 data-action 代理） */
   if(state.page==='together'&&state.tab==='quest'){const qf=$('#quest-custom-form');if(qf&&!qf.dataset.bound){qf.dataset.bound='1';qf.onsubmit=async e=>{e.preventDefault();const input=$('#quest-custom-input');const title=input.value.trim();if(!title)return;try{await post('/records',{kind:'quest',body:{title,category:'自定义',done:false},client_id:uuid()});input.value='';await refresh();toast('已加入清单');}catch(err){toast(err.message);}};}}
@@ -736,6 +744,9 @@ async function loadSpecial(){
  if(state.page==='imports'||state.page==='importdetail')state.imports=await api('/imports');
  if(state.page==='dashboard')state.dashboard=await api('/dashboard');
  if(state.page==='weekly')state.weekly=await api('/weekly?offset='+(state.weekOffset||0));
+ if(state.page==='albums'){try{state.albumLockStatus=await api('/album-lock/status');}catch{}}
+ if(state.page==='together'&&state.tab==='peer-report'&&typeof loadPeerTabData==='function')await loadPeerTabData(false);
+ if(state.page==='watch'&&typeof loadWatchData==='function')await loadWatchData(false);
 }
 async function refresh(render=true){if(refreshing){state.pendingRefresh=true;return;}refreshing=true;try{await refreshData();if(state.page==='timeline')await loadTimeline(true);await loadSpecial();if(render)renderShell();}finally{refreshing=false;}/* 刷新期间若有新事件被排队，完成后立刻补一轮，事件不再丢失 */if(state.pendingRefresh){state.pendingRefresh=false;handleServerEvent();}}
 
@@ -990,7 +1001,7 @@ function homePage() {
  const heroCopy=`<section class="hero">${space.cover?coverImg(space.cover,space.cover_pos):'<img class="hero-art hero-coast" src="/static/coast.png" alt="海岸手账插画">'}<div class="hero-mask"></div><button type="button" class="hero-crop" data-action="cover-pick" aria-label="${space.cover?'更换封面照片':'设置一张照片当封面'}" title="${space.cover?'更换背景':'设置背景'}">${icon('image')}<span>${space.cover?'更换背景':'设置背景'}</span></button><div class="hero-copy"><div class="hero-main"><span class="hero-names-text">${heroNames}</span>${partner?'':`<button class="link-btn" data-action="invite">发送邀请，让 TA 住进来 →</button>`}<div class="hero-days"><small>我们相恋</small><strong>${days??'—'}<em>天</em></strong></div><div class="hero-foot">${days===null?`<button class="link-btn" data-action="space">设置相恋日期 →</button>`:`<span class="hero-since">${esc(space.since)} 起 · 今天也要好好相爱</span><button class="link-btn" data-action="love-card">存一张天数卡片 →</button>`}</div></div></div></section>`;
  const composeCta=`<button class="compose-cta" data-action="compose">${icon('edit')} 记录此刻</button>`;
  const homeHeading=heading('我们的每一天','一半是生活，一半是你。','compose','记录此刻','edit').replace('page-heading','page-heading home-heading');
- return `${homeHeading}${heroCopy}${todayCard}${habitCard}${composeCta}${dailyQuoteBlock()}
+ return `${homeHeading}${heroCopy}${todayCard}<div id="peer-home-slot">${typeof peerQuickBarHtml==='function'?peerQuickBarHtml():''}</div>${habitCard}${composeCta}${dailyQuoteBlock()}
  <div class="home-grid"><div class="home-main"><section><div class="section-heading"><h2>${icon('book')} 最近的小美好</h2><button class="link-btn" data-nav="timeline">所有时光 ${icon('arrow')}</button></div>${posts.length?posts.map(recordCard).join(''):`<div class="card">${empty('故事，从这一刻开始','一张照片、一句想说的话，都是值得收藏的小美好。','compose')}</div>`}</section>
  <section class="on-this-day" id="on-this-day"><div class="loading-heart" style="font-size:var(--fs-xl)">♡</div><p class="meta meta-center">正在翻看这一天的回忆…</p></section>
  <section class="yearbook" id="yearbook"><h2>📖 今年的我们</h2><div class="yearbook-summary"><p>点开看看，这一年我们一起写下了什么。</p><span class="yearbook-toggle-row">${button('展开小年报','expand-yearbook','soft small','arrow')}</span></div></section></div>
@@ -1192,11 +1203,55 @@ async function loadMoreTimeline(){
   if(!state.timelineHasMore&&s)s.outerHTML='<div class="timeline-end">没有更多了</div>';
  }
 }
-/* 照片格子：相册页的「按相册」和「按时间」共用一份，避免两套 markup 走偏 */
+function isAlbumLocked(albumId){
+ if(!albumId)return false;
+ const rec=recordsOf('album').find(a=>a.id===albumId);
+ const mode=rec?.body?.lock_mode;
+ if(mode!=='shared'&&mode!=='personal')return false;
+ return !(state.unlockedAlbumScopes&&state.unlockedAlbumScopes[mode]);
+}
+function albumLockGateHtml(albumId){
+ const rec=recordsOf('album').find(a=>a.id===albumId);
+ const mode=rec?.body?.lock_mode||'shared';
+ const configured=mode==='personal'?state.albumLockStatus?.personal_configured:state.albumLockStatus?.shared_configured;
+ const scopeLabel=mode==='personal'?'个人私密相册':'共享加密相册';
+ return `<div class="album-lock-gate">
+  <div class="lock-icon">${icon('lock')}</div>
+  <h2>${esc(rec?.body?.title||scopeLabel)}已锁定</h2>
+  <p class="meta">${scopeLabel}受密码保护。网页端使用密码解锁（不使用原生生物识别），解锁状态仅保留在当前页面内存，退出或点击「立即上锁」会立刻重新锁定。</p>
+  <div class="inline-actions" style="justify-content:center">
+   ${configured
+    ?`<button type="button" class="button primary" data-action="album-lock-unlock" data-scope="${mode}">输入密码解锁</button>`
+    :`<button type="button" class="button primary" data-action="album-lock-setup" data-scope="${mode}">先设置加密密码</button>`}
+   <button type="button" class="button secondary" data-action="album-filter" data-id="">返回全部照片</button>
+  </div>
+ </div>`;
+}
+function openAlbumLockUnlock(scope){
+ const label=scope==='personal'?'个人私密相册':'共享加密相册';
+ simpleForm(`解锁${label}`,`<label>请输入加密密码<input type="password" name="password" minlength="4" maxlength="32" required autofocus></label>`,async(data)=>{
+  const res=await post('/album-lock/verify',{scope,password:data.password});
+  if(!res.ok)throw new Error(res.detail||'密码不正确');
+  state.unlockedAlbumScopes={...(state.unlockedAlbumScopes||{}),[scope]:true};
+  state.albumPhotos=null;state.albumNextCursor=null;
+  toast('相册已解锁');
+ },'解锁');
+}
+function openAlbumLockPassword(scope){
+ const configured=scope==='personal'?state.albumLockStatus?.personal_configured:state.albumLockStatus?.shared_configured;
+ const label=scope==='personal'?'个人私密相册':'共享加密相册';
+ simpleForm(`${configured?'修改':'设置'}${label}密码`,
+  `${configured?'<label>原密码<input type="password" name="old_password" minlength="4" maxlength="32" required></label>':''}
+   <label>新密码（4–32 位）<input type="password" name="password" minlength="4" maxlength="32" required></label>`,
+  async(data)=>{
+   const res=await post('/album-lock/password',{scope,password:data.password,old_password:data.old_password||''});
+   state.albumLockStatus={shared_configured:res.shared_configured,personal_configured:res.personal_configured};
+   toast('相册锁密码已更新');
+  },'保存密码');
+}
 function photoGrid(list){
- /* blur-up：图片框尺寸由 aspect-ratio 提前占死，加载前后布局不跳。
-   src 先挂在 data-src 上，距进入视口 300px 才真正发请求（setupBlurUp）。 */
- return `<div class="photo-grid">${list.map(p=>`<button class="photo-item" data-action="photo" data-id="${p.id}"><img class="blur-up" loading="lazy" decoding="async" data-src="/media/${p.id}?preview=true" alt="${esc(p.caption||p.name)}"><span>${esc(p.date||'属于我们的瞬间')}</span></button>`).join('')}</div>`;
+ const cols=state.albumCols===4?' cols-4':'';
+ return `<div class="photo-grid${cols}">${list.map(p=>`<button class="photo-item" data-action="photo" data-id="${p.id}"><img class="blur-up" loading="lazy" decoding="async" data-src="/media/${p.id}?preview=true" alt="${esc(p.caption||p.name)}"><span>${esc(p.date||'属于我们的瞬间')}</span></button>`).join('')}</div>`;
 }
 /* blur-up 收尾：给视口外 300px 内的占位图真正派 src；观察器挂在全局，
    每次重绘先断旧的再挂新的，不留野观察者。不支持 IO 的老 WebView 直接全量加载。 */
@@ -1212,14 +1267,19 @@ function setupBlurUp(){
    照片上传时没存 EXIF 拍摄地，「按地点」做不了真地图，所以按时间这条线做扎实：
    月份分组不依赖任何手工维护，翻老照片时最直觉。 */
 function albumsPage() {
- const selected=state.album||'',view=state.albumView||'album';
+ const selected=state.album||'',view=state.tab==='map'?'map':(state.albumView||'album');
  const albums=recordsOf('album');
  const list=state.albumPhotos;
- const views=`<div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button><button data-action="album-map" class="${view==='map'?'active':''}">🗺 地图</button></div>`;
- const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${list?(state.albumTotal||list.length):state.photos.length}</button>${albums.map(a=>`<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${esc(a.body.title)}</button>`).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
- const editRow=selected?`<div class="inline-actions" style="margin:0 0 18px">${button('编辑相册','edit-record','small secondary','edit',`data-id="${selected}"`)}${button('删除相册分类','delete-record','small secondary','trash',`data-id="${selected}"`)}</div>`:'';
+ const anyUnlocked=Boolean(state.unlockedAlbumScopes?.shared||state.unlockedAlbumScopes?.personal);
+ const selectedLocked=isAlbumLocked(selected);
+ const views=`<div class="album-sortbar"><div class="tabs album-views"><button data-action="album-view" data-view="album" class="${view==='album'?'active':''}">按相册分类</button><button data-action="album-view" data-view="date" class="${view==='date'?'active':''}">按时间</button><button data-action="album-map" class="${view==='map'?'active':''}">🗺 地图</button></div>${view!=='map'?`<button type="button" class="chip-btn" data-action="album-density">${state.albumCols===4?'4 列':'3 列'}</button>`:''}${view==='date'?'<button type="button" class="chip-btn" data-action="album-month-jump">跳月份</button>':''}${anyUnlocked?'<button type="button" class="chip-btn" data-action="album-lock-clear">立即上锁</button>':''}<button type="button" class="chip-btn" data-action="album-dup-check">查重</button></div>`;
+ const chips=view==='album'?`<div class="tabs"><button data-action="album-filter" data-id="" class="${selected?'':'active'}">全部照片 · ${list?(state.albumTotal||list.length):state.photos.length}</button>${albums.map(a=>{const lm=a.body?.lock_mode;return `<button data-action="album-filter" data-id="${a.id}" class="${selected===a.id?'active':''}">${lm==='personal'?'🔒 ':lm==='shared'?'🔐 ':''}${esc(a.body.title)}</button>`;}).join('')}<button data-action="new-album">＋ 新建相册</button></div>`:'';
+ const editRow=selected?`<div class="inline-actions" style="margin:0 0 18px">${button('编辑相册','edit-record','small secondary','edit',`data-id="${selected}"`)}${button('删除相册分类','delete-record','small secondary','trash',`data-id="${selected}"`)}${recordsOf('album').find(a=>a.id===selected)?.body?.lock_mode?button('管理密码','album-lock-setup','small soft','lock',`data-scope="${recordsOf('album').find(a=>a.id===selected).body.lock_mode}"`):''}</div>`:'';
+ if(selectedLocked)return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。')}${views}${chips}${albumLockGateHtml(selected)}`;
  if(view==='map'){
+  const showTrips=state.routeParam==='trips'||!!state.mapShowTrips;
   return `${heading('把喜欢的瞬间，装进口袋','照片留住的不只是风景，还有身边的你。','upload-album','上传照片','photo')}${views}
+   <div class="inline-actions" style="margin:0 0 10px"><button type="button" class="chip-btn${showTrips?' active':''}" data-action="album-trips-toggle">${showTrips?'✓ 已叠加共同旅行足迹':'叠加共同旅行足迹'}</button></div>
    <div class="photo-map-wrap">
     <button class="photo-map-back" data-action="album-view" data-view="album">← 回相册</button>
     <span id="photo-map-count" class="photo-map-count"></span>
@@ -1234,7 +1294,6 @@ function albumsPage() {
  } else if(!list.length){
   body=empty('每一张，都是喜欢你的证据','直接上传，或在发布动态时添加照片，都会收藏在这里。','upload-album','上传第一张照片');
  } else if(view==='date'){
-  // 2.9.7：按时间视图固定按拍摄时间（taken_at）分月、无拍摄时间沉底
   const groups={};
   list.forEach(p=>{
    const stamp=p.taken_at||0;
@@ -1243,7 +1302,7 @@ function albumsPage() {
   });
   body=Object.keys(groups).sort((a,b)=>{if(!a)return 1;if(!b)return -1;return b.localeCompare(a);}).map(key=>{
    const title=key?`${key.slice(0,4)} 年 ${Number(key.slice(5))} 月`:'无拍摄时间';
-   return `<section class="album-group"><h3 class="album-group-head">${title}<small>${groups[key].length} 张</small></h3>${photoGrid(groups[key])}</section>`;
+   return `<section class="album-group" data-month-key="${key||'none'}"><h3 class="album-group-head">${title}<small>${groups[key].length} 张</small></h3>${photoGrid(groups[key])}</section>`;
   }).join('');
   if(state.albumHasMore)body+=`<div class="album-more" data-album-more>正在加载更多…</div>`;
  } else {
@@ -1389,7 +1448,7 @@ function postForm(path,formData,onProgress){
   xhr.send(formData);});
 }
 /* 记录类型的图标：年报、看板这些"按类型聚合"的地方共用一份，别各写一张表 */
-const KIND_EMOJI={post:'📝',diary:'📔',draft:'📄',surprise:'🎁',anniversary:'📅',wish:'✨',personal_wish:'💝',mood:'🌤',note:'💌',question:'💭',habit:'🌱',quest:'💫',ledger:'💰',period:'🌸',music:'🎵',album:'📷',chat:'💬'};
+const KIND_EMOJI={post:'📝',diary:'📔',draft:'📄',surprise:'🎁',anniversary:'📅',wish:'✨',personal_wish:'💝',mood:'🌤',note:'💌',question:'💭',habit:'🌱',quest:'💫',ledger:'💰',period:'🌸',music:'🎵',album:'📷',chat:'💬',trip:'🧳'};
 const WEEKDAY_LABEL=['周一','周二','周三','周四','周五','周六','周日'];
 /* 小年报：基础计数之外，给"这一年是怎么过的"——记录了几天、最长连续多少天、
    最勤的月份与星期、记得最多的类型、收到的回应、常写的字、最常出现的心情。
@@ -1551,6 +1610,8 @@ function calendarPage(){
 }
 const toolsList=[['calendar','🗓️','共同年历','重要的日子，一眼看清'],['anniversary','📅','纪念日','每个重要的日子，都认真对待'],['quest','💫','恋爱清单','一起做完这些小事，就是我们的故事'],['wish','✨','共同愿望','把一起想做的事，一件件实现'],['ledger','💰','共同账本','为了彼此花过的钱，也是一段回忆'],['personal-wish','💝','个人心愿','对方看得到心愿名称，输入一次密码后就能读到内容'],['mood','🌤','心情手记','晴天雨天，都想陪着你'],['note','💌','悄悄留言','有些喜欢，值得慢慢读'],['question','💭','情侣问答','每天再多了解彼此一点'],['music','🎵','音乐','一起听歌，收藏喜欢的旋律'],['habit','🌱','共同打卡','和你一起，成为更好的我们']];
 function togetherPage() {
+ if(state.tab==='peer-report'&&typeof peerHubPage==='function')return peerHubPage();
+ if(state.tab==='trips'&&typeof tripsPage==='function')return tripsPage();
  if(state.tab==='calendar')return calendarPage();
  if(state.tab==='personal-wish')return personalWishPage();
  if(state.tab==='quest')return questPage();
@@ -2178,6 +2239,7 @@ function recordForm(kind,record=null) {
  if(kind==='wish')fields+=`<div class="form-row">${selectField('分类','category',[['日常','日常'],['旅行','旅行'],['美食','美食'],['约会','约会'],['其他','其他']],b.category||'日常')}${field('约定日期（可选）','target',b.target||'','date')}</div>`;
  if(kind==='quest')fields+=`<div class="form-row">${selectField('分类','category',[['日常','日常'],['旅行','旅行'],['美食','美食'],['约会','约会'],['生活','生活'],['其他','其他']],b.category||'日常')}${field('计划日期（可选）','date',b.date||'','date')}</div>`;
  if(kind==='ledger')fields+=`<div class="form-row">${field('金额（元）','amount',b.amount??'','number','required min="0" max="100000000" step="0.01"')}${selectField('分类','category',[['餐饮','餐饮'],['交通','交通'],['旅行','旅行'],['礼物','礼物'],['生活','生活'],['娱乐','娱乐'],['其他','其他']],b.category||'餐饮')}</div>${field('花在哪天','date',b.date||today(),'date','required')}`;
+ if(kind==='album')fields+=selectField('隐私锁模式（修改仅限创建者）','lock_mode',[['none','普通相册（双方可见）'],['shared','共享加密相册（需共享密码解锁）'],['personal','个人私密相册（仅自己可见+独立密码）']],b.lock_mode||'none');
  if(kind!=='album')fields+=`<label>${kind==='mood'?'再说一句今天的心情':kind==='note'?'想对 TA 说的话':kind==='ledger'?'备注（可选）':'补充一些小细节（可选）'}<textarea name="content" maxlength="20000" ${kind==='note'?'required':''}>${esc(b.content||'')}</textarea></label>`;
  simpleForm(record?'编辑'+kindLabel[kind]:'添加'+kindLabel[kind],fields,async(data)=>{data={...b,...data};if(kind==='anniversary'){const annVal=data.annual;data.annual=annVal==='true'?true:annVal==='lunar'?'lunar':false;data.remind_days=Number(data.remind_days);}if(kind==='ledger')data.amount=Number(data.amount);if(record)await put('/records/'+record.id,{kind,body:data,base_body:record.body});else await post('/records',{kind,body:data,client_id:uuid()});});
  if(kind==='question')$('#preset-question').onchange=e=>{$('#simple-form [name=title]').value=e.target.value;};
@@ -2870,7 +2932,36 @@ async function act(action,id,el) {
  if(action==='mood-history')return navigate('together','mood');
  if(action==='personal-tab')return id==='settings'?navigate('settings'):navigate('personal',id);
  if(action==='album-filter'){state.album=id;state.albumPhotos=null;state.albumNextCursor=null;return renderPage();}
- if(action==='album-map'){state.albumView='map';state.albumPhotos=null;return renderPage();}
+ if(action.startsWith('peer-')&&typeof handlePeerAction==='function'){await handlePeerAction(action,id,el);return;}
+ if(action.startsWith('trip-')&&typeof handleTripAction==='function'){await handleTripAction(action,id,el);return;}
+ if(action.startsWith('watch-')&&typeof handleWatchAction==='function'){await handleWatchAction(action,id,el);return;}
+ if(action==='album-density'){state.albumCols=state.albumCols===4?3:4;return renderPage();}
+ if(action==='album-month-jump'){
+  const heads=[...document.querySelectorAll('.album-group[data-month-key]')].map(sec=>({key:sec.dataset.monthKey,label:sec.querySelector('h3')?.textContent||sec.dataset.monthKey}));
+  if(!heads.length)return toast('暂无可跳转的月份');
+  openModal('跳转到月份',`<div class="chip-row">${heads.map(h=>`<button type="button" class="chip-btn" data-action="album-month-go" data-id="${esc(h.key)}">${esc(h.label)}</button>`).join('')}</div>`);
+  return;
+ }
+ if(action==='album-month-go'){closeModal();const sec=document.querySelector(`.album-group[data-month-key="${CSS.escape(id)}"]`);if(sec)sec.scrollIntoView({behavior:'smooth',block:'start'});return;}
+ if(action==='album-lock-unlock')return openAlbumLockUnlock(el?.dataset?.scope||'shared');
+ if(action==='album-lock-setup')return openAlbumLockPassword(el?.dataset?.scope||'shared');
+ if(action==='album-lock-clear'){state.unlockedAlbumScopes={shared:false,personal:false};state.albumPhotos=null;toast('加密相册已重新上锁');return renderPage();}
+ if(action==='album-trips-toggle'){state.mapShowTrips=!state.mapShowTrips;state.routeParam=state.mapShowTrips?'trips':'';return renderPage();}
+ if(action==='album-dup-check'){
+  const inp=document.createElement('input');inp.type='file';inp.multiple=true;inp.accept='image/*';inp.style.display='none';document.body.appendChild(inp);
+  inp.onchange=async()=>{
+   const fs=[...(inp.files||[])].slice(0,100);inp.remove();if(!fs.length)return;
+   try{
+    toast('正在计算指纹查重…');
+    const files=await Promise.all(fs.map(async f=>{const buf=await f.arrayBuffer();const digest=[...new Uint8Array(await crypto.subtle.digest('SHA-256',buf))].map(b=>b.toString(16).padStart(2,'0')).join('');return {size:f.size,digest};}));
+    const res=await post('/photos/duplicates',{files});
+    const dupCount=(res.duplicates||[]).length;
+    toast(dupCount?`发现 ${dupCount} 张重复照片${res.complete?'':'（部分大文件未完整扫描）'}`:'未发现重复照片');
+   }catch(e){toast(e.message||'查重失败');}
+  };
+  inp.click();return;
+ }
+ if(action==='album-map'){state.albumView='map';state.albumPhotos=null;return navigate('albums','map',state.mapShowTrips?'trips':'');}
  if(action==='photo-map-close'){window.PhotoMap&&PhotoMap.closeDrawer();return;}
  if(action==='photo-map-open'){
   const drawer=el.closest('#photo-map-drawer');
@@ -2883,7 +2974,7 @@ async function act(action,id,el) {
   photoModal(ids[idx]);
   return;
  }
- if(action==='album-view'){const next=el.dataset.view==='date'?'date':'album';if(state.albumView!==next){state.albumView=next;state.albumPhotos=null;state.albumNextCursor=null;state.albumHasMore=false;}return renderPage();}
+ if(action==='album-view'){const next=el.dataset.view==='date'?'date':'album';state.albumView=next;if(state.tab==='map'){state.tab='';state.routeParam='';history.replaceState(null,'',location.pathname+'#albums');}state.albumPhotos=null;state.albumNextCursor=null;state.albumHasMore=false;return renderPage();}
  if(action==='edit-record')return recordForm(r.kind,r);
  if(action==='delete-record')return confirmAction('暂时收起这份回忆？',r.kind==='album'?'只删除相册分类，里面的照片仍会保留在全部照片中。':'记录会进入作者的回收站，回收站不会自动删除，可随时恢复。',async()=>{await del('/records/'+id);if(state.album===id)state.album='';});
  if(action==='restore'){await post('/records/'+id+'/restore');await refresh();return toast('回忆已恢复');}
