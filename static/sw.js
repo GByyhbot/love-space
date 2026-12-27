@@ -11,7 +11,7 @@ const COVER_CACHE = 'love-space-cover-v1';
    漏了 CORE 是旧 worker 拿不到新文件，漏了 network-first 是拿到上一版。
    index.html 的 <script> 与这里由 tests/test_version_consistency.py 钉住。 */
 const BUNDLES = ['/static/app.js', '/static/chat.js', '/static/music.js', '/static/period.js', '/static/photo-map.js'];
-const CORE = [`/static/style.css?v=${VERSION}`, ...BUNDLES.map((p) => `${p}?v=${VERSION}`), '/static/icon.svg', '/static/icon-192.png', '/static/icon-512.png', '/static/apple-touch-icon.png', '/static/garden.svg', '/manifest.webmanifest', '/'];
+const CORE = [`/static/style.css?v=${VERSION}`, ...BUNDLES.map((p) => `${p}?v=${VERSION}`), '/static/icon.svg', '/static/icon-192.png', '/static/icon-512.png', '/static/apple-touch-icon.png', '/static/garden.svg', '/static/coast.png', '/manifest.webmanifest', '/'];
 
 self.addEventListener('install', (event) => {
   /* cache:'reload' 强制从网络拉取，防止 install 时读进 HTTP 层的旧响应。 */
