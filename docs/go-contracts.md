@@ -1,5 +1,20 @@
 # Go 后端迁移：API 契约与黑盒对照套件
 
+## 第二轮增补
+
+原 157 项对照保留 NTFY 关闭及目录不变断言。新增独立命令用于第一轮照片扩展与第二轮初始化验证，均自动生成合成临时库。下方初始报告的执行历史仅对应原基线。
+
+```powershell
+python -m tests.go_parity.photo_cases --candidate $binary
+python -m tests.go_parity.ntfy_cases --candidate $binary
+```
+
+- Python 脚本候选使用 sys.executable，原生候选仍直接运行。测试用 Python 进程保留已绑定套接字，和 Go 一样通过 stdout 通告实际监听端口，再分别等待 /health 和 /healthz。Python 应用代码保持原样。
+- 开启 NTFY 的单独测试在独立副本验证首次创建、关闭不写、已有主题复用、两进程竞争、重启和双向读取。对随机值先验证格式及落库，再复制快照供另一端逐字段比较。没有放宽原比较器。
+- Go parity 工作流在两个 PR 上分别检出本 PR 的源提交和另一分支，在每个系统记录两条 SHA 并检查 app 目录 Git 树相同。复核时应同时核对工作流记录的两个 SHA。
+
+## 初始报告
+
 2026-12-27，基线 `78ffc5f`，执行 WorkBuddy B（`go/contracts` 分支）。
 范围：`tests/go_parity/` 与 `docs/go-contracts.md`；不修改 `app/` 与其他任何生产代码。
 
