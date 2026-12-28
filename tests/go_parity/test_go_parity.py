@@ -348,26 +348,8 @@ def test_candidate_cli_no_mismatch_when_candidate_is_baseline(tmp_path):
         "uvicorn.run(app, host='127.0.0.1', port=port, proxy_headers=False, log_level='warning')\n",
         encoding="utf-8",
     )
-    if os.name == "nt":
-        launcher = tmp_path / "fake_candidate.cmd"
-        launcher.write_text(
-            f"@echo off\r\n\"{sys.executable}\" \"{launcher_py}\"\r\n", encoding="ascii"
-        )
-        env_extra = {}
-    else:
-        launcher = launcher_py
-        launcher.chmod(0o755)
-        env_extra = {}
     out = tmp_path / "report.json"
-    proc = subprocess.run(
-        [sys.executable, str(REPO_ROOT / "tests" / "go_parity" / "run.py"),
-         "--candidate", str(launcher), "--json-out", str(out), "--ready-timeout", "60"],
-        cwd=str(REPO_ROOT),
-        env={**os.environ, "RUN_WORKER": "false", **env_extra},
-        capture_output=True,
-        text=True,
-        timeout=900,
-    )
+    proc = _run_cli("--candidate", str(launcher_py), "--json-out", str(out), "--ready-timeout", "60")
     assert proc.returncode == 0, proc.stdout[-5000:] + "\n" + proc.stderr[-5000:]
     report = json.loads(out.read_text(encoding="utf-8"))
     failed = [c["label"] for c in report["comparisons"] if not c["ok"]]

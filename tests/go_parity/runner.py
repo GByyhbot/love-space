@@ -200,8 +200,9 @@ def start_go_instance(
     log_handle = log_path.open("wb")
     env = _env_for("go", data, extra_env)
     env["LISTEN_ADDR"] = "127.0.0.1:0"
+    cmd = [sys.executable, str(binary)] if binary.suffix.lower() == ".py" else [str(binary)]
     proc = subprocess.Popen(
-        [str(binary)],
+        cmd,
         cwd=str(binary.parent),
         env=env,
         stdin=subprocess.DEVNULL,
