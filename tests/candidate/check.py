@@ -57,3 +57,19 @@ exit 0
     assert run('go').wait()==0 and enabled.exists()
     assert run('py').wait()==run('py').wait()==0 and not enabled.exists()
 print('PASS exact routes, scoped replay, failed probe, mutual exclusion, SIGKILL recovery, repeat rollback')
+
+# Validate the real peer/token renderer without printing secrets.
+import runpy
+render = runpy.run_path(str(source/'render.py'))['render']
+env = {'GUARD_'+name+'_TOKEN':str(i)*48 for i,name in enumerate(('LUCKY','ECS','IEPOSE','CF'))}
+env.update({'GUARD_'+name+'_PEER':'10.97.0.10' for name in ('LUCKY','ECS','CF')})
+actual = render(conf,env)
+assert '${' not in actual and 'proxy_set_header Host $http_host;' in actual
+for key, bad in [('GUARD_CF_TOKEN','short'), ('GUARD_CF_TOKEN','0'*48),
+                 ('GUARD_CF_PEER','not-an-address')]:
+    try:
+        render(conf,dict(env, **{key:bad}))
+    except ValueError:
+        continue
+    raise AssertionError(key)
+print('PASS validated render, no unresolved settings, invalid peers and duplicate tokens rejected')
