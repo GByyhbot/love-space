@@ -331,21 +331,10 @@ def test_candidate_cli_no_mismatch_when_candidate_is_baseline(tmp_path):
     # reports zero differences for identical semantics.
     launcher_py = tmp_path / "fake_candidate.py"
     launcher_py.write_text(
-        "import asyncio, os, socket, sys\n"
-        f"repo = {repo_arg!r}\n"
-        "sys.path.insert(0, repo)\n"
-        "addr = os.environ.get('LISTEN_ADDR', '127.0.0.1:0')\n"
-        "port = int(addr.rsplit(':', 1)[-1])\n"
-        "if port == 0:\n"
-        "    s = socket.socket(); s.bind(('127.0.0.1', 0)); port = s.getsockname()[1]; s.close()\n"
-        "print(f'listen=127.0.0.1:{port}', flush=True)\n"
-        "os.environ['RUN_WORKER'] = 'false'\n"
-        "from app.main import app\n"
-        "@app.get('/healthz')\n"
-        "def healthz():\n"
-        "    return {'ok': True}\n"
-        "import uvicorn\n"
-        "uvicorn.run(app, host='127.0.0.1', port=port, proxy_headers=False, log_level='warning')\n",
+        "import sys\n"
+        f"sys.path.insert(0, {repo_arg!r})\n"
+        "from tests.go_parity.python_server import serve\n"
+        "serve(candidate=True)\n",
         encoding="utf-8",
     )
     out = tmp_path / "report.json"
@@ -356,3 +345,23 @@ def test_candidate_cli_no_mismatch_when_candidate_is_baseline(tmp_path):
     assert report["ok"] is True, failed[:10]
     assert len(report["comparisons"]) == 157
     assert report["checks"]["candidate_readonly_changes"] == []
+
+
+def test_python_listen_protocol(tmp_path):
+    from tests.go_parity.runner import start_python_instance, stop_instance
+
+    instance = start_python_instance(REPO_ROOT, tmp_path / "data")
+    try:
+        assert instance.announcement == f"listen=127.0.0.1:{instance.port}"
+        assert 0 < instance.port <= 65535
+    finally:
+        stop_instance(instance)
+
+
+def test_candidate_stderr_is_not_a_listen_announcement(tmp_path):
+    from tests.go_parity.runner import InstanceError, start_go_instance
+
+    script = tmp_path / "no stdout.py"
+    script.write_text("import sys\nprint('listen=127.0.0.1:12345', file=sys.stderr)\n")
+    with pytest.raises(InstanceError, match="failed to announce"):
+        start_go_instance(script, tmp_path / "data", timeout=5)

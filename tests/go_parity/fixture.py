@@ -22,7 +22,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable
 
 from .http_client import Session
-from .runner import Instance, free_port, start_python_instance, stop_instance
+from .runner import Instance, start_python_instance, stop_instance
 
 PASSWORD = "parity-secret-123"
 ADMIN = {"username": "parity_lover1", "name": "小兔"}
@@ -714,10 +714,6 @@ def user_ids(data_dir: Path) -> dict[str, str]:
         conn.close()
 
 
-def _free_port() -> int:
-    return free_port()
-
-
 # ---------------------------------------------------------------------------
 # Orchestration
 # ---------------------------------------------------------------------------
@@ -753,11 +749,9 @@ class SeedServer:
 
     def __enter__(self) -> "SeedServer":
         self.data_dir.mkdir(parents=True, exist_ok=True)
-        port = _free_port()
         self.instance = start_python_instance(
             repo_root=self.repo_root,
             data_dir=self.data_dir,
-            port=port,
             extra_env=self.extra_env,
             python_executable=self.python_executable,
             timeout=self.timeout,

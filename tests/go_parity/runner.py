@@ -30,7 +30,7 @@ from .scenarios import AdaptiveUnit, CompareUnit, PauseUnit
 DELAY_MS = 1200
 READY_TIMEOUT = 90.0
 
-PYTHON_ENV_DEFAULTS = {
+PARITY_ENV_DEFAULTS = {
     "RUN_WORKER": "false",
     "WATCH_SERVER_HPP": "0",
     "NTFY_ENABLED": "0",
@@ -51,14 +51,6 @@ class RunError(RuntimeError):
     """A request or scenario step could not be executed."""
 
 
-def free_port() -> int:
-    import socket
-
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 @dataclass
 class Instance:
     kind: str  # "python" | "go"
@@ -69,6 +61,7 @@ class Instance:
     log_path: Path
     extra_env: dict[str, str] = field(default_factory=dict)
     _log_handle: Any = None
+    announcement: str = ""
 
     def log_tail(self, limit: int = 4000) -> str:
         try:
@@ -122,65 +115,30 @@ def _json_has_status_ok(response: Any) -> bool:
         return False
 
 
-def _env_for(kind: str, data_dir: Path, extra_env: dict[str, str] | None = None) -> dict[str, str]:
+def _env_for(data_dir: Path, extra_env: dict[str, str] | None = None) -> dict[str, str]:
     env = os.environ.copy()
     for name in ("DATA_DIR", "LISTEN_ADDR", "LOVE_VERSION", "LOVE_BUILD", "LOVE_APK_VERSION", "NTFY_ENABLED"):
         env.pop(name, None)
-    if kind == "python":
-        env.update(PYTHON_ENV_DEFAULTS)
-    else:
-        env["RUN_WORKER"] = "false"
-    env["DATA_DIR"] = str(data_dir)
+    env.update(PARITY_ENV_DEFAULTS)
     if extra_env:
         env.update(extra_env)
+    env["DATA_DIR"] = str(data_dir)
+    env["RUN_WORKER"] = "false"
     return env
 
 
 def start_python_instance(
     repo_root: str | Path,
     data_dir: str | Path,
-    port: int,
+    port: int = 0,
     *,
     extra_env: dict[str, str] | None = None,
     python_executable: str | None = None,
     timeout: float = READY_TIMEOUT,
 ) -> Instance:
     repo = Path(repo_root).resolve()
-    data = Path(data_dir)
-    logs = data.parent / "logs"
-    logs.mkdir(parents=True, exist_ok=True)
-    log_path = logs / f"python-{port}-{int(time.time() * 1000)}.log"
-    log_handle = log_path.open("wb")
-    env = _env_for("python", data, extra_env)
-    cmd = [
-        python_executable or sys.executable,
-        "-m",
-        "uvicorn",
-        "app.main:app",
-        "--host",
-        "127.0.0.1",
-        "--port",
-        str(port),
-        "--no-proxy-headers",
-    ]
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(repo),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=log_handle,
-        stderr=subprocess.STDOUT,
-    )
-    instance = Instance(
-        kind="python", proc=proc, port=port, base_url=f"http://127.0.0.1:{port}",
-        data_dir=data, log_path=log_path, extra_env=extra_env or {}, _log_handle=log_handle,
-    )
-    try:
-        _wait_ready(instance, "python", timeout)
-    except Exception:
-        stop_instance(instance)
-        raise
-    return instance
+    cmd = [python_executable or sys.executable, "-m", "tests.go_parity.python_server"]
+    return _start_instance("python", cmd, repo, data_dir, extra_env, timeout, port)
 
 
 def start_go_instance(
@@ -193,73 +151,56 @@ def start_go_instance(
     binary = Path(go_binary).resolve()
     if not binary.is_file():
         raise InstanceError(f"Go binary not found: {binary}")
-    data = Path(data_dir)
+    cmd = [sys.executable, str(binary)] if binary.suffix.lower() == ".py" else [str(binary)]
+    return _start_instance("go", cmd, binary.parent, data_dir, extra_env, timeout)
+
+
+def _start_instance(kind, cmd, cwd, data_dir, extra_env, timeout, port=0):
+    data = Path(data_dir).resolve()
     logs = data.parent / "logs"
     logs.mkdir(parents=True, exist_ok=True)
-    log_path = logs / f"go-{int(time.time() * 1000)}.log"
+    log_path = logs / f"{kind}-{time.time_ns()}.log"
+    env = _env_for(data, extra_env)
+    env["LISTEN_ADDR"] = f"127.0.0.1:{port}"
     log_handle = log_path.open("wb")
-    env = _env_for("go", data, extra_env)
-    env["LISTEN_ADDR"] = "127.0.0.1:0"
-    cmd = [sys.executable, str(binary)] if binary.suffix.lower() == ".py" else [str(binary)]
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(binary.parent),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=log_handle,
-    )
-    assert proc.stdout is not None
-    port: list[int] = []
-
-    def read_stdout() -> None:
-        buf = b""
-        while True:
-            chunk = proc.stdout.read(1)  # type: ignore[union-attr]
-            if not chunk:
-                break
-            buf += chunk
-            while b"\n" in buf:
-                raw, buf = buf.split(b"\n", 1)
-                text = raw.decode("utf-8", errors="replace").rstrip("\r")
-                if not text:
-                    continue
-                try:
-                    log_handle.write(text.encode("utf-8") + b"\n")
-                    log_handle.flush()
-                except Exception:  # noqa: BLE001
-                    pass
-                if not port:
-                    found = parse_listen_port(text)
-                    if found:
-                        port.append(found)
-
-    reader = threading.Thread(target=read_stdout, daemon=True)
-    reader.start()
-    deadline = time.monotonic() + timeout
-    while not port and time.monotonic() < deadline:
-        if proc.poll() is not None:
-            raise InstanceError(
-                f"go process exited with {proc.returncode} before reporting a listen address; "
-                f"log tail:\n{_read_tail(log_path)}"
-            )
-        time.sleep(0.05)
-    if not port:
-        kill_tree(instance=None, proc=proc)
-        raise InstanceError(
-            f"go process did not report its listen address on stdout within {timeout:.0f}s; "
-            f"log tail:\n{_read_tail(log_path)}"
-        )
-    instance = Instance(
-        kind="go", proc=proc, port=port[0], base_url=f"http://127.0.0.1:{port[0]}",
-        data_dir=data, log_path=log_path, extra_env=extra_env or {}, _log_handle=log_handle,
-    )
     try:
-        _wait_ready(instance, "go", max(1.0, deadline - time.monotonic()))
-    except Exception:
+        proc = subprocess.Popen(
+            cmd, cwd=str(cwd), env=env, stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE, stderr=log_handle,
+        )
+    except BaseException:
+        log_handle.close()
+        raise
+    instance = Instance(kind, proc, 0, "", data, log_path, extra_env or {}, log_handle)
+    announced = threading.Event()
+
+    def read_stdout():
+        assert proc.stdout is not None
+        with proc.stdout:
+            for raw in proc.stdout:
+                line = raw.decode("utf-8", errors="replace").rstrip("\r\n")
+                if not announced.is_set():
+                    bound = parse_listen_port(line)
+                    if bound:
+                        instance.port = bound
+                        instance.base_url = f"http://127.0.0.1:{bound}"
+                        instance.announcement = line
+                        announced.set()
+
+    deadline = time.monotonic() + timeout
+    try:
+        threading.Thread(target=read_stdout, daemon=True).start()
+        while not announced.wait(0.05):
+            if proc.poll() is not None or time.monotonic() >= deadline:
+                raise InstanceError(
+                    f"{kind} failed to announce listen address on stdout "
+                    f"(exit={proc.returncode}): {instance.log_tail()}"
+                )
+        _wait_ready(instance, kind, max(1.0, deadline - time.monotonic()))
+        return instance
+    except BaseException:
         stop_instance(instance)
         raise
-    return instance
 
 
 def parse_listen_port(line: str) -> int:
@@ -299,13 +240,6 @@ def parse_listen_port(line: str) -> int:
                 if 1 <= value <= 65535:
                     return value
     return 0
-
-
-def _read_tail(path: Path, limit: int = 4000) -> str:
-    try:
-        return path.read_text(encoding="utf-8", errors="replace")[-limit:]
-    except OSError:
-        return ""
 
 
 def kill_tree(instance: Instance | None, proc: subprocess.Popen[bytes] | None = None) -> None:

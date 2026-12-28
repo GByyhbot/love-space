@@ -43,7 +43,6 @@ from tests.go_parity.runner import (  # noqa: E402
     InstanceError,
     LiveSide,
     RunError,
-    free_port,
     run_benchmark,
     send_request,
     start_go_instance,
@@ -131,8 +130,7 @@ def build_report(args: argparse.Namespace) -> tuple[Report, int]:
 
         # ---- verify the snapshot opens/serves consistently ----------------------
         clone_verify = copy_snapshot(prepared, work_dir / "verify-clone")
-        verify_port = free_port()
-        verify_instance = start_python_instance(REPO_ROOT, clone_verify.target_dir, verify_port, timeout=90)
+        verify_instance = start_python_instance(REPO_ROOT, clone_verify.target_dir, timeout=90)
         instances.append(verify_instance)
         try:
             verify_side = LiveSide("verify", verify_instance, cookies)
@@ -152,7 +150,7 @@ def build_report(args: argparse.Namespace) -> tuple[Report, int]:
         baseline_sessions = dict(cookies)
         baseline_sessions["expired"] = {"token": baseline_expired}
         baseline_sessions["bogus"] = {"token": "bogus-token"}
-        baseline_instance = start_python_instance(REPO_ROOT, baseline_dir.target_dir, free_port(), timeout=120)
+        baseline_instance = start_python_instance(REPO_ROOT, baseline_dir.target_dir, timeout=120)
         instances.append(baseline_instance)
         report.checks["baseline_url"] = baseline_instance.base_url
         baseline_before = digest_data_dir(baseline_dir.target_dir, ignore=("logs",))

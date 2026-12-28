@@ -12,7 +12,7 @@ from .fixture import (
     make_png, prepare_data, seed_data,
 )
 from .runner import (
-    LiveSide, free_port, send_request, start_go_instance, start_python_instance, stop_instance,
+    LiveSide, send_request, start_go_instance, start_python_instance, stop_instance,
 )
 
 
@@ -53,7 +53,7 @@ def run(root, binary):
             folder = copy_snapshot(snapshot, root / name).target_dir
             sessions = {k: dict(v) for k, v in outcome.baseline_cookies.items()}
             sessions["expired"] = {"token": inject_expired_session(folder)}
-            instance = (start_python_instance(repo, folder, free_port()) if name == "python"
+            instance = (start_python_instance(repo, folder) if name == "python"
                         else start_go_instance(binary, folder))
             stack.callback(stop_instance, instance)
             sides.append(LiveSide(name, instance, sessions))
