@@ -57,6 +57,16 @@ def check_validation(sides):
         raise AssertionError(f"{len(failures)}/15 validation failures\n" + "\n".join(failures))
     print("15/15 joint audit validation comparisons passed")
 
+    for path in ("photos", "records"):
+        for value, expected in (("4_0", 200), ("4_0.00", 200), ("4__0", 422), ("4.0_0", 422)):
+            spec = RequestSpec("GET", f"/api/{path}?limit={value}", credentials="a")
+            ref, candidate = [send_request(side, spec) for side in sides]
+            assert ref.status == expected, (spec.path, ref.status)
+            result = compare_exchanges(ref, candidate, label=spec.path)
+            if not result.ok:
+                raise AssertionError(format_comparison(result))
+    print("8/8 decimal separator comparisons passed")
+
 
 def run(root, binary):
     repo = Path(__file__).resolve().parents[2]
