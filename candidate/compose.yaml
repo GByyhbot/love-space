@@ -1,0 +1,55 @@
+name: love-candidate
+x-base: &base
+  read_only: true
+  tmpfs: [/tmp]
+  user: "1000:1001"
+  env_file: [env]
+services:
+  py:
+    <<: *base
+    image: ${PY_IMAGE:?}
+    command: [python, -m, uvicorn, app.main:app, --host, 0.0.0.0, --port, "1314", --no-proxy-headers, --no-access-log]
+    working_dir: /srv
+    environment: {PYTHONDONTWRITEBYTECODE: "1"}
+    volumes: ["./data:/data"]
+    networks:
+      public: {ipv4_address: 10.99.0.2}
+      lan: {ipv4_address: 10.98.0.2}
+  go:
+    <<: *base
+    image: ${GO_IMAGE:?}
+
+    environment: {LISTEN_ADDR: "0.0.0.0:1314"}
+    volumes: ["./data:/data"]
+    networks:
+      public: {ipv4_address: 10.99.0.4}
+      lan: {ipv4_address: 10.98.0.4}
+  guard:
+    image: ${GUARD_IMAGE:?}
+    read_only: true
+    tmpfs: [/tmp,/var/cache/nginx]
+    entrypoint: [nginx, -c, /lab/nginx.conf, -g, "daemon off;"]
+    volumes: ["./guard:/lab:ro","./gate:/gate:ro","./audit:/audit"]
+    networks:
+      public: {ipv4_address: 10.99.0.3}
+      lan: {ipv4_address: 10.98.0.3}
+      client: {ipv4_address: 10.97.0.3}
+  client:
+    image: ${PY_IMAGE:?}
+    read_only: true
+    tmpfs: [/tmp]
+    user: "1000:1001"
+    command: [sleep, infinity]
+    volumes: ["./private:/private:ro","./bin:/lab:ro","./audit:/audit:ro"]
+    networks:
+      client: {ipv4_address: 10.97.0.10}
+networks:
+  public:
+    internal: true
+    ipam: {config: [{subnet: 10.99.0.0/24}]}
+  lan:
+    internal: true
+    ipam: {config: [{subnet: 10.98.0.0/24}]}
+  client:
+    internal: true
+    ipam: {config: [{subnet: 10.97.0.0/24}]}

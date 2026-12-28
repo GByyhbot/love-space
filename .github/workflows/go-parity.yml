@@ -85,3 +85,16 @@ jobs:
       - name: Verify account isolation on synthetic snapshots
         working-directory: contracts
         run: python -m tests.go_parity.isolation --candidate ../server.exe
+      - name: Check single-source release pair without publishing
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          python contracts/tests/candidate/check.py core
+          python core/candidate/build.py contracts bundle
+          mkdir python-src
+          tar -xf bundle/python.tar -C python-src
+          docker build -t local/go-candidate -f core/candidate/Dockerfile.go bundle
+          docker build -t local/python-candidate python-src
+          docker run --rm --network none --entrypoint python local/python-candidate -c "from app.db import ensure_push_topic"
+          cat bundle/manifest.json >> "$GITHUB_STEP_SUMMARY"
+          docker image inspect --format '{{.Id}}' local/go-candidate local/python-candidate >> "$GITHUB_STEP_SUMMARY"
