@@ -729,6 +729,21 @@ func (s *Store) GetPeriodRecordByID(ctx context.Context, rid string) (*PeriodRow
 	return &r, nil
 }
 
+// PhotoVersion follows Python's overview and media revision counters. A missing
+// migration or trigger disables caching rather than risking a stale permission.
+type PhotoVersion struct{ overview, media int64 }
+
+func (s *Store) PhotoVersion(ctx context.Context) (PhotoVersion, bool) {
+	var v PhotoVersion
+	err := s.mainDB.QueryRowContext(ctx, `SELECT value,
+        (SELECT COALESCE(SUM(value),0) FROM user_revisions)
+        FROM app_state WHERE key='overview_revision'
+        AND (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN (
+        'revision_overview_records_insert','revision_overview_records_update','revision_overview_records_delete',
+        'revision_media_insert_private','revision_media_update_private','revision_media_delete_private'))=6`).Scan(&v.overview, &v.media)
+	return v, err == nil
+}
+
 // VisiblePhotos reads the lock policy and its protected data in one snapshot.
 // A concurrent album edit cannot mix old permissions with new references.
 func (s *Store) VisiblePhotos(ctx context.Context, userID, album string) ([]PhotoRef, map[string]PhotoMediaRow, error) {

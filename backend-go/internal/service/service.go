@@ -12,6 +12,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/GByyhbot/love-space/backend-go/internal/config"
 	"github.com/GByyhbot/love-space/backend-go/internal/crypto"
@@ -72,9 +73,12 @@ type PhotosQuery struct {
 
 // Service implements business logic for core Love Space APIs.
 type Service struct {
-	cfg   *config.Config
-	store *store.Store
-	keys  *crypto.KeyStore
+	cfg          *config.Config
+	store        *store.Store
+	keys         *crypto.KeyStore
+	photoMu      sync.Mutex
+	photoVersion store.PhotoVersion
+	galleries    map[string][]sortablePhoto
 }
 
 // New constructs a Service backed by a SQLite Store and read-only KeyStore.
@@ -643,6 +647,40 @@ type sortablePhoto struct {
 
 // Apply album visibility before any filtering by ID, location or digest.
 func (s *Service) photoCandidates(ctx context.Context, user store.UserRow, album string) ([]sortablePhoto, error) {
+	// Only retain the two users' default galleries. Map filtering and pagination
+	// mutate slices in place, so no caller receives the cached backing array.
+	if album != "" || user.ID == "" {
+		return s.loadPhotos(ctx, user, album)
+	}
+	s.photoMu.Lock()
+	defer s.photoMu.Unlock()
+	version, ok := s.store.PhotoVersion(ctx)
+	if !ok {
+		s.galleries = nil
+		return s.loadPhotos(ctx, user, album)
+	}
+	if version != s.photoVersion {
+		s.galleries = nil
+		s.photoVersion = version
+	}
+	if items, ok := s.galleries[user.ID]; ok {
+		return slices.Clone(items), nil
+	}
+	items, err := s.loadPhotos(ctx, user, album)
+	if err != nil {
+		return nil, err
+	}
+	// A relevant commit during the scan invalidates this pre-scan version on the next read.
+	if len(items) <= 50000 {
+		if s.galleries == nil || len(s.galleries) >= 2 {
+			s.galleries = make(map[string][]sortablePhoto)
+		}
+		s.galleries[user.ID] = slices.Clone(items)
+	}
+	return items, nil
+}
+
+func (s *Service) loadPhotos(ctx context.Context, user store.UserRow, album string) ([]sortablePhoto, error) {
 	refs, mediaMap, err := s.store.VisiblePhotos(ctx, user.ID, album)
 	if err != nil {
 		return nil, err
