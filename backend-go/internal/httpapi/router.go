@@ -150,10 +150,6 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		verrs = append(verrs, model.ValidationErrorItem{Loc: []string{"query", "trash"}, Type: "bool_parsing", Msg: "该字段取值不正确"})
 	}
-	includeAlbumOnly, ok := parseQueryBool(qp, "include_album_only", false)
-	if !ok {
-		verrs = append(verrs, model.ValidationErrorItem{Loc: []string{"query", "include_album_only"}, Type: "bool_parsing", Msg: "该字段取值不正确"})
-	}
 	limit, ok := parseQueryInt(qp, "limit", 0)
 	if !ok {
 		verrs = append(verrs, model.ValidationErrorItem{Loc: []string{"query", "limit"}, Type: "int_parsing", Msg: "数量上限必须是数字"})
@@ -161,6 +157,11 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 	before, ok := parseQueryFloat(qp, "before", 0)
 	if !ok {
 		verrs = append(verrs, model.ValidationErrorItem{Loc: []string{"query", "before"}, Type: "float_parsing", Msg: "该字段必须是数字"})
+	}
+	// FastAPI reports errors in declaration order and uses the first for detail.
+	includeAlbumOnly, ok := parseQueryBool(qp, "include_album_only", false)
+	if !ok {
+		verrs = append(verrs, model.ValidationErrorItem{Loc: []string{"query", "include_album_only"}, Type: "bool_parsing", Msg: "该字段取值不正确"})
 	}
 	if len(verrs) > 0 {
 		writeValidationErrors(w, verrs)
@@ -307,9 +308,13 @@ func parseQueryInt(qp map[string][]string, key string, def int) (int, bool) {
 	if !exists {
 		return def, true
 	}
-	raw := vals[len(vals)-1]
-	if raw == "" {
-		return 0, false
+	raw := strings.TrimSpace(vals[len(vals)-1])
+	// Pydantic accepts integral decimal strings. Avoid rounding through float64.
+	if whole, fraction, found := strings.Cut(raw, "."); found {
+		if fraction == "" || strings.Trim(fraction, "0") != "" {
+			return 0, false
+		}
+		raw = whole
 	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
@@ -323,7 +328,7 @@ func parseQueryFloat(qp map[string][]string, key string, def float64) (float64, 
 	if !exists {
 		return def, true
 	}
-	raw := vals[len(vals)-1]
+	raw := strings.TrimSpace(vals[len(vals)-1])
 	if raw == "" {
 		return 0, false
 	}
