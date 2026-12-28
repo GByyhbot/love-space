@@ -316,6 +316,16 @@ func parseQueryInt(qp map[string][]string, key string, def int) (int, bool) {
 		}
 		raw = whole
 	}
+	// Only a single underscore between decimal digits is a separator.
+	if strings.Contains(raw, "_") {
+		for i := range raw {
+			if raw[i] == '_' && (i == 0 || i+1 == len(raw) ||
+				raw[i-1] < '0' || raw[i-1] > '9' || raw[i+1] < '0' || raw[i+1] > '9') {
+				return 0, false
+			}
+		}
+		raw = strings.ReplaceAll(raw, "_", "")
+	}
 	n, err := strconv.Atoi(raw)
 	if err != nil {
 		return 0, false

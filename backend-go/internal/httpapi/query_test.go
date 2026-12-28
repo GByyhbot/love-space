@@ -18,7 +18,13 @@ func TestNumericQueryValidation(t *testing.T) {
 			t.Errorf("float %q = %g, %t", raw, n, ok)
 		}
 	}
-	for _, raw := range []string{" ", "x", "4.", "4.1", "4.00000000000000001", "4e0", "4.0.0"} {
+	for _, raw := range []string{"4_0", " +0_4_0.00 "} {
+		if n, ok := parseQueryInt(map[string][]string{"n": {raw}}, "n", 0); !ok || n != 40 {
+			t.Errorf("int %q = %d, %t", raw, n, ok)
+		}
+	}
+	for _, raw := range []string{" ", "x", "4.", "4.1", "4.00000000000000001", "4e0", "4.0.0",
+		"_4", "4_", "4__0", "+_4", "4_.0", "4.0_0"} {
 		if _, ok := parseQueryInt(map[string][]string{"n": {raw}}, "n", 0); ok {
 			t.Errorf("accepted invalid int %q", raw)
 		}
