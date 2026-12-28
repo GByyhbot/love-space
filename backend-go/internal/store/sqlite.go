@@ -866,3 +866,31 @@ func stringsToAny(in []string) []any {
 	}
 	return out
 }
+
+// PhotoFile contains only the fields required to locate and hash an original.
+type PhotoFile struct {
+	ID, Zone, Ext, Mime string
+	Size                int64
+	Created             float64
+}
+
+func (s *Store) PhotoFilesBySize(ctx context.Context, sizes []int64) ([]PhotoFile, error) {
+	args := make([]any, len(sizes))
+	for i, size := range sizes {
+		args[i] = size
+	}
+	rows, err := s.mainDB.QueryContext(ctx, "SELECT id,zone,ext,mime,size,created FROM media WHERE size IN ("+placeholders(len(args))+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var files []PhotoFile
+	for rows.Next() {
+		var f PhotoFile
+		if err := rows.Scan(&f.ID, &f.Zone, &f.Ext, &f.Mime, &f.Size, &f.Created); err != nil {
+			return nil, err
+		}
+		files = append(files, f)
+	}
+	return files, rows.Err()
+}

@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -63,6 +65,9 @@ func (s *Server) buildRouter() http.Handler {
 		pr.Get("/api/records", s.handleListRecords)
 		pr.Get("/api/records/{rid}", s.handleGetRecord)
 		pr.Get("/api/photos", s.handleListPhotos)
+		pr.Get("/api/photos/map", s.handlePhotoMap)
+		pr.Post("/api/photos/by-ids", s.handlePhotoPost)
+		pr.Post("/api/photos/duplicates", s.handlePhotoPost)
 		pr.Get("/api/notices", s.handleListNotices)
 	})
 
@@ -181,7 +186,7 @@ func (s *Server) handleListPhotos(w http.ResponseWriter, r *http.Request) {
 
 	sortMode := "upload"
 	if qp.Has("sort") {
-		sortMode = qp.Get("sort")
+		sortMode = qp["sort"][len(qp["sort"])-1]
 	}
 
 	resp, err := s.svc.ListPhotos(r.Context(), currentUser(r), service.PhotosQuery{
@@ -241,10 +246,28 @@ func writeValidationErrors(w http.ResponseWriter, errs []model.ValidationErrorIt
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
-	w.WriteHeader(status)
-	enc := json.NewEncoder(w)
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
-	_ = enc.Encode(payload)
+	if err := enc.Encode(payload); err != nil {
+		w.WriteHeader(500)
+		_, _ = w.Write([]byte(`{"detail":"服务器内部错误"}`))
+		return
+	}
+	body := bytes.TrimSuffix(buf.Bytes(), []byte("\n"))
+	if len(body) >= 1024 {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if negotiated, ok := w.(jsonWriter); ok && negotiated.gzip {
+			w.Header().Set("Content-Encoding", "gzip")
+			w.WriteHeader(status)
+			z, _ := gzip.NewWriterLevel(w, gzip.BestCompression)
+			_, _ = z.Write(body)
+			_ = z.Close()
+			return
+		}
+	}
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
 }
 
 func parseQueryInt(qp map[string][]string, key string, def int) (int, bool) {

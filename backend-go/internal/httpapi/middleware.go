@@ -235,6 +235,43 @@ func buildCSP(cfg *config.Config) string {
 	return "default-src 'self'; img-src 'self' blob: data: https:; media-src 'self' blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; frame-src 'self'; " + connectSrc + "; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 }
 
+type jsonWriter struct {
+	http.ResponseWriter
+	gzip bool
+}
+
+func parseOrigin(raw string) (config.Authority, bool) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || !strings.EqualFold(raw, u.Scheme+"://"+u.Host) {
+		return config.Authority{}, false
+	}
+	a, err := config.ParseAuthority(u.Host, u.Scheme == "https")
+	return a, err == nil
+}
+
+func allowsOrigin(ctx accessInfo, cfg *config.Config, raw string) bool {
+	a, ok := parseOrigin(raw)
+	if !ok {
+		return false
+	}
+	if a == ctx.authority {
+		return true
+	}
+	if !ctx.https || !a.HTTPS {
+		return false
+	}
+	allowed := append(config.RouteOrigins(), strings.TrimRight(cfg.PublicURL, "/"))
+	for _, host := range cfg.AllowedHosts {
+		allowed = append(allowed, "https://"+host)
+	}
+	for _, entry := range allowed {
+		if v, ok := parseOrigin(entry); ok && a == v {
+			return true
+		}
+	}
+	return false
+}
+
 func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 	csp := buildCSP(cfg)
 	return func(next http.Handler) http.Handler {
@@ -265,6 +302,17 @@ func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 				return
 			}
 
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/photos/by-ids" || r.URL.Path == "/api/photos/duplicates") {
+				if r.Header.Get("X-Love-Space") != "1" {
+					writeJSON(w, 403, model.ErrorResponse{Detail: "请求校验失败，请刷新页面"})
+					return
+				}
+				origins := r.Header.Values("Origin")
+				if len(origins) > 1 || len(origins) == 1 && !allowsOrigin(ctx, cfg, origins[0]) {
+					writeJSON(w, 403, model.ErrorResponse{Detail: "来源校验失败"})
+					return
+				}
+			}
 			h := w.Header()
 			h.Set("X-Content-Type-Options", "nosniff")
 			h.Set("Referrer-Policy", "same-origin")
@@ -277,7 +325,7 @@ func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 				h.Set("Cache-Control", "no-store")
 			}
 
-			next.ServeHTTP(w, r)
+			next.ServeHTTP(jsonWriter{w, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")}, r)
 		})
 	}
 }

@@ -636,39 +636,22 @@ func serializePeriodRecord(row store.PeriodRow, bodyRaw json.RawMessage) model.R
 	}
 }
 
-// ListPhotos implements GET /api/photos.
-// Returns []model.PhotoItem when limit==0, or *model.PhotosPagedResponse when limit>0.
-func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQuery) (any, error) {
-	sortMode := q.Sort
-	if sortMode == "" {
-		sortMode = "upload"
-	}
-	if sortMode != "upload" && sortMode != "taken" {
-		return nil, errValidation("sort 只支持 upload / taken")
-	}
+type sortablePhoto struct {
+	item              model.PhotoItem
+	created, lat, lng float64
+	takenAt           sql.NullFloat64
+}
 
-	limit := q.Limit
-	if limit < 0 {
-		limit = 0
-	} else if limit > 200 {
-		limit = 200
-	}
-
+// Apply album visibility before any filtering by ID, location or digest.
+func (s *Service) photoCandidates(ctx context.Context, user store.UserRow, album string) ([]sortablePhoto, error) {
 	locked, otherPersonal, err := s.store.GetAlbumLockSets(ctx, user.ID)
 	if err != nil {
 		return nil, err
 	}
-	refs, err := s.store.ListPostPhotoRefs(ctx, q.Album, locked, otherPersonal)
+	refs, err := s.store.ListPostPhotoRefs(ctx, album, locked, otherPersonal)
 	if err != nil {
 		return nil, err
 	}
-	if len(refs) == 0 {
-		if limit == 0 {
-			return []model.PhotoItem{}, nil
-		}
-		return &model.PhotosPagedResponse{Items: []model.PhotoItem{}, NextCursor: nil, HasMore: false, Total: 0}, nil
-	}
-
 	mids := make([]string, len(refs))
 	for i, ref := range refs {
 		mids[i] = ref.MediaID
@@ -678,11 +661,6 @@ func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQu
 		return nil, err
 	}
 
-	type sortablePhoto struct {
-		item    model.PhotoItem
-		created float64
-		takenAt sql.NullFloat64
-	}
 	items := make([]sortablePhoto, 0, len(refs))
 	for _, ref := range refs {
 		m, ok := mediaMap[ref.MediaID]
@@ -714,18 +692,17 @@ func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQu
 				TakenAt:  takenAt,
 				HasGPS:   m.GPSLat.Valid && m.GPSLng.Valid,
 			},
+			lat:     m.GPSLat.Float64,
+			lng:     m.GPSLng.Float64,
 			created: m.Created,
 			takenAt: m.TakenAt,
 		})
 	}
 
-	if len(items) == 0 {
-		if limit == 0 {
-			return []model.PhotoItem{}, nil
-		}
-		return &model.PhotosPagedResponse{Items: []model.PhotoItem{}, NextCursor: nil, HasMore: false, Total: 0}, nil
-	}
+	return items, nil
+}
 
+func sortPhotos(items []sortablePhoto, sortMode string) {
 	sort.Slice(items, func(i, j int) bool {
 		a, b := items[i], items[j]
 		if sortMode == "taken" {
@@ -751,6 +728,35 @@ func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQu
 		}
 		return a.item.ID < b.item.ID
 	})
+}
+
+// ListPhotos implements GET /api/photos.
+// Returns []model.PhotoItem when limit==0, or *model.PhotosPagedResponse when limit>0.
+func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQuery) (any, error) {
+	sortMode := q.Sort
+	if sortMode != "upload" && sortMode != "taken" {
+		return nil, errValidation("sort 只支持 upload / taken")
+	}
+
+	limit := q.Limit
+	if limit < 0 {
+		limit = 0
+	} else if limit > 200 {
+		limit = 200
+	}
+
+	items, err := s.photoCandidates(ctx, user, q.Album)
+	if err != nil {
+		return nil, err
+	}
+	if len(items) == 0 {
+		if limit == 0 {
+			return []model.PhotoItem{}, nil
+		}
+		return &model.PhotosPagedResponse{Items: []model.PhotoItem{}, NextCursor: nil, HasMore: false, Total: 0}, nil
+	}
+
+	sortPhotos(items, sortMode)
 
 	if limit == 0 {
 		out := make([]model.PhotoItem, len(items))
@@ -803,23 +809,23 @@ func (s *Service) ListPhotos(ctx context.Context, user store.UserRow, q PhotosQu
 }
 
 type photoCursor struct {
-	S  string   `json:"s"`
-	HT int      `json:"ht"`
-	T  *float64 `json:"t"`
-	C  float64  `json:"c"`
-	ID string   `json:"id"`
+	S  string           `json:"s"`
+	HT int              `json:"ht"`
+	T  *model.JSONFloat `json:"t"`
+	C  model.JSONFloat  `json:"c"`
+	ID string           `json:"id"`
 }
 
 func encodePhotoCursor(sortMode string, created float64, takenAt sql.NullFloat64, id string) string {
 	cur := photoCursor{
 		S:  sortMode,
 		HT: 0,
-		C:  created,
+		C:  model.JSONFloat(created),
 		ID: id,
 	}
 	if takenAt.Valid {
 		cur.HT = 1
-		v := takenAt.Float64
+		v := model.JSONFloat(takenAt.Float64)
 		cur.T = &v
 	}
 	raw, _ := json.Marshal(cur)
@@ -849,7 +855,7 @@ func decodePhotoCursor(encoded string) (*photoCursor, error) {
 		if err != nil {
 			return nil, err
 		}
-		cur.C = cVal
+		cur.C = model.JSONFloat(cVal)
 	}
 	if htRaw, exists := obj["ht"]; exists && htRaw != nil {
 		htVal, err := toInt(htRaw)
@@ -863,15 +869,15 @@ func decodePhotoCursor(encoded string) (*photoCursor, error) {
 		if err != nil {
 			return nil, err
 		}
-		cur.T = &tVal
+		cur.T = (*model.JSONFloat)(&tVal)
 	}
 	return cur, nil
 }
 
 func isAfterPhotoCursor(created float64, takenAt sql.NullFloat64, id string, sortMode string, cur *photoCursor) bool {
 	if sortMode != "taken" {
-		if -created != -cur.C {
-			return -created > -cur.C
+		if -created != -float64(cur.C) {
+			return -created > -float64(cur.C)
 		}
 		return id > cur.ID
 	}
@@ -882,15 +888,15 @@ func isAfterPhotoCursor(created float64, takenAt sql.NullFloat64, id string, sor
 	if cur.HT == 1 {
 		curT := -1.0
 		if cur.T != nil {
-			curT = *cur.T
+			curT = float64(*cur.T)
 		}
 		if itemHT == 1 {
 			itemT := takenAt.Float64
 			if -itemT != -curT {
 				return -itemT > -curT
 			}
-			if -created != -cur.C {
-				return -created > -cur.C
+			if -created != -float64(cur.C) {
+				return -created > -float64(cur.C)
 			}
 			return id > cur.ID
 		}
@@ -899,8 +905,8 @@ func isAfterPhotoCursor(created float64, takenAt sql.NullFloat64, id string, sor
 	if itemHT == 1 {
 		return false
 	}
-	if -created != -cur.C {
-		return -created > -cur.C
+	if -created != -float64(cur.C) {
+		return -created > -float64(cur.C)
 	}
 	return id > cur.ID
 }

@@ -17,7 +17,12 @@ func (f JSONFloat) MarshalJSON() ([]byte, error) {
 	if math.IsNaN(v) || math.IsInf(v, 0) {
 		return nil, fmt.Errorf("non-finite float %v", v)
 	}
-	s := strconv.FormatFloat(v, 'g', -1, 64)
+	// Python repr uses fixed notation for exponents -4 through 15.
+	format := byte('f')
+	if a := math.Abs(v); a >= 1e16 || (a != 0 && a < 1e-4) {
+		format = 'e'
+	}
+	s := strconv.FormatFloat(v, format, -1, 64)
 	if !strings.ContainsAny(s, ".eE") {
 		s += ".0"
 	}
