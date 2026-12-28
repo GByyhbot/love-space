@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net"
 	"net/http"
@@ -58,6 +59,7 @@ func main() {
 
 	errCh := make(chan error, 1)
 	go func() {
+		fmt.Printf("listen=%s\n", ln.Addr())
 		log.Printf("love-go-core 已就绪 (只读模式): http://%s data_dir=%s", ln.Addr().String(), cfg.DataDir)
 		errCh <- srv.Serve(ln)
 	}()
