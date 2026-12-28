@@ -32,6 +32,32 @@ def add_photos(seed, state):
     return files, originals
 
 
+def check_validation(sides):
+    """Keep the 15 joint audit requests separate from the original 157."""
+    cases = []
+    for key in ("photos?limit", "records?limit", "photos/map?zoom"):
+        for value in ("4", "4.0", "%204%20", "x"):
+            spec = RequestSpec("GET", f"/api/{key}={value}", credentials="a")
+            cases.append((spec, 422 if value == "x" else 200))
+    cases.append((RequestSpec("GET", "/api/records?limit=x&include_album_only=x&before=x",
+                              credentials="a"), 422))
+    for path in ("by-ids", "duplicates"):
+        cases.append((RequestSpec("POST", f"/api/photos/{path}", credentials="a",
+                                  body=b"null", headers={"Content-Type": "application/json"}), 422))
+    assert len(cases) == 15
+    failures = []
+    for spec, expected in cases:
+        ref, candidate = [send_request(side, spec) for side in sides]
+        result = compare_exchanges(ref, candidate, label=spec.path)
+        if ref.status != expected:
+            failures.append(f"{spec.path}: Python returned {ref.status}, expected {expected}")
+        elif not result.ok:
+            failures.append(format_comparison(result))
+    if failures:
+        raise AssertionError(f"{len(failures)}/15 validation failures\n" + "\n".join(failures))
+    print("15/15 joint audit validation comparisons passed")
+
+
 def run(root, binary):
     repo = Path(__file__).resolve().parents[2]
     seed = root / "seed"
@@ -105,6 +131,7 @@ def run(root, binary):
             if body:
                 check(path, body, expected=403, headers={"Origin": "https://outside.invalid"})
                 check(path, body, expected=403, headers={"X-Love-Space": "0"})
+        check_validation(sides)
         for folder, digest in before.items():
             changes = digest.diff(digest_data_dir(folder, ignore=("logs",)))
             if changes:
