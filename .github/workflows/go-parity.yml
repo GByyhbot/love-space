@@ -96,5 +96,19 @@ jobs:
           docker build -t local/go-candidate -f core/candidate/Dockerfile.go bundle
           docker build -t local/python-candidate python-src
           docker run --rm --network none --entrypoint python local/python-candidate -c "from app.db import ensure_push_topic"
+          (cd contracts && python tests/go_parity/run.py --candidate "$GITHUB_WORKSPACE/bundle/server" --json-out paired.json)
+          sh contracts/tests/candidate/images.sh
+          python - <<'PY'
+          import json, subprocess
+          from pathlib import Path
+          p = Path('bundle/manifest.json')
+          result = json.loads(Path('contracts/paired.json').read_text())
+          assert result['ok'] and len(result['comparisons']) == 157
+          manifest = json.loads(p.read_text())
+          manifest['images'] = dict(line.split() for line in Path('bundle/images.txt').read_text().splitlines())
+          manifest['go_version'] = subprocess.check_output(['go','version'], text=True).strip()
+          manifest['paired_comparisons'] = len(result['comparisons'])
+          print('Verified pair', json.dumps(manifest))
+          p.write_text(json.dumps(manifest, indent=2))
+          PY
           cat bundle/manifest.json >> "$GITHUB_STEP_SUMMARY"
-          docker image inspect --format '{{.Id}}' local/go-candidate local/python-candidate >> "$GITHUB_STEP_SUMMARY"
