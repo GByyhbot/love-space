@@ -1,5 +1,18 @@
 # Go 后端迁移：API 契约与黑盒对照套件
 
+## 第三轮隔离与路由核对
+
+在 contracts 根目录执行以下命令。路由表以[实际注册清单](go-route-inventory.md)为准，替代初始报告中的手工估算。请先在 core 的 backend-go 中运行 `go test -count=1 ./...`，由 chi.Walk 核对 Go 路由表。
+
+```powershell
+python -m tests.go_parity.isolation --candidate $binary
+python -m tests.go_parity.route_inventory --core ../love-go-core
+```
+
+独立夹具用 setup、invite、join 建立两个账号。停止播种服务后生成同大小、不同摘要的合成文件及带坐标的记录。分别克隆给 Python 和 Go，双向检查普通照片、个人相册、共享锁定相册、软删动态和未引用文件。每次对照还单独断言可见集合或拒绝结果，结束后校验目录摘要。八个 Go 业务接口均测试匿名、未知和过期会话。
+
+照片游标与 Python 一致，只提供排序位置。换账号或换相册时先按当前会话计算可见集合，再按位置分页。游标内含原页末项的 ID 和时间，不应作为保密凭据或写入日志。
+
 ## 第二轮增补
 
 原 157 项对照保留 NTFY 关闭及目录不变断言。新增独立命令用于第一轮照片扩展与第二轮初始化验证，均自动生成合成临时库。下方初始报告的执行历史仅对应原基线。
