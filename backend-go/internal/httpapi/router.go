@@ -74,11 +74,34 @@ func (s *Server) buildRouter() http.Handler {
 	return r
 }
 
+// Starlette selects the last same-name cookie. Parse that value in
+// isolation so an invalid trailing cookie cannot revive an earlier session.
+func sessionToken(r *http.Request) string {
+	var last string
+	for _, header := range r.Header.Values("Cookie") {
+		for pair := range strings.SplitSeq(header, ";") {
+			key, value, ok := strings.Cut(pair, "=")
+			if ok && strings.TrimSpace(key) == "love_session" {
+				last = strings.TrimSpace(value)
+			}
+		}
+	}
+	if last == "" {
+		return ""
+	}
+	cookies, err := http.ParseCookie("love_session=" + last)
+	if err != nil || len(cookies) != 1 {
+		return ""
+	}
+	return cookies[0].Value
+}
+
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		rawToken := ""
-		if c, err := r.Cookie("love_session"); err == nil {
-			rawToken = c.Value
+		rawToken := sessionToken(r)
+		if rawToken == "" {
+			writeJSON(w, http.StatusUnauthorized, model.ErrorResponse{Detail: "请先登录"})
+			return
 		}
 		user, err := s.store.AuthenticateSession(r.Context(), crypto.DigestToken(rawToken), s.nowFn())
 		if err != nil {
@@ -145,16 +168,16 @@ func (s *Server) handleListRecords(w http.ResponseWriter, r *http.Request) {
 	}
 
 	items, err := s.svc.ListRecords(r.Context(), currentUser(r), service.RecordsQuery{
-		Kind:             qp.Get("kind"),
-		Q:                qp.Get("q"),
-		Author:           qp.Get("author"),
-		Date:             qp.Get("date"),
-		MediaType:        qp.Get("media_type"),
+		Kind:             lastQueryValue(qp, "kind"),
+		Q:                lastQueryValue(qp, "q"),
+		Author:           lastQueryValue(qp, "author"),
+		Date:             lastQueryValue(qp, "date"),
+		MediaType:        lastQueryValue(qp, "media_type"),
 		Trash:            trash,
 		Limit:            limit,
 		Before:           before,
-		BeforeID:         qp.Get("before_id"),
-		Exclude:          qp.Get("exclude"),
+		BeforeID:         lastQueryValue(qp, "before_id"),
+		Exclude:          lastQueryValue(qp, "exclude"),
 		IncludeAlbumOnly: includeAlbumOnly,
 	})
 	if err != nil {
@@ -186,14 +209,14 @@ func (s *Server) handleListPhotos(w http.ResponseWriter, r *http.Request) {
 
 	sortMode := "upload"
 	if qp.Has("sort") {
-		sortMode = qp["sort"][len(qp["sort"])-1]
+		sortMode = lastQueryValue(qp, "sort")
 	}
 
 	resp, err := s.svc.ListPhotos(r.Context(), currentUser(r), service.PhotosQuery{
-		Album:  qp.Get("album"),
+		Album:  lastQueryValue(qp, "album"),
 		Sort:   sortMode,
 		Limit:  limit,
-		Cursor: qp.Get("cursor"),
+		Cursor: lastQueryValue(qp, "cursor"),
 	})
 	if err != nil {
 		s.writeServiceError(w, err)
@@ -268,6 +291,15 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	}
 	w.WriteHeader(status)
 	_, _ = w.Write(body)
+}
+
+// FastAPI scalar parameters use the last supplied value, including an empty one.
+func lastQueryValue(q map[string][]string, key string) string {
+	values := q[key]
+	if len(values) == 0 {
+		return ""
+	}
+	return values[len(values)-1]
 }
 
 func parseQueryInt(qp map[string][]string, key string, def int) (int, bool) {

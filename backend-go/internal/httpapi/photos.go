@@ -39,7 +39,7 @@ func (s *Server) handlePhotoMap(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 422, model.ErrorResponse{Detail: "地图参数无效"})
 		return
 	}
-	result, err := s.svc.PhotoMap(r.Context(), currentUser(r), q.Get("album"), params)
+	result, err := s.svc.PhotoMap(r.Context(), currentUser(r), lastQueryValue(q, "album"), params)
 	if err != nil {
 		s.writeServiceError(w, err)
 		return

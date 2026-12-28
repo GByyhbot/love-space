@@ -79,3 +79,9 @@ jobs:
       - name: Check startup and NTFY persistence
         working-directory: contracts
         run: python -m tests.go_parity.ntfy_cases --candidate ../server.exe
+      - name: Verify registered routes and migration decisions
+        working-directory: contracts
+        run: python -m tests.go_parity.route_inventory --core ../core
+      - name: Verify account isolation on synthetic snapshots
+        working-directory: contracts
+        run: python -m tests.go_parity.isolation --candidate ../server.exe

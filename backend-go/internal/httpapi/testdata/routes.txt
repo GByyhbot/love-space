@@ -1,0 +1,9 @@
+GET /api/me
+GET /api/notices
+GET /api/photos
+GET /api/photos/map
+GET /api/records
+GET /api/records/{rid}
+GET /healthz
+POST /api/photos/by-ids
+POST /api/photos/duplicates

@@ -643,19 +643,7 @@ type sortablePhoto struct {
 
 // Apply album visibility before any filtering by ID, location or digest.
 func (s *Service) photoCandidates(ctx context.Context, user store.UserRow, album string) ([]sortablePhoto, error) {
-	locked, otherPersonal, err := s.store.GetAlbumLockSets(ctx, user.ID)
-	if err != nil {
-		return nil, err
-	}
-	refs, err := s.store.ListPostPhotoRefs(ctx, album, locked, otherPersonal)
-	if err != nil {
-		return nil, err
-	}
-	mids := make([]string, len(refs))
-	for i, ref := range refs {
-		mids[i] = ref.MediaID
-	}
-	mediaMap, err := s.store.LoadPhotoMedia(ctx, mids)
+	refs, mediaMap, err := s.store.VisiblePhotos(ctx, user.ID, album)
 	if err != nil {
 		return nil, err
 	}

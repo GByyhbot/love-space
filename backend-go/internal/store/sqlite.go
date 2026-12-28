@@ -376,10 +376,18 @@ func (s *Store) GetPushTopic(ctx context.Context, userID string) (string, bool, 
 
 // GetAlbumLockSets matches app/album_routes.py:_album_lock_sets().
 func (s *Store) GetAlbumLockSets(ctx context.Context, userID string) (locked map[string]struct{}, otherPersonal map[string]struct{}, err error) {
+	return albumLockSets(ctx, s.mainDB, userID)
+}
+
+type albumReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}
+
+func albumLockSets(ctx context.Context, db albumReader, userID string) (locked, otherPersonal map[string]struct{}, err error) {
 	locked = make(map[string]struct{})
 	otherPersonal = make(map[string]struct{})
 
-	rows, err := s.mainDB.QueryContext(ctx,
+	rows, err := db.QueryContext(ctx,
 		`SELECT id, author, body FROM records WHERE kind = 'album' AND deleted IS NULL`)
 	if err != nil {
 		return nil, nil, err
@@ -721,16 +729,43 @@ func (s *Store) GetPeriodRecordByID(ctx context.Context, rid string) (*PeriodRow
 	return &r, nil
 }
 
-// ListPostPhotoRefs collects deduplicated media references from non-deleted posts,
+// VisiblePhotos reads the lock policy and its protected data in one snapshot.
+// A concurrent album edit cannot mix old permissions with new references.
+func (s *Store) VisiblePhotos(ctx context.Context, userID, album string) ([]PhotoRef, map[string]PhotoMediaRow, error) {
+	tx, err := s.mainDB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	locked, hidden, err := albumLockSets(ctx, tx, userID)
+	if err != nil {
+		return nil, nil, err
+	}
+	refs, err := listPostPhotoRefs(ctx, tx, album, locked, hidden)
+	if err != nil {
+		return nil, nil, err
+	}
+	mids := make([]string, len(refs))
+	for i, ref := range refs {
+		mids[i] = ref.MediaID
+	}
+	media, err := loadPhotoMedia(ctx, tx, mids)
+	if err != nil {
+		return nil, nil, err
+	}
+	return refs, media, tx.Commit()
+}
+
+// listPostPhotoRefs collects deduplicated media references from non-deleted posts,
 // matching app/album_routes.py:_photo_candidates().
-func (s *Store) ListPostPhotoRefs(ctx context.Context, album string, lockedAlbums, otherPersonal map[string]struct{}) ([]PhotoRef, error) {
+func listPostPhotoRefs(ctx context.Context, tx *sql.Tx, album string, lockedAlbums, otherPersonal map[string]struct{}) ([]PhotoRef, error) {
 	if album != "" {
 		if _, hidden := otherPersonal[album]; hidden {
 			return nil, nil
 		}
 	}
 
-	rows, err := s.mainDB.QueryContext(ctx,
+	rows, err := tx.QueryContext(ctx,
 		`SELECT id, body FROM records WHERE kind = 'post' AND deleted IS NULL ORDER BY created DESC`)
 	if err != nil {
 		return nil, err
@@ -787,8 +822,8 @@ func (s *Store) ListPostPhotoRefs(ctx context.Context, album string, lockedAlbum
 	return refs, rows.Err()
 }
 
-// LoadPhotoMedia batch-loads image/* media rows in chunks of 500.
-func (s *Store) LoadPhotoMedia(ctx context.Context, mids []string) (map[string]PhotoMediaRow, error) {
+// loadPhotoMedia batch-loads image/* media rows in chunks of 500.
+func loadPhotoMedia(ctx context.Context, tx *sql.Tx, mids []string) (map[string]PhotoMediaRow, error) {
 	out := make(map[string]PhotoMediaRow, len(mids))
 	for start := 0; start < len(mids); start += 500 {
 		end := min(start+500, len(mids))
@@ -796,7 +831,7 @@ func (s *Store) LoadPhotoMedia(ctx context.Context, mids []string) (map[string]P
 		marks := placeholders(len(chunk))
 		args := stringsToAny(chunk)
 
-		rows, err := s.mainDB.QueryContext(ctx,
+		rows, err := tx.QueryContext(ctx,
 			"SELECT id, name, mime, owner, status, preview, created, taken_at, gps_lat, gps_lng "+
 				"FROM media WHERE id IN ("+marks+") AND mime LIKE 'image/%'",
 			args...,
