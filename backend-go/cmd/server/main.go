@@ -25,7 +25,7 @@ func main() {
 		log.Fatalf("配置加载失败: %v", err)
 	}
 	if cfg.RunWorker {
-		log.Printf("提示: Go 只读核心服务不启动后台 worker (RUN_WORKER=%v 已忽略)", cfg.RunWorker)
+		log.Printf("提示: Go 核心服务不启动后台 worker (RUN_WORKER=%v 已忽略)", cfg.RunWorker)
 	}
 
 	initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -60,7 +60,7 @@ func main() {
 	errCh := make(chan error, 1)
 	go func() {
 		fmt.Printf("listen=%s\n", ln.Addr())
-		log.Printf("love-go-core 已就绪 (只读模式): http://%s data_dir=%s", ln.Addr().String(), cfg.DataDir)
+		log.Printf("love-go-core 已就绪: http://%s data_dir=%s", ln.Addr().String(), cfg.DataDir)
 		errCh <- srv.Serve(ln)
 	}()
 

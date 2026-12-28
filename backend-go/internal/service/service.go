@@ -70,14 +70,14 @@ type PhotosQuery struct {
 	Cursor string
 }
 
-// Service implements read-only business logic for core Love Space APIs.
+// Service implements business logic for core Love Space APIs.
 type Service struct {
 	cfg   *config.Config
 	store *store.Store
 	keys  *crypto.KeyStore
 }
 
-// New constructs a Service backed by a read-only SQLite Store and KeyStore.
+// New constructs a Service backed by a SQLite Store and read-only KeyStore.
 func New(cfg *config.Config, st *store.Store, keys *crypto.KeyStore) *Service {
 	return &Service{
 		cfg:   cfg,
@@ -105,25 +105,7 @@ func toPublicUser(u store.UserRow) model.PublicUser {
 }
 
 // GetMe implements GET /api/me.
-// Note: when NTFY_ENABLED is true and the user has no existing row in push_topics,
-// the Python baseline auto-inserts one (write side effect). This read-only service
-// explicitly refuses to silently drop that side effect and returns 503 instead.
 func (s *Service) GetMe(ctx context.Context, user store.UserRow) (*model.MeResponse, error) {
-	var ntfyTopic *string
-	var ntfyServer *string
-	if s.cfg.NtfyEnabled {
-		topic, ok, err := s.store.GetPushTopic(ctx, user.ID)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			return nil, errWriteRequired("只读服务不支持自动创建推送主题，请回退原服务处理")
-		}
-		srv := s.cfg.NtfyServer
-		ntfyTopic = &topic
-		ntfyServer = &srv
-	}
-
 	users, err := s.store.ListUsers(ctx)
 	if err != nil {
 		return nil, err
@@ -143,6 +125,23 @@ func (s *Service) GetMe(ctx context.Context, user store.UserRow) (*model.MeRespo
 	unread, chatUnread, err := s.store.CountUnreadNotices(ctx, user.ID)
 	if err != nil {
 		return nil, err
+	}
+
+	// Finish all other reads before committing the only possible side effect.
+	var ntfyTopic, ntfyServer *string
+	if s.cfg.NtfyEnabled {
+		if !json.Valid(spaceRaw) {
+			return nil, errors.New("invalid space setting")
+		}
+		topic, err := s.store.EnsurePushTopic(ctx, user.ID)
+		if err != nil {
+			return nil, errWriteRequired("推送主题初始化失败")
+		}
+		ntfyTopic = &topic
+		if topic != "" {
+			srv := s.cfg.NtfyServer
+			ntfyServer = &srv
+		}
 	}
 
 	return &model.MeResponse{

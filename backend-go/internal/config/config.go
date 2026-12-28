@@ -35,7 +35,7 @@ type Authority struct {
 	Port  int
 }
 
-// Config holds runtime settings for the read-only Go service.
+// Config holds runtime settings for the Go service.
 type Config struct {
 	DataDir           string
 	ListenAddr        string

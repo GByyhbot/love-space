@@ -121,7 +121,7 @@ type PhotoMediaRow struct {
 	GPSLng  sql.NullFloat64
 }
 
-// Store provides strictly read-only SQLite access to love.db and optional period.db.
+// Store keeps both database pools read-only. EnsurePushTopic is the only writer.
 type Store struct {
 	dataDir    string
 	mainPath   string
@@ -133,17 +133,20 @@ type Store struct {
 	periodTable bool
 }
 
-// buildReadOnlyDSN builds a SQLite URI DSN strictly enforcing read-only access on Windows and POSIX.
-func buildReadOnlyDSN(absPath string) string {
+func sqliteFileURL(absPath string) url.URL {
 	slash := filepath.ToSlash(absPath)
 	if !strings.HasPrefix(slash, "/") {
 		// Windows drive letter path (e.g. D:/foo/love.db) -> file:///D:/foo/love.db
 		slash = "/" + slash
 	}
-	u := url.URL{
+	return url.URL{
 		Scheme: "file",
 		Path:   slash,
 	}
+}
+
+func buildReadOnlyDSN(absPath string) string {
+	u := sqliteFileURL(absPath)
 	q := u.Query()
 	q.Set("mode", "ro")
 	q.Add("_pragma", "query_only(ON)")

@@ -1,0 +1,81 @@
+name: Go parity
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-parity-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  parity:
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.head_ref == 'go/core' || github.head_ref == 'go/contracts')
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      PYTHONUTF8: '1'
+      RUN_WORKER: 'false'
+      NTFY_ENABLED: '0'
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.head_ref == 'go/core' && github.event.pull_request.head.sha || 'refs/heads/go/core' }}
+          path: core
+          persist-credentials: false
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.head_ref == 'go/contracts' && github.event.pull_request.head.sha || 'refs/heads/go/contracts' }}
+          path: contracts
+          persist-credentials: false
+      - name: Record both checked out commits
+        shell: bash
+        run: |
+          for branch in core contracts; do
+            echo "go/$branch $(git -C "$branch" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+          done
+          test "$(git -C core rev-parse HEAD:app)" = "$(git -C contracts rev-parse HEAD:app)"
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: core/backend-go/go.mod
+          cache-dependency-path: core/backend-go/go.sum
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+          cache: pip
+          cache-dependency-path: contracts/requirements*.txt
+      - name: Build and test Go
+        working-directory: core/backend-go
+        shell: bash
+        run: |
+          go build -o ../../server.exe ./cmd/server
+          go vet ./...
+          go test -count=1 ./...
+      - name: Install Python dependencies
+        working-directory: contracts
+        run: python -m pip install -r requirements-dev.txt
+      - name: Check Python launcher and parity harness
+        working-directory: contracts
+        run: python -m pytest -q tests/go_parity
+      - name: Compare 157 original requests and verify read-only snapshots
+        working-directory: contracts
+        shell: bash
+        run: |
+          binary=$(python -c "from pathlib import Path; print(Path('../server.exe').resolve(), end='')")
+          python tests/go_parity/run.py --candidate "$binary" --json-out parity.json
+          python -c "import json; r=json.load(open('parity.json', encoding='utf-8')); assert r['ok'] and len(r['comparisons'])==157 and all(c['ok'] for c in r['comparisons'])"
+      - name: Compare additional photo cases
+        working-directory: contracts
+        run: python -m tests.go_parity.photo_cases --candidate ../server.exe
+      - name: Check startup and NTFY persistence
+        working-directory: contracts
+        run: python -m tests.go_parity.ntfy_cases --candidate ../server.exe

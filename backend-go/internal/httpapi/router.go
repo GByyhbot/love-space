@@ -33,7 +33,7 @@ type Server struct {
 	nowFn func() float64
 }
 
-// NewRouter constructs the chi HTTP handler for the read-only Go service.
+// NewRouter constructs the chi HTTP handler for the Go service.
 func NewRouter(cfg *config.Config, st *store.Store, svc *service.Service) http.Handler {
 	s := &Server{
 		cfg:   cfg,

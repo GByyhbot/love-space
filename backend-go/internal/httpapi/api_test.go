@@ -413,11 +413,54 @@ func TestGetMeAndNtfyWriteGuard(t *testing.T) {
 		t.Fatalf("unexpected unread counts: unread=%v chat=%v", me["unread"], me["chat_unread"])
 	}
 
-	// NTFY enabled without existing topic must return 503 (refuse silent drop / no write).
-	srvOnNoTopic, _ := startTestServer(t, fx.dir, true)
+	// Missing topic: commit one token, then reuse it without rewriting.
+	srvOnNoTopic, st := startTestServer(t, fx.dir, true)
+	if _, exists, err := st.GetPushTopic(t.Context(), "uA"); err != nil || exists {
+		t.Fatal("disabled requests and startup must not create topics", err)
+	}
 	resp, body = doReq(t, srvOnNoTopic, "GET", "/api/me", fx.tokenA)
-	if resp.StatusCode != 503 {
-		t.Fatalf("expected 503 when NTFY enabled and topic missing, got %d %s", resp.StatusCode, body)
+	var created struct {
+		Topic  string `json:"ntfy_topic"`
+		Server string `json:"ntfy_server"`
+	}
+	if resp.StatusCode != 200 || json.Unmarshal(body, &created) != nil || created.Server != config.DefaultNtfyServerURL {
+		t.Fatalf("missing topic initialization: status %d", resp.StatusCode)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(created.Topic)
+	if err != nil || len(decoded) != 24 {
+		t.Fatal("expected token_urlsafe(24)")
+	}
+	if topic, ok, err := st.GetPushTopic(t.Context(), "uA"); err != nil || !ok || topic != created.Topic {
+		t.Fatal("response must match committed topic", err)
+	}
+	if _, err := st.MainDB().Exec("DELETE FROM push_topics"); err == nil {
+		t.Fatal("main pool must stay read-only")
+	}
+	resp, again := doReq(t, srvOnNoTopic, "GET", "/api/me", fx.tokenA)
+	if resp.StatusCode != 200 || !bytes.Equal(body, again) {
+		t.Fatal("repeated /api/me changed")
+	}
+
+	// A failed insert must still fail closed with 503 and no transient token.
+	writer, err := sql.Open("sqlite", fx.dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Close()
+	if _, err := writer.Exec(`CREATE TRIGGER reject_insert BEFORE INSERT ON push_topics
+        BEGIN SELECT RAISE(ABORT, 'write rejected'); END`); err != nil {
+		t.Fatal(err)
+	}
+	resp, body = doReq(t, srvOnNoTopic, "GET", "/api/me", fx.tokenB)
+	if resp.StatusCode != 503 || bytes.Contains(body, []byte("ntfy_topic")) {
+		t.Fatal("failed provisioning must return 503")
+	}
+	if _, exists, err := st.GetPushTopic(t.Context(), "uB"); err != nil || exists {
+		t.Fatal("unexpected row after failed insert", err)
+	}
+	resp, _ = doReq(t, srvOnNoTopic, "GET", "/api/me", fx.tokenA)
+	if resp.StatusCode != 200 {
+		t.Fatal("existing topics should not need writes")
 	}
 
 	// NTFY enabled WITH existing topic returns topic and server.
