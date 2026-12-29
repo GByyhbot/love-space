@@ -12,7 +12,7 @@ cd "$stage"
 tar -xf "$base/bundle/gate.tar"
 cp candidate/switch.sh candidate/compose.yaml .
 mkdir gate bin audit
-cp candidate/probe.py bin/
+cp candidate/probe.py "$base/contracts/tests/candidate/cold_start.py" bin/
 # The parent is mode 0700. Bind only empty children to the unprivileged seed process.
 mkdir -m 0777 data private guard
 touch env
@@ -42,6 +42,9 @@ for service in py go guard; do
 done
 sh switch.sh py
 sh switch.sh go
+docker compose pause go
+docker compose exec -T client python /lab/cold_start.py
+docker compose unpause go
 docker compose stop -t 3 go
 sh switch.sh py
 sh switch.sh py

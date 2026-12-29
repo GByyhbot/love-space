@@ -13,8 +13,18 @@ conf = (source/'guard.conf.template').read_text()
 assert 'add_header' not in conf and conf.count('non_idempotent') == 1
 assert 'non_idempotent' in conf.split('location @go_lookup {')[1]
 assert 'proxy_request_buffering on;' in conf
-patterns = re.findall(r'^    ~(.+) ([12]);$', conf, re.M)
-assert len(patterns) == 2
+patterns = re.findall(r'^    ~(.+) ([123]);$', conf, re.M)
+assert len(patterns) == 3
+for line in ('GET:/api/me', 'GET:/api/me?x=/api/notices', 'GET:/api/me?'):
+    assert [v for p,v in patterns if re.search(p,line)] == ['3']
+assert 'error_page 420 = @go_me;' in conf and 'if ($choice = 3) { return 420; }' in conf
+for route, delay in [('me','1s'), ('get','5s'), ('lookup','5s')]:
+    block = conf.split('location @go_'+route+' {')[1].split('}')[0]
+    assert 'proxy_connect_timeout 250ms;' in block
+    assert 'proxy_read_timeout '+delay+';' in block
+    assert 'proxy_send_timeout '+delay+';' in block
+    assert 'proxy_next_upstream_tries 2;' in block
+    assert ('non_idempotent' in block) == (route == 'lookup')
 for line in ('GET:/api/photos?limit=50','GET:/api/records/abc-12','POST:/api/photos/by-ids',
              'POST:/api/photos/duplicates?test=1'):
     assert [v for p,v in patterns if re.search(p,line)] == ['2' if line.startswith('POST') else '1']
