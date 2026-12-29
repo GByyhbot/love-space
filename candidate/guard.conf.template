@@ -40,7 +40,8 @@ upstream go_lan {
 }
 map "$request_method:$request_uri" $eligible {
     default 0;
-    ~^GET:/api/(me|notices|photos|photos/map|records|records/[A-Za-z0-9_-]+)(\?|$) 1;
+    ~^GET:/api/me(\?|$) 3;
+    ~^GET:/api/(notices|photos|photos/map|records|records/[A-Za-z0-9_-]+)(\?|$) 1;
     ~^POST:/api/photos/(by-ids|duplicates)(\?|$) 2;
 }
 map $line $endpoint { default 10.99.0.2:1314; lan 10.98.0.2:1314; }
@@ -81,10 +82,21 @@ server {
         if (-f /gate/go.enabled) { set $choice $eligible; }
         error_page 418 = @go_get;
         error_page 419 = @go_lookup;
+        error_page 420 = @go_me;
+        if ($choice = 3) { return 420; }
         if ($choice = 1) { return 418; }
         if ($choice = 2) { return 419; }
         proxy_request_buffering off;
         proxy_pass http://$endpoint;
+    }
+    # Flutter bootstrap allows 3s per attempt. Leave room for the Python backup.
+    location @go_me {
+        proxy_connect_timeout 250ms;
+        proxy_send_timeout 1s;
+        proxy_read_timeout 1s;
+        proxy_next_upstream error timeout;
+        proxy_next_upstream_tries 2;
+        proxy_pass http://$candidate;
     }
     location @go_get {
         proxy_connect_timeout 250ms;
