@@ -83,3 +83,20 @@ for key, bad in [('GUARD_CF_TOKEN','short'), ('GUARD_CF_TOKEN','0'*48),
         continue
     raise AssertionError(key)
 print('PASS validated render, no unresolved settings, invalid peers and duplicate tokens rejected')
+
+# The matching entry can follow a burst of unrelated requests.
+with tempfile.TemporaryDirectory() as tmp:
+    from unittest.mock import patch
+    probe = runpy.run_path(str(source/'probe.py'))
+    nonce = 'f' * 32
+    audit = Path(tmp)/'routes.log'
+    audit.write_text(('0' * 32 + ' 10.99.0.2:1314\n') * 500 + nonce + ' 10.99.0.4:1314\n')
+    with patch('builtins.open', side_effect=lambda *a: audit.open('rb')):
+        assert probe['upstream'](nonce, 0) == '10.99.0.4:1314'
+        try:
+            probe['upstream']('1' * 32, 0)
+        except RuntimeError:
+            pass
+        else:
+            raise AssertionError('missing nonce accepted')
+print('PASS concurrent audit scan and missing nonce rejection')
