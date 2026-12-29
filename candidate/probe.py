@@ -9,7 +9,9 @@ import time
 def upstream(nonce, offset):
     with open('/audit/routes.log', 'rb') as log:
         log.seek(offset)
-        for _ in range(100):
+        # Busy routes may append hundreds of other probes during a single request.
+        deadline = time.monotonic() + 1.0
+        while time.monotonic() < deadline:
             row = log.readline()
             if row.endswith(b'\n') and row.startswith(nonce.encode() + b' '):
                 return row.decode().strip().split(' ', 1)[1]
