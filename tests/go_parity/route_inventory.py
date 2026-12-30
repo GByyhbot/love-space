@@ -11,39 +11,6 @@ import tempfile
 from .isolation import REPO, ROUTES
 
 REPORT = REPO / "docs/go-route-inventory.md"
-KEEP = {
-    "account_routes": "账户、会话写入与限流",
-    "album_routes": "相册密码、限流及媒体可见性",
-    "backup_routes": "文件、导出与备份权限",
-    "channel_routes": "推送凭据、订阅与外部投递",
-    "event_routes": "通知写入或进程内 SSE",
-    "import_routes": "导入库与消息访问控制",
-    "interaction_routes": "互动写入与实时通知",
-    "media_routes": "媒体权限、分片、文件和 Range",
-    "music_login": "第三方音乐登录凭据",
-    "music_routes": "音乐服务、文件或外部调用",
-    "overview_routes": "聚合统计、历法与缓存",
-    "peer_routes": "定位、设备数据与隐私策略",
-    "record_routes": "记录写入、账本解析或私密解锁",
-    "report_routes": "报备、确认与预设",
-    "space_routes": "空间设置或气泡资源",
-    "trip_routes": "地图与行程外部服务",
-    "watch_server": "可选 HPP 插件和流媒体代理",
-    "mount": "静态目录与前端资源",
-}
-MAIN = {
-    "/api/status": "维护状态和构建信息",
-    "/health": "原客户端健康响应，与 Go 探针分开",
-    "/api/routes": "线路发现",
-    "/api/admin/proxy-status": "额外要求管理员及 HTTPS",
-    "/api/proxy": "外部代理与目标校验",
-    "/api/asr": "语音识别模型与媒体",
-    "/apk/download": "安装包及重定向",
-    "/": "前端外壳",
-    "/manifest.webmanifest": "Web 清单",
-}
-
-
 def probe():
     from app.main import app
     from app.security import current_user
@@ -84,18 +51,6 @@ def collect(expanded):
         ))
 
 
-def reason(module, path):
-    if module != "main":
-        return KEEP[module]
-    if path.startswith("/api/drama"):
-        return "外部剧集源、代理及播放"
-    if path.startswith("/api/watch"):
-        return "一起看进程状态及图像代理"
-    if path.startswith("/api/pose-ai/"):
-        return "AI 配置、凭据或历史"
-    return MAIN[path]
-
-
 def inventory(core):
     base, full = collect(False), collect(True)
     if not base.items() <= full.items():
@@ -105,27 +60,42 @@ def inventory(core):
     go.remove("GET /healthz")
     tested = {("GET " if body is None else "POST ") + path.replace("/a-private", "/{rid}")
               for path, body in ROUTES.items()}
-    if go != tested or not go <= base.keys() or any(base[key][1] != "登录" for key in go):
-        raise ValueError(f"Go, auth checks or Python registrations differ: {go ^ tested}, {go - base.keys()}")
+    if not tested <= base.keys() or any(base[key][1] != "登录" for key in tested):
+        raise ValueError("original dual-account isolation routes lost authentication")
+    expected = set()
+    for key in full:
+        if key.startswith("MOUNT "):
+            expected.add("GET " + key.split(" ", 1)[1] + "/*")
+            if key == "MOUNT /pose-gallery":
+                expected.add("GET /pose-gallery")
+        else:
+            expected.add(key)
+    if len(registered) != len(go) + 1 or go != expected:
+        raise ValueError(f"duplicate, missing or unexpected Go routes: {go ^ expected}")
+    public = {key for key, (_, auth) in full.items() if auth == "无会话依赖"}
+    if public != {"GET /", "GET /manifest.webmanifest", "GET /apk/download",
+                  "GET /api/status", "GET /health", "GET /api/routes",
+                  "POST /api/setup", "POST /api/login", "POST /api/join"}:
+        raise ValueError(f"review authentication changes: {public}")
     mounts = sum(key.startswith("MOUNT ") for key in full)
     stats = (f"默认 {len(base)} 项。启用 HPP 和图库后共 {len(full)} 项，含 "
              f"{len(full)-mounts} 个方法与路径组合及 {mounts} 个挂载点。"
-             f"Go 覆盖 {len(go)} 项，其余 {len(full)-len(go)} 项保留 Python。")
+             f"Go 注册 {len(registered)} 项，含图库根路径和独立就绪探针。")
     lines = [
-        "# 第三轮路由核对", "", stats, "",
+        "# Batch 5F 路由核对", "", stats, "",
         "按 HTTP 方法和路径精确匹配。Go 另有公开的 `GET /healthz` 就绪探针，"
         "不替代 Python 的 `GET /health`。Go 未注册的方法或路径返回 405 或 404，不代理到 Python。",
         "", "“登录”表示声明 current_user 依赖。无会话依赖的接口仍可能要求初始化令牌、"
-        "密码、邀请码或来源校验。仅核对注册和迁移范围，未对保留在 Python 的写接口发起请求。",
+        "密码、邀请码或来源校验。注册覆盖不代表生产分流或业务等价。",
         "", "在 contracts 分支运行 `python -m tests.go_parity.route_inventory --core ../love-go-core`。"
         "Go 测试通过 chi.Walk 核对实际路由。变更清单需逐条复核后用 --write 更新。",
-        "", "| 方法和路径 | 注册模块 | 启用条件 | 会话 | 第三轮结论 |",
+        "", "| 方法和路径 | 注册模块 | 启用条件 | 会话 | 注册核对 |",
         "|---|---|---|---|---|",
     ]
     for key, (module, auth) in sorted(full.items(), key=lambda row: (row[1][0], row[0])):
-        path = key.split(" ", 1)[1]
         condition = "默认" if key in base else ("图库目录存在" if module == "mount" else "HPP 开启")
-        decision = "Go 已实现并双端验证" if key in go else "保留 Python，" + reason(module, path)
+        decision = ("Go 双账号隔离覆盖" if key in tested else
+                    "Go 静态路由" if module == "mount" else "Go 已注册")
         lines.append(f"| `{key}` | {module} | {condition} | {auth} | {decision} |")
     print(stats)
     return "\n".join(lines) + "\n"
