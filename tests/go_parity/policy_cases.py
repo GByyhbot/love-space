@@ -5,6 +5,7 @@ from contextlib import ExitStack, closing
 from .common import RequestSpec
 from .comparator import compare_exchanges, format_comparison
 from .fixture import _love_db, copy_snapshot
+from .version_cases import check_versions
 from .runner import LiveSide, send_request, start_go_instance, start_python_instance, stop_instance
 
 
@@ -45,10 +46,20 @@ def run_policy(root, repo, binary, snapshot, cookies, users):
                                         ("go", start_go_instance, binary)):
                 folder = copy_snapshot(snapshot, root / f"policy-{name}-{enabled}").target_dir
                 seed_writes(folder, users)
-                instance = start(source, folder, extra_env={"WATCH_SERVER_HPP": flag})
+                instance = start(source, folder, extra_env={
+                    "WATCH_SERVER_HPP": flag,
+                    "LOVE_VERSION": "v4.2.1-7-gabcdef0" if enabled else "3.8.7",
+                    "LOVE_BUILD": "abcdef0-20261230",
+                    "LOVE_APK_VERSION": "v3.8.7-1-gabcdef0" if enabled else "3.8.7",
+                    "APK_GITHUB_REPO": "GByyhbot/love-space",
+                    "APK_ASSET_NAME": "app-arm64-v8a-release.apk",
+                    "APK_PROXY_PREFIX": "https://mirror.example/" if enabled else "",
+                })
                 stack.callback(stop_instance, instance)
                 sides.append(LiveSide(name, instance, cookies))
                 folders.append(folder)
+
+            check_versions(sides, enabled)
 
             def check(method, path, user, status, headers=None, body=None):
                 nonlocal count

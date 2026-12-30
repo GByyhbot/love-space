@@ -100,3 +100,5 @@ with tempfile.TemporaryDirectory() as tmp:
         else:
             raise AssertionError('missing nonce accepted')
 print('PASS concurrent audit scan and missing nonce rejection')
+
+subprocess.run([sys.executable, str(Path(__file__).with_name("versions.py")), sys.argv[1]], check=True)
