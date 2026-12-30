@@ -42,6 +42,8 @@ type Config struct {
 	RunWorker         bool
 	NtfyEnabled       bool
 	NtfyServer        string
+	SetupToken        string
+	MaxUploadMB       int
 	PublicURL         string
 	AllowedHosts      []string
 	TrustedProxyIPs   map[netip.Addr]struct{}
@@ -79,6 +81,12 @@ func Load() (*Config, error) {
 	}
 
 	runWorker := strings.EqualFold(strings.TrimSpace(os.Getenv("RUN_WORKER")), "true")
+	maxUploadMB := 250
+	if raw := strings.TrimSpace(os.Getenv("MAX_UPLOAD_MB")); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			maxUploadMB = n
+		}
+	}
 	ntfyEnv := strings.ToLower(strings.TrimSpace(os.Getenv("NTFY_ENABLED")))
 	ntfyEnabled := ntfyEnv == "1" || ntfyEnv == "true" || ntfyEnv == "yes" || ntfyEnv == "on"
 
@@ -106,6 +114,8 @@ func Load() (*Config, error) {
 		RunWorker:         runWorker,
 		NtfyEnabled:       ntfyEnabled,
 		NtfyServer:        ParseNtfyServerURL(os.Getenv("NTFY_SERVER")),
+		SetupToken:        os.Getenv("SETUP_TOKEN"),
+		MaxUploadMB:       maxUploadMB,
 		PublicURL:         publicURL,
 		AllowedHosts:      allowedHosts,
 		TrustedProxyIPs:   trusted,

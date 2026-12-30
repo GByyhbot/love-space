@@ -274,6 +274,7 @@ func startTestServer(t *testing.T, dir string, ntfyEnabled bool) (*httptest.Serv
 		ListenAddr:     "127.0.0.1:0",
 		NtfyEnabled:    ntfyEnabled,
 		NtfyServer:     config.DefaultNtfyServerURL,
+		SetupToken:     os.Getenv("SETUP_TOKEN"),
 		RequestTimeout: 5 * time.Second,
 	}
 	st, err := store.Open(context.Background(), dir)
@@ -380,9 +381,20 @@ func TestAuthUnknownRoutesAndHeaders(t *testing.T) {
 	if resp.StatusCode != 404 {
 		t.Fatalf("expected 404 for unknown route, got %d %s", resp.StatusCode, body)
 	}
-	resp, body = doReq(t, srv, "POST", "/api/records", fx.tokenA)
-	if resp.StatusCode != 405 {
-		t.Fatalf("expected 405 for POST /api/records, got %d %s", resp.StatusCode, body)
+	resp, body = doReq(t, srv, "PATCH", "/api/records", fx.tokenA)
+	if resp.StatusCode != 403 {
+		t.Fatalf("expected 403 for PATCH /api/records without CSRF header, got %d %s", resp.StatusCode, body)
+	}
+	req405, _ := http.NewRequest("PATCH", srv.URL+"/api/records", nil)
+	req405.Header.Set("X-Love-Space", "1")
+	req405.AddCookie(&http.Cookie{Name: "love_session", Value: fx.tokenA})
+	resp405, err := http.DefaultClient.Do(req405)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp405.Body.Close()
+	if resp405.StatusCode != 405 {
+		t.Fatalf("expected 405 for PATCH /api/records with CSRF header, got %d", resp405.StatusCode)
 	}
 }
 

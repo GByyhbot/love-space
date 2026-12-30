@@ -79,15 +79,27 @@ type Service struct {
 	photoMu      sync.Mutex
 	photoVersion store.PhotoVersion
 	galleries    map[string][]sortablePhoto
+
+	typingMu sync.Mutex
+	typing   map[string]float64
+
+	sseMu    sync.Mutex
+	sseSlots map[string][]*SSESlot
 }
 
 // New constructs a Service backed by a SQLite Store and read-only KeyStore.
 func New(cfg *config.Config, st *store.Store, keys *crypto.KeyStore) *Service {
-	return &Service{
-		cfg:   cfg,
-		store: st,
-		keys:  keys,
+	s := &Service{
+		cfg:      cfg,
+		store:    st,
+		keys:     keys,
+		typing:   make(map[string]float64),
+		sseSlots: make(map[string][]*SSESlot),
 	}
+	if st != nil {
+		st.SetOnWriteCommit(s.WakeSSE)
+	}
+	return s
 }
 
 func toPublicUser(u store.UserRow) model.PublicUser {
@@ -981,17 +993,23 @@ func matchesRecordSearch(kind string, body map[string]any, queryLower string) bo
 }
 
 func extractMediaIDs(body map[string]any) []string {
-	raw, ok := body["media"].([]any)
-	if !ok || len(raw) == 0 {
+	switch raw := body["media"].(type) {
+	case []string:
+		return raw
+	case []any:
+		if len(raw) == 0 {
+			return nil
+		}
+		out := make([]string, 0, len(raw))
+		for _, entry := range raw {
+			if mid, ok := entry.(string); ok {
+				out = append(out, mid)
+			}
+		}
+		return out
+	default:
 		return nil
 	}
-	out := make([]string, 0, len(raw))
-	for _, entry := range raw {
-		if mid, ok := entry.(string); ok {
-			out = append(out, mid)
-		}
-	}
-	return out
 }
 
 func splitNonEmpty(raw string) []string {

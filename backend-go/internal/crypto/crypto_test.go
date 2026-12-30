@@ -174,3 +174,71 @@ func TestOpenOwnerSealedWithDerivedAndFallback(t *testing.T) {
 		t.Fatal("expected error on invalid PKCS7 padding")
 	}
 }
+
+func TestWebPushPublicKey(t *testing.T) {
+	dir := t.TempDir()
+	rawKey := bytes.Repeat([]byte{0x42}, 32)
+	fileBytes := []byte(base64.URLEncoding.EncodeToString(rawKey))
+	if err := os.WriteFile(filepath.Join(dir, "secret.key"), fileBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	ks := NewKeyStore(dir)
+	got, err := ks.WebPushPublicKey()
+	if err != nil {
+		t.Fatalf("WebPushPublicKey failed: %v", err)
+	}
+	decoded, err := base64.RawURLEncoding.DecodeString(got)
+	if err != nil {
+		t.Fatalf("invalid base64url: %v", err)
+	}
+	if len(decoded) != 65 || decoded[0] != 0x04 {
+		t.Fatalf("expected 65-byte uncompressed P-256 point, got len=%d prefix=%x", len(decoded), decoded[:1])
+	}
+	// Cached call should return identical key.
+	got2, err := ks.WebPushPublicKey()
+	if err != nil || got2 != got {
+		t.Fatalf("cached WebPushPublicKey mismatch: got2=%q want=%q err=%v", got2, got, err)
+	}
+}
+
+func TestOpenPoseAI(t *testing.T) {
+	dir := t.TempDir()
+	rawKey := bytes.Repeat([]byte{0x7C}, 32)
+	if err := os.WriteFile(filepath.Join(dir, "secret.key"), []byte(base64.URLEncoding.EncodeToString(rawKey)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	poseKey, err := hkdf.Key(sha256.New, rawKey, nil, purposePoseAI, 32)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ks := NewKeyStore(dir)
+	tok := encryptFernetForTest(t, poseKey, []byte(`{"config":{"k":"v"},"saved":123}`))
+	pt, err := ks.OpenPoseAI(tok)
+	if err != nil || string(pt) != `{"config":{"k":"v"},"saved":123}` {
+		t.Fatalf("OpenPoseAI failed: pt=%q err=%v", string(pt), err)
+	}
+	// Must NOT fall back to raw master key.
+	legacyTok := encryptFernetForTest(t, rawKey, []byte(`{"config":{},"saved":1}`))
+	if _, err := ks.OpenPoseAI(legacyTok); err == nil {
+		t.Fatal("OpenPoseAI should reject master-key token")
+	}
+
+	// SealPoseAI and SealWebPushSub round-trips.
+	sealedPose, err := ks.SealPoseAI([]byte(`{"config":{"a":1},"saved":99}`))
+	if err != nil {
+		t.Fatalf("SealPoseAI failed: %v", err)
+	}
+	openedPose, err := ks.OpenPoseAI(sealedPose)
+	if err != nil || string(openedPose) != `{"config":{"a":1},"saved":99}` {
+		t.Fatalf("SealPoseAI round-trip mismatch: %q %v", string(openedPose), err)
+	}
+
+	sealedSub, err := ks.SealWebPushSub([]byte(`{"endpoint":"https://fcm.googleapis.com/x"}`))
+	if err != nil {
+		t.Fatalf("SealWebPushSub failed: %v", err)
+	}
+	openedSub, err := ks.OpenWebPushSub(sealedSub)
+	if err != nil || string(openedSub) != `{"endpoint":"https://fcm.googleapis.com/x"}` {
+		t.Fatalf("SealWebPushSub round-trip mismatch: %q %v", string(openedSub), err)
+	}
+}

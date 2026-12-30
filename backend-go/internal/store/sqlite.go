@@ -131,6 +131,30 @@ type Store struct {
 	periodMu    sync.RWMutex
 	periodDB    *sql.DB
 	periodTable bool
+
+	writeMu       sync.Mutex
+	writeDB       *sql.DB
+	periodWriteMu sync.Mutex
+	periodWriteDB *sql.DB
+
+	onCommitMu sync.RWMutex
+	onCommitFn func()
+}
+
+// SetOnWriteCommit registers a callback invoked after any successful SQLite write commit.
+func (s *Store) SetOnWriteCommit(fn func()) {
+	s.onCommitMu.Lock()
+	s.onCommitFn = fn
+	s.onCommitMu.Unlock()
+}
+
+func (s *Store) notifyWriteCommit() {
+	s.onCommitMu.RLock()
+	fn := s.onCommitFn
+	s.onCommitMu.RUnlock()
+	if fn != nil {
+		fn()
+	}
 }
 
 func sqliteFileURL(absPath string) url.URL {
@@ -243,6 +267,24 @@ func (s *Store) Close() error {
 	s.periodMu.Unlock()
 	if pdb != nil {
 		if err := pdb.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	s.writeMu.Lock()
+	wdb := s.writeDB
+	s.writeDB = nil
+	s.writeMu.Unlock()
+	if wdb != nil {
+		if err := wdb.Close(); err != nil && firstErr == nil {
+			firstErr = err
+		}
+	}
+	s.periodWriteMu.Lock()
+	pwdb := s.periodWriteDB
+	s.periodWriteDB = nil
+	s.periodWriteMu.Unlock()
+	if pwdb != nil {
+		if err := pwdb.Close(); err != nil && firstErr == nil {
 			firstErr = err
 		}
 	}

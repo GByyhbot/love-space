@@ -46,15 +46,41 @@ func TestRouteInventoryAndSessionBoundary(t *testing.T) {
 			}
 			w := httptest.NewRecorder()
 			srv.Config.Handler.ServeHTTP(w, r)
-			if path == "/healthz" {
+			if path == "/healthz" || path == "/health" || path == "/api/routes" || path == "/api/status" {
 				if w.Code != 200 {
-					t.Fatalf("probe status %d", w.Code)
+					t.Fatalf("probe status %s -> %d", path, w.Code)
 				}
 				continue
 			}
-			if w.Code != 401 || w.Header().Get("Cache-Control") != "no-store" ||
+			if path == "/apk/download" {
+				if w.Code != 302 {
+					t.Fatalf("apk/download expected 302, got %d", w.Code)
+				}
+				continue
+			}
+			if path == "/" || path == "/manifest.webmanifest" ||
+				path == "/static/*" || path == "/pose-gallery" || path == "/pose-gallery/*" ||
+				path == "/assets/*" || path == "/data/*" || path == "/img/*" || path == "/thumbs/*" {
+				if w.Code != 200 && w.Code != 404 {
+					t.Fatalf("%s unexpected status %d", path, w.Code)
+				}
+				continue
+			}
+			if route == "POST /api/setup" || route == "POST /api/login" || route == "POST /api/join" {
+				if w.Code != 422 || w.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("%s: expected 422 (no-store), got %d (%s)", route, w.Code, w.Header().Get("Cache-Control"))
+				}
+				continue
+			}
+			wantCC := "no-store"
+			if path == "/api/events" {
+				wantCC = "no-cache"
+			} else if strings.HasPrefix(path, "/media/") {
+				wantCC = "private, max-age=0, must-revalidate"
+			}
+			if w.Code != 401 || w.Header().Get("Cache-Control") != wantCC ||
 				w.Body.String() != `{"detail":"请先登录"}` {
-				t.Fatalf("%s: expected 401, got %d", route, w.Code)
+				t.Fatalf("%s: expected 401 (%s), got %d (%s)", route, wantCC, w.Code, w.Header().Get("Cache-Control"))
 			}
 		}
 	}

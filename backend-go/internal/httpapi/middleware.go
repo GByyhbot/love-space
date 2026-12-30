@@ -17,7 +17,10 @@ import (
 	"github.com/GByyhbot/love-space/backend-go/internal/model"
 )
 
-const proxyHeaderName = "x-love-proxy-token"
+const (
+	proxyHeaderName        = "x-love-proxy-token"
+	accessCtxKey    ctxKey = "access_info"
+)
 
 var (
 	lanPrefixes = mustParsePrefixes([]string{
@@ -56,11 +59,33 @@ func isLAN(addr netip.Addr, ok bool) bool {
 var errProxyDenied = errors.New("proxy denied")
 
 type accessInfo struct {
-	peer      string
-	proxied   bool
-	https     bool
-	authority config.Authority
-	lanHTTP   bool
+	peer         string
+	client       string
+	proxied      bool
+	https        bool
+	authority    config.Authority
+	lanHTTP      bool
+	mode         string
+	clientSource string
+}
+
+func requestAccess(r *http.Request) accessInfo {
+	if ai, ok := r.Context().Value(accessCtxKey).(accessInfo); ok {
+		return ai
+	}
+	rawPeer := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		rawPeer = host
+	}
+	client := rawPeer
+	if client == "" {
+		client = "local"
+	}
+	return accessInfo{peer: rawPeer, client: client, mode: "direct", clientSource: "peer"}
+}
+
+func clientIP(r *http.Request) string {
+	return requestAccess(r).client
 }
 
 func singleHeader(h http.Header, name string) (string, error) {
@@ -145,9 +170,15 @@ func resolveAccess(r *http.Request, cfg *config.Config) (accessInfo, error) {
 		host = r.Host
 	}
 	https := r.TLS != nil
+	client := rawPeer
+	if peerOK {
+		client = peer.String()
+	}
 	rules := cfg.ProxyAuthRules[peer]
 
 	var auth config.Authority
+	mode := "direct"
+	clientSource := "peer"
 	if len(rules) > 0 {
 		auth, err = authenticateProxy(r.Header, rules, host)
 		if err != nil {
@@ -155,9 +186,11 @@ func resolveAccess(r *http.Request, cfg *config.Config) (accessInfo, error) {
 		}
 		proxied = true
 		https = true
+		mode = "credential"
 	} else if len(r.Header.Values(proxyHeaderName)) > 0 {
 		return accessInfo{}, errProxyDenied
 	} else if proxied {
+		mode = "ip"
 		proto, err := singleHeader(r.Header, "x-forwarded-proto")
 		if err != nil {
 			return accessInfo{}, err
@@ -171,6 +204,31 @@ func resolveAccess(r *http.Request, cfg *config.Config) (accessInfo, error) {
 			return accessInfo{}, err
 		} else if xfh != "" {
 			host = xfh
+		}
+		realIP, err := singleHeader(r.Header, "x-real-ip")
+		if err != nil {
+			return accessInfo{}, err
+		}
+		xff, err := singleHeader(r.Header, "x-forwarded-for")
+		if err != nil {
+			return accessInfo{}, err
+		}
+		lastXFF := ""
+		if xff != "" {
+			parts := strings.Split(xff, ",")
+			lastXFF = strings.TrimSpace(parts[len(parts)-1])
+		}
+		cand := realIP
+		if cand == "" {
+			cand = lastXFF
+		}
+		if fwdIP, ok := config.ParseIP(cand); ok {
+			client = fwdIP.String()
+			if realIP != "" {
+				clientSource = "x-real-ip"
+			} else {
+				clientSource = "x-forwarded-for"
+			}
 		}
 	}
 	if len(rules) == 0 {
@@ -201,12 +259,18 @@ func resolveAccess(r *http.Request, cfg *config.Config) (accessInfo, error) {
 	}
 	lanHTTP := !https && !proxied && isLAN(peer, peerOK) && localName && !forwardedHeaders
 
+	if client == "" {
+		client = "local"
+	}
 	return accessInfo{
-		peer:      rawPeer,
-		proxied:   proxied,
-		https:     https,
-		authority: auth,
-		lanHTTP:   lanHTTP,
+		peer:         rawPeer,
+		client:       client,
+		proxied:      proxied,
+		https:        https,
+		authority:    auth,
+		lanHTTP:      lanHTTP,
+		mode:         mode,
+		clientSource: clientSource,
 	}, nil
 }
 
@@ -239,6 +303,8 @@ type jsonWriter struct {
 	http.ResponseWriter
 	gzip bool
 }
+
+func (j jsonWriter) Unwrap() http.ResponseWriter { return j.ResponseWriter }
 
 func parseOrigin(raw string) (config.Authority, bool) {
 	u, err := url.Parse(raw)
@@ -302,7 +368,7 @@ func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			if r.Method == http.MethodPost && (r.URL.Path == "/api/photos/by-ids" || r.URL.Path == "/api/photos/duplicates") {
+			if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete) && r.URL.Path != "/api/proxy" {
 				if r.Header.Get("X-Love-Space") != "1" {
 					writeJSON(w, 403, model.ErrorResponse{Detail: "请求校验失败，请刷新页面"})
 					return
@@ -322,10 +388,17 @@ func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 				h.Set("Strict-Transport-Security", "max-age=31536000")
 			}
 			if strings.HasPrefix(r.URL.Path, "/api/") {
-				h.Set("Cache-Control", "no-store")
+				if r.URL.Path == "/api/events" {
+					h.Set("Cache-Control", "no-cache")
+				} else {
+					h.Set("Cache-Control", "no-store")
+				}
+			} else if strings.HasPrefix(r.URL.Path, "/media/") {
+				h.Set("Cache-Control", "private, max-age=0, must-revalidate")
 			}
 
-			next.ServeHTTP(jsonWriter{w, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")}, r)
+			rWithAccess := r.WithContext(context.WithValue(r.Context(), accessCtxKey, ctx))
+			next.ServeHTTP(jsonWriter{w, strings.Contains(r.Header.Get("Accept-Encoding"), "gzip")}, rWithAccess)
 		})
 	}
 }
@@ -344,7 +417,15 @@ func recoverMiddleware(next http.Handler) http.Handler {
 func timeoutMiddleware(d time.Duration) func(http.Handler) http.Handler {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			ctx, cancel := context.WithTimeout(r.Context(), d)
+			if r.Method == http.MethodGet && r.URL.Path == "/api/events" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			effective := d
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/media" || r.URL.Path == "/api/media/chunk") {
+				effective = 10 * time.Minute
+			}
+			ctx, cancel := context.WithTimeout(r.Context(), effective)
 			defer cancel()
 			next.ServeHTTP(w, r.WithContext(ctx))
 		})

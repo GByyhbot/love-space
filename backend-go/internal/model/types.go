@@ -216,3 +216,56 @@ type ValidationErrorResponse struct {
 	Detail string                `json:"detail"`
 	Errors []ValidationErrorItem `json:"errors"`
 }
+
+// DashboardMonth matches monthly buckets returned by GET /api/dashboard.
+type DashboardMonth struct {
+	Month string `json:"month"`
+	Count int    `json:"count"`
+}
+
+// DashboardResponse matches GET /api/dashboard.
+type DashboardResponse struct {
+	Total        int              `json:"total"`
+	ByKind       map[string]int   `json:"by_kind"`
+	Months       []DashboardMonth `json:"months"`
+	Moods        map[string]int   `json:"moods"`
+	Likes        int              `json:"likes"`
+	Comments     int              `json:"comments"`
+	Photos       int              `json:"photos"`
+	DaysTogether *int             `json:"days_together"`
+	WishesTotal  int              `json:"wishes_total"`
+	WishesDone   int              `json:"wishes_done"`
+}
+
+// AlbumLockStatusResponse matches GET /api/album-lock/status.
+type AlbumLockStatusResponse struct {
+	SharedConfigured   bool `json:"shared_configured"`
+	PersonalConfigured bool `json:"personal_configured"`
+}
+
+// MediaImageItem matches GET /api/media/images.
+type MediaImageItem struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Created JSONFloat `json:"created"`
+}
+
+// MediaVideoItem matches GET /api/media/videos.
+type MediaVideoItem struct {
+	ID      string    `json:"id"`
+	Name    string    `json:"name"`
+	Created JSONFloat `json:"created"`
+	Status  string    `json:"status"`
+}
+
+// BubbleGroup matches each group in GET /api/bubbles.
+type BubbleGroup struct {
+	ID    string   `json:"id"`
+	Count int      `json:"count"`
+	Items []string `json:"items"`
+}
+
+// BubbleListResponse matches GET /api/bubbles.
+type BubbleListResponse struct {
+	Groups []BubbleGroup `json:"groups"`
+}
