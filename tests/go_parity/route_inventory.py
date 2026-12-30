@@ -11,6 +11,8 @@ import tempfile
 from .isolation import REPO, ROUTES
 
 REPORT = REPO / "docs/go-route-inventory.md"
+
+
 def probe():
     from app.main import app
     from app.security import current_user
@@ -77,10 +79,15 @@ def inventory(core):
                   "GET /api/status", "GET /health", "GET /api/routes",
                   "POST /api/setup", "POST /api/login", "POST /api/join"}:
         raise ValueError(f"review authentication changes: {public}")
+    hpp = sorted(k for k in full.keys() - base.keys() if not k.startswith("MOUNT "))
+    toggled = (core / "backend-go/internal/httpapi/testdata/hpp.txt").read_text().splitlines()
+    if toggled != hpp:
+        raise ValueError(f"WATCH_SERVER_HPP route delta differs: {set(toggled) ^ set(hpp)}")
     mounts = sum(key.startswith("MOUNT ") for key in full)
     stats = (f"默认 {len(base)} 项。启用 HPP 和图库后共 {len(full)} 项，含 "
              f"{len(full)-mounts} 个方法与路径组合及 {mounts} 个挂载点。"
-             f"Go 注册 {len(registered)} 项，含图库根路径和独立就绪探针。")
+             f"Go 默认注册 {len(registered) - len(hpp)} 项，启用 WATCH_SERVER_HPP 后注册 "
+             f"{len(registered)} 项，含图库根路径和独立就绪探针。")
     lines = [
         "# Batch 5F 路由核对", "", stats, "",
         "按 HTTP 方法和路径精确匹配。Go 另有公开的 `GET /healthz` 就绪探针，"
@@ -88,7 +95,7 @@ def inventory(core):
         "", "“登录”表示声明 current_user 依赖。无会话依赖的接口仍可能要求初始化令牌、"
         "密码、邀请码或来源校验。注册覆盖不代表生产分流或业务等价。",
         "", "在 contracts 分支运行 `python -m tests.go_parity.route_inventory --core ../love-go-core`。"
-        "Go 测试通过 chi.Walk 核对实际路由。变更清单需逐条复核后用 --write 更新。",
+        "Go 测试通过 chi.Walk 分别核对开关两态。变更清单需逐条复核后用 --write 更新。",
         "", "| 方法和路径 | 注册模块 | 启用条件 | 会话 | 注册核对 |",
         "|---|---|---|---|---|",
     ]

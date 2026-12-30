@@ -186,6 +186,9 @@ def run(root, binary):
         for folder, digest in before.items():
             assert not digest.diff(digest_data_dir(folder)), folder.name
     print(f"PASS {sum(counts.values())} dual isolation checks {counts}, both snapshots unchanged")
+    # Import after defining ROUTES to avoid a cycle with the route scanner.
+    from .policy_cases import run_policy
+    run_policy(root, REPO, binary, snap, cookies, users)
 
 
 if __name__ == "__main__":

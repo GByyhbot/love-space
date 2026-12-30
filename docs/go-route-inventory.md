@@ -1,12 +1,12 @@
 # Batch 5F 路由核对
 
-默认 150 项。启用 HPP 和图库后共 173 项，含 167 个方法与路径组合及 6 个挂载点。Go 注册 175 项，含图库根路径和独立就绪探针。
+默认 150 项。启用 HPP 和图库后共 173 项，含 167 个方法与路径组合及 6 个挂载点。Go 默认注册 157 项，启用 WATCH_SERVER_HPP 后注册 175 项，含图库根路径和独立就绪探针。
 
 按 HTTP 方法和路径精确匹配。Go 另有公开的 `GET /healthz` 就绪探针，不替代 Python 的 `GET /health`。Go 未注册的方法或路径返回 405 或 404，不代理到 Python。
 
 “登录”表示声明 current_user 依赖。无会话依赖的接口仍可能要求初始化令牌、密码、邀请码或来源校验。注册覆盖不代表生产分流或业务等价。
 
-在 contracts 分支运行 `python -m tests.go_parity.route_inventory --core ../love-go-core`。Go 测试通过 chi.Walk 核对实际路由。变更清单需逐条复核后用 --write 更新。
+在 contracts 分支运行 `python -m tests.go_parity.route_inventory --core ../love-go-core`。Go 测试通过 chi.Walk 分别核对开关两态。变更清单需逐条复核后用 --write 更新。
 
 | 方法和路径 | 注册模块 | 启用条件 | 会话 | 注册核对 |
 |---|---|---|---|---|
