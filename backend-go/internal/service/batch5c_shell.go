@@ -7,11 +7,35 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 )
 
 var serviceStartedAt = time.Now().UTC().Format(time.RFC3339)
+
+// Release builds may pin the three values via -X. Empty Compose overrides
+// must not erase these defaults. Unpinned builds retain Python's dev defaults.
+var (
+	releaseWeb    string
+	releaseBuild  string
+	releaseAPK    string
+	versionPrefix = regexp.MustCompile(`^v?([0-9]+(?:\.[0-9]+)*)`)
+)
+
+func cleanVersion(value string) string {
+	if m := versionPrefix.FindStringSubmatch(value); m != nil {
+		return m[1]
+	}
+	return value
+}
+
+func versionValue(key, pinned, fallback string) string {
+	if pinned == "" {
+		pinned = fallback
+	}
+	return envOrDefault(key, pinned)
+}
 
 func envOrDefault(key, def string) string {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
@@ -34,11 +58,7 @@ func StaticDir() string {
 }
 
 func apkVersion() string {
-	v := strings.TrimSpace(os.Getenv("LOVE_APK_VERSION"))
-	if v == "" {
-		return "0.0.0"
-	}
-	return strings.TrimPrefix(v, "v")
+	return cleanVersion(versionValue("LOVE_APK_VERSION", releaseAPK, "0.0.0"))
 }
 
 func apkGithubURL() string {
@@ -147,8 +167,8 @@ func (s *Service) GetStatus(ctx context.Context, nowSec float64) (map[string]any
 		"initialized":          userCount > 0,
 		"paired":               userCount == 2,
 		"setup_token_required": strings.TrimSpace(os.Getenv("SETUP_TOKEN")) != "",
-		"version":              envOrDefault("LOVE_VERSION", "dev"),
-		"build":                envOrDefault("LOVE_BUILD", "local"),
+		"version":              cleanVersion(versionValue("LOVE_VERSION", releaseWeb, "dev")),
+		"build":                versionValue("LOVE_BUILD", releaseBuild, "local"),
 		"apk_version":          apkVersion(),
 		"apk_url":              "/apk/download",
 		"apk_mirror":           mirror,
