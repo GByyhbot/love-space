@@ -40,6 +40,7 @@ type Config struct {
 	DataDir           string
 	ListenAddr        string
 	RunWorker         bool
+	WatchServerHPP    bool
 	NtfyEnabled       bool
 	NtfyServer        string
 	SetupToken        string
@@ -60,6 +61,20 @@ var (
 	authorityRe = regexp.MustCompile(`^(?:[a-zA-Z0-9_.-]+|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?$`)
 	proxyTokRe  = regexp.MustCompile(`^[A-Za-z0-9_-]{43,128}$`)
 )
+
+// Python defaults only an absent variable to "0"; an explicit empty value enables HPP.
+func watchServerHPP() bool {
+	raw, ok := os.LookupEnv("WATCH_SERVER_HPP")
+	if !ok {
+		return false
+	}
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "0", "false", "off", "no":
+		return false
+	default:
+		return true
+	}
+}
 
 // Load parses and validates environment variables.
 func Load() (*Config, error) {
@@ -112,6 +127,7 @@ func Load() (*Config, error) {
 		DataDir:           absData,
 		ListenAddr:        listenAddr,
 		RunWorker:         runWorker,
+		WatchServerHPP:    watchServerHPP(),
 		NtfyEnabled:       ntfyEnabled,
 		NtfyServer:        ParseNtfyServerURL(os.Getenv("NTFY_SERVER")),
 		SetupToken:        os.Getenv("SETUP_TOKEN"),

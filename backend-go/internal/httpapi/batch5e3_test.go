@@ -38,7 +38,7 @@ func TestBatch5E3HPPAndAggregate(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, _ := startTestServer(t, f.dir, false)
+	srv, _ := startServerWithHPP(t, f.dir, false, true)
 
 	// 1. Auth boundary (401 on all 15 routes)
 	for _, tc := range [][2]string{

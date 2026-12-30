@@ -49,7 +49,19 @@ func (s *Server) handleMediaChunkStatus(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, resp)
 }
 
+// Authenticated uploads already have a bounded request context. Use the
+// same deadline for the body and response instead of the shorter server
+// defaults. Keep the header and unauthenticated request deadlines unchanged.
+func applyUploadDeadline(w http.ResponseWriter, r *http.Request) {
+	if deadline, ok := r.Context().Deadline(); ok {
+		rc := http.NewResponseController(w)
+		_ = rc.SetReadDeadline(deadline)
+		_ = rc.SetWriteDeadline(deadline)
+	}
+}
+
 func (s *Server) handleMediaChunk(w http.ResponseWriter, r *http.Request) {
+	applyUploadDeadline(w, r)
 	if err := r.ParseMultipartForm(4 << 20); err != nil {
 		writeValidationErrors(w, []model.ValidationErrorItem{{Loc: []string{"body"}, Type: "multipart_invalid", Msg: "表单格式不正确"}})
 		return
@@ -92,6 +104,7 @@ func (s *Server) handleMediaChunk(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleMediaUpload(w http.ResponseWriter, r *http.Request) {
+	applyUploadDeadline(w, r)
 	mr, err := r.MultipartReader()
 	if err != nil {
 		writeValidationErrors(w, []model.ValidationErrorItem{{Loc: []string{"body"}, Type: "multipart_invalid", Msg: "表单格式不正确"}})

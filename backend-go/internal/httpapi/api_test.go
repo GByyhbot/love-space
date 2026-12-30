@@ -269,7 +269,12 @@ func encOwnerSeal(t *testing.T, rawKey []byte, plain string) string {
 
 func startTestServer(t *testing.T, dir string, ntfyEnabled bool) (*httptest.Server, *store.Store) {
 	t.Helper()
+	return startServerWithHPP(t, dir, ntfyEnabled, false)
+}
+func startServerWithHPP(t *testing.T, dir string, ntfyEnabled, hpp bool) (*httptest.Server, *store.Store) {
+	t.Helper()
 	cfg := &config.Config{
+		WatchServerHPP: hpp,
 		DataDir:        dir,
 		ListenAddr:     "127.0.0.1:0",
 		NtfyEnabled:    ntfyEnabled,

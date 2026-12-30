@@ -368,8 +368,9 @@ func protectionMiddleware(cfg *config.Config) func(http.Handler) http.Handler {
 				return
 			}
 
-			if (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete) && r.URL.Path != "/api/proxy" {
-				if r.Header.Get("X-Love-Space") != "1" {
+			if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch || r.Method == http.MethodDelete {
+				// The gallery omits the custom header, but still requires Origin validation.
+				if r.URL.Path != "/api/proxy" && r.Header.Get("X-Love-Space") != "1" {
 					writeJSON(w, 403, model.ErrorResponse{Detail: "请求校验失败，请刷新页面"})
 					return
 				}
