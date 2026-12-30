@@ -808,8 +808,10 @@ def ensure_push_topic(c, user_id):
     if row:
         return row['topic']
     topic = secrets.token_urlsafe(24)
-    c.execute('INSERT INTO push_topics(user_id,topic,created) VALUES (?,?,?)', (user_id, topic, now()))
-    return topic
+    # Another Python worker or Go may have provisioned this user after SELECT.
+    c.execute('INSERT INTO push_topics(user_id,topic,created) VALUES (?,?,?) '
+              'ON CONFLICT(user_id) DO NOTHING', (user_id, topic, now()))
+    return c.execute('SELECT topic FROM push_topics WHERE user_id=?', (user_id,)).fetchone()['topic']
 
 
 PRIVATE = {'diary', 'draft', 'surprise'}
