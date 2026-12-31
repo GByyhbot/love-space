@@ -24,10 +24,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("配置加载失败: %v", err)
 	}
-	if cfg.RunWorker {
-		log.Printf("提示: Go 核心服务不启动后台 worker (RUN_WORKER=%v 已忽略)", cfg.RunWorker)
-	}
-
 	initCtx, initCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	st, err := store.Open(initCtx, cfg.DataDir)
 	initCancel()
@@ -49,6 +45,13 @@ func main() {
 		log.Fatalf("监听 %s 失败: %v", cfg.ListenAddr, err)
 	}
 
+	workerCtx, cancelWorker := context.WithCancel(context.Background())
+	defer cancelWorker()
+	stopWorker, err := svc.StartWorker(workerCtx)
+	if err != nil {
+		log.Fatalf("worker: %v", err)
+	}
+	defer stopWorker()
 	srv := &http.Server{
 		Handler:           handler,
 		ReadHeaderTimeout: cfg.ReadHeaderTimeout,
@@ -69,6 +72,7 @@ func main() {
 
 	select {
 	case sig := <-sigCh:
+		cancelWorker()
 		log.Printf("收到信号 %s，开始优雅退出...", sig)
 		shutCtx, shutCancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 		defer shutCancel()

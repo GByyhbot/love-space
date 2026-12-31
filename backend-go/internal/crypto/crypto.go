@@ -57,15 +57,15 @@ func DigestToken(token string) string {
 type KeyStore struct {
 	keyPath string
 
-	mu            sync.RWMutex
-	loaded        bool
-	size          int64
-	modTime       time.Time
-	rawFileBytes  []byte // exact secret.key file bytes (used by WebPush VAPID HKDF)
-	rawKey        []byte // 32 decoded bytes
-	privateRecKey []byte // HKDF(rawKey, purposePrivateRecord)
-	ownerSealKey  []byte // HKDF(rawKey, purposeOwnerSealed)
-	webPushSubKey []byte // HKDF(rawKey, purposeWebPushSub)
+	mu             sync.RWMutex
+	loaded         bool
+	size           int64
+	modTime        time.Time
+	rawFileBytes   []byte // exact secret.key file bytes (used by WebPush VAPID HKDF)
+	rawKey         []byte // 32 decoded bytes
+	privateRecKey  []byte // HKDF(rawKey, purposePrivateRecord)
+	ownerSealKey   []byte // HKDF(rawKey, purposeOwnerSealed)
+	webPushSubKey  []byte // HKDF(rawKey, purposeWebPushSub)
 	channelCfgKey  []byte // HKDF(rawKey, purposeChannelConfig)
 	poseAIKey      []byte // HKDF(rawKey, purposePoseAI)
 	musicCookieKey []byte // HKDF(rawKey, purposeMusicCookie)
@@ -301,17 +301,49 @@ func (ks *KeyStore) OpenPoseAI(token string) ([]byte, error) {
 
 // deriveWebPushPublicKey matches app/webpush.py:public_key().
 // Python feeds secret_key() (the raw base64 ASCII file bytes) directly into HKDF.
-func deriveWebPushPublicKey(rawFileBytes []byte) (string, error) {
+func vapidScalar(rawFileBytes []byte) ([]byte, error) {
 	seed, err := hkdf.Key(sha256.New, rawFileBytes, nil, purposeWebPushVAPID, 32)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	scalar := new(big.Int).SetBytes(seed)
 	scalar.Mod(scalar, p256OrderMinusOne)
 	scalar.Add(scalar, big.NewInt(1))
 	var scalarBytes [32]byte
 	scalar.FillBytes(scalarBytes[:])
-	priv, err := ecdh.P256().NewPrivateKey(scalarBytes[:])
+	return scalarBytes[:], nil
+}
+func (ks *KeyStore) VAPIDPrivateKey() (string, error) {
+	raw, e := ks.RawSecretKey()
+	if e != nil {
+		return "", e
+	}
+	key, e := vapidScalar(raw)
+	if e != nil {
+		return "", e
+	}
+	return base64.RawURLEncoding.EncodeToString(key), nil
+}
+func (ks *KeyStore) OpenChannel(token string) ([]byte, error) {
+	raw, _, _, e := ks.loadKeys()
+	if e != nil {
+		return nil, e
+	}
+	ks.mu.RLock()
+	key := ks.channelCfgKey
+	ks.mu.RUnlock()
+	data, e := fernetDecrypt(key, token)
+	if e != nil {
+		return fernetDecrypt(raw, token)
+	}
+	return data, nil
+}
+func deriveWebPushPublicKey(rawFileBytes []byte) (string, error) {
+	b, err := vapidScalar(rawFileBytes)
+	if err != nil {
+		return "", err
+	}
+	priv, err := ecdh.P256().NewPrivateKey(b)
 	if err != nil {
 		return "", err
 	}

@@ -1102,6 +1102,9 @@ func (s *Service) CreateRecord(ctx context.Context, user store.UserRow, kind str
 		out = &item
 		return nil
 	})
+	if err == nil {
+		s.wakeDelivery()
+	}
 	return out, err
 }
 
