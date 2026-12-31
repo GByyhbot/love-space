@@ -156,11 +156,12 @@ func (s *Service) processMedia(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
-		if n, _ := res.RowsAffected(); n == 0 {
-			if preview != "" {
-				os.Remove(filepath.Join(mediaDirAt(s.cfg.DataDir, r.Zone, r.Mime, r.Created), preview))
-			}
-			return nil
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return discardOrphanPreview(ctx, c, mediaDirAt(s.cfg.DataDir, r.Zone, r.Mime, r.Created), r.ID, preview)
 		}
 		if strings.HasPrefix(r.Mime, "image/") && (strings.EqualFold(r.Ext, ".heic") || strings.EqualFold(r.Ext, ".heif")) {
 			if path := s.resolveMediaOriginalPath(*r); path != "" {
@@ -210,4 +211,30 @@ func (s *Service) workerShared(ctx context.Context, c *sql.Conn, id string) (boo
 		return true, nil
 	}
 	return false, rows.Err()
+}
+
+// A concurrent delete can win during transcoding. A surviving row may
+// already reference these paths, so only discard files for a missing row.
+func discardOrphanPreview(ctx context.Context, c *sql.Conn, folder, id, preview string) error {
+	if preview == "" || filepath.Base(preview) != preview || strings.ContainsAny(preview, "/\\") {
+		return nil
+	}
+	var exists int
+	if err := c.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM media WHERE id=?)", id).Scan(&exists); err != nil {
+		return err
+	}
+	if exists != 0 {
+		return nil
+	}
+	paths := []string{preview}
+	if preview == id+".preview.mp4" {
+		paths = append(paths, id+".preview.jpg")
+	}
+	var result error
+	for _, name := range paths {
+		if err := os.Remove(filepath.Join(folder, name)); err != nil && !os.IsNotExist(err) {
+			result = errors.Join(result, err)
+		}
+	}
+	return result
 }

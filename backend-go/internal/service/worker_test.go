@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
 	"github.com/GByyhbot/love-space/backend-go/internal/config"
@@ -130,5 +131,40 @@ func TestWorkerClosedTargets(t *testing.T) {
 	enc[len(enc)-1] ^= 1
 	if _, e = openEnvelope(enc, "dummy"); e == nil {
 		t.Fatal("corruption accepted")
+	}
+}
+
+func TestWorkerOrphanVideo(t *testing.T) {
+	ctx := context.Background()
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	c, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.Close()
+	d := t.TempDir()
+	for _, name := range []string{"v.mp4", "v.preview.mp4", "v.preview.jpg", "other.preview.jpg"} {
+		if err := os.WriteFile(filepath.Join(d, name), []byte("fixture"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, q := range []string{"CREATE TABLE media(id TEXT); INSERT INTO media VALUES ('v')", "DELETE FROM media"} {
+		if _, err := c.ExecContext(ctx, q); err != nil {
+			t.Fatal(err)
+		}
+		if err := discardOrphanPreview(ctx, c, d, "v", "v.preview.mp4"); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range []string{"v.mp4", "v.preview.mp4", "v.preview.jpg", "other.preview.jpg"} {
+			_, err := os.Stat(filepath.Join(d, name))
+			gone := i == 1 && (name == "v.preview.mp4" || name == "v.preview.jpg")
+			if (gone && !os.IsNotExist(err)) || (!gone && err != nil) {
+				t.Fatalf("step %d %s: %v", i, name, err)
+			}
+		}
 	}
 }
