@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"unicode/utf8"
 
+	"github.com/GByyhbot/love-space/backend-go/internal/service"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -268,7 +269,7 @@ func (s *Server) handleDramaStream(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleDramaPart(w http.ResponseWriter, r *http.Request) {
 	hlsBody, prefix, upstream, err := s.svc.OpenDramaPart(
-		r.Context(),
+		service.WithMediaTrace(r.Context(), r.Header.Get("X-Media-Request-ID")),
 		lastQueryValue(r.URL.Query(), "t"),
 		r.Header.Get("Range"),
 		s.nowFn(),

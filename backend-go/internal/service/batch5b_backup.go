@@ -10,11 +10,12 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
+
 	"encoding/json"
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -76,7 +77,7 @@ func sqlQuotePath(p string) string {
 	return "'" + strings.ReplaceAll(p, "'", "''") + "'"
 }
 
-func addFileToZipWithMethod(zw *zip.Writer, entryName, srcPath string, method uint16) (int64, error) {
+func addFileToZipWithMethod(ctx context.Context, zw *zip.Writer, entryName, srcPath string, method uint16) (int64, error) {
 	f, err := os.Open(srcPath)
 	if err != nil {
 		return 0, err
@@ -96,8 +97,10 @@ func addFileToZipWithMethod(zw *zip.Writer, entryName, srcPath string, method ui
 	if err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(w, f)
-	return n, err
+	if info.Size() < backupChunk {
+		return io.Copy(w, cancellableFile{ctx, f})
+	}
+	return copyArchiveFile(ctx, w, f)
 }
 
 // CreateManualBackup implements POST /api/backups (anchor='manual').
@@ -108,6 +111,15 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 	if err := s.rateLimitOrError(ctx, "backup", clientIP, 5, 300, nowSec); err != nil {
 		return nil, err
 	}
+	result, e := s.makeBackup(ctx, nowSec, false)
+	if e == nil {
+		if err := s.retryReplica(ctx); err != nil {
+			log.Print("backup replica pending")
+		}
+	}
+	return result, e
+}
+func (s *Service) makeBackup(ctx context.Context, nowSec float64, automatic bool) (map[string]any, error) {
 	password := os.Getenv("BACKUP_PASSWORD")
 	if password == "" {
 		return nil, &DomainError{Status: 503, Detail: "服务器未配置备份密码，已拒绝生成明文备份；请联系管理员设置 BACKUP_PASSWORD"}
@@ -116,6 +128,12 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 	backupOpMu.Lock()
 	defer backupOpMu.Unlock()
 
+	if err := s.reapInterrupted(); err != nil {
+		return nil, err
+	}
+	if err := backupSpace(s.cfg.DataDir); err != nil {
+		return nil, &DomainError{Status: 503, Detail: "备份空间不足或无法读取存储"}
+	}
 	backupsDir := filepath.Join(s.cfg.DataDir, "backups")
 	if err := os.MkdirAll(backupsDir, 0o755); err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（OSError），请检查存储空间和备份目录权限"}
@@ -139,6 +157,14 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 		return nil, &DomainError{Status: 500, Detail: "备份失败（TempDirError），请检查存储空间和备份目录权限"}
 	}
 	defer func() { _ = os.RemoveAll(workDir) }()
+	lease, err := os.OpenFile(filepath.Join(workDir, ".love-backup-lock"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	defer lease.Close()
+	if err = holdBackup(lease); err != nil {
+		return nil, err
+	}
 
 	// 1. Consistent SQLite snapshots via VACUUM INTO (use dedicated connection since MainDB is read-only)
 	snapPath := filepath.Join(workDir, "love.db")
@@ -156,7 +182,7 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 	hasPeriod := isRegularNoSymlink(periodSrc)
 	periodSnap := filepath.Join(workDir, "period.db")
 	if hasPeriod {
-		pdb, perr := sql.Open("sqlite", periodSrc)
+		pdb, perr := sql.Open("sqlite", periodSrc+"?_pragma=busy_timeout(5000)")
 		if perr != nil {
 			return nil, &DomainError{Status: 500, Detail: "备份失败（PeriodOpenError），请检查存储空间和备份目录权限"}
 		}
@@ -173,18 +199,18 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 	if err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CreateZipError），请检查存储空间和备份目录权限"}
 	}
-	zw := zip.NewWriter(zf)
+	zw := zip.NewWriter(&archiveWriter{file: zf})
 	closeZipFail := func(tag string) (map[string]any, error) {
 		_ = zw.Close()
 		_ = zf.Close()
 		return nil, &DomainError{Status: 500, Detail: "备份失败（" + tag + "），请检查存储空间和备份目录权限"}
 	}
 
-	if _, err := addFileToZipWithMethod(zw, "love.db", snapPath, zip.Deflate); err != nil {
+	if _, err := addFileToZipWithMethod(ctx, zw, "love.db", snapPath, zip.Deflate); err != nil {
 		return closeZipFail("LoveDBWriteError")
 	}
 	if hasPeriod {
-		if _, err := addFileToZipWithMethod(zw, "period.db", periodSnap, zip.Deflate); err != nil {
+		if _, err := addFileToZipWithMethod(ctx, zw, "period.db", periodSnap, zip.Deflate); err != nil {
 			return closeZipFail("PeriodWriteError")
 		}
 	}
@@ -258,7 +284,7 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 					return nil, &DomainError{Status: 503, Detail: "备份媒体条目重名冲突，已停止备份：" + m.id}
 				}
 				seen[entryName] = true
-				written, err := addFileToZipWithMethod(zw, entryName, src, zip.Store)
+				written, err := addFileToZipWithMethod(ctx, zw, entryName, src, zip.Store)
 				if err != nil {
 					return closeZipFail("MediaWriteError")
 				}
@@ -296,7 +322,7 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 					entry := "media/" + name
 					if isRegularNoSymlink(prevPath) && !seen[entry] {
 						seen[entry] = true
-						if _, err := addFileToZipWithMethod(zw, entry, prevPath, zip.Store); err != nil {
+						if _, err := addFileToZipWithMethod(ctx, zw, entry, prevPath, zip.Store); err != nil {
 							return closeZipFail("PreviewWriteError")
 						}
 					}
@@ -322,7 +348,7 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 			if err != nil {
 				continue
 			}
-			if _, err := addFileToZipWithMethod(zw, "bubbles/"+filepath.ToSlash(rel), bp, zip.Store); err != nil {
+			if _, err := addFileToZipWithMethod(ctx, zw, "bubbles/"+filepath.ToSlash(rel), bp, zip.Store); err != nil {
 				return closeZipFail("BubbleWriteError")
 			}
 		}
@@ -332,60 +358,77 @@ func (s *Service) CreateManualBackup(ctx context.Context, user store.UserRow, cl
 		_ = zf.Close()
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CloseZipError），请检查存储空间和备份目录权限"}
 	}
+	if err := zf.Sync(); err != nil {
+		_ = zf.Close()
+		return nil, &DomainError{Status: 500, Detail: "备份失败（SyncFileError）"}
+	}
 	if err := zf.Close(); err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CloseFileError），请检查存储空间和备份目录权限"}
 	}
 
 	// 5. Encrypt zip archive to LOVEENC1 format
-	plainZip, err := os.ReadFile(zipPath)
-	if err != nil {
-		return nil, &DomainError{Status: 500, Detail: "备份失败（ReadZipError），请检查存储空间和备份目录权限"}
-	}
-	encZip, err := encryptLoveEnc1(plainZip, password)
-	if err != nil {
-		return nil, &DomainError{Status: 500, Detail: "备份失败（EncryptError），请检查存储空间和备份目录权限"}
-	}
-	_ = os.Remove(zipPath)
-
-	sum := sha256.Sum256(encZip)
-	shaHex := hex.EncodeToString(sum[:])
-
 	encTmp := filepath.Join(workDir, targetName)
-	if err := os.WriteFile(encTmp, encZip, 0o600); err != nil {
-		return nil, &DomainError{Status: 500, Detail: "备份失败（WriteEncError），请检查存储空间和备份目录权限"}
+	shaHex, err := s.sealAndCheck(ctx, zipPath, encTmp, password, secretKey, hasPeriod)
+	if err != nil {
+		return nil, &DomainError{Status: 503, Detail: "隔离恢复验证失败，本次未发布，请检查备份、密钥及可用空间"}
 	}
 	if err := os.Rename(encTmp, targetPath); err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（RenameError），请检查存储空间和备份目录权限"}
 	}
+	syncFolder(backupsDir)
 	fi, err := os.Stat(targetPath)
 	if err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（StatError），请检查存储空间和备份目录权限"}
 	}
 
-	// 6. Publish backup_health_v1 entry + last_backup_manual (never touch auto anchor)
+	anchor := "last_backup_manual"
+	if automatic {
+		anchor = "last_backup"
+		nowSec = float64(time.Now().UnixMilli()) / 1000
+	}
 	if err := s.store.WithImmediateTx(ctx, func(ctx context.Context, conn *sql.Conn) error {
 		var raw string
 		_ = conn.QueryRowContext(ctx, `SELECT value FROM settings WHERE key='backup_health_v1'`).Scan(&raw)
-		health := make(map[string]any)
+		health := make(map[string]json.RawMessage)
 		if strings.TrimSpace(raw) != "" {
-			_ = json.Unmarshal([]byte(raw), &health)
+			if err := json.Unmarshal([]byte(raw), &health); err != nil {
+				return err
+			}
+			if health == nil {
+				return fmt.Errorf("invalid backup history")
+			}
 		}
-		health[targetName] = map[string]any{
+		replica := "disabled"
+		if strings.TrimSpace(os.Getenv("BACKUP_EXTRA_DIR")) != "" {
+			replica = "pending"
+		}
+		health[targetName], _ = json.Marshal(map[string]any{
 			"size":        fi.Size(),
 			"mtime":       fi.ModTime().UnixNano(),
 			"sha256":      shaHex,
 			"verified_at": nowSec,
-			"replica":     "none",
+			"replica":     replica, "retry_at": 0,
+		})
+		if automatic {
+			if _, err := conn.ExecContext(ctx, "INSERT OR REPLACE INTO settings(key,value) VALUES('backup_retry_at','0')"); err != nil {
+				return err
+			}
 		}
 		hb, _ := json.Marshal(health)
 		if _, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO settings(key, value) VALUES ('backup_health_v1', ?)`, string(hb)); err != nil {
 			return err
 		}
-		_, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO settings(key, value) VALUES ('last_backup_manual', ?)`, fmt.Sprintf("%.3f", nowSec))
+		_, err := conn.ExecContext(ctx, `INSERT OR REPLACE INTO settings(key, value) VALUES (?, ?)`, anchor, fmt.Sprintf("%.3f", nowSec))
 		return err
 	}); err != nil {
 		return nil, err
 	}
 
+	if err := pruneBackups(backupsDir, targetName); err != nil {
+		log.Print("backup retention failed")
+	}
+	if err := s.pruneHistory(ctx, backupsDir); err != nil {
+		log.Print("backup history pending")
+	}
 	return map[string]any{"name": targetName}, nil
 }

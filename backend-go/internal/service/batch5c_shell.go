@@ -163,7 +163,8 @@ func (s *Service) GetStatus(ctx context.Context, nowSec float64) (map[string]any
 		mirror = apkLocalURL()
 	}
 
-	return map[string]any{
+	heartbeat, steps := s.worker.snapshot()
+	result := map[string]any{
 		"initialized":          userCount > 0,
 		"paired":               userCount == 2,
 		"setup_token_required": strings.TrimSpace(os.Getenv("SETUP_TOKEN")) != "",
@@ -182,7 +183,11 @@ func (s *Service) GetStatus(ctx context.Context, nowSec float64) (map[string]any
 		"backup_retry_at":      isoOrNil(retryTS),
 		"backup_age_hours":     ageHours,
 		"started_at":           serviceStartedAt,
-		"last_maintenance_at":  nil,
+		"last_maintenance_at":  heartbeat,
 		"pending_media":        pendingMedia,
-	}, nil
+	}
+	if s.cfg.RunWorker {
+		result["maintenance_steps"] = steps
+	}
+	return result, nil
 }

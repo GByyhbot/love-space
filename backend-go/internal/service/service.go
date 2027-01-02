@@ -73,6 +73,7 @@ type PhotosQuery struct {
 
 // Service implements business logic for core Love Space APIs.
 type Service struct {
+	worker       workerState
 	cfg          *config.Config
 	store        *store.Store
 	keys         *crypto.KeyStore
@@ -90,6 +91,7 @@ type Service struct {
 // New constructs a Service backed by a SQLite Store and read-only KeyStore.
 func New(cfg *config.Config, st *store.Store, keys *crypto.KeyStore) *Service {
 	s := &Service{
+		worker:   workerState{wake: make(chan struct{}, 1)},
 		cfg:      cfg,
 		store:    st,
 		keys:     keys,
