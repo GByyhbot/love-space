@@ -63,6 +63,9 @@ func (s *Service) deliverTable(ctx context.Context, table string) error {
 			continue
 		}
 		status, err := s.sendJob(ctx, j)
+		if err != nil && j.table == "webpush_outbox" {
+			upstreamFailure(ctx, "webpush", "send", status, err, j.attempts)
+		}
 		finish, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 		e = s.finishDelivery(finish, j, status, err)
 		cancel()

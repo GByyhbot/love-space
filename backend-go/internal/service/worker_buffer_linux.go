@@ -27,3 +27,10 @@ func archiveBuffer(dir string, n int64) ([]byte, func(), error) {
 	}
 	return b, func() { _ = unix.Munmap(b) }, nil
 }
+
+// Only advise for backup I/O. The kernel may ignore this hint.
+func forgetArchivePages(f *os.File, offset, size int64) {
+	if size > 0 {
+		_ = unix.Fadvise(int(f.Fd()), offset, size, unix.FADV_DONTNEED)
+	}
+}

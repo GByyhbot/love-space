@@ -132,7 +132,7 @@ func (s *Service) sealAndCheck(ctx context.Context, src, dst, password string, k
 	defer release()
 	copy(buf, header)
 	payload := buf[len(header):]
-	if _, e = io.ReadFull(f, payload[:st.Size()]); e != nil {
+	if e = readBackupChunks(ctx, f, payload[:st.Size()]); e != nil {
 		return "", e
 	}
 	g.Seal(payload[:0], nonce, payload[:st.Size()], append(salt, backupEncMagic...))
@@ -144,13 +144,10 @@ func (s *Service) sealAndCheck(ctx context.Context, src, dst, password string, k
 		return "", e
 	}
 	defer out.Close()
-	if _, e = out.Write(buf); e != nil {
+	if e = writeBackupChunks(ctx, out, buf); e != nil {
 		return "", e
 	}
-	if e = out.Sync(); e != nil {
-		return "", e
-	}
-	if _, e = out.ReadAt(buf, 0); e != nil {
+	if e = readBackupChunks(ctx, out, buf); e != nil {
 		return "", e
 	}
 	sum := sha256.Sum256(buf)
@@ -274,7 +271,7 @@ func archiveDigest(p string) string {
 	}
 	defer f.Close()
 	h := sha256.New()
-	if _, e = io.Copy(h, f); e != nil {
+	if _, e = copyArchiveFile(context.Background(), h, f); e != nil {
 		return ""
 	}
 	return hex.EncodeToString(h.Sum(nil))
@@ -342,7 +339,7 @@ func copyReplica(src, dir, expected string) error {
 		out.Close()
 		return e
 	}
-	_, e = io.Copy(out, in)
+	_, e = copyArchiveFile(context.Background(), &archiveWriter{file: out}, in)
 	if e == nil {
 		e = out.Sync()
 	}
@@ -536,4 +533,74 @@ func (s *Service) checkSnapshot(ctx context.Context, db *sql.DB, period bool, si
 		}
 	}
 	return rows.Err()
+}
+
+// Evict clean ZIP and ciphertext chunks while the authenticated envelope
+// is mapped. Keep full disk readback before publishing the archive.
+const backupChunk = 16 << 20
+
+func readBackupChunks(ctx context.Context, f *os.File, b []byte) error {
+	for i := 0; i < len(b); i += backupChunk {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		part := b[i:min(i+backupChunk, len(b))]
+		if _, err := f.ReadAt(part, int64(i)); err != nil {
+			return err
+		}
+		forgetArchivePages(f, int64(i), int64(len(part)))
+	}
+	return nil
+}
+func writeBackupChunks(ctx context.Context, f *os.File, b []byte) error {
+	for i := 0; i < len(b); i += backupChunk {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		part := b[i:min(i+backupChunk, len(b))]
+		if _, err := f.Write(part); err != nil {
+			return err
+		}
+		if err := f.Sync(); err != nil {
+			return err
+		}
+		forgetArchivePages(f, int64(i), int64(len(part)))
+	}
+	return nil
+}
+
+// Bound the clean and dirty page cache of staging ZIPs and replicas.
+// The caller still syncs the final tail before closing the file.
+type archiveWriter struct {
+	file            *os.File
+	written, synced int64
+}
+
+func (w *archiveWriter) Write(p []byte) (int, error) {
+	n, err := w.file.Write(p)
+	w.written += int64(n)
+	if err == nil && w.written-w.synced >= backupChunk {
+		if err = w.file.Sync(); err == nil {
+			forgetArchivePages(w.file, w.synced, w.written-w.synced)
+			w.synced = w.written
+		}
+	}
+	return n, err
+}
+
+func copyArchiveFile(ctx context.Context, dst io.Writer, src *os.File) (int64, error) {
+	var total int64
+	for {
+		if err := ctx.Err(); err != nil {
+			return total, err
+		}
+		n, err := io.Copy(dst, io.LimitReader(cancellableFile{ctx, src}, backupChunk))
+		if n > 0 {
+			forgetArchivePages(src, total, n)
+		}
+		total += n
+		if err != nil || n < backupChunk {
+			return total, err
+		}
+	}
 }

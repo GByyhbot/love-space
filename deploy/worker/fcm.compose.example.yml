@@ -1,0 +1,6 @@
+# Opt-in overlay. Only use with the native Worker candidate after approval.
+services:
+  love-space:
+    environment:
+      WEBPUSH_FCM_PROXY: "${WEBPUSH_FCM_PROXY:?Set an approved CONNECT proxy}"
+      WEBPUSH_FCM_FALLBACK: "${WEBPUSH_FCM_FALLBACK:-off}"

@@ -39,6 +39,11 @@ func notifyDial(ctx context.Context, network, addr string) (net.Conn, error) {
 	if e != nil {
 		return nil, e
 	}
+	return dialResolved(ctx, network, port, ips, allowed, (&net.Dialer{}).DialContext)
+}
+
+// Try only addresses from the checked answer. Never replay the POST.
+func dialResolved(ctx context.Context, network, port string, ips []netip.Addr, allowed bool, dial func(context.Context, string, string) (net.Conn, error)) (net.Conn, error) {
 	if len(ips) == 0 {
 		return nil, errors.New("empty DNS")
 	}
@@ -47,7 +52,27 @@ func notifyDial(ctx context.Context, network, addr string) (net.Conn, error) {
 			return nil, errors.New("non-public notification target")
 		}
 	}
-	return (&net.Dialer{Timeout: 10 * time.Second}).DialContext(ctx, network, net.JoinHostPort(ips[0].String(), port))
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	var last error
+	for i, ip := range ips {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		deadline, _ := ctx.Deadline()
+		budget := time.Until(deadline)
+		if i+1 < len(ips) {
+			budget = min(2*time.Second, budget/2)
+		}
+		attempt, done := context.WithTimeout(ctx, budget)
+		conn, err := dial(attempt, network, net.JoinHostPort(ip.String(), port))
+		done()
+		if err == nil {
+			return conn, nil
+		}
+		last = err
+	}
+	return nil, last
 }
 
 var notifyHTTP = &http.Client{Timeout: 15 * time.Second, Transport: &http.Transport{DialContext: notifyDial, DisableKeepAlives: true}, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -243,7 +268,11 @@ func (s *Service) webDelivery(ctx context.Context, token, msg, nid string) (int,
 	}
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	resp, e := webpush.SendNotificationWithContext(ctx, data, &sub, &webpush.Options{HTTPClient: notifyHTTP, Subscriber: origin, TTL: 86400, VAPIDPublicKey: pub, VAPIDPrivateKey: priv})
+	client, e := webPushClient(host)
+	if e != nil {
+		return 0, e
+	}
+	resp, e := webpush.SendNotificationWithContext(ctx, data, &sub, &webpush.Options{HTTPClient: client, Subscriber: origin, TTL: 86400, VAPIDPublicKey: pub, VAPIDPrivateKey: priv})
 	if e != nil {
 		return 0, e
 	}

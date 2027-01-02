@@ -764,6 +764,7 @@ func (s *Service) FetchWatchImage(ctx context.Context, token string, nowSec floa
 	}
 	resp, err := client.Do(req)
 	if err != nil {
+		upstreamFailure(ctx, "watch_image", "connect", 0, err, 1)
 		if de, ok := err.(*DomainError); ok {
 			return nil, "", de
 		}
@@ -771,17 +772,21 @@ func (s *Service) FetchWatchImage(ctx context.Context, token string, nowSec floa
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode >= 400 {
+		upstreamFailure(ctx, "watch_image", "status", resp.StatusCode, nil, 1)
 		return nil, "", &DomainError{Status: 502, Detail: fmt.Sprintf("图片加载失败：HTTP %d", resp.StatusCode)}
 	}
 	raw, err := io.ReadAll(io.LimitReader(resp.Body, watchImageMaxBytes+1))
 	if err != nil {
+		upstreamFailure(ctx, "watch_image", "body", resp.StatusCode, err, 1)
 		return nil, "", &DomainError{Status: 502, Detail: "媒体地址不可用，请检查来源和网络配置"}
 	}
 	if len(raw) > watchImageMaxBytes {
+		upstreamFailure(ctx, "watch_image", "size", resp.StatusCode, nil, 1)
 		return nil, "", &DomainError{Status: 502, Detail: "图片超出大小限制"}
 	}
 	data, err := applyWatchAESTransform(raw, info["tr"])
 	if err != nil {
+		upstreamFailure(ctx, "watch_image", "transform", resp.StatusCode, err, 1)
 		return nil, "", err
 	}
 	mime := sniffWatchImageMime(data, resp.Header.Get("Content-Type"))

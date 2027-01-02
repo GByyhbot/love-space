@@ -165,7 +165,7 @@ func (s *Server) handleTestWatchProxy(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleWatchImage(w http.ResponseWriter, r *http.Request) {
 	token := lastQueryValue(r.URL.Query(), "t")
-	data, mime, err := s.svc.FetchWatchImage(r.Context(), token, s.nowFn())
+	data, mime, err := s.svc.FetchWatchImage(service.WithMediaTrace(r.Context(), r.Header.Get("X-Media-Request-ID")), token, s.nowFn())
 	if err != nil {
 		s.writeServiceError(w, err)
 		return

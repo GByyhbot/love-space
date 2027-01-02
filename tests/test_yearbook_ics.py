@@ -20,7 +20,8 @@ def test_yearbook_has_deep_stats(client_a):
 
 
 def test_yearbook_streak_counts_consecutive_days(client_a):
-    today = dt.date.today()
+    # Keep all three records in the default reporting year, even on January 1–3.
+    today = dt.date(dt.date.today().year, 1, 4)
     for offset in (1, 2, 3):
         day = (today - dt.timedelta(days=offset)).isoformat()
         r = client_a.post('/api/records', json={'kind': 'post', 'body': {'content': f'连续第{offset}天', 'date': day}})
@@ -147,3 +148,13 @@ def test_chat_pin_toggle_keeps_recalled(client_a):
 def test_pin_rejects_non_chat(client_a):
     rid = client_a.post('/api/records', json={'kind': 'post', 'body': {'content': '普通动态'}}).json()['id']
     assert client_a.post(f'/api/records/{rid}/pin').status_code == 400
+
+def test_yearbook_streak_stops_at_new_year(client_a):
+    for day in ('2020-12-30', '2020-12-31', '2021-01-01'):
+        response = client_a.post('/api/records', json={
+            'kind': 'post', 'body': {'content': '跨年', 'date': day}})
+        assert response.status_code == 200, response.text
+    for year, count in [(2020, 2), (2021, 1)]:
+        data = client_a.get(f'/api/yearbook?year={year}').json()
+        assert data['streak'] == count
+        assert data['active_days'] == count

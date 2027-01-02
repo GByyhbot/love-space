@@ -97,8 +97,10 @@ func addFileToZipWithMethod(ctx context.Context, zw *zip.Writer, entryName, srcP
 	if err != nil {
 		return 0, err
 	}
-	n, err := io.Copy(w, cancellableFile{ctx, f})
-	return n, err
+	if info.Size() < backupChunk {
+		return io.Copy(w, cancellableFile{ctx, f})
+	}
+	return copyArchiveFile(ctx, w, f)
 }
 
 // CreateManualBackup implements POST /api/backups (anchor='manual').
@@ -197,7 +199,7 @@ func (s *Service) makeBackup(ctx context.Context, nowSec float64, automatic bool
 	if err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CreateZipError），请检查存储空间和备份目录权限"}
 	}
-	zw := zip.NewWriter(zf)
+	zw := zip.NewWriter(&archiveWriter{file: zf})
 	closeZipFail := func(tag string) (map[string]any, error) {
 		_ = zw.Close()
 		_ = zf.Close()
@@ -355,6 +357,10 @@ func (s *Service) makeBackup(ctx context.Context, nowSec float64, automatic bool
 	if err := zw.Close(); err != nil {
 		_ = zf.Close()
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CloseZipError），请检查存储空间和备份目录权限"}
+	}
+	if err := zf.Sync(); err != nil {
+		_ = zf.Close()
+		return nil, &DomainError{Status: 500, Detail: "备份失败（SyncFileError）"}
 	}
 	if err := zf.Close(); err != nil {
 		return nil, &DomainError{Status: 500, Detail: "备份失败（CloseFileError），请检查存储空间和备份目录权限"}

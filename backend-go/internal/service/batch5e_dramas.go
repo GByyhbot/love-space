@@ -66,14 +66,14 @@ type dramaStreamProbeVal struct {
 }
 
 var (
-	dramaCacheMu    sync.Mutex
-	dramaProvCache  = map[string]dramaCacheEntry[[]map[string]any]{}
-	dramaDiagCache  = map[string]dramaCacheEntry[map[string]map[string]any]{}
-	dramaCompCache  = map[string]dramaCacheEntry[[]map[string]any]{}
-	dramaListCache  = map[string]dramaCacheEntry[map[string]any]{}
-	dramaCoreCache  = map[string]dramaCacheEntry[*widgetDetailData]{}
-	dramaPlayCache  = map[string]dramaCacheEntry[dramaStreamProbeVal]{}
-	dramaHealthMap  = map[string]dramaHealthEntry{}
+	dramaCacheMu   sync.Mutex
+	dramaProvCache = map[string]dramaCacheEntry[[]map[string]any]{}
+	dramaDiagCache = map[string]dramaCacheEntry[map[string]map[string]any]{}
+	dramaCompCache = map[string]dramaCacheEntry[[]map[string]any]{}
+	dramaListCache = map[string]dramaCacheEntry[map[string]any]{}
+	dramaCoreCache = map[string]dramaCacheEntry[*widgetDetailData]{}
+	dramaPlayCache = map[string]dramaCacheEntry[dramaStreamProbeVal]{}
+	dramaHealthMap = map[string]dramaHealthEntry{}
 )
 
 // ResetDramaCaches clears in-memory drama caches (used in tests).
@@ -1557,6 +1557,7 @@ func (s *Service) OpenDramaPart(ctx context.Context, token, rangeHeader string, 
 	}
 	resp, err := dramaOpenMedia(ctx, targetURL, proxyURL, matchSvc.Base, matchSvc.Token, hdrs, 60*time.Second)
 	if err != nil {
+		upstreamFailure(ctx, "drama_part", "connect", 0, err, 1)
 		return nil, nil, nil, &DomainError{Status: 502, Detail: "分片连接失败"}
 	}
 	if resp.StatusCode == 416 {
@@ -1564,6 +1565,7 @@ func (s *Service) OpenDramaPart(ctx context.Context, token, rangeHeader string, 
 	}
 	if resp.StatusCode >= 400 {
 		code := resp.StatusCode
+		upstreamFailure(ctx, "drama_part", "status", code, nil, 1)
 		_ = resp.Body.Close()
 		return nil, nil, nil, &DomainError{Status: 502, Detail: fmt.Sprintf("分片 HTTP %d", code)}
 	}
@@ -1576,11 +1578,13 @@ func (s *Service) OpenDramaPart(ctx context.Context, token, rangeHeader string, 
 		finalURL := respFinalURL(resp, targetURL)
 		_ = resp.Body.Close()
 		if rerr != nil {
+			upstreamFailure(ctx, "drama_part", "body", resp.StatusCode, rerr, 1)
 			return nil, nil, nil, &DomainError{Status: 502, Detail: "读取子列表或分片失败"}
 		}
 		text := strings.TrimPrefix(string(append(first, rest...)), "\xef\xbb\xbf")
 		rw, rwErr := s.RewriteDramaPlaylist(text, finalURL, useProxy, nowSec)
 		if rwErr != nil {
+			upstreamFailure(ctx, "drama_part", "playlist", resp.StatusCode, rwErr, 1)
 			return nil, nil, nil, &DomainError{Status: 502, Detail: "读取子列表或分片失败"}
 		}
 		return []byte(rw), nil, nil, nil
